@@ -231,6 +231,30 @@ body.resizing iframe, body.resizing .tabhost { pointer-events: none; }
 .from-user { display: flex; flex-direction: column; align-items: flex-end; }
 .user-bubble { max-width: 78%; padding: 9px 14px; border: 1px solid var(--user-bubble-border); border-radius: 16px 16px 4px 16px; background: var(--user-bubble); white-space: pre-wrap; overflow-wrap: anywhere; }
 .message.unconfirmed .user-bubble { opacity: .7; }
+/* The whole bubble is the edit button (the reference client's), so it keeps the bubble's look. */
+.user-bubble.editable { color: inherit; font: inherit; text-align: left; cursor: text; }
+.user-bubble.editable:hover { border-color: var(--muted-foreground); }
+.user-bubble.editable:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.edit-composer { width: min(78%, 720px); padding: 8px; border: 1px solid var(--ring); border-radius: 14px; background: var(--input); }
+.edit-input { display: block; width: 100%; resize: none; padding: 4px 6px; border: 0; outline: none; background: transparent; color: var(--foreground); font: inherit; line-height: 1.5; }
+.edit-actions { display: flex; justify-content: flex-end; align-items: center; gap: 6px; margin-top: 4px; }
+.send-edit { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 0; border-radius: 50%; background: var(--primary); color: var(--primary-foreground); cursor: pointer; }
+.send-edit:disabled { opacity: .4; cursor: default; }
+.send-edit svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.rewind-confirm { width: min(78%, 520px); margin-top: 6px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--popover); }
+.rewind-confirm-title { font-weight: 600; }
+.rewind-confirm-body { margin: 4px 0 10px; color: var(--muted-foreground); font-size: 13px; }
+.rewind-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
+/* Hover actions: time, then the message's buttons; hidden until the message is hovered or one has focus. */
+.message-actions { display: flex; align-items: center; gap: 2px; min-height: 26px; margin-top: 2px; opacity: 0; pointer-events: none; transition: opacity .12s; }
+.message:hover .message-actions, .message-actions:focus-within, .message-actions:has(.copied) { opacity: 1; pointer-events: auto; }
+.user-actions { justify-content: flex-end; }
+.hover-time { margin: 0 6px; color: var(--muted-foreground); font-size: 11px; font-variant-numeric: tabular-nums; }
+.icon-action { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted-foreground); cursor: pointer; }
+.icon-action:hover:not(:disabled) { background: var(--muted); color: var(--foreground); }
+.icon-action:disabled { opacity: .4; cursor: default; }
+.icon-action.copied { color: var(--success); }
+.icon-action svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .message-error { margin-top: 6px; padding: 7px 10px; border: 1px solid color-mix(in srgb, var(--destructive) 50%, transparent); border-radius: 8px; color: var(--destructive); font-size: 13px; }
 .from-user .message-error { max-width: 78%; }
 .system-note { align-self: center; padding: 3px 10px; border-radius: 10px; background: var(--muted); color: var(--muted-foreground); font-size: 12px; }
@@ -300,6 +324,32 @@ body.resizing iframe, body.resizing .tabhost { pointer-events: none; }
 .markdown code { padding: 1px 5px; border-radius: 5px; background: var(--muted); font: 0.88em var(--font-mono); }
 .markdown pre { padding: 12px 14px; border: 1px solid var(--border); border-radius: 9px; background: var(--card); overflow-x: auto; }
 .markdown pre code { padding: 0; background: none; font-size: 12.5px; line-height: 1.55; }
+/* A code block's copy button sits in its top-right corner and shows on hover, as the reference client's does. */
+.code-block { position: relative; margin: 0 0 10px; }
+.code-block > pre { margin: 0; }
+.code-copy { position: absolute; top: 6px; right: 8px; z-index: 1; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 22px; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--muted-foreground); cursor: pointer; opacity: 0; transition: opacity 0.12s; }
+.code-copy svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.code-block:hover .code-copy, .code-copy:focus-visible, .code-copy.copied { opacity: 1; }
+.code-copy:hover { color: var(--foreground); }
+.code-copy.copied { color: var(--success, #3fb950); }
+/* A ```mermaid fence drawn as a diagram: an image (its own document, no scripts), the source while it streams. */
+.diagram { margin: 0; padding: 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--card); text-align: center; cursor: zoom-in; }
+.diagram img { max-width: 100%; max-height: 33vh; height: auto; }
+.code-block.has-diagram > pre { display: none; }
+.diagram-overlay { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; background: rgb(0 0 0 / 0.72); cursor: zoom-out; }
+.diagram-overlay img { max-width: 85vw; max-height: 80vh; padding: 16px; border-radius: 10px; background: var(--card); }
+/* Terminal colours tuned for the tool card's surface (the reference client's Tailwind pairs). */
+.ansi-bold { font-weight: 600; }
+.ansi-black { color: #d4d4d8; } .ansi-red { color: #fca5a5; } .ansi-green { color: #6ee7b7; } .ansi-yellow { color: #fcd34d; }
+.ansi-blue { color: #93c5fd; } .ansi-magenta { color: #f0abfc; } .ansi-cyan { color: #67e8f9; } .ansi-white { color: #e4e4e7; }
+.ansi-bright-black { color: #a1a1aa; } .ansi-bright-red { color: #fda4af; } .ansi-bright-green { color: #a7f3d0; } .ansi-bright-yellow { color: #fde68a; }
+.ansi-bright-blue { color: #7dd3fc; } .ansi-bright-magenta { color: #f9a8d4; } .ansi-bright-cyan { color: #99f6e4; } .ansi-bright-white { color: #f4f4f5; }
+@media (prefers-color-scheme: light) {
+  .ansi-black { color: #3f3f46; } .ansi-red { color: #b91c1c; } .ansi-green { color: #047857; } .ansi-yellow { color: #b45309; }
+  .ansi-blue { color: #1d4ed8; } .ansi-magenta { color: #a21caf; } .ansi-cyan { color: #0e7490; } .ansi-white { color: #52525b; }
+  .ansi-bright-black { color: #71717a; } .ansi-bright-red { color: #e11d48; } .ansi-bright-green { color: #059669; } .ansi-bright-yellow { color: #d97706; }
+  .ansi-bright-blue { color: #0284c7; } .ansi-bright-magenta { color: #db2777; } .ansi-bright-cyan { color: #0d9488; } .ansi-bright-white { color: #71717a; }
+}
 .markdown blockquote { padding-left: 12px; border-left: 3px solid var(--border); color: var(--muted-foreground); }
 .markdown table { border-collapse: collapse; display: block; overflow-x: auto; }
 .markdown th, .markdown td { padding: 5px 10px; border: 1px solid var(--border); }

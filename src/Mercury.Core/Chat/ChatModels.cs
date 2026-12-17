@@ -41,7 +41,12 @@ public sealed class ToolPart : ChatPart
 /// </summary>
 public sealed class ChatMessage
 {
-    public required string Id { get; init; }
+    private string _id = "";
+
+    public required string Id { get => _id; init => _id = value; }
+
+    /// <summary>Only to keep ids unique when pages join (<see cref="TranscriptBuilder.MakeIdsUnique"/>).</summary>
+    internal void Rename(string id) => _id = id;
     public required ChatRole Role { get; init; }
     public List<ChatPart> Parts { get; } = [];
 

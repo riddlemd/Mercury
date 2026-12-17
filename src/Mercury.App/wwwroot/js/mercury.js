@@ -20,6 +20,9 @@ window.mercury = (() => {
     document.addEventListener('dragleave', onFileDragLeave);
     document.addEventListener('drop', onFileDrop);
     window.addEventListener('click', swallowClickAfterSort, true);
+    // Diagrams are drawn when a message's markdown arrives or stops streaming; one pass per frame at most.
+    new MutationObserver(queueDiagrams).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+    queueDiagrams();
   }
 
   // Popups (model, effort, approvals menus) close on a press anywhere outside them, or Escape. Each open popup
@@ -93,6 +96,13 @@ window.mercury = (() => {
   // Enter sends, Shift+Enter is a newline; an IME composition's Enter only confirms the composition.
   function onComposerKey(e) {
     const input = e.target;
+    // A message being edited in place: Enter sends, Shift+Enter adds a line, Escape cancels (the reference client).
+    if (input.classList?.contains('edit-input')) {
+      const box = input.closest('.edit-composer');
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); box?.querySelector('.edit-cancel')?.click(); }
+      else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); box?.querySelector('.send-edit')?.click(); }
+      return;
+    }
     if (!input.dataset?.draftTab) return;
     if (input.value.trim() === '' && approvalKey(e, input.closest('.tabpane'))) return;
     if (onSlashKey(e, input)) return;
@@ -374,7 +384,135 @@ window.mercury = (() => {
       e.preventDefault();
       const href = link.getAttribute('href');
       if (href) app?.invokeMethodAsync('OpenExternal', href);
+      return;
     }
+    const codeCopy = e.target.closest?.('.code-copy');
+    if (codeCopy) {
+      const code = codeCopy.closest('.code-block')?.querySelector('pre code, pre');
+      if (code) copyText(code.textContent ?? '', codeCopy);
+      return;
+    }
+    const diagram = e.target.closest?.('.diagram');
+    if (diagram) { openDiagram(diagram); return; }
+  }
+
+  // Copies through the app (the page's own clipboard API needs a secure origin this scheme may not be), then shows
+  // a tick on the button for 1.5 s, as the reference client's copy buttons do.
+  const COPY_ICON = '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+  const CHECK_ICON = '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>';
+  async function copyText(text, button) {
+    if (!text) return;
+    let ok = true;
+    try { await app?.invokeMethodAsync('CopyText', text); } catch { ok = false; }
+    if (!button) return;
+    const label = button.getAttribute('aria-label');
+    clearTimeout(button._copyReset);
+    button.classList.toggle('copied', ok);
+    if (button.classList.contains('code-copy')) button.innerHTML = ok ? CHECK_ICON : COPY_ICON;
+    button.setAttribute('aria-label', ok ? 'Copied' : 'Copy failed');
+    button.title = button.getAttribute('aria-label');
+    button._copyLabel ??= label;
+    button._copyReset = setTimeout(() => {
+      button.classList.remove('copied');
+      if (button.classList.contains('code-copy')) button.innerHTML = COPY_ICON;
+      button.setAttribute('aria-label', button._copyLabel);
+      button.title = button._copyLabel;
+    }, 1500);
+  }
+
+  // ```mermaid fences become diagrams, drawn by Pele (the renderer the reference client uses) once the message has
+  // finished streaming (half-written syntax fails to parse). The picture is an <img> of the SVG: its own document,
+  // with no scripts and no links, as the reference client shows it. A fence that won't parse keeps its source.
+  const DIAGRAM_PALETTE = [
+    ['--pele-bg', '--card'], ['--pele-fg', '--foreground'], ['--pele-muted', '--muted-foreground'],
+    ['--pele-line', '--muted-foreground'], ['--pele-surface', '--muted'], ['--pele-surface-alt', '--background'],
+    ['--pele-border', '--muted-foreground'], ['--pele-accent', '--primary'], ['--pele-critical', '--destructive'],
+  ];
+  const diagramCache = new Map();
+  let peleLoading = null;
+  let diagramQueued = false;
+  function loadPele() {
+    if (window.pele) return Promise.resolve(window.pele);
+    peleLoading ??= new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'lib/pele/pele.global.js';
+      script.onload = () => resolve(window.pele);
+      script.onerror = () => { peleLoading = null; reject(new Error('diagram renderer failed to load')); };
+      document.head.append(script);
+    });
+    return peleLoading;
+  }
+  function diagramTheme() {
+    const root = getComputedStyle(document.documentElement);
+    const vars = DIAGRAM_PALETTE.map(([pele, token]) => {
+      const value = root.getPropertyValue(token).trim();
+      return value ? `${pele}:${value}` : '';
+    }).filter(Boolean).join(';');
+    return { vars, font: root.getPropertyValue('--font-sans').trim() || 'sans-serif', mono: root.getPropertyValue('--font-mono').trim() || 'monospace' };
+  }
+  function queueDiagrams() {
+    if (diagramQueued) return;
+    diagramQueued = true;
+    requestAnimationFrame(() => { diagramQueued = false; focusOpened(); drawDiagrams(); });
+  }
+  // A box that just opened for typing (an in-place edit) takes the caret, at the end of its text.
+  function focusOpened() {
+    for (const el of document.querySelectorAll('[data-autofocus]:not([data-focused])')) {
+      el.dataset.focused = '1';
+      el.focus();
+      if (typeof el.value === 'string') el.setSelectionRange(el.value.length, el.value.length);
+    }
+  }
+  async function drawDiagrams() {
+    const blocks = [...document.querySelectorAll('.code-block[data-diagram]:not([data-drawn])')]
+      .filter(block => !block.closest('.markdown.streaming'));
+    if (blocks.length === 0) return;
+    let pele;
+    try { pele = await loadPele(); } catch { return; }
+    const theme = diagramTheme();
+    for (const block of blocks) {
+      const code = block.querySelector('pre')?.textContent ?? '';
+      block.dataset.drawn = '1';
+      const key = JSON.stringify([theme, code]);
+      let svg = diagramCache.get(key);
+      if (svg === undefined) {
+        try {
+          svg = pele.render(code, { fontFamily: theme.font, fontFamilyMono: theme.mono, images: false, links: false }).svg;
+          // The palette goes on the root's own style, so Pele's var(--pele-*, default) picks it up inside the image.
+          if (theme.vars) svg = svg.replace(/^<svg\b[^>]*?\sstyle="/, root => `${root}${theme.vars};`);
+        } catch { svg = null; }
+        diagramCache.set(key, svg);
+        if (diagramCache.size > 32) diagramCache.delete(diagramCache.keys().next().value);
+      }
+      if (!svg) { block.dataset.drawn = 'failed'; continue; }
+      const figure = document.createElement('div');
+      figure.className = 'diagram';
+      figure.title = 'Open diagram';
+      const img = document.createElement('img');
+      img.alt = 'Mermaid diagram';
+      img.draggable = false;
+      img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+      figure.append(img);
+      block.prepend(figure);
+      block.classList.add('has-diagram');
+    }
+  }
+  function openDiagram(figure) {
+    const src = figure.querySelector('img')?.src;
+    if (!src) return;
+    const overlay = document.createElement('div');
+    overlay.className = 'diagram-overlay';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-label', 'Diagram');
+    const img = document.createElement('img');
+    img.src = src;
+    img.alt = 'Mermaid diagram';
+    overlay.append(img);
+    const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey, true); };
+    const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+    overlay.addEventListener('click', close);
+    document.addEventListener('keydown', onKey, true);
+    document.body.append(overlay);
   }
 
   // Transcript scrolling. While the reader is at the bottom ("pinned"), new content keeps them there; once they

@@ -1,3 +1,5 @@
+@implements IDisposable
+
 <div class="message @RoleClass @(Message.Pending ? "pending" : "") @(Message.Unconfirmed ? "unconfirmed" : "") @(Message.Error is not null ? "failed" : "")"
      data-message="@Message.Id">
   @if (Message.Role == ChatRole.User)
@@ -6,9 +8,58 @@
     {
       <MessageAttachments Items="Message.Attachments" />
     }
-    @if (Message.PlainText.Length > 0 || Message.Attachments.Count == 0)
+    @if (_editing)
     {
-      <div class="bubble user-bubble">@Message.PlainText</div>
+      @* The reference client's inline edit composer: Enter sends, Shift+Enter adds a line, Escape cancels. *@
+      <div class="edit-composer">
+        <textarea class="edit-input" aria-label="Edit message" placeholder="Edit message" rows="@EditRows" @bind="_draft" @bind:event="oninput"
+                  disabled="@_busy" data-autofocus></textarea>
+        <div class="edit-actions">
+          <button class="ghost-button edit-cancel" type="button" @onclick="CancelEdit" disabled="@_busy">Cancel</button>
+          <button class="send-edit" type="button" aria-label="Send edited message" title="Send edited message" @onclick="SendEdit"
+                  disabled="@(_busy || (_draft.Trim().Length == 0 && Message.Attachments.Count == 0))">
+            <svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+          </button>
+        </div>
+      </div>
+    }
+    else if (Message.PlainText.Length > 0 || Message.Attachments.Count == 0)
+    {
+      @if (CanRewind)
+      {
+        <button type="button" class="bubble user-bubble editable" aria-label="Edit message" title="Edit message" @onclick="StartEdit">@Message.PlainText</button>
+      }
+      else
+      {
+        <div class="bubble user-bubble">@Message.PlainText</div>
+      }
+    }
+    @if (_confirm is not null)
+    {
+      <div class="rewind-confirm" role="alertdialog" aria-label="Restore to this checkpoint?">
+        <div class="rewind-confirm-title">Restore to this checkpoint?</div>
+        <div class="rewind-confirm-body">Everything after this prompt is removed from the conversation, and the prompt runs again from here.</div>
+        <div class="rewind-confirm-actions">
+          <button class="ghost-button" type="button" @onclick="() => { _confirm = null; Repaint(); }">Cancel</button>
+          <button class="btn danger" type="button" @onclick="Confirmed">Restore &amp; rerun</button>
+        </div>
+      </div>
+    }
+    @if (!_editing && _confirm is null && (Message.Timestamp is not null || CanRewind))
+    {
+      <div class="message-actions user-actions">
+        <HoverTime At="Message.Timestamp" />
+        @if (CanRewind)
+        {
+          <button class="icon-action" type="button" aria-label="Restore checkpoint" title="Restore checkpoint — rerun from this prompt" @onclick="Restore" disabled="@_busy">
+            <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+          </button>
+        }
+      </div>
+    }
+    @if (_problem is { } problem)
+    {
+      <div class="message-error">@problem</div>
     }
   }
   else if (Message.Command is { } command)
@@ -78,6 +129,36 @@
       {
         <div class="turn-tag">Stopped</div>
       }
+      @if (!Message.Pending && Session is not null)
+      {
+        @* The reference client's reply footer, shown on hover: time, Copy, Refresh. *@
+        <div class="message-actions reply-actions">
+          <HoverTime At="Message.Timestamp" />
+          @if (CopyText.Length > 0)
+          {
+            <button class="icon-action @(_copied ? "copied" : "")" type="button" aria-label="@(_copied ? "Copied" : "Copy")" title="@(_copied ? "Copied" : "Copy")" @onclick="Copy">
+              @if (_copied)
+              {
+                <svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
+              }
+              else
+              {
+                <svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              }
+            </button>
+          }
+          @if (Session.PromptOf(Message) is { } prompt && Session.CanRewind(prompt))
+          {
+            <button class="icon-action" type="button" aria-label="Refresh" title="Refresh" @onclick="() => Refresh(prompt)" disabled="@_busy">
+              <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+            </button>
+          }
+        </div>
+      }
+      @if (_problem is { } problem)
+      {
+        <div class="message-error">@problem</div>
+      }
     </div>
   }
   @if (Message.Error is { Length: > 0 } error)
@@ -137,9 +218,118 @@
 
     private (ChatMessage?, int) _rendered;
 
+    [CascadingParameter] public ChatSession? Session { get; set; }
+
+    private bool _editing;
+    private string _draft = "";
+    private bool _busy;
+    private bool _copied;
+    private string? _problem;
+    private Func<Task>? _confirm;
+    private int _ui;
+    private bool _gone;
+    private CancellationTokenSource? _copyReset;
+
+    public void Dispose()
+    {
+        _gone = true;
+        _copyReset?.Cancel();
+    }
+
+    private bool CanRewind => Session?.CanRewind(Message) == true;
+    private int EditRows => Math.Clamp(_draft.Count(c => c == '\n') + 1, 2, 12);
+
+    // A reply's own text as the model wrote it (markdown source): no thinking, tools or notes.
+    private string CopyText => string.Concat(Message.Parts.OfType<TextPart>().Select(p => p.Text)).Trim();
+
+    // A rewound bubble leaves the transcript while its own action is still finishing.
+    private void Repaint()
+    {
+        if (_gone) return;
+        _ui++;
+        StateHasChanged();
+    }
+
+    private void StartEdit()
+    {
+        _draft = Message.PlainText;
+        _editing = true;
+        _problem = null;
+        Repaint();
+    }
+
+    private void CancelEdit()
+    {
+        _editing = false;
+        Repaint();
+    }
+
+    private Task SendEdit()
+    {
+        var text = _draft.Trim();
+        // Unchanged text sends nothing: the edit just closes.
+        if (text == Message.PlainText.Trim()) { CancelEdit(); return Task.CompletedTask; }
+        return Guard(() => Run(() => Session!.RewindAsync(Message, text), closeEditor: true));
+    }
+
+    private Task Restore() => Guard(() => Run(() => Session!.RewindAsync(Message, Message.PlainText, "Restore failed"), closeEditor: false));
+
+    private Task Refresh(ChatMessage prompt) => Session!.TurnLive
+        ? Task.CompletedTask
+        : GuardFor(prompt, () => Run(() => Session.RetryAsync(Message), closeEditor: false));
+
+    // Cutting later turns away asks first, with the reference client's restore wording; the last turn doesn't.
+    private Task Guard(Func<Task> go) => GuardFor(Message, go);
+
+    private Task GuardFor(ChatMessage prompt, Func<Task> go)
+    {
+        if (!Session!.HasLaterPrompts(prompt)) return go();
+        _confirm = go;
+        Repaint();
+        return Task.CompletedTask;
+    }
+
+    private async Task Confirmed()
+    {
+        var go = _confirm;
+        _confirm = null;
+        if (go is not null) await go();
+    }
+
+    private async Task Run(Func<Task<string?>> rewind, bool closeEditor)
+    {
+        _busy = true;
+        _problem = null;
+        Repaint();
+        var problem = await rewind();
+        _busy = false;
+        _problem = problem;
+        if (problem is null && closeEditor) _editing = false;
+        Repaint();
+    }
+
+    private async Task Copy()
+    {
+        try
+        {
+            await Riftway.Clipboard.WriteTextAsync(CopyText);
+            _copied = true;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            _problem = "Copy failed";
+        }
+        Repaint();
+        _copyReset?.Cancel();
+        var reset = _copyReset = new CancellationTokenSource();
+        try { await Task.Delay(1500, reset.Token); } catch (TaskCanceledException) { return; }
+        _copied = false;
+        Repaint();
+    }
+
     protected override bool ShouldRender()
     {
-        var now = (Message, Version);
+        var now = (Message, Version + _ui * 1_000_003);
         if (now == _rendered) return false;
         _rendered = now;
         return true;

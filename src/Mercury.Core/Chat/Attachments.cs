@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
 namespace Mercury.Core.Chat;
@@ -88,6 +89,29 @@ public static partial class Attachments
         {
             return (null, $"Couldn't read {name}: {e.Message}");
         }
+    }
+
+    /// <summary>
+    /// What an edited or retried turn sends again for the files it already carried (the gateway kept them): images and
+    /// clips ride <c>prompt.submit.attachments</c> by their stored path, files, folders and links lead the text as
+    /// refs. An attachment with no path (never stored) can't be sent again and is left out.
+    /// </summary>
+    public static (IReadOnlyList<string> Refs, JsonArray? Media) Resend(IReadOnlyList<MessageAttachment> kept)
+    {
+        var refs = new List<string>();
+        var media = new JsonArray();
+        foreach (var a in kept)
+        {
+            if (a.Path is not { Length: > 0 } path) continue;
+            if (a.Kind is AttachmentKind.Image or AttachmentKind.Audio or AttachmentKind.Video)
+                media.Add(new JsonObject { ["path"] = path, ["mime"] = MimeByExtension(path) });
+            else
+            {
+                var kind = a.Kind switch { AttachmentKind.Folder => "folder", AttachmentKind.Url => "url", _ => "file" };
+                refs.Add($"@{kind}:{(path.Any(char.IsWhiteSpace) ? $"\"{path}\"" : path)}");
+            }
+        }
+        return (refs, media.Count > 0 ? media : null);
     }
 
     /// <summary>The text <c>prompt.submit</c> carries: the <c>@file:</c> refs, a blank line, then what was typed;

@@ -27,6 +27,20 @@ public sealed class TurnReducer(List<ChatMessage> messages)
     /// <summary>A turn is streaming: the composer shows Stop and the panel shows Working.</summary>
     public bool TurnLive { get; private set; }
 
+    /// <summary>
+    /// Drops the bubbles from <paramref name="index"/> on: an edit or retry rewound them on the gateway. The gateway
+    /// rewinds only an idle chat, so no turn is live after it, whatever end this view has yet to hear.
+    /// </summary>
+    public void Truncate(int index)
+    {
+        if (index < 0 || index > messages.Count) return;
+        messages.RemoveRange(index, messages.Count - index);
+        TurnLive = false;
+        _turnId = null;
+        _segment = -1;
+        _segmentEnd = 0;
+    }
+
     public TurnChange Apply(GatewayEvent e)
     {
         var p = e.Payload as JsonObject;
@@ -196,6 +210,8 @@ public sealed class TurnReducer(List<ChatMessage> messages)
     {
         turn.Pending = false;
         turn.Interrupted |= interrupted;
+        // A reply's time is when it finished, as the reference client's hover time shows it.
+        turn.Timestamp = DateTimeOffset.Now;
         foreach (var tool in turn.Parts.OfType<ToolPart>().Where(t => t.Status == ToolStatus.Running)) tool.Status = ToolStatus.Failed;
         turn.Touch();
     }
@@ -333,6 +349,8 @@ public sealed class TurnReducer(List<ChatMessage> messages)
         }
         turn.Interrupted = status == "interrupted";
         turn.Pending = false;
+        // A reply's time is when it finished, as the reference client's hover time shows it.
+        turn.Timestamp = DateTimeOffset.Now;
         foreach (var tool in turn.Parts.OfType<ToolPart>().Where(t => t.Status == ToolStatus.Running)) tool.Status = turn.Interrupted ? ToolStatus.Failed : ToolStatus.Done;
         if (p?["persisted_turn"]?["final_assistant_row_id"] is { } rowId) turn.RowId = Long(rowId);
         foreach (var text in turn.Parts.OfType<TextPart>()) text.Sealed = true;

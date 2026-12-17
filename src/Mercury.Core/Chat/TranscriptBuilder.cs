@@ -70,7 +70,24 @@ public static class TranscriptBuilder
                 }
             }
         }
+        MakeIdsUnique(messages, []);
         return messages;
+    }
+
+    /// <summary>
+    /// Gives every message in <paramref name="incoming"/> an id no other message has (among <paramref name="taken"/>
+    /// and each other). Ids fall back to row timestamps, and rows the gateway rewrote together (a compaction) share
+    /// one, so two bubbles could otherwise claim the same id.
+    /// </summary>
+    public static void MakeIdsUnique(IReadOnlyList<ChatMessage> incoming, IEnumerable<ChatMessage> taken)
+    {
+        var used = taken.Select(m => m.Id).ToHashSet();
+        foreach (var message in incoming)
+        {
+            var id = message.Id;
+            for (var n = 2; !used.Add(id); n++) id = $"{message.Id}~{n}";
+            message.Rename(id);
+        }
     }
 
     /// <summary>A gateway notice: one line (<see cref="ChatMessage.Notice"/>) with the result, if any, as its text.</summary>

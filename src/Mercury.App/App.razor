@@ -113,6 +113,9 @@ else
         Guid.TryParse(tabId, out var id) && Hub.Get(id) is { } session ? session.PromptHistory() : [];
 
     [JSInvokable]
+    public Task CopyText(string text) => Riftway.Clipboard.WriteTextAsync(text);
+
+    [JSInvokable]
     public Task OpenExternal(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" or "mailto"
             ? Riftway.Shell.OpenExternalAsync(uri.AbsoluteUri)

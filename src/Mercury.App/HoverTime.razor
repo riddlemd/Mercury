@@ -1,0 +1,9 @@
+@* A message's time, shown with its hover actions: "3:27 PM", "Yesterday, 3:27 PM", "Sep 28, 3:27 PM". *@
+@if (At is { } at)
+{
+  <time class="hover-time" datetime="@at.ToString("o")" title="@MessageTime.Tooltip(at, DateTimeOffset.Now)">@MessageTime.Label(at, DateTimeOffset.Now)</time>
+}
+
+@code {
+    [Parameter] public DateTimeOffset? At { get; set; }
+}

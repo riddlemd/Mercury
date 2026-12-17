@@ -18,7 +18,22 @@
         <pre>@Pretty(Part.Args)</pre>
       }
       <div class="tool-label">Output</div>
-      @if (!string.IsNullOrEmpty(Part.Result))
+      @if (Ansi.TerminalOutput(Part.Name, Part.Result) is { } terminal)
+      {
+        @* A shell's output as the terminal printed it: colours kept, escape codes never shown raw. *@
+        <pre class="terminal-output">@foreach (var run in Ansi.Parse(Clip(terminal)))
+        {
+          @if (run.Bold || run.Color is not null)
+          {
+            <span class="@(run.Bold ? "ansi-bold" : "") @(run.Color is { } c ? $"ansi-{c}" : "")">@run.Text</span>
+          }
+          else
+          {
+            <text>@run.Text</text>
+          }
+        }</pre>
+      }
+      else if (!string.IsNullOrEmpty(Part.Result))
       {
         <pre>@Clip(Pretty(Part.Result))</pre>
       }

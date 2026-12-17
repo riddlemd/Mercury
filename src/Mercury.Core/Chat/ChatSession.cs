@@ -170,7 +170,9 @@ public sealed class ChatSession
             Set(() =>
             {
                 // A live turn may already have painted into the list; history goes in front of it.
-                _messages.InsertRange(0, TranscriptBuilder.Build(rows));
+                var history = TranscriptBuilder.Build(rows);
+                TranscriptBuilder.MakeIdsUnique(history, _messages);
+                _messages.InsertRange(0, history);
                 _olderCursor = cursor;
                 State = ChatLoadState.Ready;
             });
@@ -339,6 +341,7 @@ public sealed class ChatSession
                     _messages[0].Touch();
                     older.RemoveAt(older.Count - 1);
                 }
+                TranscriptBuilder.MakeIdsUnique(older, _messages);
                 _messages.InsertRange(0, older);
                 _olderCursor = next;
                 added = older.Count;
@@ -447,13 +450,14 @@ public sealed class ChatSession
         return outcome != CorrectionOutcome.Undelivered;
     }
 
-    private async Task SubmitAsync(string text, IReadOnlyList<ComposerAttachment> attachments)
+    private async Task SubmitAsync(string text, IReadOnlyList<ComposerAttachment> attachments, IReadOnlyList<MessageAttachment>? kept = null)
     {
         ChatMessage? prompt = null;
         QueuedPrompt? local = null;
         bool turnAlreadyLive = false;
-        var shown = attachments.Select(a => a.Display).ToList();
-        var label = text.Length > 0 ? text : string.Join(", ", attachments.Select(a => a.Name));
+        kept ??= [];
+        var shown = attachments.Select(a => a.Display).Concat(kept).ToList();
+        var label = text.Length > 0 ? text : string.Join(", ", shown.Select(a => a.Name));
         Set(() =>
         {
             turnAlreadyLive = _reducer.TurnLive;
@@ -494,7 +498,7 @@ public sealed class ChatSession
                 await OpenAsync().ConfigureAwait(false);
             }
             var sessionId = RuntimeId ?? StoredId;
-            var (wireText, media) = await StageAsync(sessionId!, text, attachments).ConfigureAwait(false);
+            var (wireText, media) = await StageAsync(sessionId!, text, attachments, kept).ConfigureAwait(false);
             var submit = new JsonObject
             {
                 ["session_id"] = sessionId, ["text"] = wireText, ["submission_id"] = Guid.NewGuid().ToString(),
@@ -550,11 +554,13 @@ public sealed class ChatSession
     /// gateway paths for <c>attachments</c>; other files go through <c>file.attach</c>, whose <c>@file:</c> ref leads
     /// the text. Staging needs the session subscribed, which the caller has done.
     /// </summary>
-    private async Task<(string Text, JsonArray? Media)> StageAsync(string sessionId, string text, IReadOnlyList<ComposerAttachment> attachments)
+    private async Task<(string Text, JsonArray? Media)> StageAsync(string sessionId, string text, IReadOnlyList<ComposerAttachment> attachments,
+        IReadOnlyList<MessageAttachment> kept)
     {
-        if (attachments.Count == 0) return (text, null);
-        var refs = new List<string>();
-        var media = new JsonArray();
+        if (attachments.Count == 0 && kept.Count == 0) return (text, null);
+        var (keptRefs, keptMedia) = Attachments.Resend(kept);
+        var refs = new List<string>(keptRefs);
+        var media = keptMedia ?? [];
         var upload = TimeSpan.FromMinutes(3);
         foreach (var a in attachments)
         {
@@ -593,7 +599,7 @@ public sealed class ChatSession
                 throw new AttachmentException($"Couldn't attach {a.Name}: {e.Message}");
             }
         }
-        return (Attachments.ComposeText(text, refs, attachments.Select(a => a.Kind)), media.Count > 0 ? media : null);
+        return (Attachments.ComposeText(text, refs, attachments.Select(a => a.Kind).Concat(kept.Select(k => k.Kind))), media.Count > 0 ? media : null);
     }
 
     /// <summary>Messages waiting behind the running turn, in send order: ours still in flight, then the gateway's queue.</summary>
@@ -807,6 +813,150 @@ public sealed class ChatSession
         catch (GatewayRpcException e)
         {
             Set(() => Error = $"Couldn't stop: {e.Message}");
+        }
+    }
+
+    /// <summary>The reference client's toast when the turn to rewind is gone (compressed or already cut).</summary>
+    public const string NoLongerInHistory = "This turn is no longer in server history (it may have been compressed away).";
+
+    /// <summary>A sent message not yet stored can't be addressed; the reference client's wording.</summary>
+    public const string NotSavedYet = "This message is not saved yet; wait for it to settle, then edit it again";
+
+    /// <summary>How long a rewind keeps trying past a busy refusal (the turn still winding down), and how often.</summary>
+    public static readonly TimeSpan RewindPatience = TimeSpan.FromSeconds(6);
+    private static readonly TimeSpan RewindRetry = TimeSpan.FromMilliseconds(150);
+
+    /// <summary>Whether this user bubble can be edited or rerun: a message the person sent and the gateway took.</summary>
+    public bool CanRewind(ChatMessage message)
+    {
+        lock (_lock)
+            return message is { Role: ChatRole.User, Command: null, Notice: null, Unconfirmed: false, Error: null } && _messages.Contains(message)
+                && (RuntimeId ?? StoredId) is not null;
+    }
+
+    /// <summary>The user turn a reply answers (the nearest user bubble above it), or null.</summary>
+    public ChatMessage? PromptOf(ChatMessage reply)
+    {
+        lock (_lock)
+        {
+            for (var i = _messages.IndexOf(reply) - 1; i >= 0; i--)
+                if (_messages[i] is { Role: ChatRole.User, Command: null, Notice: null } user) return user;
+            return null;
+        }
+    }
+
+    /// <summary>Whether a later user turn would be cut too (the reference client asks before such a deep cut).</summary>
+    public bool HasLaterPrompts(ChatMessage prompt)
+    {
+        lock (_lock)
+        {
+            var index = _messages.IndexOf(prompt);
+            return index >= 0 && _messages.Skip(index + 1).Any(m => m is { Role: ChatRole.User, Command: null, Notice: null });
+        }
+    }
+
+    /// <summary>
+    /// Edits an earlier message and runs the chat again from it (the reference client's edit, restore and refresh):
+    /// the turn and everything after it are rewound in place on the gateway (<c>session.mutate rewind</c>; nothing is
+    /// deleted, no new chat), then the new text is sent with the files the turn carried. A running turn is stopped
+    /// first. Returns null when it went through, else what to tell the person.
+    /// </summary>
+    public async Task<string?> RewindAsync(ChatMessage prompt, string text, string failure = "Edit failed")
+    {
+        text = text.Trim();
+        if (!CanRewind(prompt)) return failure;
+        if (text.Length == 0 && prompt.Attachments.Count == 0) return failure;
+        var rowId = prompt.RowId ?? await FindRowIdAsync(prompt).ConfigureAwait(false);
+        if (rowId is null) return NotSavedYet;
+        if (TurnLive) await InterruptAsync().ConfigureAwait(false);
+        var deadline = DateTimeOffset.UtcNow + RewindPatience;
+        var fenceRetried = false;
+        while (true)
+        {
+            long revision, generation;
+            lock (_lock) (revision, generation) = (Revision, ExecutionGeneration);
+            try
+            {
+                var result = await _rpc.RequestAsync("session.mutate", Scoped(new JsonObject
+                {
+                    ["session_id"] = RuntimeId ?? StoredId, ["request_id"] = Guid.NewGuid().ToString(), ["operation"] = "rewind",
+                    ["expected_revision"] = revision, ["expected_generation"] = generation,
+                    ["payload"] = new JsonObject { ["target_message_id"] = rowId },
+                })).ConfigureAwait(false) as JsonObject;
+                Set(() =>
+                {
+                    if (Long(result?["revision"]) is { } rev && rev > Revision) Revision = rev;
+                    if (Long(result?["execution_generation"]) is { } gen && gen > ExecutionGeneration) ExecutionGeneration = gen;
+                    var index = _messages.IndexOf(prompt);
+                    if (index >= 0) _reducer.Truncate(index);
+                    _activity.Clear();
+                });
+                break;
+            }
+            catch (GatewayRpcException e) when (Reason(e) is "session_busy" or "unknown_execution" && DateTimeOffset.UtcNow < deadline)
+            {
+                // The stop is still landing: ask again, then try once more shortly.
+                if (TurnLive) await InterruptAsync().ConfigureAwait(false);
+                await Task.Delay(RewindRetry).ConfigureAwait(false);
+            }
+            catch (GatewayRpcException e) when (Reason(e) is "revision_conflict" or "stale_generation" && !fenceRetried)
+            {
+                // Another window moved the chat on: take the fences the refusal names and try once with them.
+                fenceRetried = true;
+                Set(() =>
+                {
+                    if (Long(e.ErrorData?["revision"]) is { } rev && rev > Revision) Revision = rev;
+                    if (Long(e.ErrorData?["execution_generation"]) is { } gen && gen > ExecutionGeneration) ExecutionGeneration = gen;
+                });
+            }
+            catch (GatewayRpcException e)
+            {
+                // The owner names a gone target in data.detail, not the message (which is just the reason).
+                var detail = (e.ErrorData?["detail"] as JsonValue)?.ToString() ?? "";
+                return detail.StartsWith("compacted:", StringComparison.Ordinal) || detail.Contains("no longer in session history", StringComparison.Ordinal)
+                    ? NoLongerInHistory
+                    : Reason(e) == "session_busy" ? $"{failure}: Hermes is still replying." : $"{failure}: {(detail.Length > 0 ? detail : Reason(e))}";
+            }
+            catch (Exception e) when (e is GatewayDisconnectedException or GatewayConnectException)
+            {
+                return $"{failure}: {e.Message}";
+            }
+        }
+        // The cut is committed; a submit that now fails shows on its own bubble, and the view already matches the gateway.
+        await SubmitAsync(text, [], prompt.Attachments).ConfigureAwait(false);
+        return null;
+    }
+
+    /// <summary>Runs a reply again: its prompt, unchanged, from that point (the reference client's Refresh).</summary>
+    public Task<string?> RetryAsync(ChatMessage reply) =>
+        PromptOf(reply) is { } prompt ? RewindAsync(prompt, prompt.PlainText, "Regenerate failed") : Task.FromResult<string?>("Regenerate failed");
+
+    private static string? Reason(GatewayRpcException e) => (e.ErrorData?["reason"] as JsonValue)?.ToString() ?? e.Reason;
+
+    // A bubble sent in this window has no row id until the transcript is read again: find its stored row by its place
+    // among the newest user turns, checked against its text.
+    private async Task<long?> FindRowIdAsync(ChatMessage prompt)
+    {
+        int fromEnd;
+        lock (_lock)
+        {
+            var index = _messages.IndexOf(prompt);
+            if (index < 0 || StoredId is null) return null;
+            fromEnd = _messages.Skip(index + 1).Count(m => m is { Role: ChatRole.User, Command: null, Notice: null });
+        }
+        try
+        {
+            var (rows, _) = await ReadPageAsync(null).ConfigureAwait(false);
+            var stored = TranscriptBuilder.Build(rows).Where(m => m is { Role: ChatRole.User, RowId: not null }).ToList();
+            var text = prompt.PlainText.Trim();
+            var byPlace = stored.Count > fromEnd ? stored[^(fromEnd + 1)] : null;
+            var found = byPlace?.PlainText.Trim() == text ? byPlace : stored.LastOrDefault(m => m.PlainText.Trim() == text);
+            if (found?.RowId is { } id) lock (_lock) prompt.RowId = id;
+            return found?.RowId;
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
+        {
+            return null;
         }
     }
 
@@ -1133,6 +1283,7 @@ public sealed class ChatSession
             var notes = _messages.Where(m => m.Command is not null).ToList();
             _messages.Clear();
             _messages.AddRange(TranscriptBuilder.Build(rows));
+            TranscriptBuilder.MakeIdsUnique(notes, _messages);
             _messages.AddRange(notes);
             _olderCursor = cursor;
         });

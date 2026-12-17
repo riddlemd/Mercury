@@ -20,6 +20,14 @@ desktop app: the `tui_gateway` WebSocket RPC and the dashboard REST API.
   open, stream and run actions over that machine's connection. An unreachable remote is retried; a refused token is
   not. Left: a Settings → Gateways page to add and edit remotes from Mercury, reconnecting after a dropped socket,
   and browser (OAuth) sign-in. Protocol notes: [remote-protocol.md](remote-protocol.md).
+- **Message actions** (done): a reply's hover bar shows its time, Copy (its markdown text) and Refresh (rerun its
+  prompt); a user message shows its time and Restore checkpoint, and clicking it edits it in place (Enter sends,
+  Shift+Enter adds a line, Escape cancels). Edit, Refresh and Restore rewind the chat in place on the gateway
+  (`session.mutate rewind` by row id, then a plain `prompt.submit` with the turn's files), stopping a running turn
+  first and asking before later turns are cut. Code blocks have a copy button; terminal output keeps its colours;
+  ```mermaid fences draw as diagrams (Pele, as the reference client) once streamed. Left: earlier replies kept as
+  `‹ n/m ›` siblings after a Refresh, Branch in new chat from a reply, Read aloud, reactions. Protocol:
+  [edit-retry-protocol.md](edit-retry-protocol.md).
 - **Attachments** (done, first cut): the paperclip opens the system picker; pasting an image or file, dropping files
   on a chat, or pasting more than 3,000 characters of text adds a chip (thumbnail or kind icon, name, size, ×).
   Images and clips go up as bytes (`image.attach_bytes` / `media.attach_bytes`) and ride `prompt.submit`'s
