@@ -57,10 +57,37 @@ app.Ready += (_, _) =>
     window.WebContents.PreloadError += (_, e) => Console.WriteLine($"preload error {e.PreloadPath}: {e.Message}");
     _ = Task.Run(async () =>
     {
-        Environment.ExitCode = await SelfCheck.RunAsync(window, gateway, tabs, layout, hub, options.ExpectGateway, options.LiveTurn, options.LiveApproval, provider.GetRequiredService<ChatWindows>()).ConfigureAwait(false);
+        try
+        {
+            Environment.ExitCode = await SelfCheck.RunAsync(window, gateway, tabs, layout, hub, options.ExpectGateway, options.LiveTurn, options.LiveApproval, provider.GetRequiredService<ChatWindows>()).ConfigureAwait(false);
+        }
+        finally
+        {
+            // The run's hidden test chats are deleted, pass or fail; they are never the user's (only this hub made them).
+            await DeleteTestChatsAsync(hub, chats).ConfigureAwait(false);
+        }
         app.Quit();
     });
 };
+
+static async Task DeleteTestChatsAsync(ChatHub hub, ChatsService chats)
+{
+    var made = hub.HiddenCreated;
+    var deleted = 0;
+    foreach (var chat in made)
+    {
+        try
+        {
+            await chats.Actions!.DeleteAsync(chat.Profile, chat.SessionId).ConfigureAwait(false);
+            deleted++;
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or NullReferenceException)
+        {
+            Console.WriteLine($"CLEANUP could not delete test chat {chat.SessionId}: {e.Message}");
+        }
+    }
+    Console.WriteLine($"CLEANUP deleted {deleted} of {made.Count} hidden test chats");
+}
 
 var exit = app.Run();
 persistence?.Flush();

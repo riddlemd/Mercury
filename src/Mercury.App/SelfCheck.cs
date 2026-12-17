@@ -319,6 +319,44 @@ internal static class SelfCheck
                 var compress = await RunTyped("/compress --preview").ConfigureAwait(false);
                 Check(compress.Length > 0 && !compress.StartsWith("FAILED", StringComparison.Ordinal), $"/compress runs as the gateway's compress mutation ('{compress}')");
 
+                // Busy input: Enter during a running tool follows the profile's busy setting. Under interrupt or steer the
+                // turn takes the correction (it follows the reply so far, and the reply obeys it); under queue it waits.
+                var busyMode = liveSession?.BusyMode;
+                if (busyMode is BusyInputMode.Interrupt or BusyInputMode.Steer)
+                {
+                    var corrected = await Js($$"""
+                        new Promise(done => {
+                          const pane = document.querySelector('{{pane}}');
+                          const input = pane.querySelector('.composer-input');
+                          const type = text => { input.focus(); input.value = text; input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); };
+                          const before = pane.querySelectorAll('.message.from-user').length;
+                          type('Use the terminal tool to run exactly `sleep 6 && echo first`, then reply with just the word done.');
+                          const t0 = performance.now();
+                          let sent = false;
+                          const tick = () => {
+                            const running = pane.querySelector('.tool-card.running, .step-group .running, .turn-activity .activity-text')?.textContent ?? '';
+                            if (!sent && /^Running/.test(pane.querySelector('.turn-activity .activity-text')?.textContent ?? '')) {
+                              sent = true;
+                              type('Correction: reply with just the word changed instead.');
+                            }
+                            const users = [...pane.querySelectorAll('.message.from-user')];
+                            const correction = users.find(u => u.textContent.includes('Correction: reply with just'));
+                            const last = [...pane.querySelectorAll('.message.from-assistant')].pop();
+                            if (sent && correction && last && !last.classList.contains('pending') && !pane.querySelector('.turn-activity')
+                                && correction.compareDocumentPosition(last) & Node.DOCUMENT_POSITION_FOLLOWING)
+                              return done((correction.classList.contains('unconfirmed') ? 'unconfirmed' : 'confirmed') + '|' + last.textContent.trim().slice(-40) + '|' + (pane.querySelector('.queue-strip') ? 'queued' : 'not-queued'));
+                            if (performance.now() - t0 > 120000) return done('timeout|' + pane.querySelector('.transcript-content').innerText.slice(-300).replace(/\s+/g, ' '));
+                            requestAnimationFrame(tick);
+                          };
+                          tick();
+                        })
+                        """, tries: 1).ConfigureAwait(false);
+                    var c = corrected.Split('|');
+                    Check(c.Length == 3 && c[0] == "confirmed" && c[2] == "not-queued" && c[1].Contains("changed", StringComparison.OrdinalIgnoreCase),
+                        $"Enter mid-turn in {busyMode} mode hands the turn the correction and the reply follows it ('{corrected}')");
+                }
+                else Console.WriteLine($"     busy mode is {busyMode?.ToString() ?? "unread"}: a mid-turn Enter queues, covered by the queue checks");
+
                 // Chat actions. The menu is only opened and read on a panel row (the user's chats are never acted on);
                 // "New window" runs on the hidden test chat, which moves out of the tabs, renders alone, and comes back.
                 var items = await Js("""

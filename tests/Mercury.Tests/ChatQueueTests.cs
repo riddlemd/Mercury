@@ -17,8 +17,11 @@ public class ChatQueueTests
         };
         rpc.Answers["session.transcript"] = _ => FakeRpc.Page(null, "q", "a");
         rpc.Answers["session.events.since"] = _ => new JsonObject { ["events"] = new JsonArray() };
+        // These tests cover the queue: the profile's busy setting says to queue a message sent mid-turn.
+        rpc.Answers["config.get"] = _ => new JsonObject { ["key"] = "busy", ["value"] = "queue" };
         var session = new ChatSession(rpc, "default", "s1", true);
         await session.OpenAsync();
+        await session.RefreshBusyModeAsync();
         return (rpc, session);
     }
 

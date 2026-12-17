@@ -129,6 +129,38 @@ public sealed class TurnReducer(List<ChatMessage> messages)
         if (Live is null) TurnLive = false;
     }
 
+    /// <summary>A message for the running turn (a redirect or steer), shown before the gateway answers. Until it is
+    /// taken, the reply keeps streaming into its own bubble above it.</summary>
+    public ChatMessage AddCorrection(string text)
+    {
+        var correction = new ChatMessage { Id = $"local-{Guid.NewGuid():N}", Role = ChatRole.User, Unconfirmed = true, Timestamp = DateTimeOffset.Now };
+        correction.Parts.Add(new TextPart { Text = text });
+        messages.Add(correction);
+        return correction;
+    }
+
+    /// <summary>
+    /// The running turn took the correction: the reply so far closes where it stands, the correction follows it,
+    /// and what the turn says next opens a new bubble below. Running tools stay running; their results still land.
+    /// </summary>
+    public void JoinCorrection(ChatMessage correction)
+    {
+        if (Live is { } reply)
+        {
+            reply.Pending = false;
+            foreach (var text in reply.Parts.OfType<TextPart>()) text.Sealed = true;
+            reply.Touch();
+        }
+        messages.Remove(correction);
+        messages.Add(correction);
+        correction.Unconfirmed = false;
+        correction.Touch();
+        TurnLive = true;
+    }
+
+    /// <summary>The correction never reached the turn: its bubble goes, the reply above carries on untouched.</summary>
+    public void DropCorrection(ChatMessage correction) => messages.Remove(correction);
+
     /// <summary>
     /// A queued message's turn started: its bubble joins the transcript, confirmed. A reply still marked live is over
     /// (the gateway starts one turn at a time), and an opened-but-empty reply bubble moves below the prompt.

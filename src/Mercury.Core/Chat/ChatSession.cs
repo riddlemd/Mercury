@@ -146,6 +146,7 @@ public sealed class ChatSession
         {
             var snapshot = await resume.ConfigureAwait(false) as JsonObject;
             await AdoptSnapshotAsync(snapshot).ConfigureAwait(false);
+            _ = RefreshBusyModeAsync();
         }
         catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
         {
@@ -319,6 +320,90 @@ public sealed class ChatSession
     {
         text = text.Trim();
         if (text.Length == 0) return;
+        if (CorrectionMode() is { } mode && await CorrectAsync(text, mode).ConfigureAwait(false)) return;
+        await SubmitAsync(text).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// What Enter does while a turn runs, from the profile's <c>display.busy_input_mode</c> (read with
+    /// <c>config.get {key: "busy"}</c>, as the reference client does). Null until it is read: an unread setting
+    /// queues rather than risk turning an intended queue into an interrupt.
+    /// </summary>
+    public BusyInputMode? BusyMode { get; private set; }
+
+    // A correction only when a turn is running, its tools are not parked on an approval or question card (a steer
+    // cannot reach the model then), and the setting asks for one.
+    private BusyInputMode? CorrectionMode()
+    {
+        lock (_lock)
+            return _reducer.TurnLive && _prompts.Count == 0 && RuntimeId is not null && BusyMode is BusyInputMode.Interrupt or BusyInputMode.Steer
+                ? BusyMode
+                : null;
+    }
+
+    /// <summary>Re-reads the busy setting (opening the chat, and after each turn, so a change elsewhere is followed).</summary>
+    public async Task RefreshBusyModeAsync()
+    {
+        if (RuntimeId is not { } id) return;
+        try
+        {
+            var mode = BusyInput.Parse(await _rpc.RequestAsync("config.get", Scoped(new JsonObject { ["key"] = "busy", ["session_id"] = id }), TimeSpan.FromSeconds(10)).ConfigureAwait(false));
+            lock (_lock) BusyMode = mode;
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or TimeoutException) { }
+    }
+
+    // Sends the text into the running turn. False when no agent saw it, so the caller queues it instead.
+    private async Task<bool> CorrectAsync(string text, BusyInputMode mode)
+    {
+        ChatMessage? correction = null;
+        string? id;
+        long generation;
+        lock (_lock) (id, generation) = (RuntimeId, ExecutionGeneration);
+        Set(() => correction = _reducer.AddCorrection(text));
+        CorrectionOutcome outcome;
+        try
+        {
+            var result = await _rpc.RequestAsync(mode == BusyInputMode.Steer ? "session.steer" : "session.redirect", Scoped(new JsonObject
+            {
+                ["session_id"] = id, ["execution_generation"] = generation, ["text"] = text,
+            })).ConfigureAwait(false);
+            outcome = BusyInput.Outcome(result, mode);
+        }
+        catch (GatewayRpcException e) when ((e.ErrorData?["reason"] as JsonValue)?.TryGetValue<string>(out var reason) == true && BusyInput.UndeliveredReasons.Contains(reason))
+        {
+            outcome = CorrectionOutcome.Undelivered;
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
+        {
+            Set(() => _reducer.FailPrompt(correction!, e.Message));
+            return true;
+        }
+        Set(() =>
+        {
+            switch (outcome)
+            {
+                case CorrectionOutcome.Joined:
+                    _reducer.JoinCorrection(correction!);
+                    break;
+                case CorrectionOutcome.NextTurn:
+                    // It waits at the end, unconfirmed, and the next turn's start confirms it like any sent prompt.
+                    break;
+                case CorrectionOutcome.Refused:
+                    // It may have reached the agent already, so it is never sent twice; the bubble says so.
+                    correction!.Error = "The running turn didn't confirm it took this message.";
+                    correction.Touch();
+                    break;
+                default:
+                    _reducer.DropCorrection(correction!);
+                    break;
+            }
+        });
+        return outcome != CorrectionOutcome.Undelivered;
+    }
+
+    private async Task SubmitAsync(string text)
+    {
         ChatMessage? prompt = null;
         QueuedPrompt? local = null;
         bool turnAlreadyLive = false;
@@ -355,6 +440,7 @@ public sealed class ChatSession
                 }
                 if (StoredId is { } id) Created?.Invoke(id);
                 await ApplyPendingRouteAsync().ConfigureAwait(false);
+                _ = RefreshBusyModeAsync();
             }
             else if (!_attached)
             {
@@ -535,6 +621,7 @@ public sealed class ChatSession
         if (e.Type == "session.updated" && Long(e.Payload?["revision"]) is { } rev && rev > Revision) Revision = rev;
         var change = _reducer.Apply(e);
         if (routeMoved && change == TurnChange.None) change = TurnChange.Text;
+        if (e.Type == "message.complete" && !_reducer.TurnLive) _ = Task.Run(RefreshBusyModeAsync);
         var activityMoved = _activity.Apply(e.Type, e.Payload as JsonObject);
         if (ApplyPromptEventLocked(e)) change = TurnChange.Structure;
         var meter = _meter.Apply(e.Type, e.Payload as JsonObject);

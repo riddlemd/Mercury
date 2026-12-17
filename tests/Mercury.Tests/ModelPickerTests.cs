@@ -250,7 +250,7 @@ public class ModelPickerTests
 
         // Then
         Assert.Equal(0, before);
-        Assert.Equal(["session.create", "session.mutate", "config.set", "prompt.submit"], rpc.Calls.Select(c => c.Method));
+        Assert.Equal(["session.create", "session.mutate", "config.set", "prompt.submit"], rpc.Calls.Select(c => c.Method).Where(m => m != "config.get"));
         Assert.Equal("new-1", rpc.Last("config.set")["session_id"]!.GetValue<string>());
     }
 

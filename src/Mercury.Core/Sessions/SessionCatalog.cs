@@ -16,6 +16,12 @@ public sealed record ProfileSessions(
 {
     public SessionStatus StatusOf(string sessionId) => Status.GetValueOrDefault(sessionId);
 
+    /// <summary>
+    /// The size the card shows. A complete list counts itself; the gateway's total also counts hidden chats the
+    /// list never returns (a card read "16" over an empty list), so it stands in only while the list is paged.
+    /// </summary>
+    public int? Count => Loaded && !Truncated ? Rows.Length : Total;
+
     public int WorkingCount => Status.Values.Count(s => s != SessionStatus.Idle);
 }
 

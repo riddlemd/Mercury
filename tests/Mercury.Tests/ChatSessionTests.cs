@@ -226,7 +226,7 @@ public class ChatSessionTests
 
         // Then
         Assert.Equal("new-1", created);
-        Assert.Equal(["session.create", "prompt.submit"], rpc.Calls.Select(c => c.Method));
+        Assert.Equal(["session.create", "prompt.submit"], rpc.Calls.Select(c => c.Method).Where(m => m != "config.get"));
         var submit = rpc.Last("prompt.submit");
         Assert.Equal(("new-1", "hello", "work"), (submit["session_id"]!.GetValue<string>(), submit["text"]!.GetValue<string>(), submit["profile"]!.GetValue<string>()));
         Assert.Equal("gui", rpc.Last("session.create")["source"]!.GetValue<string>());

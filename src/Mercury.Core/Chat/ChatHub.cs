@@ -22,6 +22,10 @@ public sealed class ChatHub : IDisposable
     private readonly bool _hiddenSessions;
     private readonly ConcurrentDictionary<Guid, ChatSession> _byTab = new();
     private GatewayChannel? _channel;
+    private readonly ConcurrentQueue<SessionRef> _hiddenCreated = new();
+
+    /// <summary>The hidden chats this hub created (self-check runs only), so the run can delete what it made.</summary>
+    public IReadOnlyList<SessionRef> HiddenCreated => [.. _hiddenCreated];
 
     public ChatHub(GatewayService gateway, TabStore tabs, bool hiddenSessions = false)
     {
@@ -72,7 +76,12 @@ public sealed class ChatHub : IDisposable
         if (_channel is not { } channel || FindTab(tabId) is not var (store, tab)) return null;
         var session = new ChatSession(channel, tab.Profile, tab.Session?.SessionId, tab.Profile == LaunchProfile, _hiddenSessions);
         if (!_byTab.TryAdd(tabId, session)) return _byTab[tabId];
-        session.Created += storedId => store.BindSession(tabId, new SessionRef(tab.Profile, storedId));
+        session.Created += storedId =>
+        {
+            var created = new SessionRef(tab.Profile, storedId);
+            if (_hiddenSessions) _hiddenCreated.Enqueue(created);
+            store.BindSession(tabId, created);
+        };
         SessionReady?.Invoke(tabId);
         return session;
     }

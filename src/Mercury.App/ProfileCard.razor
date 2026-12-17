@@ -6,9 +6,9 @@
     {
       <span class="working-badge" title="@State.WorkingCount working">@State.WorkingCount</span>
     }
-    else if (State.Total is > 0)
+    else if (State.Count is > 0)
     {
-      <span class="count">@State.Total</span>
+      <span class="count">@State.Count</span>
     }
     <button class="icon-button profile-new" title="New chat with @State.Profile.Label" aria-label="New chat with @State.Profile.Label"
             @onclick:stopPropagation @onclick="OnNewChat">
