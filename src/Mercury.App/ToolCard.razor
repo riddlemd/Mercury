@@ -41,7 +41,8 @@
       }
       @if (View.Diff is { } diff)
       {
-        <div class="diff-view" role="group" aria-label="Changes">
+        @* Keyed by its text: the page colours each line's code in place, so changed lines come as a fresh element. *@
+        <div class="diff-view" role="group" aria-label="Changes" data-lang-file="@View.Target" @key="DiffKey(diff)">
           @foreach (var line in diff)
           {
             @if (line.Kind == DiffKind.Gap)
@@ -131,6 +132,9 @@
     private string StatusClass => Part.Status switch { ToolStatus.Running => "running", ToolStatus.Failed => "failed", _ => "done" };
 
     private static string KindClass(DiffKind kind) => kind switch { DiffKind.Add => "add", DiffKind.Remove => "remove", _ => "context" };
+
+    private static string DiffKey(IReadOnlyList<DiffLine> diff) =>
+        $"{diff.Count}:{string.Join('\u0001', diff.Select(l => l.Text)).GetHashCode()}";
 
     private static string Pretty(string text)
     {

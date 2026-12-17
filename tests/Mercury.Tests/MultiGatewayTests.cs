@@ -379,6 +379,44 @@ public class MultiGatewayHubTests
     }
 
     [Fact]
+    public async Task Given_a_chat_whose_turn_is_over_When_a_child_starts_and_finishes_Then_it_reads_busy_until_the_child_is_done()
+    {
+        // Given
+        var tabs = new TabStore();
+        var (local, localWire) = Gateway();
+        await local.ConnectAsync();
+        using var hub = new ChatHub(local, tabs);
+        var tab = tabs.OpenSession(new SessionRef("default", "parent"), "p");
+        var session = hub.Get(tab.Id)!;
+        await session.OpenAsync();
+        var raised = 0;
+        hub.SubagentsChanged += () => raised++;
+        void Push(string type, string payload) => localWire.Push(new JsonObject
+        {
+            ["jsonrpc"] = "2.0", ["method"] = "event",
+            ["params"] = new JsonObject { ["type"] = type, ["session_id"] = "parent", ["payload"] = JsonNode.Parse(payload) },
+        });
+
+        // When
+        Push("subagent.start", """{"goal":"g","subagent_id":"sa-1"}""");
+        for (var i = 0; i < 100 && !session.SubagentsWorking; i++) await Task.Delay(10);
+        var busyWithoutTurn = (session.Busy, session.TurnLive);
+        // A change that leaves the children as they were (the parent starts a turn) raises nothing.
+        Push("message.start", """{"turn_id":"t1"}""");
+        for (var i = 0; i < 100 && !session.TurnLive; i++) await Task.Delay(10);
+        var duringBusy = (session.Busy, hub.WithSubagentsWorking().Contains(new SessionRef("default", "parent")), raised);
+        Push("subagent.complete", """{"goal":"g","subagent_id":"sa-1","status":"completed"}""");
+        for (var i = 0; i < 100 && session.SubagentsWorking; i++) await Task.Delay(10);
+
+        // Then
+        Assert.Equal((true, false), busyWithoutTurn);
+        Assert.Equal((true, true, 1), duringBusy);
+        Assert.False(session.SubagentsWorking);
+        Assert.Empty(hub.WithSubagentsWorking());
+        Assert.Equal(2, raised);
+    }
+
+    [Fact]
     public async Task Given_an_open_tab_When_reloaded_Then_a_fresh_session_takes_its_events_and_the_old_one_does_not()
     {
         // Given

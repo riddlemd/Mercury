@@ -46,6 +46,11 @@
              compaction) share a millisecond. A duplicate key throws in the renderer and freezes the whole window. *@
           <MessageView @key="message" Message="message" Version="message.Version" />
         }
+        @if (_messages.Count > 0 && _messages[^1] is { Role: ChatRole.Assistant, Pending: false } last)
+        {
+          @* Its key must differ from every bubble's (the bubbles are keyed on the message objects themselves). *@
+          <ChangedFilesCard @key="@("changed-files")" Message="last" Version="last.Version" />
+        }
         </CascadingValue>
         </CascadingValue>
       }
@@ -53,9 +58,12 @@
   </div>
   @* Shown by the page while files are dragged over this chat. *@
   <div class="drop-overlay" aria-hidden="true"><span>Drop files to attach</span></div>
-  <button class="jump-latest" aria-label="Jump to latest" title="Jump to latest">
-    <svg viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
+  <button class="jump-latest" aria-label="Scroll to bottom" title="Scroll to bottom">
+    <svg viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></svg><span class="jump-label"></span>
   </button>
+  @* The conversation's timeline: a dash per message you sent, where you are among them, and whether the view is
+     following new output. Drawn by the page (its children are the page's, never Blazor's). *@
+  <nav class="timeline-rail" aria-label="Conversation timeline" data-timeline></nav>
   <div class="composer-wrap">
     @* Pinned above the composer, outside the scrolling transcript: wherever the reader is, a working turn shows. *@
     @* One waiting prompt at a time, as the reference client's card stack; the next shows when this one is answered. *@
@@ -81,6 +89,19 @@
       <div class="composer-notice">@problem</div>
     }
     <div class="composer @(_turnLive ? "busy" : "")">
+      @if (_restored)
+      {
+        @* The message a chat that went away was holding, now in this new chat (the reference client's notice). *@
+        <div class="restored-notice" role="status">
+          <span>Restored your unsent message</span>
+          <span class="restored-actions">
+            <button type="button" class="ghost-button" data-restore-undo="@TabId">Undo</button>
+            <button type="button" class="icon-action" aria-label="Close" title="Close" @onclick="DismissRestored">
+              <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg>
+            </button>
+          </span>
+        </div>
+      }
       @if (_files.Count > 0)
       {
         <div class="composer-files">
@@ -113,7 +134,7 @@
       <div class="composer-actions">
         @if (_turnLive)
         {
-          <button class="composer-stop" title="Stop (⌘.)" aria-label="Stop" @onclick="Stop">
+          <button class="composer-stop" title="Stop (Esc)" aria-label="Stop" @onclick="Stop">
             <svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg>
           </button>
         }
@@ -159,9 +180,23 @@
     {
         _tab = Tabs.Find(TabId);
         _initialDraft = _tab?.Draft ?? "";
+        _restored = _tab?.RestoredDraft is not null;
+        if (_restored) Tabs.Changed += OnTabsChanged;
         Hub.SessionReady += OnSessionReady;
         Bind(Hub.Get(TabId));
     }
+
+    private bool _restored;
+
+    // The notice leaves when the store retires it: Undo, the box emptied, or the message sent.
+    private void OnTabsChanged()
+    {
+        if (!_restored || Tabs.Find(TabId)?.RestoredDraft is not null) return;
+        Tabs.Changed -= OnTabsChanged;
+        InvokeAsync(() => { _restored = false; _dirty = true; StateHasChanged(); });
+    }
+
+    private void DismissRestored() => Tabs.DismissRestoredDraft(TabId);
 
     private void OnSessionReady(Guid tabId)
     {
@@ -316,6 +351,7 @@
     public void Dispose()
     {
         Hub.SessionReady -= OnSessionReady;
+        Tabs.Changed -= OnTabsChanged;
         if (_session is not null) _session.Changed -= OnChanged;
         _self?.Dispose();
     }

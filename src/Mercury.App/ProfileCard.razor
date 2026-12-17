@@ -25,10 +25,10 @@
     <div class="session-list" data-sort="@SortList" data-sort-body>
       @foreach (var row in rows)
       {
-        <SessionRowView @key="row.Id" Row="row" Status="State.StatusOf(row.Id)"
+        <SessionRowView @key="row.Id" Row="row" Status="RowStatus(row)"
                         Active="ActiveSession == row.Ref"
                         TimeLabel="@RelativeTime.Format(row.LastActive, Minute)" OnOpen="OnOpen"
-                        MenuOpen="MenuFor == row.Ref" OnActions="OnActions" />
+                        MenuOpen="MenuFor == row.Ref" OnActions="OnActions" Color="@Colors?.ColorOf(row.Ref)" />
       }
       @if (!State.Loaded)
       {
@@ -75,12 +75,24 @@
             || (r.Preview?.Contains(Filter, StringComparison.CurrentCultureIgnoreCase) ?? false))
         .OrderByDescending(r => r.Pinned)];
 
-    private (ProfileSessions, bool, string, SessionRef?, DateTimeOffset, SessionRef?, IReadOnlyList<string>) _rendered;
+    private (ProfileSessions, bool, string, SessionRef?, DateTimeOffset, SessionRef?, IReadOnlyList<string>, object?, object?) _rendered;
+
+    /// <summary>The layout, for the chats' colours; a new layout (any change) repaints the card.</summary>
+    [Parameter] public Mercury.Core.Shell.ShellLayout? Colors { get; set; }
+
+    /// <summary>Open chats busy only with their children (the gateway's live list counts turns, not subagents).</summary>
+    [Parameter] public IReadOnlySet<SessionRef>? SubagentBusy { get; set; }
+
+    private SessionStatus RowStatus(SessionRow row)
+    {
+        var status = State.StatusOf(row.Id);
+        return status == SessionStatus.Idle && SubagentBusy?.Contains(row.Ref) == true ? SessionStatus.Working : status;
+    }
 
     // A card re-renders only when what it shows moved: a profile whose state is unchanged costs nothing.
     protected override bool ShouldRender()
     {
-        var now = (State, Expanded, Filter, ActiveSession, Minute, MenuFor, Order);
+        var now = (State, Expanded, Filter, ActiveSession, Minute, MenuFor, Order, (object?)Colors?.SessionColors, (object?)SubagentBusy);
         if (now.Equals(_rendered)) return false;
         _rendered = now;
         return true;

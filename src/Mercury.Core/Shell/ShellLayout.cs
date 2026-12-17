@@ -86,6 +86,27 @@ public sealed record ShellLayout
         var order = shown.Select(id => moved.Contains(id) && queue.Count > 0 ? queue.Dequeue() : id).ToList();
         return this with { Footer = [.. order] };
     }
+
+    /// <summary>Colours the person picked for chats (Appearance in a chat's menu), by <see cref="ColorKey"/>. Kept on
+    /// this Mac only, as the reference client keeps its own.</summary>
+    public System.Collections.Immutable.ImmutableDictionary<string, string> SessionColors { get; init; } =
+        System.Collections.Immutable.ImmutableDictionary<string, string>.Empty;
+
+    /// <summary>The 12 chat colours, every 30° round the wheel (the reference client's <c>PROFILE_SWATCHES</c>).</summary>
+    public static readonly IReadOnlyList<string> Swatches = [.. Enumerable.Range(0, 12).Select(i => $"hsl({i * 30} 68% 58%)")];
+
+    /// <summary>A chat's colour key: the same session id on two machines is two chats.</summary>
+    public static string ColorKey(Tabs.SessionRef session) =>
+        session.Gateway == Gateway.GatewayRegistry.LocalId ? $"{session.Profile}/{session.SessionId}" : $"{session.Gateway}/{session.Profile}/{session.SessionId}";
+
+    public string? ColorOf(Tabs.SessionRef? session) =>
+        session is not null && SessionColors.TryGetValue(ColorKey(session), out var color) ? color : null;
+
+    /// <summary>Sets a chat's colour, or clears it with null.</summary>
+    public ShellLayout WithSessionColor(Tabs.SessionRef session, string? color) => this with
+    {
+        SessionColors = color is null ? SessionColors.Remove(ColorKey(session)) : SessionColors.SetItem(ColorKey(session), color),
+    };
 }
 
 /// <summary>Holds the <see cref="ShellLayout"/> and writes it on change (rare: a drag's end, a toggle).</summary>

@@ -8,8 +8,9 @@
 {
   <div class="subagent-strip">
     <button class="subagent-head" aria-expanded="@(_open ? "true" : "false")" @onclick="() => _open = !_open">
-      <svg class="subagent-icon" viewBox="0 0 24 24"><circle cx="12" cy="7" r="3"/><circle cx="6" cy="17" r="2.5"/><circle cx="18" cy="17" r="2.5"/><path d="M12 10v3M12 13l-5 2M12 13l5 2"/></svg>
-      <span>@Items.Count @(Items.Count == 1 ? "Subagent" : "Subagents")</span>
+      @* The parent's own turn may be over: the spinner says the chat is still busy with its children. *@
+      <span class="tool-status spin"></span>
+      <span>@Items.Count @(Items.Count == 1 ? "subagent" : "subagents") working</span>
       <svg class="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
     </button>
     @if (_open)

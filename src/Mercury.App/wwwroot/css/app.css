@@ -93,6 +93,9 @@ body.sorting .panel-body { pointer-events: none; }
 .row-state { width: 10px; height: 10px; flex: none; }
 .row-state.spinner { border: 1.5px solid var(--warning); border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
 .row-state.waiting { border-radius: 50%; background: var(--warning); }
+/* A chat's picked colour: a small dot in the idle state's place. */
+.row-state.colored { width: 6px; height: 6px; margin: 0 2px; border-radius: 50%; }
+.tab-color { width: 6px; height: 6px; flex: none; border-radius: 50%; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .row-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13.5px; }
 .row-pin { width: 12px; height: 12px; flex: none; color: var(--muted-foreground); }
@@ -222,8 +225,25 @@ body.resizing iframe, body.resizing .tabhost { pointer-events: none; }
 .transcript-skeleton div:nth-child(1) { width: 40%; margin-left: auto; }
 .transcript-skeleton div:nth-child(2) { width: 85%; }
 .transcript-skeleton div:nth-child(3) { width: 65%; }
-.jump-latest { position: absolute; left: 50%; bottom: 136px; z-index: 3; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 1px solid var(--border); border-radius: 50%; background: var(--popover); color: var(--foreground); cursor: pointer; opacity: 0; pointer-events: none; transform: translate(-50%, 6px); transition: opacity .15s, transform .15s; }
-.jump-latest.shown { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
+.jump-latest { position: absolute; left: 50%; bottom: 136px; z-index: 3; display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border: 1px solid color-mix(in srgb, var(--border) 65%, transparent); border-radius: 999px; background: var(--popover); color: var(--muted-foreground); font: 500 12px var(--font-sans); cursor: pointer; opacity: 0; pointer-events: none; transform: translate(-50%, 6px) scale(.9); transition: opacity .18s, transform .2s cubic-bezier(.22,1,.36,1); backdrop-filter: blur(12px); }
+.jump-latest:hover { color: var(--foreground); }
+.jump-latest svg { width: 14px; height: 14px; }
+.jump-latest.shown { opacity: 1; pointer-events: auto; transform: translate(-50%, 0) scale(1); }
+/* The timeline rail: dashes beside the chat's right edge, one per message sent, the current one lit. */
+.timeline-rail { position: absolute; right: 6px; top: 50%; z-index: 4; display: flex; flex-direction: column; align-items: flex-end; width: 48px; transform: translateY(-50%); opacity: .55; transition: opacity .18s; }
+.timeline-rail:hover, .timeline-rail:focus-within { opacity: 1; }
+.timeline-rail.empty { display: none; }
+.rail-ticks { position: relative; flex: 1; min-height: 0; width: 100%; overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain; scrollbar-width: none; }
+.rail-ticks::-webkit-scrollbar { display: none; }
+.rail-tick { display: flex; align-items: center; justify-content: flex-end; width: 100%; height: 7px; padding: 0 6px 0 0; border: 0; background: none; cursor: pointer; }
+.rail-bar { width: .5rem; height: 1px; border-radius: 999px; background: var(--muted-foreground); opacity: .65; transition: width 180ms cubic-bezier(.2,.8,.2,1); }
+.rail-tick[aria-current] .rail-bar { height: 2px; background: var(--primary); opacity: 1; }
+.rail-tick.older .rail-bar { border-top: 1px dashed var(--muted-foreground); background: none; }
+.rail-tick:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--border); border-radius: 4px; }
+/* Under the dashes: following new output (filled) or holding still (hollow, click to follow). */
+.rail-live { flex: none; width: 8px; height: 8px; margin: 6px 6px 2px 0; padding: 0; border: 1.5px solid var(--muted-foreground); border-radius: 50%; background: none; cursor: pointer; }
+.timeline-rail.following .rail-live { border-color: var(--primary); background: var(--primary); cursor: default; }
+@media (prefers-reduced-motion: reduce) { .rail-bar, .timeline-rail, .jump-latest { transition: none; } }
 
 /* Messages: a finished bubble off screen costs no layout or paint. */
 .message { content-visibility: auto; contain-intrinsic-size: auto 80px; }
@@ -395,6 +415,18 @@ body.resizing iframe, body.resizing .tabhost { pointer-events: none; }
 .file-problem { color: var(--destructive); font-size: 12px; }
 .file-thumb { align-self: flex-start; padding: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--background); overflow: hidden; cursor: zoom-in; }
 .file-thumb img { display: block; max-width: min(360px, 100%); max-height: 220px; }
+/* The files a finished turn changed: one quiet card under the last reply. */
+.changed-files { margin: 6px 0 4px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); font-size: 13px; }
+.cf-head { margin: 0 0 6px 4px; font-weight: 600; }
+.cf-list { max-height: 150px; overflow-y: auto; }
+.cf-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 6px; border: 0; border-radius: 6px; background: none; color: var(--muted-foreground); font: inherit; text-align: left; cursor: pointer; }
+.cf-row:hover:not([disabled]) { background: var(--accent); color: var(--foreground); }
+.cf-row[disabled] { cursor: default; }
+.cf-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* "Restored your unsent message", above the box it came back into. */
+.restored-notice { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; padding: 3px 4px 3px 9px; border: 1px solid color-mix(in srgb, var(--primary) 32%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--accent) 60%, transparent); color: var(--muted-foreground); font-size: 11.5px; }
+.restored-actions { display: flex; align-items: center; gap: 2px; }
+.restored-notice .ghost-button { height: 22px; padding: 0 8px; font-size: 11px; }
 .tool-raw[open] summary { margin-bottom: 4px; }
 /* An edit's change, coloured like a code review: added lines green, removed red, numbered by the file. */
 .diff-view { max-height: 360px; overflow: auto; border: 1px solid var(--border); border-radius: 7px; background: var(--background); font: 12px/1.55 var(--font-mono); }
@@ -611,6 +643,15 @@ body.sorting .statusbar { pointer-events: none; }
 .chat-actions-menu > button .hint { margin-left: auto; color: var(--muted-foreground); font-size: 12px; }
 .chat-actions-menu > button.danger, .chat-actions-menu > button.danger svg { color: var(--destructive, #e5484d); }
 .chat-actions-menu hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--border); }
+/* Appearance: 12 swatches in two rows of six, then "No color", as the reference client's picker. */
+.chat-actions-menu .submenu-chevron { width: 13px; height: 13px; margin-left: auto; }
+.color-swatches { display: grid; grid-template-columns: repeat(6, 20px); gap: 6px; padding: 6px 10px 4px; }
+.swatch { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; cursor: pointer; transition: transform .1s; }
+.swatch:hover { transform: scale(1.1); }
+.swatch.picked { box-shadow: 0 0 0 2px var(--card), 0 0 0 3.5px currentColor; }
+.swatch-clear { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 4px; padding: 4px; border: 0; border-radius: 6px; background: none; color: var(--muted-foreground); font: 12px var(--font-sans); cursor: pointer; }
+.swatch-clear:hover { background: var(--accent); }
+.swatch-clear svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; }
 .rename-form, .confirm-delete { display: flex; flex-direction: column; gap: 6px; width: 280px; padding: 8px; }
 .rename-form label { font-weight: 600; }
 .rename-form input { padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); color: var(--foreground); font: inherit; }

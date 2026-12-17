@@ -3,6 +3,7 @@
 @inject GatewayPool Pool
 @inject ShellLayoutStore Layout
 @inject ChatWindows Windows
+@inject ChatHub Hub
 
 <aside class="chats-panel" aria-label="Chats">
   <header class="panel-header">
@@ -54,7 +55,7 @@
                          ActiveSession="_activeSession" Minute="_minute" MenuFor="@_menuRow?.Ref" OnActions="ShowActions"
                          OnToggle="() => Toggle(key, state)" OnOpen="Open" OnNewChat="() => Tabs.NewChat(state.Profile.Name, gateway: host.Id)"
                          OnLoadMore="() => catalog.LoadMoreAsync(state.Profile.Name)"
-                         Order="Layout.Layout.OrderOf(chats)" SortList="@chats" />
+                         Order="Layout.Layout.OrderOf(chats)" SortList="@chats" Colors="Layout.Layout" SubagentBusy="_subagentBusy" />
           }
           </div>
         }
@@ -103,6 +104,8 @@
             if (host.Chats is { } chats) chats.Changed += OnChanged;
         Pool.Changed += OnChanged;
         Layout.Changed += OnChanged;
+        Hub.SubagentsChanged += OnSubagents;
+        _subagentBusy = Hub.WithSubagentsWorking();
         // One tick a minute moves the "5m" labels; rows whose label did not change skip the render.
         _clock = new Timer(_ => InvokeAsync(() => { _minute = Minute(DateTimeOffset.Now); StateHasChanged(); }), null,
             TimeSpan.FromSeconds(60 - DateTimeOffset.Now.Second), TimeSpan.FromMinutes(1));
@@ -161,8 +164,14 @@
 
     private void OnChanged() => InvokeAsync(StateHasChanged);
 
+    // Open chats whose own turn is over but whose children still work: their rows read "Working" too.
+    private IReadOnlySet<SessionRef> _subagentBusy = new HashSet<SessionRef>();
+
+    private void OnSubagents() => InvokeAsync(() => { _subagentBusy = Hub.WithSubagentsWorking(); StateHasChanged(); });
+
     public void Dispose()
     {
+        Hub.SubagentsChanged -= OnSubagents;
         Tabs.Changed -= OnTabsChanged;
         foreach (var host in Pool.Hosts)
             if (host.Chats is { } chats) chats.Changed -= OnChanged;

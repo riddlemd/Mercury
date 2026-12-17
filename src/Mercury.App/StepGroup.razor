@@ -41,12 +41,10 @@ else
     private int Running => Steps.OfType<ToolPart>().Count(t => t.Status == ToolStatus.Running);
     private int Failed => Steps.OfType<ToolPart>().Count(t => t.Status == ToolStatus.Failed);
 
-    private string Summary => Running > 0 ? $"Working · {Tools} step{(Tools == 1 ? "" : "s")}"
-        : $"{Tools} step{(Tools == 1 ? "" : "s")}" + (Failed > 0 ? $" · {Failed} failed" : "");
+    private string Summary => RunSummary.Of([.. Steps.OfType<ToolPart>()], Live);
 
-    // The distinct tools used, in first-use order: "terminal, delegate_task".
-    private string Names => string.Join(", ", Steps.OfType<ToolPart>()
-        .Select(t => t.Name.StartsWith("mcp__", StringComparison.Ordinal) ? t.Name.Split("__")[^1] : t.Name).Distinct().Take(4));
+    // The count beside the sentence, as the reference client's header: "5 steps".
+    private string Names => $"{Tools} step{(Tools == 1 ? "" : "s")}";
 
     private void Toggle() => _chosen = !IsOpen;
 

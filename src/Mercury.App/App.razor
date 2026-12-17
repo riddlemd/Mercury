@@ -48,8 +48,13 @@ else
 
     private void OnChanged() => InvokeAsync(StateHasChanged);
 
+    private bool _agentsWereOpen;
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        // Back from the Agents page the chat is shown again: its composer takes focus, as on a tab switch.
+        if (_agentsWereOpen && !AgentsOpen) await JS.InvokeVoidAsync("mercury.focusComposer", Tabs.ActiveId?.ToString());
+        _agentsWereOpen = AgentsOpen;
         if (!firstRender) return;
         _self = DotNetObjectReference.Create(this);
         await JS.InvokeVoidAsync("mercury.init", _self);
@@ -75,6 +80,11 @@ else
     {
         if (Guid.TryParse(tabId, out var id)) Tabs.SetDraft(id, draft);
     }
+
+    /// <summary>The restored-draft notice's Undo, with what the box holds now; true when the page should empty it.</summary>
+    [JSInvokable]
+    public bool UndoRestoredDraft(string tabId, string liveText) =>
+        Guid.TryParse(tabId, out var id) && Tabs.UndoRestoredDraft(id, liveText);
 
     /// <summary>Enter in a composer: the page already cleared it; send through the tab's session.</summary>
     [JSInvokable]

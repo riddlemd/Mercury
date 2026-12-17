@@ -1,0 +1,64 @@
+@* After a finished turn that changed files: one card listing each file with its +/−, as the reference client's
+   changed-files card. It sits under the last reply only; the next message retires it. A row opens its file here
+   (the reference client opens its review pane, which Mercury doesn't have yet). *@
+@if (_files.Count > 0)
+{
+  <section class="changed-files" aria-label="Changed files">
+    <div class="cf-head">@(_files.Count == 1 ? "1 file changed" : $"{_files.Count} files changed")</div>
+    <div class="cf-list">
+      @foreach (var file in _files)
+      {
+        var local = Openable(file);
+        <button type="button" class="cf-row" title="@(local is not null ? Shown(file.Path) : Why(file))" disabled="@(local is null)"
+                @onclick="() => Open(local)">
+          <svg class="file-icon" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>
+          <span class="cf-name">@file.Name</span>
+          @if (file.Added > 0 || file.Removed > 0)
+          {
+            <span class="diff-stats"><span class="diff-added">+@file.Added</span> <span class="diff-removed">−@file.Removed</span></span>
+          }
+        </button>
+      }
+    </div>
+    @if (_problem is { } problem)
+    {
+      <div class="file-problem">@problem</div>
+    }
+  </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public ChatMessage Message { get; set; } = null!;
+    [Parameter] public int Version { get; set; }
+
+    /// <summary>The chat's tab: files open only when its chat runs on this Mac.</summary>
+    [CascadingParameter] public ChatTab? Tab { get; set; }
+
+    private static readonly string s_home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    private IReadOnlyList<ChangedFile> _files = [];
+    private string? _problem;
+    private (ChatMessage?, int) _built = (null, -1);
+
+    private bool OnThisMac => Tab is null || Tab.Gateway == GatewayRegistry.LocalId;
+
+    protected override void OnParametersSet()
+    {
+        if (_built == (Message, Version)) return;
+        _built = (Message, Version);
+        _files = ToolViews.ChangedFiles(Message.Parts.OfType<ToolPart>());
+    }
+
+    private string? Openable(ChangedFile file) =>
+        OnThisMac && new ToolFile(file.Path).Local(s_home) is { } path && File.Exists(path) ? path : null;
+
+    private string Why(ChangedFile file) => !OnThisMac ? $"On {Tab!.Gateway}: open it on that machine" : $"{Shown(file.Path)} (not on this Mac any more)";
+
+    private static string Shown(string path) => path.StartsWith(s_home + "/", StringComparison.Ordinal) ? "~" + path[s_home.Length..] : path;
+
+    private async Task Open(string? path)
+    {
+        if (path is null) return;
+        var error = await Riftway.Shell.OpenPathAsync(path);
+        _problem = string.IsNullOrEmpty(error) ? null : error;
+    }
+}

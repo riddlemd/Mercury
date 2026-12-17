@@ -87,6 +87,14 @@ internal static class SelfCheck
         var focused = await Js($"document.activeElement?.dataset?.draftTab ?? ''", v => v == first.ToString()).ConfigureAwait(false);
         Check(focused == first.ToString(), "the shown tab's composer has focus after a switch");
 
+        // A right click in the composer gets the edit menu, with a misspelled word's fixes first.
+        var menuLabels = await ComposerMenuAsync(window).ConfigureAwait(false);
+        Check(menuLabels.EndsWith("|Add to dictionary / Cut|Copy|Paste|Select all", StringComparison.Ordinal) && !menuLabels.StartsWith('|'),
+            $"a right click in the composer offers spelling and the edit verbs ('{menuLabels}')");
+        var tabMenu = await NativeMenuOnAsync(window, ".tab.active").ConfigureAwait(false);
+        Check(!tabMenu, "a right click on a tab shows only Mercury's own menu, not the edit menu too");
+        await page.ExecuteJavaScriptAsync("document.querySelector('[data-popup-close]')?.click(); 1").ConfigureAwait(false);
+
         // Opening a session that is already open focuses it rather than adding a tab.
         var session = new SessionRef("default", "self-check");
         tabs.OpenSession(session, "Session A");
@@ -565,6 +573,70 @@ internal static class SelfCheck
             await Task.Delay(50).ConfigureAwait(false);
         }
         return done();
+    }
+
+    // Whether a real right click on the element raises the page's native context-menu event.
+    private static async Task<bool> NativeMenuOnAsync(BrowserWindow window, string selector)
+    {
+        var page = window.WebContents;
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        EventHandler<ContextMenuParams> onMenu = (_, _) => asked.TrySetResult();
+        page.ContextMenu += onMenu;
+        try
+        {
+            var at = (await page.ExecuteJavaScriptAsync($$"""
+                (() => { const r = document.querySelector({{System.Text.Json.JsonSerializer.Serialize(selector)}}).getBoundingClientRect(); return Math.round(r.left + 20) + ',' + Math.round(r.top + r.height / 2); })()
+                """))?.ToString()?.Split(',') ?? ["0", "0"];
+            var (x, y) = (int.Parse(at[0]), int.Parse(at[1]));
+            page.SendInputEvent(new MouseInputEvent(MouseInputEventType.MouseDown, x, y) { Button = MouseButton.Right });
+            page.SendInputEvent(new MouseInputEvent(MouseInputEventType.MouseUp, x, y) { Button = MouseButton.Right });
+            return await Task.WhenAny(asked.Task, Task.Delay(1500)).ConfigureAwait(false) == asked.Task;
+        }
+        finally { page.ContextMenu -= onMenu; }
+    }
+
+    // Types a misspelling into the active composer, right-clicks it, and returns the menu built for that click as
+    // "label|label" (sections joined by " / "). The draft is restored after.
+    private static async Task<string> ComposerMenuAsync(BrowserWindow window)
+    {
+        var page = window.WebContents;
+        var saved = (await page.ExecuteJavaScriptAsync("""
+            (() => { const i = document.querySelector('.tabpane.active .composer-input'); const v = i.value; i.value = ''; i.focus(); return v; })()
+            """, userGesture: true))?.ToString() ?? "";
+        foreach (var c in "helo world ") page.SendInputEvent(new KeyboardInputEvent(KeyboardInputEventType.Char, c.ToString()));
+        await Task.Delay(1500).ConfigureAwait(false);
+        var asked = new TaskCompletionSource<ContextMenuParams>(TaskCreationOptions.RunContinuationsAsynchronously);
+        EventHandler<ContextMenuParams> onMenu = (_, p) => asked.TrySetResult(p);
+        page.ContextMenu += onMenu;
+        try
+        {
+            var at = (await page.ExecuteJavaScriptAsync("""
+                (() => { const r = document.querySelector('.tabpane.active .composer-input').getBoundingClientRect(); return Math.round(r.left + 14) + ',' + Math.round(r.top + r.height / 2); })()
+                """))?.ToString()?.Split(',') ?? ["0", "0"];
+            var (x, y) = (int.Parse(at[0]), int.Parse(at[1]));
+            page.SendInputEvent(new MouseInputEvent(MouseInputEventType.MouseDown, x, y) { Button = MouseButton.Right });
+            page.SendInputEvent(new MouseInputEvent(MouseInputEventType.MouseUp, x, y) { Button = MouseButton.Right });
+            var p = await asked.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            var menu = EditContextMenu.Build(page, p);
+            if (menu is null) return "";
+            var parts = new List<string>();
+            var section = new List<string>();
+            foreach (var item in menu.Items)
+            {
+                if (item.Type == MenuItemType.Separator) { parts.Add(string.Join("|", section)); section.Clear(); }
+                else section.Add(item.Label ?? "");
+            }
+            parts.Add(string.Join("|", section));
+            return string.Join(" / ", parts);
+        }
+        catch (TimeoutException) { return "no context menu event"; }
+        finally
+        {
+            page.ContextMenu -= onMenu;
+            await page.ExecuteJavaScriptAsync($$"""
+                (() => { const i = document.querySelector('.tabpane.active .composer-input'); i.value = {{System.Text.Json.JsonSerializer.Serialize(saved)}}; i.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()
+                """).ConfigureAwait(false);
+        }
     }
 
     private static async Task<string> Poll(WebContents page, string expression, Func<string, bool> done, int tries = 100)

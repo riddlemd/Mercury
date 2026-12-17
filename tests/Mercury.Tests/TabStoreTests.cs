@@ -265,6 +265,90 @@ public class TabStoreTests
         Assert.Equal(0, changes);
     }
 
+    [Fact]
+    public void Given_an_archived_chat_with_an_unsent_message_When_retired_Then_a_new_chat_takes_its_place_with_the_message_and_a_notice()
+    {
+        // Given
+        var store = With(A, B, C);
+        var b = store.FindBySession(B)!.Id;
+        store.Activate(b);
+        store.SetDraft(b, "half written");
+
+        // When
+        var kept = store.RetireSession(B);
+
+        // Then
+        Assert.NotNull(kept);
+        Assert.Equal((null, "New chat", "half written", "half written", "default", "local"),
+            (kept!.Session, kept.Title, kept.Draft, kept.RestoredDraft, kept.Profile, kept.Gateway));
+        Assert.Equal(["a", null, "c"], store.Tabs.Select(t => t.Session?.SessionId));
+        Assert.Equal(kept.Id, store.ActiveId);
+        Assert.Null(store.FindBySession(B));
+    }
+
+    [Fact]
+    public void Given_a_background_chat_with_a_blank_draft_When_retired_Then_its_tab_just_closes_and_focus_stays()
+    {
+        // Given
+        var store = With(A, B);
+        var a = store.FindBySession(A)!.Id;
+        store.Activate(a);
+        store.SetDraft(store.FindBySession(B)!.Id, "   ");
+
+        // When
+        var kept = store.RetireSession(B);
+
+        // Then
+        Assert.Null(kept);
+        Assert.Equal(["a"], Order(store));
+        Assert.Equal(a, store.ActiveId);
+    }
+
+    [Fact]
+    public void Given_a_restored_message_When_undone_unchanged_or_after_an_edit_Then_only_the_unchanged_one_empties()
+    {
+        // Given
+        var store = With(A, B);
+        store.SetDraft(store.FindBySession(A)!.Id, "msg");
+        var kept = store.RetireSession(A)!;
+        store.SetDraft(store.FindBySession(B)!.Id, "other");
+        var other = store.RetireSession(B)!;
+
+        // When
+        var emptied = store.UndoRestoredDraft(kept.Id, "msg");
+        var edited = store.UndoRestoredDraft(other.Id, "other, edited");
+        var again = store.UndoRestoredDraft(kept.Id, "");
+
+        // Then
+        Assert.True(emptied);
+        Assert.Equal(("", (string?)null), (store.Find(kept.Id)!.Draft, store.Find(kept.Id)!.RestoredDraft));
+        Assert.False(edited);
+        Assert.Equal(("other", (string?)null), (store.Find(other.Id)!.Draft, store.Find(other.Id)!.RestoredDraft));
+        Assert.False(again);
+    }
+
+    [Fact]
+    public void Given_a_restored_message_When_dismissed_or_emptied_Then_the_notice_goes_and_typing_keeps_it()
+    {
+        // Given
+        var store = With(A, B);
+        store.SetDraft(store.FindBySession(A)!.Id, "one");
+        var first = store.RetireSession(A)!;
+        store.SetDraft(store.FindBySession(B)!.Id, "two");
+        var second = store.RetireSession(B)!;
+
+        // When
+        store.SetDraft(first.Id, "one more");
+        var afterTyping = store.Find(first.Id)!.RestoredDraft;
+        store.SetDraft(first.Id, " ");
+        store.DismissRestoredDraft(second.Id);
+
+        // Then
+        Assert.Equal("one", afterTyping);
+        Assert.Null(store.Find(first.Id)!.RestoredDraft);
+        Assert.Equal(("two", (string?)null), (store.Find(second.Id)!.Draft, store.Find(second.Id)!.RestoredDraft));
+    }
+
     [Theory]
     [InlineData(0, new[] { "c", "a", "b" })]
     [InlineData(1, new[] { "a", "c", "b" })]

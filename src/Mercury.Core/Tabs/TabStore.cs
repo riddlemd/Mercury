@@ -8,7 +8,12 @@ public sealed record SessionRef(string Profile, string SessionId, string Gateway
 /// for a new chat until its first prompt mints a session, so a tab never changes identity when that happens.
 /// </summary>
 public sealed record ChatTab(Guid Id, string Profile, SessionRef? Session, string Title, string Draft,
-    string Gateway = Mercury.Core.Gateway.GatewayRegistry.LocalId);
+    string Gateway = Mercury.Core.Gateway.GatewayRegistry.LocalId)
+{
+    /// <summary>The unsent message this new chat took over from a chat that was archived or deleted, while its
+    /// "Restored your unsent message" notice shows; null once dismissed.</summary>
+    public string? RestoredDraft { get; init; }
+}
 
 /// <summary>
 /// The open chat tabs and which is active. Rules: a session is open in at most one tab (opening it again
@@ -158,7 +163,47 @@ public sealed class TabStore
         return true;
     });
 
-    public void SetDraft(Guid id, string draft) => Update(id, t => t.Draft == draft ? t : t with { Draft = draft });
+    // Emptying the box also retires a restored-draft notice: there is nothing left to restore.
+    public void SetDraft(Guid id, string draft) => Update(id, t =>
+        t.Draft == draft ? t : t with { Draft = draft, RestoredDraft = draft.Trim().Length == 0 ? null : t.RestoredDraft });
+
+    /// <summary>
+    /// A chat went away (archived or deleted): its tab closes. If the tab held an unsent message, that message isn't
+    /// lost: a new chat for the same agent takes the tab's place with it, showing a notice (the reference client's
+    /// "Restored your unsent message"). Returns the new tab, or null when nothing was kept.
+    /// </summary>
+    public ChatTab? RetireSession(SessionRef session) => Mutate(() =>
+    {
+        var index = _tabs.FindIndex(t => t.Session == session);
+        if (index < 0) return null;
+        var gone = _tabs[index];
+        if (gone.Draft.Trim().Length == 0)
+        {
+            CloseCore(gone.Id);
+            return null;
+        }
+        var kept = new ChatTab(Guid.NewGuid(), gone.Profile, null, "New chat", gone.Draft, gone.Gateway) { RestoredDraft = gone.Draft };
+        _tabs[index] = kept;
+        if (_activeId == gone.Id) _activeId = kept.Id;
+        return kept;
+    });
+
+    /// <summary>The notice's ×: it goes, the message stays.</summary>
+    public void DismissRestoredDraft(Guid id) => Update(id, t => t.RestoredDraft is null ? t : t with { RestoredDraft = null });
+
+    /// <summary>The notice's Undo: the message goes back out of this chat, but only while the box still holds it
+    /// unchanged (<paramref name="liveText"/>); once edited, Undo only dismisses. True when the box should empty.</summary>
+    public bool UndoRestoredDraft(Guid id, string liveText)
+    {
+        var cleared = false;
+        Update(id, t =>
+        {
+            if (t.RestoredDraft is null) return t;
+            cleared = liveText == t.RestoredDraft;
+            return t with { RestoredDraft = null, Draft = cleared ? "" : t.Draft };
+        });
+        return cleared;
+    }
 
     public void SetTitle(Guid id, string title) => Update(id, t => t.Title == title ? t : t with { Title = title });
 

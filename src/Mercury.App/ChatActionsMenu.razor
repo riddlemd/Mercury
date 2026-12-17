@@ -3,6 +3,7 @@
 @inject GatewayPool Pool
 @inject ChatWindows Windows
 @inject ChatHub Hub
+@inject ShellLayoutStore Layout
 @inject IJSRuntime JS
 
 @* The chat actions menu, as the reference client's: open, identity, work, then the destructive verbs. One
@@ -69,6 +70,27 @@
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/></svg>
         @(row.Unread ? "Mark as read" : "Mark as unread")
       </button>
+      @* Appearance: the reference client's submenu, here opening in place under its row. *@
+      <button role="menuitem" data-action="appearance" aria-expanded="@(_appearance ? "true" : "false")" @onclick="() => _appearance = !_appearance">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="9" cy="10" r="1.2"/><circle cx="14.5" cy="9" r="1.2"/><circle cx="15.5" cy="14" r="1.2"/></svg>
+        Appearance
+        <svg class="submenu-chevron" viewBox="0 0 24 24"><path d="@(_appearance ? "m6 9 6 6 6-6" : "m9 6 6 6-6 6")"/></svg>
+      </button>
+      @if (_appearance)
+      {
+        var current = Layout.Layout.ColorOf(session);
+        <div class="color-swatches" role="group" aria-label="Chat colour">
+          @foreach (var swatch in ShellLayout.Swatches)
+          {
+            <button type="button" class="swatch @(swatch == current ? "picked" : "")" style="background-color: @swatch; color: @swatch"
+                    aria-label="@swatch" aria-pressed="@(swatch == current ? "true" : "false")" @onclick="() => SetColor(session, swatch)"></button>
+          }
+          <button type="button" class="swatch-clear" @onclick="() => SetColor(session, null)">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="m6.5 17.5 11-11"/></svg>
+            No color
+          </button>
+        </div>
+      }
       <button role="menuitem" data-action="copy-id" @onclick="() => Run(CopyId)">
         <svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>
         Copy ID
@@ -141,6 +163,7 @@
     private SessionRow? _shownFor;
     private bool _renaming;
     private bool _confirmDelete;
+    private bool _appearance;
     private string _title = "";
     private bool _fit;
 
@@ -148,7 +171,7 @@
     {
         if (ReferenceEquals(Row, _shownFor)) return;
         _shownFor = Row;
-        (_renaming, _confirmDelete, _fit) = (false, false, Row is not null);
+        (_renaming, _confirmDelete, _appearance, _fit) = (false, false, false, Row is not null);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -161,6 +184,9 @@
     }
 
     private Task Close() => OnClose.InvokeAsync();
+
+    // The menu stays open, so the pick shows and another can follow, as the reference client's swatches.
+    private void SetColor(SessionRef session, string? color) => Layout.Update(l => l.WithSessionColor(session, color));
 
     private static Task Done(Action action)
     {
@@ -262,9 +288,7 @@
         });
     }
 
-    // An archived or deleted chat leaves the open tabs too, as it left the list.
-    private void CloseEverywhere(SessionRow row)
-    {
-        if (Tabs.FindBySession(row.Ref) is { } tab) Tabs.Close(tab.Id);
-    }
+    // An archived or deleted chat leaves the open tabs too, as it left the list; an unsent message in its tab
+    // moves to a new chat instead of being lost.
+    private void CloseEverywhere(SessionRow row) => Tabs.RetireSession(row.Ref);
 }

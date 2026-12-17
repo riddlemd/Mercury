@@ -4,6 +4,12 @@ using System.Text.RegularExpressions;
 
 namespace Mercury.Core.Chat;
 
+/// <summary>A file a turn changed, with its lines added and removed over every edit to it.</summary>
+public sealed record ChangedFile(string Path, int Added, int Removed)
+{
+    public string Name => System.IO.Path.GetFileName(Path.TrimEnd('/')) is { Length: > 0 } name ? name : Path;
+}
+
 /// <summary>A labelled value a step shows (a search's folder, a question asked of an image).</summary>
 public sealed record ToolField(string Label, string Value);
 
@@ -136,13 +142,8 @@ public static partial class ToolViews
 
     private static ToolView Edit(string name, JsonObject args, JsonObject record, string? inlineDiff, bool running)
     {
-        var path = Str(args, "path") ?? Str(record, "resolved_path") ?? Str(args, "file_path");
-        // The gateway's own diff of what changed wins; the call's arguments stand in while it runs or when it stored none.
-        var diffText = Str(record, "diff") is { Length: > 0 } d ? d : Diff.Clean(inlineDiff) is { Length: > 0 } c ? c : null;
-        IReadOnlyList<DiffLine> lines = diffText is not null ? Diff.Parse(diffText)
-            : Str(args, "patch") is { Length: > 0 } v4a ? Diff.Parse(v4a)
-            : name == "write_file" ? Diff.Created(Str(args, "content"))
-            : Diff.Replacement(Str(args, "old_string"), Str(args, "new_string"));
+        var path = EditPath(args, record);
+        var lines = EditLines(name, args, record, inlineDiff);
         var (added, removed) = Diff.Stats(lines);
         var verb = name == "write_file" ? (running ? "Writing" : "Wrote") : (running ? "Editing" : "Edited");
         return new ToolView
@@ -153,6 +154,60 @@ public static partial class ToolViews
             Diff = lines.Count > 0 ? lines : null,
             Meta = lines.Count > 0 ? $"+{added} −{removed}" : null,
         };
+    }
+
+    private static string? EditPath(JsonObject args, JsonObject record) =>
+        Str(args, "path") ?? Str(args, "file") ?? Str(args, "filepath") ?? Str(record, "resolved_path") ?? Str(args, "file_path") ?? Str(record, "path");
+
+    // The gateway's own diff of what changed wins; the call's arguments stand in while it runs or when it stored none.
+    private static IReadOnlyList<DiffLine> EditLines(string name, JsonObject args, JsonObject record, string? inlineDiff)
+    {
+        var diffText = Str(record, "diff") is { Length: > 0 } d ? d : Diff.Clean(inlineDiff) is { Length: > 0 } c ? c : null;
+        return diffText is not null ? Diff.Parse(diffText)
+            : Str(args, "patch") is { Length: > 0 } v4a ? Diff.Parse(v4a)
+            : name == "write_file" ? Diff.Created(Str(args, "content"))
+            : Diff.Replacement(Str(args, "old_string"), Str(args, "new_string"));
+    }
+
+    /// <summary>The files a finished turn changed, for its changed-files card: each file once, in the order it was
+    /// first touched, its edits' +/− summed (the reference client's <c>changed-files.ts</c>). Only edits that went
+    /// through count; a multi-file patch with no path of its own counts each file it names.</summary>
+    public static IReadOnlyList<ChangedFile> ChangedFiles(IEnumerable<ToolPart> tools)
+    {
+        var files = new List<ChangedFile>();
+        foreach (var tool in tools)
+        {
+            var name = tool.Name.StartsWith("mcp__", StringComparison.Ordinal) ? tool.Name.Split("__")[^1] : tool.Name;
+            if (name is not ("patch" or "write_file" or "edit_file") || tool.Status != ToolStatus.Done) continue;
+            var args = Parse(tool.Args) as JsonObject ?? [];
+            var record = Parse(tool.Result) as JsonObject ?? [];
+            if (EditPath(args, record) is { } path)
+                Add(files, path, Diff.Stats(EditLines(name, args, record, tool.InlineDiff)));
+            else
+                foreach (var (file, section) in PatchSections(Str(args, "patch")))
+                    Add(files, file, Diff.Stats(Diff.Parse(section)));
+        }
+        return files;
+
+        static void Add(List<ChangedFile> files, string path, (int Added, int Removed) stats)
+        {
+            var at = files.FindIndex(f => f.Path == path);
+            if (at < 0) files.Add(new ChangedFile(path, stats.Added, stats.Removed));
+            else files[at] = files[at] with { Added = files[at].Added + stats.Added, Removed = files[at].Removed + stats.Removed };
+        }
+    }
+
+    // A V4A patch's per-file sections: each "*** Update/Add/Delete File:" header and the lines until the next.
+    private static IEnumerable<(string Path, string Body)> PatchSections(string? patch)
+    {
+        if (patch is null) yield break;
+        var matches = PatchedFile().Matches(patch);
+        for (var i = 0; i < matches.Count; i++)
+        {
+            var start = matches[i].Index + matches[i].Length;
+            var end = i + 1 < matches.Count ? matches[i + 1].Index : patch.Length;
+            yield return (matches[i].Groups[1].Value.Trim(), patch[start..end].Replace("*** End Patch", ""));
+        }
     }
 
     private static ToolView BrowserExec(JsonObject args, JsonObject record, JsonNode? result, bool running, string? context)

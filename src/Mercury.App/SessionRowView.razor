@@ -11,7 +11,8 @@
       <span class="row-state waiting" aria-label="Needs you"></span>
       break;
     default:
-      <span class="row-state"></span>
+      @* Idle, the dot shows the colour picked for the chat (Appearance), as the reference client's. *@
+      <span class="row-state @(Color is null ? "" : "colored")" style="@(Color is null ? null : $"background-color: {Color}")"></span>
       break;
   }
   <span class="row-title">@Row.DisplayTitle</span>
@@ -37,6 +38,7 @@
     [Parameter] public EventCallback<SessionRow> OnOpen { get; set; }
     [Parameter] public EventCallback<(SessionRow Row, double X, double Y)> OnActions { get; set; }
     [Parameter] public bool MenuOpen { get; set; }
+    [Parameter] public string? Color { get; set; }
 
     private string Meta => Status switch
     {
@@ -52,11 +54,11 @@
         _ => "",
     };
 
-    private (SessionRow, SessionStatus, bool, string, bool) _rendered;
+    private (SessionRow, SessionStatus, bool, string, bool, string?) _rendered;
 
     protected override bool ShouldRender()
     {
-        var now = (Row, Status, Active, TimeLabel, MenuOpen);
+        var now = (Row, Status, Active, TimeLabel, MenuOpen, Color);
         if (now.Equals(_rendered)) return false;
         _rendered = now;
         return true;

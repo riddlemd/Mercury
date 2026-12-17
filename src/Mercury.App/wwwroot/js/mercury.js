@@ -10,6 +10,7 @@ window.mercury = (() => {
     document.addEventListener('dblclick', e => { if (e.target.id === 'chats-splitter') app.invokeMethodAsync('ResetChatsWidth'); });
     document.addEventListener('input', onDraftInput);
     document.addEventListener('keydown', onComposerKey);
+    document.addEventListener('keydown', onWindowEscape);
     document.addEventListener('click', onClick);
     document.addEventListener('pointerdown', closePopupsOutside, true);
     document.addEventListener('keydown', e => { if (e.key === 'Escape') closePopups(null); });
@@ -106,10 +107,32 @@ window.mercury = (() => {
     if (!input.dataset?.draftTab) return;
     if (input.value.trim() === '' && approvalKey(e, input.closest('.tabpane'))) return;
     if (onSlashKey(e, input)) return;
+    // Escape backs out of a recall first; with none, it stops a running reply (the draft stays).
+    if (e.key === 'Escape' && !recall.get(input)) { stopTurn(e, input.closest('.tabpane')); return; }
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'Escape') { onRecallKey(e, input); return; }
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
     e.preventDefault();
     send(input);
+  }
+
+  // One Escape stops the shown chat's running reply, as in the reference client: from its composer, or from
+  // anywhere not being typed in. Not while a card waits on the person (Escape answers it) or a menu is open
+  // (Escape closes it), and only where the Stop button shows, so a finished turn is never touched.
+  function stopTurn(e, pane) {
+    if (e.defaultPrevented || e.isComposing || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return false;
+    if (!pane || document.querySelector('[data-popup-open]') || pane.querySelector('.prompt-card')) return false;
+    const stop = pane.querySelector('.composer-stop');
+    if (!stop) return false;
+    e.preventDefault();
+    stop.click();
+    return true;
+  }
+  function onWindowEscape(e) {
+    if (e.key !== 'Escape' || e.target.closest?.('.tabpane')?.querySelector('.composer-input') === e.target) return;
+    const active = document.activeElement;
+    if (active?.matches?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
+    if (document.querySelector('.shell.agents-open')) return;
+    stopTurn(e, document.querySelector('.tabpane.active'));
   }
 
   // The slash menu: while a command's name is being typed ("/co"), the gateway's completions list above the
@@ -175,6 +198,7 @@ window.mercury = (() => {
     const item = state.items[state.index];
     hideSlash(input);
     if (!item) return;
+    bankUndo(input, true);
     input.value = '/' + item.name + ' ';
     input.setSelectionRange(input.value.length, input.value.length);
     input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -275,6 +299,7 @@ window.mercury = (() => {
   }
   function show(input, text, run) {
     if (run) run.showing = text;
+    bankUndo(input, true);
     input.value = text;
     input.setSelectionRange(text.length, text.length);
     // The draft saver and the composer's own height follow the new text.
@@ -286,12 +311,71 @@ window.mercury = (() => {
     if (state && e.target.value !== state.showing) recall.delete(e.target);
   });
 
+  // The composer's own undo history, as the reference client's: every change the page makes to the box (a recall,
+  // a picked command, an undo itself) bypasses the textarea's native history, so the box keeps one of its own.
+  // Snapshots are text and caret, at most 200; typing or deleting within 600 ms of the last such edit is one step;
+  // a new edit drops the redo side; ⌘Z undoes, ⌘⇧Z or Ctrl+Y redoes. A sent message starts the history afresh.
+  const UNDO_LIMIT = 200, UNDO_COALESCE_MS = 600;
+  const undoState = new WeakMap();
+  function undoOf(input) {
+    let state = undoState.get(input);
+    if (!state) undoState.set(input, state = { undo: [], redo: [], burstAt: 0 });
+    return state;
+  }
+  // Records the box as it is now, before a change. A typing burst records only its first keystroke.
+  function bankUndo(input, endsBurst, coalescable = false) {
+    const state = undoOf(input);
+    const now = performance.now();
+    const inBurst = coalescable && now - state.burstAt < UNDO_COALESCE_MS;
+    state.burstAt = coalescable ? now : 0;
+    if (inBurst && !endsBurst) return;
+    const top = state.undo[state.undo.length - 1];
+    if (top?.text === input.value) return;
+    state.undo.push({ text: input.value, caret: input.selectionStart ?? input.value.length });
+    if (state.undo.length > UNDO_LIMIT) state.undo.shift();
+    state.redo.length = 0;
+  }
+  function stepUndo(input, back) {
+    const state = undoOf(input);
+    const from = back ? state.undo : state.redo;
+    const to = back ? state.redo : state.undo;
+    state.burstAt = 0;
+    const snapshot = from.pop();
+    if (!snapshot) return;
+    to.push({ text: input.value, caret: input.selectionStart ?? input.value.length });
+    input.value = snapshot.text;
+    input.setSelectionRange(snapshot.caret, snapshot.caret);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  function isComposer(el) { return !!el?.dataset?.draftTab; }
+  document.addEventListener('beforeinput', e => {
+    if (!isComposer(e.target)) return;
+    // The Edit menu's Undo/Redo (it can take ⌘Z before the page sees the key) arrive here as history steps.
+    if (e.inputType === 'historyUndo' || e.inputType === 'historyRedo') {
+      e.preventDefault();
+      stepUndo(e.target, e.inputType === 'historyUndo');
+      return;
+    }
+    bankUndo(e.target, false, e.inputType === 'insertText' || e.inputType === 'deleteContentBackward');
+  }, true);
+  document.addEventListener('keydown', e => {
+    if (!isComposer(e.target) || e.altKey || e.isComposing) return;
+    const mod = e.metaKey || e.ctrlKey;
+    const key = e.key.toLowerCase();
+    const undo = mod && key === 'z' && !e.shiftKey;
+    const redo = (mod && key === 'z' && e.shiftKey) || (e.ctrlKey && !e.metaKey && !e.shiftKey && key === 'y');
+    if (!undo && !redo) return;
+    e.preventDefault();
+    stepUndo(e.target, undo);
+  }, true);
+
   function send(input) {
     const text = input.value;
     // Files alone are a message too (the composer's chips carry them; .NET holds the bytes).
     if (!text.trim() && !Number(input.dataset.attachments)) return;
     const tab = input.dataset.draftTab;
     recall.delete(input);
+    undoState.delete(input);
     input.value = '';
     clearTimeout(draftTimers.get(tab));
     draftTimers.delete(tab);
@@ -373,6 +457,19 @@ window.mercury = (() => {
   }
 
   function onClick(e) {
+    const undoRestore = e.target.closest?.('[data-restore-undo]');
+    if (undoRestore) {
+      const input = undoRestore.closest('.composer')?.querySelector('.composer-input');
+      if (!input) return;
+      app?.invokeMethodAsync('UndoRestoredDraft', undoRestore.dataset.restoreUndo, input.value).then(empty => {
+        if (!empty) return;
+        bankUndo(input, true);
+        input.value = '';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.focus();
+      });
+      return;
+    }
     const sendButton = e.target.closest?.('[data-send-tab]');
     if (sendButton) {
       const input = sendButton.closest('.composer')?.querySelector('.composer-input');
@@ -453,7 +550,80 @@ window.mercury = (() => {
   function queueDiagrams() {
     if (diagramQueued) return;
     diagramQueued = true;
-    requestAnimationFrame(() => { diagramQueued = false; focusOpened(); drawDiagrams(); });
+    requestAnimationFrame(() => { diagramQueued = false; focusOpened(); drawDiagrams(); highlightCode(); });
+  }
+
+  // Syntax colours for finished code blocks and for edit diffs (highlight.js with GitHub's themes, the pair Electron
+  // uses). Like Electron: never while a reply streams, plain past 150,000 characters or 3,000 lines, plain for a
+  // language it doesn't know, and the library loads only when the first block needs it.
+  const HIGHLIGHT_MAX_CHARS = 150000, HIGHLIGHT_MAX_LINES = 3000;
+  // Fence names and file names the grammars don't know by alias (Electron's LEXER_FALLBACK and filename map).
+  const LANGUAGE_ALIASES = { cfg: 'ini', toml: 'ini', dotenv: 'bash', env: 'bash', fish: 'bash', zsh: 'bash', sh: 'bash',
+    dockerfile: 'dockerfile', makefile: 'makefile', mk: 'makefile', h: 'c', hpp: 'cpp', cc: 'cpp', cxx: 'cpp',
+    mjs: 'javascript', cjs: 'javascript', mts: 'typescript', cts: 'typescript', yml: 'yaml', razor: 'xml', csproj: 'xml',
+    props: 'xml', targets: 'xml', slnx: 'xml', plist: 'xml', svg: 'xml', ps1: 'powershell', psm1: 'powershell' };
+  let hljsLoading = null;
+  function loadHighlighter() {
+    if (window.hljs) return Promise.resolve(window.hljs);
+    hljsLoading ??= new Promise((resolve, reject) => {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = 'lib/highlight/highlight-theme.css';
+      document.head.append(link);
+      const script = document.createElement('script');
+      script.src = 'lib/highlight/highlight.bundle.js';
+      script.onload = () => resolve(window.hljs);
+      script.onerror = () => { hljsLoading = null; reject(new Error('highlighter failed to load')); };
+      document.head.append(script);
+    });
+    return hljsLoading;
+  }
+  function knownLanguage(hljs, name) {
+    if (!name) return null;
+    const lower = name.toLowerCase();
+    const picked = LANGUAGE_ALIASES[lower] ?? lower;
+    return hljs.getLanguage(picked) ? picked : null;
+  }
+  // A file's language: its extension, or a whole name like Dockerfile or Makefile.
+  function languageForFile(hljs, file) {
+    const base = (file || '').split('/').pop();
+    const dot = base.lastIndexOf('.');
+    return knownLanguage(hljs, dot > 0 ? base.slice(dot + 1) : base);
+  }
+  function withinBudget(text) {
+    if (text.length > HIGHLIGHT_MAX_CHARS) return false;
+    let lines = 1;
+    for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10 && ++lines > HIGHLIGHT_MAX_LINES) return false;
+    return true;
+  }
+  async function highlightCode() {
+    const blocks = [...document.querySelectorAll('.code-block:not([data-diagram]) pre > code[class*="language-"]:not([data-hl])')]
+      .filter(code => !code.closest('.markdown.streaming'));
+    const diffs = [...document.querySelectorAll('.diff-view[data-lang-file]:not([data-hl])')];
+    if (blocks.length === 0 && diffs.length === 0) return;
+    let hljs;
+    try { hljs = await loadHighlighter(); } catch { return; }
+    for (const code of blocks) {
+      code.dataset.hl = 'plain';
+      const language = knownLanguage(hljs, /language-(\S+)/.exec(code.className)?.[1]);
+      const text = code.textContent;
+      if (!language || !withinBudget(text)) continue;
+      try {
+        code.innerHTML = hljs.highlight(text, { language, ignoreIllegals: true }).value;
+        code.classList.add('hljs');
+        code.dataset.hl = language;
+      } catch (e) { console.error('highlight failed', e); }
+    }
+    for (const view of diffs) {
+      view.dataset.hl = 'plain';
+      const language = languageForFile(hljs, view.dataset.langFile);
+      const lines = view.querySelectorAll('.diff-text');
+      if (!language || lines.length > HIGHLIGHT_MAX_LINES) continue;
+      // Line by line, as the diff shows them; a construct spanning lines (a block comment) colours per line.
+      for (const line of lines) line.innerHTML = hljs.highlight(line.textContent, { language, ignoreIllegals: true }).value;
+      view.classList.add('hljs');
+      view.dataset.hl = language;
+    }
   }
   // A box that just opened for typing (an in-place edit) takes the caret, at the end of its text.
   function focusOpened() {
@@ -519,6 +689,136 @@ window.mercury = (() => {
   // scroll up, nothing moves under them (the browser's scroll anchoring keeps their place as older messages load
   // above), and a button offers the way back down.
   const PIN_SLACK = 48;
+  // The timeline rail (the reference client's): a dash per message you sent, top to bottom, beside the chat. The dash
+  // for the part you're reading is lit, the dashes near the pointer widen, a click glides there, and the dot under
+  // them says whether the view follows new output (filled, "Following") or stays where you left it (hollow; click
+  // to follow again). Built from the page's own bubbles, so it covers what is loaded; "earlier" loads more.
+  const RAIL_PITCH = 7;
+  function timelineRail(root, scroller, content, state) {
+    root.replaceChildren();
+    const ticksBox = document.createElement('div');
+    ticksBox.className = 'rail-ticks';
+    const live = document.createElement('button');
+    live.type = 'button';
+    live.className = 'rail-live';
+    root.append(ticksBox, live);
+    live.addEventListener('click', () => state.pin());
+    let entries = [];
+    let active = -1, hover = null, frame = 0, queued = 0;
+
+    const preview = text => {
+      const line = text.replace(/\s+/g, ' ').trim();
+      return line.length > 120 ? line.slice(0, 119).trimEnd() + '…' : line;
+    };
+    const build = () => {
+      const bubbles = [...content.querySelectorAll(':scope > .message.from-user .user-bubble')];
+      const older = content.querySelector('[data-older] button');
+      const next = bubbles.map(b => ({ el: b.closest('.message'), text: preview(b.textContent) })).filter(e => e.text);
+      if (older) next.unshift({ el: null, text: 'Show earlier messages', older });
+      const same = next.length === entries.length && next.every((e, i) => e.el === entries[i].el && e.text === entries[i].text);
+      if (!same) {
+        entries = next;
+        ticksBox.replaceChildren(...entries.map((entry, i) => {
+          const tick = document.createElement('button');
+          tick.type = 'button';
+          tick.className = 'rail-tick' + (entry.older ? ' older' : '');
+          tick.title = entry.text;
+          tick.setAttribute('aria-label', entry.text);
+          tick.dataset.index = i;
+          const bar = document.createElement('span');
+          bar.className = 'rail-bar';
+          tick.append(bar);
+          return tick;
+        }));
+        root.style.height = `min(${entries.length * RAIL_PITCH + 18}px, 50%)`;
+        active = -1;
+      }
+      root.classList.toggle('empty', entries.length === 0);
+    };
+    // The lit dash: the last message you sent whose top has passed the top of the view; while following, the newest.
+    const current = () => {
+      const last = entries.length - 1;
+      if (last < 0) return -1;
+      if (state.pinned) return last;
+      const top = scroller.getBoundingClientRect().top + 12;
+      let lo = 0, hi = last, found = -1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const el = entries[mid].el;
+        if (!el || el.getBoundingClientRect().top <= top) { found = mid; lo = mid + 1; } else hi = mid - 1;
+      }
+      return found < 0 ? (entries[0].el ? 0 : Math.min(1, last)) : found;
+    };
+    // Dashes widen near the lit one and the pointer: 0.5rem, up to 1rem, falling off over three dashes.
+    const curve = d => Math.abs(d) > 3 ? 0 : Math.exp(-(d * d) / 1.35);
+    const paint = () => {
+      frame = 0;
+      const next = current();
+      const ticks = ticksBox.children;
+      if (next !== active) {
+        ticks[active]?.removeAttribute('aria-current');
+        ticks[next]?.setAttribute('aria-current', 'location');
+        active = next;
+        // Keep the lit dash in sight when the rail itself scrolls (a very long chat).
+        if (hover === null && ticks[next]) {
+          const y = next * RAIL_PITCH, h = ticksBox.clientHeight;
+          if (y < ticksBox.scrollTop) ticksBox.scrollTop = y;
+          else if (y + RAIL_PITCH > ticksBox.scrollTop + h) ticksBox.scrollTop = y + RAIL_PITCH - h;
+        }
+      }
+      for (const tick of ticks) {
+        const i = +tick.dataset.index;
+        const width = hover === null ? '' : `${(0.5 + 0.5 * Math.max(curve(i - active), curve(i - hover))).toFixed(4)}rem`;
+        const bar = tick.firstChild;
+        if (bar.style.width !== width) bar.style.width = width;
+      }
+      const following = state.pinned;
+      live.title = following ? 'Following new messages' : 'Not following new messages · click to follow';
+      live.setAttribute('aria-label', live.title);
+    };
+    const update = () => { if (!frame) frame = requestAnimationFrame(paint); };
+    const rebuild = () => {
+      if (queued) return;
+      queued = requestAnimationFrame(() => { queued = 0; build(); paint(); });
+    };
+
+    ticksBox.addEventListener('pointermove', e => {
+      const box = ticksBox.getBoundingClientRect();
+      hover = Math.max(0, Math.min(entries.length - 1, (e.clientY - box.top + ticksBox.scrollTop) / RAIL_PITCH - 0.5));
+      update();
+    });
+    ticksBox.addEventListener('pointerleave', () => { hover = null; update(); });
+    ticksBox.addEventListener('click', e => {
+      const tick = e.target.closest('.rail-tick');
+      const entry = entries[+tick?.dataset.index];
+      if (!entry) return;
+      if (entry.older) { entry.older.click(); return; }
+      glideTo(entry.el);
+    });
+    // A click glides there (170 ms, easing out); a wheel on the chat takes over at once.
+    let jumping = 0;
+    const glideTo = el => {
+      if (!el?.isConnected) return;
+      cancelAnimationFrame(jumping);
+      const from = scroller.scrollTop;
+      const to = Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight,
+        from + el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 8));
+      if (to < from - 2) state.unpin?.();
+      const start = performance.now();
+      const step = now => {
+        const p = Math.min(1, (now - start) / 170);
+        scroller.scrollTop = from + (to - from) * (1 - Math.pow(1 - p, 3));
+        jumping = p < 1 ? requestAnimationFrame(step) : 0;
+      };
+      jumping = requestAnimationFrame(step);
+    };
+    scroller.addEventListener('wheel', () => { cancelAnimationFrame(jumping); jumping = 0; }, { passive: true });
+    new MutationObserver(rebuild).observe(content, { childList: true });
+    build();
+    paint();
+    return { update, rebuild };
+  }
+
   function attachTranscript(scroller, view, tab) {
     if (!scroller || scroller._mercury) return;
     // Pastes and drops on this chat hand their files to this view.
@@ -526,12 +826,22 @@ window.mercury = (() => {
     if (chat) chat._view = view;
     const content = scroller.querySelector('.transcript-content');
     const jump = scroller.parentElement.querySelector('.jump-latest');
+    const jumpLabel = jump?.querySelector('.jump-label');
+    const railEl = scroller.parentElement.querySelector('[data-timeline]');
     const state = {
       pinned: true,
-      pin() { state.pinned = true; jump?.classList.remove('shown'); follow(true); },
+      pin() { setPinned(true); follow(true); },
     };
     scroller._mercury = state;
     const gap = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+    // Pinned (following new output) shows on the rail; unpinned, the pill says how much is below.
+    const setPinned = pinned => {
+      if (state.pinned === pinned && railEl?.classList.contains('following') === pinned) return;
+      state.pinned = pinned;
+      railEl?.classList.toggle('following', pinned);
+      if (pinned) jump?.classList.remove('shown');
+      rail?.update();
+    };
 
     // Glide, don't jump: streamed text lands in 40 ms chunks, and snapping to each one reads as a stutter. The glide
     // is time-based (the distance left shrinks by e every 45 ms, whatever the frame rate), so it trails a fast stream
@@ -559,25 +869,50 @@ window.mercury = (() => {
     // Only the reader unpins: a wheel or key that moves up, or any scroll we did not make that leaves the bottom.
     // Content growing or the viewport shrinking never fires a scroll, and the glide's own steps are excluded.
     let lastTop = scroller.scrollTop;
-    const unpin = () => { state.pinned = false; if (gliding) { cancelAnimationFrame(gliding); gliding = 0; } };
+    // Whether the view sat right at the end when the content last changed: measured before content grows, since by
+    // the time the resize is seen the new content already pushed the end away.
+    let restingAtEnd = true;
+    const unpin = () => { setPinned(false); if (gliding) { cancelAnimationFrame(gliding); gliding = 0; } };
+    state.unpin = unpin;
     scroller.addEventListener('wheel', e => { if (e.deltaY < 0) unpin(); }, { passive: true });
     scroller.addEventListener('keydown', e => { if (['ArrowUp', 'PageUp', 'Home'].includes(e.key)) unpin(); });
     scroller.addEventListener('scroll', () => {
       const atBottom = gap() < PIN_SLACK;
-      if (atBottom) { state.pinned = true; jump?.classList.remove('shown'); }
+      restingAtEnd = gap() <= 2;
+      if (atBottom) setPinned(true);
       else if (!gliding && Math.abs(scroller.scrollTop - lastTop) > 2) unpin();
-      if (!state.pinned && !atBottom) jump?.classList.add('shown');
+      if (!state.pinned && !atBottom) showJump();
       lastTop = scroller.scrollTop;
+      rail?.update();
     }, { passive: true });
+
+    // The pill: how many messages lie below what's shown, or "Scroll to bottom" (the reference client's wording).
+    const showJump = () => {
+      if (!jump) return;
+      const bottom = scroller.getBoundingClientRect().bottom + 1;
+      let below = 0;
+      for (const m of content.querySelectorAll(':scope > .message')) if (m.getBoundingClientRect().bottom > bottom) below++;
+      const label = below > 0 ? `${below} ${below === 1 ? 'message' : 'messages'}` : 'Scroll to bottom';
+      if (jumpLabel && jumpLabel.textContent !== label) jumpLabel.textContent = label;
+      jump.setAttribute('aria-label', below > 0 ? `Scroll to bottom · ${label}` : label);
+      jump.classList.add('shown');
+    };
 
     // Content growing (streamed text, a new tool) and the viewport shrinking (the activity strip, a queued message or
     // a prompt card appearing under it) both push the newest line out of sight; either way a pinned reader follows.
+    // A reader resting right at the bottom follows too, even if a stray upward wheel (the trackpad's bounce at the
+    // end) marked them as reading back: nothing above them moved, so there is nothing to keep in place.
     new ResizeObserver(() => {
+      if (!state.pinned && restingAtEnd) setPinned(true);
       if (state.pinned) follow();
-      else jump?.classList.add('shown');
+      else showJump();
+      restingAtEnd = gap() <= 2;
+      rail?.update();
     }).observe(content);
-    new ResizeObserver(() => follow()).observe(scroller);
+    new ResizeObserver(() => { follow(); rail?.update(); }).observe(scroller);
     jump?.addEventListener('click', () => state.pin());
+    const rail = railEl ? timelineRail(railEl, scroller, content, state) : null;
+    railEl?.classList.toggle('following', state.pinned);
 
     // Reaching the top loads earlier messages; the observer re-arms when the sentinel is re-rendered.
     let loading = false;
@@ -794,12 +1129,27 @@ window.mercury = (() => {
     const scroller = pane?.querySelector('.transcript');
     if (scroller?._mercury?.pinned) scroller.scrollTop = scroller.scrollHeight;
     // The shown pane's composer takes focus, so typing goes to the chat just switched to.
+    focusComposer(id);
+  }
+
+  function focusComposer(id) {
+    const pane = id ? document.querySelector(`.tabpane[data-tab="${id}"]`) : document.querySelector('.tabpane.active');
     const input = pane?.querySelector('.composer-input');
-    if (input && !document.activeElement?.closest?.('.chats-panel')) input.focus({ preventScroll: true });
+    if (input && mayTakeFocus()) input.focus({ preventScroll: true });
+  }
+
+  // Taking focus is right unless the user is typing somewhere else that is still on screen (the panel's search,
+  // a rename box) or a menu is open; a click on a chat row or tab leaves focus on a button, which may move.
+  function mayTakeFocus() {
+    if (document.querySelector('[data-popup-open]')) return false;
+    const active = document.activeElement;
+    if (!active || active === document.body || active.matches('.composer-input')) return true;
+    if (active.closest('.tabpane:not(.active)') || !active.offsetParent) return true;
+    return !active.matches('input, textarea, select, [contenteditable=""], [contenteditable="true"]');
   }
 
   // A box that keeps to its end as lines arrive (a subagent's transcript tail).
   function scrollToEnd(el) { if (el) el.scrollTop = el.scrollHeight; }
 
-  return { init, revealTab, attachTranscript, openModelPicker, fitPopup, scrollToEnd };
+  return { init, revealTab, focusComposer, attachTranscript, openModelPicker, fitPopup, scrollToEnd };
 })();

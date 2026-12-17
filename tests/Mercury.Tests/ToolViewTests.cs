@@ -14,6 +14,74 @@ public class DiffTests
             _ => $" {l.OldNo}/{l.NewNo}:{l.Text}",
         }));
 
+    private static ToolPart Tool(string name, object? args = null, string? result = null, ToolStatus status = ToolStatus.Done) => new()
+    {
+        ToolId = "t", Name = name, Status = status, Result = result,
+        Args = args is null ? null : System.Text.Json.JsonSerializer.Serialize(args),
+    };
+
+    [Fact]
+    public void Given_a_turns_edits_When_listing_changed_files_Then_each_file_shows_once_in_first_touch_order_with_summed_stats()
+    {
+        // Given
+        var tools = new[]
+        {
+            Tool("patch", new { path = "/w/b.cs" }, """{"diff":"@@ -1,2 +1,2 @@\n-a\n+b\n c\n"}"""),
+            Tool("read_file", new { path = "/w/c.cs" }),
+            Tool("write_file", new { path = "/w/a.md", content = "x\ny\n" }, """{"bytes_written":4}"""),
+            Tool("edit_file", new { path = "/w/b.cs", old_string = "q", new_string = "r\ns" }),
+            Tool("patch", new { path = "/w/z.cs" }, status: ToolStatus.Failed),
+            Tool("patch", new { path = "/w/y.cs" }, status: ToolStatus.Running),
+        };
+
+        // When
+        var files = ToolViews.ChangedFiles(tools);
+
+        // Then
+        Assert.Equal(["/w/b.cs +3 −2", "/w/a.md +2 −0"], files.Select(f => $"{f.Path} +{f.Added} −{f.Removed}"));
+        Assert.Equal("b.cs", files[0].Name);
+    }
+
+    [Fact]
+    public void Given_edits_naming_their_file_another_way_When_listing_changed_files_Then_each_path_is_found()
+    {
+        // Given
+        var tools = new[]
+        {
+            Tool("edit_file", new { file_path = "/w/q.cs", old_string = "a", new_string = "b" }),
+            Tool("patch", new { file = "/w/r.cs", old_string = "a", new_string = "b" }),
+            Tool("write_file", new { content = "x" }, """{"resolved_path":"/w/s.md"}"""),
+            Tool("write_file", new { content = "y" }, """{"path":"/w/t.md"}"""),
+        };
+
+        // When / Then
+        Assert.Equal(["/w/q.cs", "/w/r.cs", "/w/s.md", "/w/t.md"], ToolViews.ChangedFiles(tools).Select(f => f.Path));
+    }
+
+    [Fact]
+    public void Given_a_multi_file_patch_without_a_path_When_listing_changed_files_Then_each_named_file_gets_its_own_stats()
+    {
+        // Given
+        var tool = Tool("patch", new { mode = "patch", patch = "*** Begin Patch\n*** Update File: a.txt\n-x\n+y\n+z\n*** Add File: /w/b.md\n+q\n*** End Patch" });
+
+        // When
+        var files = ToolViews.ChangedFiles([tool]);
+
+        // Then
+        Assert.Equal(["a.txt +2 −1", "/w/b.md +1 −0"], files.Select(f => $"{f.Path} +{f.Added} −{f.Removed}"));
+    }
+
+    [Fact]
+    public void Given_a_live_edit_with_the_gateways_preview_When_listing_changed_files_Then_the_preview_counts()
+    {
+        // Given
+        var tool = Tool("edit_file", new { path = "/w/x.cs", old_string = "a", new_string = "b" });
+        tool.InlineDiff = "\u001b[2m┊ review diff\u001b[0m\n--- a/x.cs\n+++ b/x.cs\n@@ -1,3 +1,3 @@\n k\n-a\n-a2\n+b\n";
+
+        // When / Then
+        Assert.Equal((1, 2), ToolViews.ChangedFiles([tool]) is [var f] ? (f.Added, f.Removed) : (-1, -1));
+    }
+
     [Fact]
     public void Given_a_unified_diff_When_parsed_Then_headers_go_lines_are_numbered_and_hunks_are_parted()
     {

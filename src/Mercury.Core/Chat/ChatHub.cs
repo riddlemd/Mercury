@@ -97,6 +97,7 @@ public sealed class ChatHub : IDisposable
             GatewayReadsLocalFiles = tab.Gateway == GatewayRegistry.LocalId,
         };
         if (!_byTab.TryAdd(tabId, (session, tab.Gateway))) return _byTab[tabId].Session;
+        session.Changed += _ => NoteSubagents(tabId, session);
         session.Created += storedId =>
         {
             var created = new SessionRef(tab.Profile, storedId, tab.Gateway);
@@ -111,6 +112,29 @@ public sealed class ChatHub : IDisposable
     public void EnsureOpen(Guid tabId)
     {
         if (Get(tabId) is { } session) _ = session.OpenAsync();
+    }
+
+    private readonly ConcurrentDictionary<Guid, bool> _subagentsWorking = new();
+
+    /// <summary>Raised when an open chat's children start or all finish: the chats panel shows such a chat as working
+    /// though its own turn is over (the gateway's live list knows only turns).</summary>
+    public event Action? SubagentsChanged;
+
+    private void NoteSubagents(Guid tabId, ChatSession session)
+    {
+        var working = session.SubagentsWorking;
+        if (_subagentsWorking.TryGetValue(tabId, out var was) && was == working) return;
+        _subagentsWorking[tabId] = working;
+        SubagentsChanged?.Invoke();
+    }
+
+    /// <summary>The open chats with a child still working.</summary>
+    public IReadOnlySet<SessionRef> WithSubagentsWorking()
+    {
+        var refs = new HashSet<SessionRef>();
+        foreach (var (tabId, entry) in _byTab)
+            if (entry.Session.SubagentsWorking && FindTab(tabId) is var (_, tab) && tab.Session is { } s) refs.Add(s);
+        return refs;
     }
 
     /// <summary>Drops the tab's session and loads it afresh from the gateway, as the tab menu's Reload does.
@@ -171,6 +195,7 @@ public sealed class ChatHub : IDisposable
         {
             if (open.Contains(tabId)) continue;
             if (_byTab.TryRemove(tabId, out _)) _ = entry.Session.DetachAsync();
+            if (_subagentsWorking.TryRemove(tabId, out var working) && working) SubagentsChanged?.Invoke();
         }
     }
 

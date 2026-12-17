@@ -91,6 +91,7 @@ public sealed class ChatWindows(IServiceProvider root, TabStore mainTabs, ChatHu
             _ = provider.DisposeAsync().AsTask();
         };
         window.LoadBlazor<App>(provider);
+        if (!headless) EditContextMenu.Install(window);
         Changed?.Invoke();
         return window;
     }

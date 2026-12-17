@@ -684,6 +684,16 @@ public sealed class ChatSession
         get { lock (_lock) return [.. _subagents.All.Select(s => s.Copy())]; }
     }
 
+    /// <summary>A child is still working. A background delegation outlives the turn that started it, so a chat can be
+    /// busy with no turn of its own running.</summary>
+    public bool SubagentsWorking
+    {
+        get { lock (_lock) return _subagents.All.Any(s => s.Live); }
+    }
+
+    /// <summary>The chat is doing something: its own turn, or a child it delegated.</summary>
+    public bool Busy => TurnLive || SubagentsWorking;
+
     // A child the parent stream reports. A new one belongs to the delegate_task call running now (spawn events follow
     // its tool.start); the call's bubble is touched so its card paints the change.
     private bool ApplySubagentLocked(string type, JsonObject? payload)

@@ -20,6 +20,8 @@ public sealed class MainWindow(IServiceProvider services)
             WebPreferences = headless ? new WebPreferences { Offscreen = new OffscreenOptions { DeviceScaleFactor = 2 } } : new WebPreferences(),
         });
         window.LoadBlazor<App>(services);
+        // A headless run must not pop a real menu onto the screen; the self-check builds the menu itself.
+        if (!headless) EditContextMenu.Install(window);
         return window;
     }
 }

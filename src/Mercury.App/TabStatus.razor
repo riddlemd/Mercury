@@ -7,14 +7,22 @@
 }
 else if (_live)
 {
-  <span class="tab-working" title="Working" aria-label="Working"></span>
+  <span class="tab-working" title="@(_ownTurn ? "Working" : "Subagents working")" aria-label="@(_ownTurn ? "Working" : "Subagents working")"></span>
+}
+else if (Color is not null)
+{
+  <span class="tab-color" style="background-color: @Color"></span>
 }
 
 @code {
     [Parameter, EditorRequired] public Guid TabId { get; set; }
 
+    /// <summary>The chat's picked colour, shown while it is idle.</summary>
+    [Parameter] public string? Color { get; set; }
+
     private ChatSession? _session;
     private bool _live;
+    private bool _ownTurn;
     private bool _needsYou;
 
     protected override void OnInitialized()
@@ -35,16 +43,16 @@ else if (_live)
         if (_session is not null) _session.Changed -= OnChanged;
         _session = session;
         _session.Changed += OnChanged;
-        _live = session.TurnLive;
-        _needsYou = session.NeedsInput;
+        (_live, _ownTurn, _needsYou) = (session.Busy, session.TurnLive, session.NeedsInput);
     }
 
-    // Streamed text fires often; this only re-renders when working or waiting-for-you starts or stops.
+    // Streamed text fires often; this only re-renders when working or waiting-for-you starts or stops. A chat whose
+    // own turn ended still works while a child it delegated runs, so the tab keeps spinning for it.
     private void OnChanged(bool _)
     {
-        var (live, needsYou) = (_session?.TurnLive ?? false, _session?.NeedsInput ?? false);
-        if (live == _live && needsYou == _needsYou) return;
-        (_live, _needsYou) = (live, needsYou);
+        var (live, own, needsYou) = (_session?.Busy ?? false, _session?.TurnLive ?? false, _session?.NeedsInput ?? false);
+        if (live == _live && own == _ownTurn && needsYou == _needsYou) return;
+        (_live, _ownTurn, _needsYou) = (live, own, needsYou);
         InvokeAsync(StateHasChanged);
     }
 
