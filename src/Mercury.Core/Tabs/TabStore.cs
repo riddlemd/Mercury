@@ -97,6 +97,17 @@ public sealed class TabStore
         return true;
     });
 
+    /// <summary>Closes every tab; each can be reopened, newest first, as a single close can.</summary>
+    public void CloseAll() => Mutate(() =>
+    {
+        if (_tabs.Count == 0) return false;
+        // Remembered last-to-first so reopening brings the leftmost back first, at its old place.
+        for (var i = _tabs.Count - 1; i >= 0; i--) Remember(_tabs[i], i);
+        _tabs.Clear();
+        _activeId = null;
+        return true;
+    });
+
     /// <summary>Reopens the most recently closed tab where it was (its session focuses instead if it is open again).</summary>
     public ChatTab? ReopenClosed() => Mutate(() =>
     {

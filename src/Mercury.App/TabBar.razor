@@ -1,5 +1,7 @@
 @implements IDisposable
+@using Mercury.Core.Sessions
 @inject TabStore Tabs
+@inject GatewayPool Pool
 @inject IJSRuntime JS
 
 <div class="tabbar" role="tablist" id="tabbar">
@@ -10,6 +12,7 @@
       <div @key="tab.Id" class="tab @(active ? "active" : "") @(tab.Id == _dragging ? "dragging" : "")" role="tab"
            aria-selected="@(active ? "true" : "false")" data-tab="@tab.Id" title="@tab.Title" draggable="true"
            @onclick="() => Tabs.Activate(tab.Id)" @onauxclick="e => Aux(e, tab.Id)"
+           @oncontextmenu="e => ShowMenu(e, tab)" @oncontextmenu:preventDefault
            @ondragstart="() => _dragging = tab.Id" @ondragend="() => _dragging = null"
            @ondragover="() => DragOver(index)" @ondrop="() => Drop(index)">
         <TabStatus TabId="tab.Id" />
@@ -25,12 +28,47 @@
   </button>
   <div class="tabbar-drag"></div>
 </div>
+<ChatActionsMenu Row="_menuRow" TabId="_menuTab" X="_menuX" Y="_menuY" OnClose="CloseMenu" OnNotice="Notice" />
+@if (_notice is { } notice)
+{
+  <div class="panel-notice tab-notice @(notice.Failed ? "failed" : "")" role="status">@notice.Text</div>
+}
 
 @code {
     private IReadOnlyList<ChatTab> _tabs = [];
     private Guid? _active;
     private Guid? _revealed;
     private Guid? _dragging;
+    private SessionRow? _menuRow;
+    private Guid? _menuTab;
+    private double _menuX, _menuY;
+    private (string Text, bool Failed)? _notice;
+    private CancellationTokenSource? _noticeTimer;
+
+    // A tab's menu is its chat's actions plus the tab verbs. A new chat not yet sent has no chat to act on,
+    // so it gets no menu, as in the reference client.
+    private void ShowMenu(MouseEventArgs e, ChatTab tab)
+    {
+        if (tab.Session is not { } s) { CloseMenu(); return; }
+        // The panel's row carries the pin and read state; a chat older than the loaded page falls back to the tab's own.
+        var row = Pool.ChatsFor(s.Gateway)?.Catalog?.FindRow(s.Profile, s.SessionId)
+                  ?? new SessionRow(s.Profile, s.SessionId, tab.Title, null, null, DateTimeOffset.MinValue, 0, false, false) { Gateway = s.Gateway };
+        (_menuRow, _menuTab, _menuX, _menuY) = (row, tab.Id, e.ClientX, e.ClientY);
+    }
+
+    private void CloseMenu() => (_menuRow, _menuTab) = (null, null);
+
+    private async Task Notice((string Text, bool Failed) notice)
+    {
+        _noticeTimer?.Cancel();
+        var timer = _noticeTimer = new CancellationTokenSource();
+        _notice = notice;
+        await InvokeAsync(StateHasChanged);
+        try { await Task.Delay(notice.Failed ? 6000 : 2500, timer.Token); }
+        catch (TaskCanceledException) { return; }
+        _notice = null;
+        await InvokeAsync(StateHasChanged);
+    }
 
     protected override void OnInitialized()
     {

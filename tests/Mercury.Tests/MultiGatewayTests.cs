@@ -379,6 +379,39 @@ public class MultiGatewayHubTests
     }
 
     [Fact]
+    public async Task Given_an_open_tab_When_reloaded_Then_a_fresh_session_takes_its_events_and_the_old_one_does_not()
+    {
+        // Given
+        var tabs = new TabStore();
+        var (local, localWire) = Gateway();
+        await local.ConnectAsync();
+        using var hub = new ChatHub(local, tabs);
+        var tab = tabs.OpenSession(new SessionRef("default", "same"), "a");
+        var old = hub.Get(tab.Id)!;
+        await old.OpenAsync();
+        var ready = new List<Guid>();
+        hub.SessionReady += ready.Add;
+
+        // When
+        await hub.ReloadAsync(tab.Id);
+        var readyOnReload = ready.ToList();
+        var fresh = hub.Get(tab.Id)!;
+        await fresh.OpenAsync();
+        localWire.Push(new JsonObject
+        {
+            ["jsonrpc"] = "2.0", ["method"] = "event",
+            ["params"] = new JsonObject { ["type"] = "message.start", ["session_id"] = "same", ["payload"] = new JsonObject { ["turn_id"] = "t1" } },
+        });
+        for (var i = 0; i < 100 && !fresh.TurnLive; i++) await Task.Delay(10);
+
+        // Then
+        Assert.NotSame(old, fresh);
+        Assert.Equal([tab.Id], readyOnReload);
+        Assert.True(fresh.TurnLive);
+        Assert.False(old.TurnLive);
+    }
+
+    [Fact]
     public async Task Given_a_session_id_on_both_machines_When_one_machine_sends_an_event_Then_only_that_machines_tab_takes_it()
     {
         // Given

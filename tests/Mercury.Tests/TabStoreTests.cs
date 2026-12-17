@@ -229,6 +229,42 @@ public class TabStoreTests
         Assert.Equal(a, store.ActiveId);
     }
 
+    [Fact]
+    public void Given_three_tabs_When_closing_all_Then_none_is_left_and_reopen_brings_them_back_leftmost_first()
+    {
+        // Given
+        var store = With(A, B, C);
+        var changes = 0;
+        store.Changed += () => changes++;
+
+        // When
+        store.CloseAll();
+
+        // Then
+        Assert.Empty(store.Tabs);
+        Assert.Null(store.ActiveId);
+        Assert.Equal(1, changes);
+        store.ReopenClosed();
+        store.ReopenClosed();
+        store.ReopenClosed();
+        Assert.Equal(["a", "b", "c"], Order(store));
+    }
+
+    [Fact]
+    public void Given_no_tabs_When_closing_all_Then_nothing_changes()
+    {
+        // Given
+        var store = new TabStore();
+        var changes = 0;
+        store.Changed += () => changes++;
+
+        // When
+        store.CloseAll();
+
+        // Then
+        Assert.Equal(0, changes);
+    }
+
     [Theory]
     [InlineData(0, new[] { "c", "a", "b" })]
     [InlineData(1, new[] { "a", "c", "b" })]

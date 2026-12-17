@@ -2,6 +2,7 @@
 @inject TabStore Tabs
 @inject GatewayPool Pool
 @inject ChatWindows Windows
+@inject ChatHub Hub
 @inject IJSRuntime JS
 
 @* The chat actions menu, as the reference client's: open, identity, work, then the destructive verbs. One
@@ -38,10 +39,14 @@
     {
       var session = row.Ref;
       var inTab = Tabs.FindBySession(session) is not null;
-      <button role="menuitem" data-action="open-tab" disabled="@inTab" @onclick="() => Run(OpenInTab)">
-        <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 9h18M8 5v4"/></svg>
-        Open in new tab @if (inTab) { <span class="hint">Already open</span> }
-      </button>
+      @* A tab's menu is on a tab already, so it has no "Open in new tab" (as the reference client's). *@
+      @if (TabId is null)
+      {
+        <button role="menuitem" data-action="open-tab" disabled="@inTab" @onclick="() => Run(OpenInTab)">
+          <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 9h18M8 5v4"/></svg>
+          Open in new tab @if (inTab) { <span class="hint">Already open</span> }
+        </button>
+      }
       <button role="menuitem" data-action="new-window" @onclick="() => Run(NewWindow)">
         <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 8h18"/></svg>
         New window @if (Windows.IsOpen(session)) { <span class="hint">Open</span> }
@@ -77,6 +82,32 @@
         <svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
         Export
       </button>
+      @if (TabId is { } tabId)
+      {
+        var tabs = Tabs.Tabs;
+        var index = tabs.ToList().FindIndex(t => t.Id == tabId);
+        <hr />
+        <button role="menuitem" data-action="reload" @onclick="() => Run(() => Hub.ReloadAsync(tabId))">
+          <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>
+          Reload
+        </button>
+        <button role="menuitem" data-action="close" @onclick="() => Run(() => Done(() => Tabs.Close(tabId)))">
+          <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg>
+          Close
+        </button>
+        <button role="menuitem" data-action="close-others" disabled="@(tabs.Count < 2)" @onclick="() => Run(() => Done(() => Tabs.CloseOthers(tabId)))">
+          <svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V5a1 1 0 0 1 1-1h11M11 11l6 6M17 11l-6 6"/></svg>
+          Close others
+        </button>
+        <button role="menuitem" data-action="close-right" disabled="@(index < 0 || index == tabs.Count - 1)" @onclick="() => Run(() => Done(() => Tabs.CloseToTheRight(tabId)))">
+          <svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+          Close to the right
+        </button>
+        <button role="menuitem" data-action="close-all" @onclick="() => Run(() => Done(Tabs.CloseAll))">
+          <svg viewBox="0 0 24 24"><path d="M4 7h12M4 12h9M4 17h6M15 14l5 5M20 14l-5 5"/></svg>
+          Close all
+        </button>
+      }
       <hr />
       <button role="menuitem" data-action="archive" @onclick="() => Run(Archive)">
         <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9M10 13h4"/></svg>
@@ -96,6 +127,9 @@
 
     /// <summary>The chat the menu is open for; null when closed.</summary>
     [Parameter] public SessionRow? Row { get; set; }
+
+    /// <summary>Set when the menu is a tab's (right-click on the tab): adds Reload and the Close verbs.</summary>
+    [Parameter] public Guid? TabId { get; set; }
     [Parameter] public double X { get; set; }
     [Parameter] public double Y { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
@@ -127,6 +161,12 @@
     }
 
     private Task Close() => OnClose.InvokeAsync();
+
+    private static Task Done(Action action)
+    {
+        action();
+        return Task.CompletedTask;
+    }
 
     // The menu closes at once; the work and its notice follow, so a slow gateway never holds the menu open.
     private async Task Run(Func<Task> action)

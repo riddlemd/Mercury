@@ -30,7 +30,9 @@ else if (_live)
 
     private void Bind()
     {
-        if (_session is not null || Hub.Get(TabId) is not { } session) return;
+        // A Reload replaces the tab's session; the dot follows the new one.
+        if (Hub.Get(TabId) is not { } session || ReferenceEquals(session, _session)) return;
+        if (_session is not null) _session.Changed -= OnChanged;
         _session = session;
         _session.Changed += OnChanged;
         _live = session.TurnLive;

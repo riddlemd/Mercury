@@ -622,6 +622,8 @@ body.sorting .statusbar { pointer-events: none; }
 .chats-panel { position: relative; }
 .panel-notice { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 40; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); box-shadow: 0 6px 18px rgb(0 0 0 / .35); font-size: 12.5px; }
 .panel-notice.failed { border-color: var(--destructive, #e5484d); color: var(--destructive, #e5484d); }
+/* A tab menu's notice sits under the tab bar, where the menu was. */
+.tab-notice { position: fixed; left: auto; right: 16px; bottom: auto; top: 52px; z-index: 60; max-width: 360px; }
 /* A chat in a window of its own: no rail, panel or tab bar; a strip at the top clears the traffic lights and drags. */
 .shell.detached { grid-template-columns: minmax(0, 1fr); }
 .titlebar-drag { height: 38px; flex: none; -webkit-app-region: drag; border-bottom: 1px solid var(--border); }

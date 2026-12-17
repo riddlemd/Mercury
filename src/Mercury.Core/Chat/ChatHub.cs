@@ -113,6 +113,16 @@ public sealed class ChatHub : IDisposable
         if (Get(tabId) is { } session) _ = session.OpenAsync();
     }
 
+    /// <summary>Drops the tab's session and loads it afresh from the gateway, as the tab menu's Reload does.
+    /// Only the view is replaced: a running turn goes on, and the new session picks it up.</summary>
+    public async Task ReloadAsync(Guid tabId)
+    {
+        if (!_byTab.TryRemove(tabId, out var old)) { EnsureOpen(tabId); return; }
+        // Detached first, so the old subscription never outlives the new one on the gateway.
+        await old.Session.DetachAsync().ConfigureAwait(false);
+        EnsureOpen(tabId);
+    }
+
     private void OnGatewayChanged(string id, GatewayService gateway)
     {
         if (gateway.State != GatewayState.Connected || gateway.Channel is not { } channel) return;

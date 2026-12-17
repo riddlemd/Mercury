@@ -165,7 +165,8 @@
 
     private void OnSessionReady(Guid tabId)
     {
-        if (tabId != TabId || _session is not null) return;
+        // Also after a Reload, which replaces the tab's session: Bind skips the one already shown.
+        if (tabId != TabId) return;
         InvokeAsync(() => { Bind(Hub.Get(TabId)); _dirty = true; StateHasChanged(); });
     }
 
