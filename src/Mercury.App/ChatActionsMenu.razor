@@ -1,0 +1,226 @@
+@using Mercury.Core.Sessions
+@inject TabStore Tabs
+@inject ChatsService Chats
+@inject ChatWindows Windows
+@inject IJSRuntime JS
+
+@* The chat actions menu, as the reference client's: open, identity, work, then the destructive verbs. One
+   instance serves every row; it opens fixed at the row's ⋯ button so the scrolling panel never clips it. *@
+@if (Row is { } row)
+{
+  <div class="chat-actions-menu" data-popup-open="" role="menu" aria-label="Chat actions" style="left: @(X)px; top: @(Y)px"
+       @ref="_el">
+    <button class="popup-close" data-popup-close hidden @onclick="Close"></button>
+    @if (_renaming)
+    {
+      <form class="rename-form" @onsubmit="Rename" @onsubmit:preventDefault>
+        <label>Rename chat</label>
+        <input @ref="_renameInput" @bind="_title" @bind:event="oninput" placeholder="Untitled chat" aria-label="Chat name" />
+        <p class="muted">Leave empty to clear.</p>
+        <div class="rename-actions">
+          <button type="button" class="btn" @onclick="Close">Cancel</button>
+          <button type="submit" class="btn primary">Rename</button>
+        </div>
+      </form>
+    }
+    else if (_confirmDelete)
+    {
+      <div class="confirm-delete">
+        <p><strong>Delete chat?</strong></p>
+        <p class="muted">This will permanently delete “@row.DisplayTitle”. This cannot be undone.</p>
+        <div class="rename-actions">
+          <button class="btn" @onclick="Close">Cancel</button>
+          <button class="btn danger" data-action="confirm-delete" @onclick="Delete">Delete</button>
+        </div>
+      </div>
+    }
+    else
+    {
+      var session = new SessionRef(row.Profile, row.Id);
+      var inTab = Tabs.FindBySession(session) is not null;
+      <button role="menuitem" data-action="open-tab" disabled="@inTab" @onclick="() => Run(OpenInTab)">
+        <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 9h18M8 5v4"/></svg>
+        Open in new tab @if (inTab) { <span class="hint">Already open</span> }
+      </button>
+      <button role="menuitem" data-action="new-window" @onclick="() => Run(NewWindow)">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 8h18"/></svg>
+        New window @if (Windows.IsOpen(session)) { <span class="hint">Open</span> }
+      </button>
+      <button role="menuitem" data-action="terminal" @onclick="() => Run(OpenInTerminal)">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 10 3 2-3 2M12 15h5"/></svg>
+        Open in terminal
+      </button>
+      <hr />
+      <button role="menuitem" data-action="rename" @onclick="StartRename">
+        <svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4"/></svg>
+        Rename…
+      </button>
+      <button role="menuitem" data-action="pin" @onclick="() => Run(() => Chats.RunActionAsync(row.Profile, a => a.SetPinnedAsync(row.Profile, row.Id, !row.Pinned)))">
+        <svg viewBox="0 0 24 24"><path d="M9 4h6l-1 6 4 4H6l4-4zM12 14v6"/></svg>
+        @(row.Pinned ? "Unpin" : "Pin")
+      </button>
+      <button role="menuitem" data-action="unread" @onclick="() => Run(() => Chats.RunActionAsync(row.Profile, a => a.SetUnreadAsync(row.Profile, row.Id, !row.Unread)))">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/></svg>
+        @(row.Unread ? "Mark as read" : "Mark as unread")
+      </button>
+      <button role="menuitem" data-action="copy-id" @onclick="() => Run(CopyId)">
+        <svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>
+        Copy ID
+      </button>
+      <hr />
+      <button role="menuitem" data-action="branch" @onclick="() => Run(Branch)">
+        <svg viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 4-6 3-12 7"/></svg>
+        Branch
+      </button>
+      <button role="menuitem" data-action="export" @onclick="() => Run(Export)">
+        <svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
+        Export
+      </button>
+      <hr />
+      <button role="menuitem" data-action="archive" @onclick="() => Run(Archive)">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9M10 13h4"/></svg>
+        Archive
+      </button>
+      <button role="menuitem" class="danger" data-action="delete" @onclick="() => _confirmDelete = true">
+        <svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>
+        Delete
+      </button>
+    }
+  </div>
+}
+
+@code {
+    /// <summary>The chat the menu is open for; null when closed.</summary>
+    [Parameter] public SessionRow? Row { get; set; }
+    [Parameter] public double X { get; set; }
+    [Parameter] public double Y { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    /// <summary>What happened, in a word ("Exported to …") or why it failed; the panel shows it briefly.</summary>
+    [Parameter] public EventCallback<(string Text, bool Failed)> OnNotice { get; set; }
+
+    private ElementReference _el;
+    private ElementReference _renameInput;
+    private SessionRow? _shownFor;
+    private bool _renaming;
+    private bool _confirmDelete;
+    private string _title = "";
+    private bool _fit;
+
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(Row, _shownFor)) return;
+        _shownFor = Row;
+        (_renaming, _confirmDelete, _fit) = (false, false, Row is not null);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_fit && Row is not null)
+        {
+            _fit = false;
+            await JS.InvokeVoidAsync("mercury.fitPopup", _el);
+        }
+    }
+
+    private Task Close() => OnClose.InvokeAsync();
+
+    // The menu closes at once; the work and its notice follow, so a slow gateway never holds the menu open.
+    private async Task Run(Func<Task> action)
+    {
+        await Close();
+        try { await action(); }
+        catch (Exception e) { await OnNotice.InvokeAsync((e.Message, true)); }
+    }
+
+    private Task OpenInTab()
+    {
+        Tabs.OpenSession(new SessionRef(Row!.Profile, Row.Id), Row.DisplayTitle);
+        return Task.CompletedTask;
+    }
+
+    private Task NewWindow()
+    {
+        Windows.Open(new SessionRef(Row!.Profile, Row.Id), Row.DisplayTitle);
+        return Task.CompletedTask;
+    }
+
+    private async Task OpenInTerminal()
+    {
+        var row = Row!;
+        await ExternalTerminal.OpenAsync(row.Profile, row.Id);
+    }
+
+    private async Task CopyId()
+    {
+        var id = Row!.Id;
+        await Riftway.Clipboard.WriteTextAsync(id);
+        await OnNotice.InvokeAsync(("Chat ID copied", false));
+    }
+
+    private async Task StartRename()
+    {
+        _title = Row?.Title ?? "";
+        _renaming = true;
+        StateHasChanged();
+        await Task.Yield();
+        await _renameInput.FocusAsync();
+    }
+
+    private async Task Rename()
+    {
+        var (row, title) = (Row!, _title);
+        await Run(async () =>
+        {
+            await Chats.RunActionAsync(row.Profile, a => a.RenameAsync(row.Profile, row.Id, title));
+            if (title.Trim().Length > 0) Tabs.SetTitle(new SessionRef(row.Profile, row.Id), title.Trim());
+            await OnNotice.InvokeAsync(("Renamed", false));
+        });
+    }
+
+    private async Task Branch()
+    {
+        var row = Row!;
+        string branched = "";
+        await Chats.RunActionAsync(row.Profile, async a => branched = await a.BranchAsync(row.Profile, row.Id));
+        Tabs.OpenSession(new SessionRef(row.Profile, branched), $"{row.DisplayTitle} (branch)");
+    }
+
+    private async Task Export()
+    {
+        var row = Row!;
+        var export = await Chats.Actions!.ExportAsync(row.Profile, row.Id);
+        var downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+        var saved = await Riftway.Dialog.ShowSaveDialogAsync(new Riftway.SaveDialogOptions
+        {
+            Title = "Export chat", DefaultPath = Path.Combine(downloads, export.FileName),
+        });
+        if (saved.Canceled || string.IsNullOrEmpty(saved.FilePath)) return;
+        await File.WriteAllTextAsync(saved.FilePath, export.Content);
+        await OnNotice.InvokeAsync(($"Exported to {Path.GetFileName(saved.FilePath)}", false));
+    }
+
+    private async Task Archive()
+    {
+        var row = Row!;
+        await Chats.RunActionAsync(row.Profile, a => a.SetArchivedAsync(row.Profile, row.Id, true));
+        CloseEverywhere(row);
+        await OnNotice.InvokeAsync(("Chat archived", false));
+    }
+
+    private async Task Delete()
+    {
+        var row = Row!;
+        await Run(async () =>
+        {
+            await Chats.RunActionAsync(row.Profile, a => a.DeleteAsync(row.Profile, row.Id));
+            CloseEverywhere(row);
+            await OnNotice.InvokeAsync(("Chat deleted", false));
+        });
+    }
+
+    // An archived or deleted chat leaves the open tabs too, as it left the list.
+    private void CloseEverywhere(SessionRow row)
+    {
+        if (Tabs.FindBySession(new SessionRef(row.Profile, row.Id)) is { } tab) Tabs.Close(tab.Id);
+    }
+}

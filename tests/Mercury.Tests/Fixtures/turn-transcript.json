@@ -1,0 +1,32 @@
+{
+ "session_id": "local-fixture",
+ "rows": [
+  {
+   "role": "user",
+   "text": "Use the terminal tool to run `echo mercury-probe`, then reply with one short sentence that contains a markdown **bold** word.",
+   "timestamp": 1797462709.846998,
+   "row_id": 31458,
+   "row_kind": "message"
+  },
+  {
+   "role": "tool",
+   "name": "terminal",
+   "context": "echo mercury-probe",
+   "tool_call_id": "toolu_01RjZbjyqcqRojUXDMNFnrow",
+   "timestamp": 1797462717.9290628,
+   "args": {
+    "command": "echo mercury-probe"
+   },
+   "row_kind": "message"
+  },
+  {
+   "role": "assistant",
+   "text": "The command printed **mercury-probe**.",
+   "timestamp": 1797462719.032871,
+   "row_id": 31461,
+   "row_kind": "message"
+  }
+ ],
+ "next_cursor": null,
+ "reset": true
+}

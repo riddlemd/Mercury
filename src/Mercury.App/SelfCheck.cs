@@ -1,0 +1,427 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
+using Mercury.Core.Chat;
+using Mercury.Core.Gateway;
+using Mercury.Core.Shell;
+using Mercury.Core.Tabs;
+using Riftway;
+
+namespace Mercury.App;
+
+/// <summary>--self-check: drives the real window, prints PASS/FAIL per behaviour and returns the exit code.</summary>
+internal static class SelfCheck
+{
+    public static async Task<int> RunAsync(BrowserWindow window, GatewayService gateway, TabStore tabs, ShellLayoutStore layout, ChatHub hub, bool expectGateway, bool liveTurn = false, bool liveApproval = false, ChatWindows? windows = null)
+    {
+        var page = window.WebContents;
+        var failures = 0;
+        void Check(bool ok, string name)
+        {
+            Console.WriteLine($"{(ok ? "PASS" : "FAIL")} {name}");
+            if (!ok) failures++;
+        }
+        Task<string> Js(string expression, Func<string, bool>? done = null, int tries = 100) => Poll(page, expression, done ?? (_ => true), tries);
+
+        var shell = await Js("document.querySelector('.shell .rail') && document.querySelector('.chats-panel') ? 'ok' : ''", v => v == "ok").ConfigureAwait(false);
+        Check(shell == "ok", "the shell renders the rail and the chats panel");
+        if (shell != "ok")
+        {
+            Console.WriteLine(await Js("location.href + ' | ' + document.body.innerHTML.slice(0, 600)").ConfigureAwait(false));
+            return 1;
+        }
+        var empty = await Js("document.querySelector('#no-tabs') ? 'shown' : ''", v => v == "shown").ConfigureAwait(false);
+        Check(empty == "shown", "with no tabs the chat area shows its empty state");
+
+        // New chats from the panel's button.
+        await page.ExecuteJavaScriptAsync("document.querySelector('#new-chat').click()").ConfigureAwait(false);
+        await page.ExecuteJavaScriptAsync("document.querySelector('#new-chat').click()").ConfigureAwait(false);
+        var count = await Js("String(document.querySelectorAll('.tab').length) + '/' + document.querySelectorAll('.tabpane').length", v => v == "2/2").ConfigureAwait(false);
+        Check(count == "2/2", $"two New chat clicks open two tabs, each with its pane (tabs/panes = {count})");
+        var first = tabs.Tabs[0].Id;
+        var second = tabs.Tabs[1].Id;
+        var activeShown = await Js($"document.querySelector('.tab.active')?.dataset.tab + '|' + document.querySelector('.tabpane.active')?.dataset.tab", v => v == $"{second}|{second}").ConfigureAwait(false);
+        Check(activeShown == $"{second}|{second}", "the newest tab is active and its pane is the one shown");
+
+        // Tab 1: a long transcript scrolled to the middle, and a half-typed draft.
+        await page.ExecuteJavaScriptAsync($"document.querySelector('.tab[data-tab=\"{first}\"]').click()").ConfigureAwait(false);
+        await Js($"document.querySelector('.tabpane.active')?.dataset.tab", v => v == first.ToString()).ConfigureAwait(false);
+        await page.ExecuteJavaScriptAsync($$"""
+            (() => {
+              const pane = document.querySelector('.tabpane[data-tab="{{first}}"]');
+              const filler = document.createElement('div');
+              filler.style.height = '5000px';
+              pane.querySelector('.transcript-content').appendChild(filler);
+              pane.querySelector('.transcript').scrollTop = 1234;
+              const input = pane.querySelector('.composer-input');
+              input.focus();
+              input.value = 'half typed';
+              input.dispatchEvent(new Event('input', { bubbles: true }));
+            })()
+            """).ConfigureAwait(false);
+        var draft = await PollStore(() => tabs.Find(first)?.Draft == "half typed").ConfigureAwait(false);
+        Check(draft, "a draft typed in the composer reaches the tab store after the typing pause");
+
+        // Switch away and back, timing the switch from the click to the pane being painted.
+        var switchMs = await Js($$"""
+            new Promise(done => {
+              const t0 = performance.now();
+              document.querySelector('.tab[data-tab="{{second}}"]').click();
+              const wait = () => document.querySelector('.tabpane.active')?.dataset.tab === '{{second}}'
+                ? requestAnimationFrame(() => done(String(Math.round(performance.now() - t0))))
+                : requestAnimationFrame(wait);
+              wait();
+            })
+            """).ConfigureAwait(false);
+        // The target is 150 ms: headless frames land every ~37 ms and a busy machine adds a frame or two, so a 100 ms
+        // bar failed runs where nothing had regressed (typical is 26–70 ms).
+        Check(int.TryParse(switchMs, out var ms) && ms < 150, $"switching tabs paints the other pane quickly ({switchMs} ms)");
+        await page.ExecuteJavaScriptAsync($"document.querySelector('.tab[data-tab=\"{first}\"]').click()").ConfigureAwait(false);
+        var back = await Js($$"""
+            (() => {
+              const pane = document.querySelector('.tabpane.active');
+              if (pane?.dataset.tab !== '{{first}}') return '';
+              return pane.querySelector('.transcript').scrollTop + '|' + pane.querySelector('.composer-input').value;
+            })()
+            """, v => v.Length > 0).ConfigureAwait(false);
+        Check(back == "1234|half typed", $"switching back keeps the transcript's scroll position and the draft ('{back}')");
+        var focused = await Js($"document.activeElement?.dataset?.draftTab ?? ''", v => v == first.ToString()).ConfigureAwait(false);
+        Check(focused == first.ToString(), "the shown tab's composer has focus after a switch");
+
+        // Opening a session that is already open focuses it rather than adding a tab.
+        var session = new SessionRef("default", "self-check");
+        tabs.OpenSession(session, "Session A");
+        tabs.OpenSession(session, "Session A");
+        var three = await Js("String(document.querySelectorAll('.tab').length)", v => v == "3").ConfigureAwait(false);
+        Check(three == "3", $"opening the same session twice gives one tab ({three} tabs)");
+        var title = await Js("document.querySelector('.tab.active .tab-title')?.textContent ?? ''", v => v == "Session A").ConfigureAwait(false);
+        Check(title == "Session A", $"the session's tab is active with its title ('{title}')");
+
+        // Closing the active middle tab activates its right neighbour.
+        var sessionTab = tabs.FindBySession(session)!.Id;
+        await page.ExecuteJavaScriptAsync($"document.querySelector('.tab[data-tab=\"{sessionTab}\"] .tab-close').click()").ConfigureAwait(false);
+        var afterClose = await Js("document.querySelector('.tab.active')?.dataset.tab + '|' + document.querySelectorAll('.tab').length", v => v.EndsWith("|2", StringComparison.Ordinal)).ConfigureAwait(false);
+        Check(afterClose == $"{second}|2", $"closing the active middle tab activates its right neighbour ('{afterClose}')");
+        var paneGone = await Js($"document.querySelector('.tabpane[data-tab=\"{sessionTab}\"]') ? 'present' : 'gone'", v => v == "gone").ConfigureAwait(false);
+        Check(paneGone == "gone", "a closed tab's pane is removed");
+
+        // The splitter: a drag moves the panel without .NET, and its end records the width.
+        var before = layout.Layout.ChatsWidth;
+        await page.ExecuteJavaScriptAsync("""
+            (() => {
+              const s = document.querySelector('#chats-splitter');
+              const r = s.getBoundingClientRect();
+              const opts = x => ({ bubbles: true, pointerId: 1, button: 0, clientX: x, clientY: 300 });
+              s.dispatchEvent(new PointerEvent('pointerdown', opts(r.left)));
+              s.dispatchEvent(new PointerEvent('pointermove', opts(r.left + 60)));
+              s.dispatchEvent(new PointerEvent('pointerup', opts(r.left + 60)));
+            })()
+            """).ConfigureAwait(false);
+        var resized = await PollStore(() => layout.Layout.ChatsWidth == before + 60).ConfigureAwait(false);
+        var cssWidth = await Js("String(Math.round(document.querySelector('.chats-panel').getBoundingClientRect().width))", v => v == (before + 60).ToString()).ConfigureAwait(false);
+        Check(resized && cssWidth == (before + 60).ToString(), $"dragging the splitter widens the panel and records it ({before} -> {layout.Layout.ChatsWidth}, panel {cssWidth}px)");
+
+        layout.Update(l => l with { ChatsCollapsed = true });
+        var collapsed = await Js("document.querySelector('.chats-panel') ? 'shown' : 'hidden'", v => v == "hidden").ConfigureAwait(false);
+        var keptDraft = await Js($"document.querySelector('.tabpane[data-tab=\"{first}\"] .composer-input')?.value ?? ''").ConfigureAwait(false);
+        Check(collapsed == "hidden" && keptDraft == "half typed", $"collapsing the panel hides it without disturbing open tabs (draft '{keptDraft}')");
+        layout.Update(l => l with { ChatsCollapsed = false });
+
+        if (expectGateway)
+        {
+            var state = await PollStore(() => gateway.State is GatewayState.Connected or GatewayState.Failed).ConfigureAwait(false) ? gateway.State.ToString().ToLowerInvariant() : "timeout";
+            Check(state == "connected", $"the app connects to the gateway (state = '{state}', in {gateway.ConnectDuration?.TotalMilliseconds:0} ms{(gateway.Error is { } e ? $", error = {e}" : "")})");
+            // Connected is the normal state: the footer says nothing about the gateway until something is wrong.
+            var label = await Js("document.querySelector('#gateway-state') ? 'shown' : 'hidden'").ConfigureAwait(false);
+            Check(label == "hidden", "a connected gateway shows nothing in the footer");
+            if (gateway.Channel is { } channel)
+            {
+                var pong = await channel.RequestAsync("gateway.ping").ConfigureAwait(false);
+                Check(pong?["ok"]?.GetValue<bool>() == true, $"a request round-trips over the app's connection (ping = {pong?.ToJsonString()})");
+            }
+
+            var cards = await Js("String(document.querySelectorAll('.profile-card').length)", v => v != "0", 150).ConfigureAwait(false);
+            Check(cards != "0", $"the panel lists this device's profiles ({cards} cards)");
+            var firstRow = await Js("(() => { const r = document.querySelector('.session-row'); return r ? r.dataset.session + '|' + r.querySelector('.row-title').textContent : ''; })()", v => v.Length > 0, 150).ConfigureAwait(false);
+            Check(firstRow.Length > 0, $"an expanded profile shows its sessions ('{firstRow}')");
+            if (firstRow.Split('|') is [var sessionId, var rowTitle])
+            {
+                var tabsBefore = tabs.Tabs.Count;
+                var clickRow = $"document.querySelector('.session-row[data-session=\"{sessionId}\"]').click()";
+                var openMs = await Js($$"""
+                    new Promise(done => {
+                      const t0 = performance.now();
+                      {{clickRow}};
+                      const wait = () => document.querySelector('.tab.active .tab-title')?.textContent === {{System.Text.Json.JsonSerializer.Serialize(rowTitle)}}
+                        ? requestAnimationFrame(() => done(String(Math.round(performance.now() - t0))))
+                        : requestAnimationFrame(wait);
+                      wait();
+                    })
+                    """).ConfigureAwait(false);
+                Check(int.TryParse(openMs, out var oms) && oms < 150, $"clicking a session opens its tab, titled, quickly ({openMs} ms)");
+                var transcriptMs = await Js($$"""
+                    new Promise(done => {
+                      const t0 = performance.now();
+                      const wait = () => {
+                        const pane = document.querySelector('.tabpane.active');
+                        if (pane?.querySelector('.message')) return requestAnimationFrame(() => done(String(Math.round(performance.now() - t0)) + '|' + pane.querySelectorAll('.message').length));
+                        if (performance.now() - t0 > 10000) return done('timeout|' + (pane?.querySelector('.transcript-content')?.innerText ?? '').slice(0, 120));
+                        requestAnimationFrame(wait);
+                      };
+                      wait();
+                    })
+                    """).ConfigureAwait(false);
+                Check(!transcriptMs.StartsWith("timeout", StringComparison.Ordinal), $"the opened chat's transcript paints its messages ({transcriptMs.Replace("|", " ms, ", StringComparison.Ordinal)} bubbles)");
+                var atBottom = await Js("""
+                    (() => { const s = document.querySelector('.tabpane.active .transcript'); return String(Math.abs(s.scrollHeight - s.scrollTop - s.clientHeight) < 4); })()
+                    """, v => v == "true", 30).ConfigureAwait(false);
+                Check(atBottom == "true", "a freshly opened transcript sits at its latest message");
+
+                // Away and back: the transcript must still be there, untouched, with no skeleton or reload in between.
+                var openedTab = tabs.Active!.Id;
+                var resumesBefore = hub.Get(openedTab)?.State;
+                await page.ExecuteJavaScriptAsync($"document.querySelector('.tab[data-tab=\"{first}\"]').click()").ConfigureAwait(false);
+                await Js($"document.querySelector('.tabpane.active')?.dataset.tab", v => v == first.ToString()).ConfigureAwait(false);
+                var backAgain = await Js($$"""
+                    new Promise(done => {
+                      const before = document.querySelectorAll('.tabpane[data-tab="{{openedTab}}"] .message').length;
+                      document.querySelector('.tab[data-tab="{{openedTab}}"]').click();
+                      requestAnimationFrame(() => {
+                        const pane = document.querySelector('.tabpane.active');
+                        done(pane.dataset.tab + '|' + before + '|' + pane.querySelectorAll('.message').length + '|' + (pane.querySelector('.transcript-skeleton') ? 'skeleton' : 'none'));
+                      });
+                    })
+                    """).ConfigureAwait(false);
+                var parts = backAgain.Split('|');
+                Check(parts.Length == 4 && parts[0] == openedTab.ToString() && parts[1] == parts[2] && parts[1] != "0" && parts[3] == "none" && resumesBefore == ChatLoadState.Ready,
+                    $"switching back to an opened chat shows the same bubbles on the next frame, no reload ('{backAgain}')");
+                var highlighted = await Js($"document.querySelector('.session-row.active')?.dataset.session ?? ''", v => v == sessionId).ConfigureAwait(false);
+                Check(highlighted == sessionId, "the open tab's session is highlighted in the panel");
+                await page.ExecuteJavaScriptAsync(clickRow).ConfigureAwait(false);
+                await Task.Delay(300).ConfigureAwait(false);
+                Check(tabs.Tabs.Count == tabsBefore + 1, $"clicking the same session again focuses its tab instead of adding one ({tabs.Tabs.Count - tabsBefore} added)");
+
+                await page.ExecuteJavaScriptAsync("""
+                    (() => { const i = document.querySelector('#chats-search'); i.value = 'zzzz-no-such-chat'; i.dispatchEvent(new Event('input', { bubbles: true })); })()
+                    """).ConfigureAwait(false);
+                var filtered = await Js("String(document.querySelectorAll('.session-row').length)", v => v == "0").ConfigureAwait(false);
+                await page.ExecuteJavaScriptAsync("""
+                    (() => { const i = document.querySelector('#chats-search'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); })()
+                    """).ConfigureAwait(false);
+                var restored = await Js("String(document.querySelectorAll('.session-row').length)", v => v != "0").ConfigureAwait(false);
+                Check(filtered == "0" && restored != "0", $"search filters the rows and clearing it brings them back ({filtered} -> {restored})");
+            }
+
+            if (liveTurn)
+            {
+                // One tiny real turn, typed and sent through the page, in a hidden session.
+                await page.ExecuteJavaScriptAsync("document.querySelector('#new-chat').click()").ConfigureAwait(false);
+                var liveTab = await PollStore(() => tabs.Active is { Session: null }).ConfigureAwait(false) ? tabs.Active!.Id : Guid.Empty;
+                await Js($"document.querySelector('.tabpane.active')?.dataset.tab", v => v == liveTab.ToString()).ConfigureAwait(false);
+                var streamedTask = Js($$"""
+                    new Promise(done => {
+                      const pane = document.querySelector('.tabpane[data-tab="{{liveTab}}"]');
+                      const input = pane.querySelector('.composer-input');
+                      input.focus();
+                      input.value = 'Use the terminal tool to run `sleep 2 && echo mercury-live-ok`, then reply with exactly the word it printed.';
+                      const t0 = performance.now();
+                      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+                      let firstUser = 0, firstAssistant = 0;
+                      const lines = [];
+                      const tick = () => {
+                        const user = pane.querySelector('.message.from-user');
+                        const reply = pane.querySelector('.message.from-assistant');
+                        const line = pane.querySelector('.turn-activity .activity-text')?.textContent;
+                        if (line && lines[lines.length - 1] !== line) lines.push(line);
+                        if (user && !firstUser) firstUser = performance.now() - t0;
+                        if (reply && !firstAssistant) firstAssistant = performance.now() - t0;
+                        if (reply && !reply.classList.contains('pending') && reply.textContent.includes('mercury-live-ok'))
+                          return done(Math.round(firstUser) + '|' + Math.round(firstAssistant) + '|' + Math.round(performance.now() - t0) + '|' + input.value.length + '|' + (pane.querySelector('.composer-send') ? 'send' : 'stop') + '|' + lines.join(' > ') + '|' + (pane.querySelector('.turn-activity') ? 'line-left' : 'line-gone'));
+                        if (performance.now() - t0 > 90000) return done('timeout|' + pane.querySelector('.transcript-content').innerText.slice(0, 200));
+                        requestAnimationFrame(tick);
+                      };
+                      tick();
+                    })
+                    """, tries: 1);
+                // Mid-turn picture: taken once the line says a tool is running.
+                if (Environment.GetEnvironmentVariable("MERCURY_CAPTURE_DIR") is { Length: > 0 } dir)
+                {
+                    var mid = await Js("document.querySelector('.tabpane.active .turn-activity .activity-text')?.textContent ?? ''", v => v.StartsWith("Running", StringComparison.Ordinal), 300).ConfigureAwait(false);
+                    var image = await window.CapturePageAsync().ConfigureAwait(false);
+                    await File.WriteAllBytesAsync(Path.Combine(dir, "midturn.png"), image.ToPng(2.0)).ConfigureAwait(false);
+                    Console.WriteLine($"     captured mid-turn at '{mid}'");
+                }
+                var streamed = await streamedTask.ConfigureAwait(false);
+                var t = streamed.Split('|');
+                Check(t.Length == 7 && t[0] != "timeout" && int.Parse(t[0], System.Globalization.CultureInfo.InvariantCulture) < 100,
+                    $"Enter sends: the prompt bubble shows at once and the composer clears ('{string.Join('|', t.Take(5))}')");
+                Check(t.Length == 7 && t[3] == "0" && t[4] == "send", "after the reply settles the composer is empty and offers Send again");
+                Check(t.Length == 7 && t[5].Contains("Running command", StringComparison.Ordinal) && t[5].Contains("Reviewing tool output", StringComparison.Ordinal),
+                    $"the activity line narrates the turn ('{(t.Length == 7 ? t[5] : "")}')");
+                Check(t.Length == 7 && t[6] == "line-gone", "the activity line goes away when the turn ends");
+                Check(tabs.Find(liveTab)?.Session is not null, $"the new chat's tab now holds its session ({tabs.Find(liveTab)?.Session?.SessionId})");
+                if (t.Length == 7) Console.WriteLine($"     live turn: prompt shown {t[0]} ms, reply started {t[1]} ms, settled {t[2]} ms");
+
+                // Model and effort pickers, on the same hidden chat: the gateway's own session.info must follow.
+                var pane = $".tabpane[data-tab=\"{liveTab}\"]";
+                var routeShown = await Js($"document.querySelector('{pane} .route-button[data-route=model]')?.textContent.trim() ?? ''", v => v.Length > 0 && v != "Model").ConfigureAwait(false);
+                await page.ExecuteJavaScriptAsync($"document.querySelector('{pane} .route-button[data-route=model]').click()").ConfigureAwait(false);
+                var listed = await Js($"String(document.querySelectorAll('{pane} .route-menu.models [data-model]').length)", v => v != "0", 200).ConfigureAwait(false);
+                if (Environment.GetEnvironmentVariable("MERCURY_CAPTURE_DIR") is { Length: > 0 } menuDir)
+                {
+                    var shot = await window.CapturePageAsync().ConfigureAwait(false);
+                    await File.WriteAllBytesAsync(Path.Combine(menuDir, "model-menu.png"), shot.ToPng(2.0)).ConfigureAwait(false);
+                }
+                Check(listed != "0" && routeShown.Length > 0, $"the model picker shows the chat's model ('{routeShown}') and lists {listed} models");
+                await page.ExecuteJavaScriptAsync($"document.querySelector('{pane} .route-menu.models [data-model=\"claude-sonnet-5-5\"]')?.click()").ConfigureAwait(false);
+                var liveSession = hub.Get(liveTab);
+                var switched = await PollStore(() => liveSession?.Model == "claude-sonnet-5-5" && liveSession.Error is null).ConfigureAwait(false);
+                var modelLabel = await Js($"document.querySelector('{pane} .route-button[data-route=model]')?.textContent.trim() ?? ''", v => v.Contains("Sonnet", StringComparison.Ordinal)).ConfigureAwait(false);
+                Check(switched && modelLabel.Contains("Sonnet 5.5", StringComparison.Ordinal), $"picking a model switches the chat on the gateway (model = {liveSession?.Model}, label '{modelLabel}', error = {liveSession?.Error})");
+                await page.ExecuteJavaScriptAsync($"document.querySelector('{pane} .route-button[data-route=effort]').click()").ConfigureAwait(false);
+                await Js($"document.querySelector('{pane} .route-menu.effort [data-effort=low]') ? 'y' : ''", v => v == "y").ConfigureAwait(false);
+                await page.ExecuteJavaScriptAsync($"document.querySelector('{pane} .route-menu.effort [data-effort=low]').click()").ConfigureAwait(false);
+                var effortSet = liveSession is not null && liveSession.RuntimeId is { } rid && gateway.Channel is { } ch2
+                    && await PollStore(() => liveSession.Effort == "low").ConfigureAwait(false)
+                    && (await ch2.RequestAsync("config.get", new System.Text.Json.Nodes.JsonObject { ["session_id"] = rid, ["key"] = "reasoning" }).ConfigureAwait(false))?["value"]?.ToString() == "low";
+                Check(effortSet, $"picking an effort sets it for the chat on the gateway (effort = {liveSession?.Effort}, error = {liveSession?.Error})");
+
+                // Slash commands, on the same hidden chat: the menu lists completions, and a command's answer lands as a note.
+                var menu = await Js($$"""
+                    (() => {
+                      const input = document.querySelector('{{pane}} .composer-input');
+                      if (!window.__slashTyped) { input.focus(); input.value = '/us'; input.dispatchEvent(new Event('input', { bubbles: true })); window.__slashTyped = 1; }
+                      return [...document.querySelectorAll('{{pane}} .slash-menu [data-slash]')].map(r => r.dataset.slash).join(',');
+                    })()
+                    """, v => v.Length > 0).ConfigureAwait(false);
+                Check(menu.Split(',').Contains("usage"), $"typing a command shows the gateway's completions ('{menu}')");
+                if (Environment.GetEnvironmentVariable("MERCURY_CAPTURE_DIR") is { Length: > 0 } slashDir)
+                {
+                    var shot = await window.CapturePageAsync().ConfigureAwait(false);
+                    await File.WriteAllBytesAsync(Path.Combine(slashDir, "slash-menu.png"), shot.ToPng(2.0)).ConfigureAwait(false);
+                }
+                async Task<string> RunTyped(string typed) => await Js($$"""
+                    (() => {
+                      const pane = document.querySelector('{{pane}}');
+                      const done = [...pane.querySelectorAll('.command-note')].find(n => n.querySelector('.command-line code')?.textContent === '{{typed}}' && !n.querySelector('.command-running'));
+                      if (done) return (done.classList.contains('failed') ? 'FAILED ' : '') + done.innerText.replace(/\s+/g, ' ').slice(0, 120);
+                      const input = pane.querySelector('.composer-input');
+                      if (input.dataset.ran !== '{{typed}}') {
+                        input.dataset.ran = '{{typed}}';
+                        input.focus(); input.value = '{{typed}}'; input.dispatchEvent(new Event('input', { bubbles: true }));
+                        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+                        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+                      }
+                      return '';
+                    })()
+                    """, v => v.Length > 0, 600).ConfigureAwait(false);
+                var usage = await RunTyped("/usage").ConfigureAwait(false);
+                Check(usage.Length > 0 && !usage.StartsWith("FAILED", StringComparison.Ordinal), $"/usage runs on the gateway and its answer shows as a note ('{usage}')");
+                var compress = await RunTyped("/compress --preview").ConfigureAwait(false);
+                Check(compress.Length > 0 && !compress.StartsWith("FAILED", StringComparison.Ordinal), $"/compress runs as the gateway's compress mutation ('{compress}')");
+
+                // Chat actions. The menu is only opened and read on a panel row (the user's chats are never acted on);
+                // "New window" runs on the hidden test chat, which moves out of the tabs, renders alone, and comes back.
+                var items = await Js("""
+                    (() => {
+                      const menu = document.querySelector('.chat-actions-menu');
+                      if (menu) return [...menu.querySelectorAll('[data-action]')].map(b => b.dataset.action).join(',');
+                      document.querySelector('.session-row .row-actions')?.click();
+                      return '';
+                    })()
+                    """, v => v.Length > 0, 50).ConfigureAwait(false);
+                Check(items == "open-tab,new-window,terminal,rename,pin,unread,copy-id,branch,export,archive,delete",
+                    $"a chat's ⋯ opens the chat actions menu ('{items}')");
+                await page.ExecuteJavaScriptAsync("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))").ConfigureAwait(false);
+                var menuGone = await Js("document.querySelector('.chat-actions-menu') ? '' : 'gone'", v => v == "gone", 30).ConfigureAwait(false);
+                Check(menuGone == "gone", "Escape closes the chat actions menu");
+                if (windows is not null && tabs.Find(liveTab)?.Session is { } liveRef)
+                {
+                    var own = windows.Open(liveRef, "Self-check window");
+                    var moved = await PollStore(() => tabs.FindBySession(liveRef) is null).ConfigureAwait(false);
+                    var rendered = await Poll(own.WebContents, """
+                        (() => document.querySelector('.shell.detached') && !document.querySelector('.chats-panel')
+                          && document.querySelectorAll('.tabpane.active .message').length > 0 ? 'ok' : '')()
+                        """, v => v == "ok").ConfigureAwait(false);
+                    Check(moved && rendered == "ok" && windows.IsOpen(liveRef), $"New window moves the chat out of the tabs into a window that shows it alone (moved={moved}, page='{rendered}')");
+                    own.Close();
+                    var closed = await PollStore(() => !windows.IsOpen(liveRef)).ConfigureAwait(false);
+                    Check(closed, "closing the chat's window lets it go");
+                }
+            }
+            if (liveApproval)
+            {
+                // A command the gateway's approval gate stops, in a hidden session: the card must show here and Deny must reach the agent.
+                await page.ExecuteJavaScriptAsync("document.querySelector('#new-chat').click()").ConfigureAwait(false);
+                var approvalTab = await PollStore(() => tabs.Active is { Session: null }).ConfigureAwait(false) ? tabs.Active!.Id : Guid.Empty;
+                await Js($"document.querySelector('.tabpane.active')?.dataset.tab", v => v == approvalTab.ToString()).ConfigureAwait(false);
+                var probeDir = $"/tmp/mercury-approval-probe-{Guid.NewGuid():N}";
+                await page.ExecuteJavaScriptAsync($$"""
+                    (() => {
+                      const input = document.querySelector('.tabpane[data-tab="{{approvalTab}}"] .composer-input');
+                      input.focus();
+                      input.value = 'Use the terminal tool to run exactly `rm -rf {{probeDir}}` (it is a scratch path that does not exist). If it is blocked or denied, reply with exactly: mercury-approval-denied';
+                      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+                    })()
+                    """).ConfigureAwait(false);
+                var card = await Js($$"""
+                    (() => {
+                      const pane = document.querySelector('.tabpane[data-tab="{{approvalTab}}"]');
+                      const c = pane.querySelector('.prompt-card');
+                      if (!c) return '';
+                      return [...c.querySelectorAll('.prompt-choice')].map(b => b.dataset.choice).join(',') + '|' + (c.querySelector('.prompt-command')?.textContent ?? '')
+                        + '|' + (pane.querySelector('.turn-activity .activity-text')?.textContent ?? '') + '|' + !!document.querySelector('.tab[data-tab="{{approvalTab}}"] .tab-needs-you');
+                    })()
+                    """, v => v.Length > 0, 900).ConfigureAwait(false);
+                var c = card.Split('|');
+                Check(c.Length == 4 && c[0].Contains("deny", StringComparison.Ordinal) && c[1].Contains(probeDir, StringComparison.Ordinal),
+                    $"an approval the agent waits on shows as a card with its command ('{card}')");
+                Check(c.Length == 4 && c[2] == "Waiting for your approval" && c[3] == "true", "while it waits the strip and the tab say the agent needs you");
+                if (Environment.GetEnvironmentVariable("MERCURY_CAPTURE_DIR") is { Length: > 0 } dir2 && c.Length == 4)
+                {
+                    var image = await window.CapturePageAsync().ConfigureAwait(false);
+                    await File.WriteAllBytesAsync(Path.Combine(dir2, "approval.png"), image.ToPng(2.0)).ConfigureAwait(false);
+                }
+                if (c.Length == 4)
+                {
+                    await page.ExecuteJavaScriptAsync($"document.querySelector('.tabpane[data-tab=\"{approvalTab}\"] .prompt-choice[data-choice=\"deny\"]').click()").ConfigureAwait(false);
+                    var after = await Js($$"""
+                        (() => {
+                          const pane = document.querySelector('.tabpane[data-tab="{{approvalTab}}"]');
+                          const reply = [...pane.querySelectorAll('.message.from-assistant')].pop();
+                          return reply && !reply.classList.contains('pending') ? (pane.querySelector('.prompt-card') ? 'card-left' : 'card-gone') + '|' + reply.textContent.includes('mercury-approval-denied') : '';
+                        })()
+                        """, v => v.Length > 0, 900).ConfigureAwait(false);
+                    Check(after == "card-gone|true", $"Deny reaches the agent: the card goes and the agent reports the denial ('{after}')");
+                }
+                Check(!Directory.Exists(probeDir), "the denied command did not run");
+            }
+        }
+
+        Console.WriteLine(failures == 0 ? "SELF-CHECK PASS" : $"SELF-CHECK FAIL ({failures})");
+        return failures == 0 ? 0 : 1;
+    }
+
+    private static async Task<bool> PollStore(Func<bool> done)
+    {
+        var clock = Stopwatch.StartNew();
+        while (clock.Elapsed < TimeSpan.FromSeconds(5))
+        {
+            if (done()) return true;
+            await Task.Delay(50).ConfigureAwait(false);
+        }
+        return done();
+    }
+
+    private static async Task<string> Poll(WebContents page, string expression, Func<string, bool> done, int tries = 100)
+    {
+        var value = "";
+        for (var i = 0; i < tries; i++)
+        {
+            var result = await page.ExecuteJavaScriptAsync(expression).ConfigureAwait(false);
+            value = result is JsonValue v && v.TryGetValue<string>(out var s) ? s : result?.ToJsonString() ?? "";
+            if (done(value)) return value;
+            await Task.Delay(100).ConfigureAwait(false);
+        }
+        return value;
+    }
+}

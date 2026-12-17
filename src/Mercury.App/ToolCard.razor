@@ -1,0 +1,80 @@
+<div class="tool-card @StatusClass @(_open ? "open" : "")">
+  <button class="tool-head" @onclick="() => _open = !_open" aria-expanded="@(_open ? "true" : "false")">
+    <span class="tool-status" aria-label="@Part.Status"></span>
+    <span class="tool-name">@DisplayName</span>
+    @if (!string.IsNullOrWhiteSpace(Part.Context))
+    {
+      <span class="tool-context">@Part.Context</span>
+    }
+    <span class="tool-meta">@Meta</span>
+    <svg class="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+  </button>
+  @if (_open)
+  {
+    <div class="tool-detail">
+      @if (!string.IsNullOrEmpty(Part.Args))
+      {
+        <div class="tool-label">Input</div>
+        <pre>@Pretty(Part.Args)</pre>
+      }
+      <div class="tool-label">Output</div>
+      @if (!string.IsNullOrEmpty(Part.Result))
+      {
+        <pre>@Clip(Pretty(Part.Result))</pre>
+      }
+      else
+      {
+        <p class="muted tool-none">@(Part.Status == ToolStatus.Running ? "Running…" : "Not kept in the stored transcript.")</p>
+      }
+    </div>
+  }
+</div>
+
+@code {
+    private const int MaxShown = 20_000;
+
+    [Parameter, EditorRequired] public ToolPart Part { get; set; } = null!;
+    [Parameter] public int Version { get; set; }
+
+    private bool _open;
+    private (ToolPart?, int, bool) _rendered = (null, -1, false);
+
+    // MCP tools arrive as "mcp__server__tool"; show the tool's own name.
+    private string DisplayName => Part.Name.StartsWith("mcp__", StringComparison.Ordinal) ? Part.Name.Split("__")[^1] : Part.Name;
+
+    private string StatusClass => Part.Status switch { ToolStatus.Running => "running", ToolStatus.Failed => "failed", _ => "done" };
+
+    private string Meta => Part.Status switch
+    {
+        ToolStatus.Running => "running",
+        ToolStatus.Failed => "failed",
+        _ => Part.DurationS is { } s ? (s < 1 ? $"{s * 1000:0} ms" : $"{s:0.0} s") : "",
+    };
+
+    private static string Pretty(string text)
+    {
+        var trimmed = text.TrimStart();
+        if (!(trimmed.StartsWith('{') || trimmed.StartsWith('['))) return text;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(text);
+            return System.Text.Json.JsonSerializer.Serialize(doc.RootElement, s_indented);
+        }
+        catch (System.Text.Json.JsonException) { return text; }
+    }
+
+    private static string Clip(string text) => text.Length <= MaxShown ? text : text[..MaxShown] + $"\n… ({text.Length - MaxShown:N0} more characters)";
+
+    private static readonly System.Text.Json.JsonSerializerOptions s_indented = new()
+    {
+        WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    protected override bool ShouldRender()
+    {
+        var now = (Part, Version, _open);
+        if (now == _rendered) return false;
+        _rendered = now;
+        return true;
+    }
+}

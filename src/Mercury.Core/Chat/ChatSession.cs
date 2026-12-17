@@ -1,0 +1,931 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Mercury.Core.Gateway;
+using static Mercury.Core.Chat.TranscriptBuilder;
+
+namespace Mercury.Core.Chat;
+
+public enum ChatLoadState { NotLoaded, Loading, Ready, Failed }
+
+/// <summary>
+/// One tab's conversation. Opening reads the stored transcript (cheap: no agent is built) beside
+/// <c>session.resume</c> (which may take seconds on a cold profile), so rows paint without waiting for the agent.
+/// Events are applied in <c>seq</c> order once the snapshot says where the history ends, so nothing paints twice.
+/// All state changes happen under one lock; <see cref="Changed"/> is raised outside it.
+/// </summary>
+public sealed class ChatSession
+{
+    public const int PageSize = 80;
+
+    private readonly IGatewayRpc _rpc;
+    private readonly Lock _lock = new();
+    private readonly List<ChatMessage> _messages = [];
+    private readonly List<PendingPrompt> _prompts = [];
+    private readonly List<QueuedPrompt> _localQueued = [];
+    private readonly List<QueuedPrompt> _pending = [];
+    private readonly HashSet<string> _seenQueued = [];
+    private readonly Dictionary<string, ChatMessage> _bubbleFor = [];
+    private readonly TurnReducer _reducer;
+    private readonly ActivityTracker _activity = new();
+    private readonly List<GatewayEvent> _early = [];
+    private string? _olderCursor;
+    private long _lastSeq = -1;
+    private bool _attached;
+    private Task? _opening;
+
+    public ChatSession(IGatewayRpc rpc, string profile, string? storedId, bool isDefaultProfile, bool hidden = false)
+    {
+        _rpc = rpc;
+        Profile = profile;
+        StoredId = storedId;
+        IsDefaultProfile = isDefaultProfile;
+        Hidden = hidden;
+        _reducer = new TurnReducer(_messages);
+        State = storedId is null ? ChatLoadState.Ready : ChatLoadState.NotLoaded;
+    }
+
+    public string Profile { get; }
+    public bool IsDefaultProfile { get; }
+
+    /// <summary>A new chat this session mints stays out of every chat list (self-checks).</summary>
+    public bool Hidden { get; }
+
+    /// <summary>The durable id (the panel's row id); null for a new chat until its first prompt.</summary>
+    public string? StoredId { get; private set; }
+
+    /// <summary>The id events and control verbs use; known once attached.</summary>
+    public string? RuntimeId { get; private set; }
+
+    public string? SubscriptionId { get; private set; }
+
+    /// <summary>The model the session runs on, as the gateway names it; the activity strip says what it waits for.</summary>
+    public string? Model { get; private set; }
+
+    /// <summary>The provider the model is served by, as <c>model.options</c> names it (its slug).</summary>
+    public string? Provider { get; private set; }
+
+    /// <summary>The effort level picked for this chat (none, minimal … ultra).</summary>
+    public string? Effort { get; private set; }
+
+    /// <summary>The level actually sent to the model when the route clamps the pick (e.g. xhigh sent as max).</summary>
+    public string? EffortWire { get; private set; }
+
+    public long ExecutionGeneration { get; private set; }
+
+    /// <summary>The session's revision: a policy mutation (model, effort) names the one it was picked against.</summary>
+    public long Revision { get; private set; }
+
+    public ChatLoadState State { get; private set; }
+    public string? Error { get; private set; }
+    public bool HasOlder { get { lock (_lock) return _olderCursor is not null; } }
+    public bool LoadingOlder { get; private set; }
+    public bool TurnLive { get { lock (_lock) return _reducer.TurnLive; } }
+
+    /// <summary>What the agent is waiting on the person for (approvals, questions), oldest first.</summary>
+    public IReadOnlyList<PendingPrompt> Prompts { get { lock (_lock) return [.. _prompts]; } }
+
+    /// <summary>Context, cache and approval gauges for the footer.</summary>
+    public SessionMeter Meter { get { lock (_lock) return _meter; } }
+
+    private SessionMeter _meter = new();
+
+    /// <summary>True while a prompt waits on the person: the tab and the strip say so.</summary>
+    public bool NeedsInput { get { lock (_lock) return _prompts.Count > 0; } }
+
+    /// <summary>Raised after any change. <paramref name="structural"/> false means only streamed text grew (coalesce repaints).</summary>
+    public event Action<bool>? Changed;
+
+    /// <summary>The minted session's ids, once a new chat's first prompt creates it.</summary>
+    public event Action<string>? Created;
+
+    public IReadOnlyList<ChatMessage> Messages { get { lock (_lock) return [.. _messages]; } }
+
+    // Only the default profile omits the selector: the host-scoped socket serves siblings by name.
+    private JsonObject Scoped(JsonObject p)
+    {
+        if (!IsDefaultProfile) p["profile"] = Profile;
+        return p;
+    }
+
+    /// <summary>Loads the transcript and attaches; repeated calls share the one open.</summary>
+    public Task OpenAsync()
+    {
+        lock (_lock)
+        {
+            if (StoredId is null || State is ChatLoadState.Ready && _attached) return Task.CompletedTask;
+            return _opening ??= OpenCoreAsync();
+        }
+    }
+
+    private async Task OpenCoreAsync()
+    {
+        Set(() => { State = ChatLoadState.Loading; Error = null; });
+        var transcript = ReadPageAsync(null);
+        var resume = _rpc.RequestAsync("session.resume", Scoped(new JsonObject
+        {
+            ["session_id"] = StoredId, ["source"] = "desktop", ["omit_messages"] = true, ["defer_history"] = true, ["cols"] = 96,
+        }));
+
+        try
+        {
+            var (rows, cursor) = await transcript.ConfigureAwait(false);
+            Set(() =>
+            {
+                // A live turn may already have painted into the list; history goes in front of it.
+                _messages.InsertRange(0, TranscriptBuilder.Build(rows));
+                _olderCursor = cursor;
+                State = ChatLoadState.Ready;
+            });
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
+        {
+            Set(() => { State = ChatLoadState.Failed; Error = e.Message; });
+        }
+
+        try
+        {
+            var snapshot = await resume.ConfigureAwait(false) as JsonObject;
+            await AdoptSnapshotAsync(snapshot).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
+        {
+            Set(() => { if (State != ChatLoadState.Ready) State = ChatLoadState.Failed; Error = $"Couldn't attach: {e.Message}"; });
+        }
+        finally
+        {
+            lock (_lock) _opening = null;
+        }
+    }
+
+    private async Task AdoptSnapshotAsync(JsonObject? snapshot)
+    {
+        if (snapshot is null) return;
+        var running = snapshot["running"]?.GetValueKind() == JsonValueKind.True;
+        var generation = Long(snapshot["execution_generation"]) ?? 0;
+        var lastSeq = Long(snapshot["last_sequence"]) ?? 0;
+        var replay = running ? await ReadInFlightTurnAsync(snapshot, generation, lastSeq).ConfigureAwait(false) : [];
+        // The ring holds the turn from its start: it rebuilds the live bubble, replacing the turn's partial stored rows.
+        var ringOwnsTurn = replay.Any(e => e.Type == "message.start");
+
+        lock (_lock)
+        {
+            RuntimeId = Str(snapshot, "session_id") ?? StoredId;
+            StoredId = Str(snapshot, "stored_session_id") ?? StoredId;
+            SubscriptionId = Str(snapshot, "subscription_id");
+            ExecutionGeneration = generation;
+            _lastSeq = lastSeq;
+            _attached = true;
+            AdoptRouteLocked(snapshot["info"] as JsonObject);
+            Revision = Math.Max(Revision, Long(snapshot["revision"]) ?? 0);
+            foreach (var ev in replay)
+            {
+                // Without the turn's start the stored rows already hold its text; replay only what they lack.
+                if (ringOwnsTurn || ev.Type is not ("message.delta" or "message.interim" or "reasoning.delta" or "reasoning.available"))
+                    _reducer.Apply(ev);
+                _activity.Apply(ev.Type, ev.Payload as JsonObject);
+                ApplyPromptEventLocked(ev);
+            }
+            if (snapshot["pending"] is JsonArray queue) ApplyPendingLocked(queue);
+            _meter = _meter.Apply("session.info", snapshot["info"] as JsonObject);
+            // The snapshot lists every prompt still open, whatever the ring still holds.
+            foreach (var entry in (snapshot["prompts"] as JsonArray ?? []).OfType<JsonObject>())
+                if (PendingPrompt.FromEvent(entry) is { } prompt) AddPromptLocked(prompt);
+            foreach (var entry in (snapshot["open_requests"] as JsonArray ?? []).OfType<JsonObject>())
+                if (entry["id"] is { } id && Str(entry, "method") is { } method && entry["params"] is JsonObject ps
+                    && PendingPrompt.FromRequest(new GatewayServerRequest(id.DeepClone(), method, (JsonObject)ps.DeepClone())) is { } open)
+                    AddPromptLocked(open);
+            if (ringOwnsTurn) DropStoredCopyOfLiveTurn(_messages);
+            if (running && !_reducer.TurnLive)
+            {
+                _reducer.Apply(new GatewayEvent("message.start", RuntimeId, new JsonObject(), null));
+                if (_activity.Current is null) _activity.Apply("message.start", null);
+            }
+            // The turn began when its prompt was stored; the replayed frames carry no clock of their own.
+            if (running) _activity.StartedAt(_messages.LastOrDefault(m => m.Role == ChatRole.User)?.Timestamp);
+            // ApplyLocked fences anything at or below the snapshot's last sequence.
+            foreach (var ev in _early.OrderBy(e => e.Seq ?? long.MaxValue)) ApplyLocked(ev);
+            _early.Clear();
+        }
+        Changed?.Invoke(true);
+    }
+
+    /// <summary>
+    /// The running turn's frames from the gateway's replay ring (it holds the last ~512). The request must carry the
+    /// snapshot's <c>replay_epoch</c> and a cursor the ring still covers, or it answers <c>snapshot_required</c> with no
+    /// events; a wide window is tried first, then narrower ones.
+    /// </summary>
+    private async Task<List<GatewayEvent>> ReadInFlightTurnAsync(JsonObject snapshot, long generation, long lastSeq)
+    {
+        foreach (var window in (long[])[500, 250, 100, 30])
+        {
+            try
+            {
+                var since = await _rpc.RequestAsync("session.events.since", Scoped(new JsonObject
+                {
+                    ["session_id"] = Str(snapshot, "session_id"),
+                    ["last_sequence"] = Math.Max(0, lastSeq - window),
+                    ["replay_epoch"] = Str(snapshot, "replay_epoch"),
+                }), TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                if (since?["snapshot_required"]?.GetValueKind() == JsonValueKind.True) continue;
+                List<GatewayEvent> frames = [];
+                foreach (var node in since?["events"] as JsonArray ?? [])
+                    if (node is JsonObject ev && Str(ev, "type") is { } type && Long(ev["execution_generation"]) == generation && Long(ev["seq"]) <= lastSeq)
+                        frames.Add(new GatewayEvent(type, Str(ev, "session_id"), ev["payload"], ev));
+                return [.. frames.OrderBy(e => e.Seq)];
+            }
+            catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException)
+            {
+                return [];
+            }
+        }
+        return [];
+    }
+
+    /// <summary>
+    /// The in-flight turn persists rows as it goes, so the transcript may hold a partial copy of the turn the ring just
+    /// rebuilt. The stored bubble right before the live one goes only when everything in it is in the live one (its
+    /// tool calls by id, its text and thinking by content): a finished earlier answer never matches and stays.
+    /// </summary>
+    private static void DropStoredCopyOfLiveTurn(List<ChatMessage> messages)
+    {
+        var live = messages.FindLastIndex(m => m is { Role: ChatRole.Assistant, Pending: true });
+        if (live < 1 || messages[live - 1] is not { Role: ChatRole.Assistant, Pending: false } stored) return;
+        static string Squash(string s) => string.Concat(s.Where(c => !char.IsWhiteSpace(c)));
+        var liveTools = messages[live].Parts.OfType<ToolPart>().Select(t => t.ToolId).ToHashSet();
+        var liveText = Squash(string.Concat(messages[live].Parts.Select(p => p switch { TextPart t => t.Text, ReasoningPart r => r.Text, _ => "" })));
+        var covered = stored.Parts.All(p => p switch
+        {
+            ToolPart t => liveTools.Contains(t.ToolId),
+            TextPart t => liveText.Contains(Squash(t.Text), StringComparison.Ordinal),
+            ReasoningPart r => liveText.Contains(Squash(r.Text), StringComparison.Ordinal),
+            _ => false,
+        });
+        if (covered && stored.Parts.Count > 0) messages.RemoveAt(live - 1);
+    }
+
+    /// <summary>Reads one page of history, newest first: rows come back oldest first inside the page.</summary>
+    private async Task<(List<JsonNode?> Rows, string? Cursor)> ReadPageAsync(string? cursor)
+    {
+        var page = await _rpc.RequestAsync("session.transcript", Scoped(new JsonObject
+        {
+            ["session_id"] = StoredId, ["order"] = "latest", ["limit"] = PageSize, ["cursor"] = cursor,
+        })).ConfigureAwait(false);
+        return ([.. page?["rows"] as JsonArray ?? []], Str(page as JsonObject, "next_cursor"));
+    }
+
+    /// <summary>Prepends the next older page. Returns how many bubbles were added (0 when none are left).</summary>
+    public async Task<int> LoadOlderAsync()
+    {
+        string? cursor;
+        lock (_lock)
+        {
+            if (_olderCursor is null || LoadingOlder) return 0;
+            cursor = _olderCursor;
+            LoadingOlder = true;
+        }
+        try
+        {
+            var (rows, next) = await ReadPageAsync(cursor).ConfigureAwait(false);
+            var older = TranscriptBuilder.Build(rows);
+            int added = 0;
+            Set(() =>
+            {
+                // A turn split across the page edge: its tool rows end this page and its bubble starts the shown list.
+                if (older.Count > 0 && _messages.Count > 0 && older[^1].Role == ChatRole.Assistant && _messages[0].Role == ChatRole.Assistant && _messages[0].Parts.Count > 0 && !_messages[0].Pending)
+                {
+                    _messages[0].Parts.InsertRange(0, older[^1].Parts);
+                    _messages[0].Touch();
+                    older.RemoveAt(older.Count - 1);
+                }
+                _messages.InsertRange(0, older);
+                _olderCursor = next;
+                added = older.Count;
+            });
+            return added;
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException)
+        {
+            Set(() => Error = e.Message);
+            return 0;
+        }
+        finally
+        {
+            Set(() => LoadingOlder = false);
+        }
+    }
+
+    /// <summary>Sends a prompt; a new chat mints its session first. The prompt shows at once, unconfirmed.</summary>
+    public async Task SendAsync(string text)
+    {
+        text = text.Trim();
+        if (text.Length == 0) return;
+        ChatMessage? prompt = null;
+        QueuedPrompt? local = null;
+        bool turnAlreadyLive = false;
+        Set(() =>
+        {
+            turnAlreadyLive = _reducer.TurnLive;
+            // Behind a running turn the message waits in the queue strip, not the transcript: it joins the transcript
+            // when its own turn starts, so it never lands in the middle of the reply still streaming.
+            if (turnAlreadyLive) _localQueued.Add(local = new QueuedPrompt($"local-{Guid.NewGuid():N}", text, Local: true));
+            else
+            {
+                prompt = _reducer.AddPrompt(text);
+                _activity.Sending();
+            }
+        });
+        try
+        {
+            if (RuntimeId is null && StoredId is null)
+            {
+                var create = new JsonObject { ["source"] = "gui", ["request_id"] = Guid.NewGuid().ToString() };
+                if (Hidden) create["hidden"] = true;
+                var snapshot = await _rpc.RequestAsync("session.create", Scoped(create)).ConfigureAwait(false) as JsonObject;
+                lock (_lock)
+                {
+                    RuntimeId = Str(snapshot, "session_id");
+                    AdoptRouteLocked(snapshot?["info"] as JsonObject);
+                    Revision = Math.Max(Revision, Long(snapshot?["revision"]) ?? 0);
+                    StoredId = Str(snapshot, "stored_session_id") ?? RuntimeId;
+                    SubscriptionId = Str(snapshot, "subscription_id");
+                    ExecutionGeneration = Long(snapshot?["execution_generation"]) ?? 0;
+                    _lastSeq = Long(snapshot?["last_sequence"]) ?? 0;
+                    _attached = true;
+                    _meter = _meter.Apply("session.info", snapshot?["info"] as JsonObject);
+                }
+                if (StoredId is { } id) Created?.Invoke(id);
+                await ApplyPendingRouteAsync().ConfigureAwait(false);
+            }
+            else if (!_attached)
+            {
+                await OpenAsync().ConfigureAwait(false);
+            }
+            var receipt = await _rpc.RequestAsync("prompt.submit", Scoped(new JsonObject
+            {
+                ["session_id"] = RuntimeId ?? StoredId, ["text"] = text, ["submission_id"] = Guid.NewGuid().ToString(),
+            })).ConfigureAwait(false) as JsonObject;
+            var status = Str(receipt, "status");
+            var admission = Str(receipt, "admission_id");
+            Set(() =>
+            {
+                if (local is not null) _localQueued.Remove(local);
+                if (status == "terminal")
+                {
+                    if (prompt is not null) _reducer.FailPrompt(prompt, Str(receipt, "outcome") ?? "The gateway refused the prompt.");
+                    else Error = $"Couldn't queue the message: {Str(receipt, "outcome") ?? "refused"}";
+                    return;
+                }
+                if (admission is not null)
+                {
+                    if (prompt is not null) _bubbleFor[admission] = prompt;
+                    else
+                    {
+                        _seenQueued.Add(admission);
+                        // The queue strip shows it until the gateway's pending list does (or its turn already began).
+                        if (status == "started") StartQueuedLocked(admission, text);
+                        else if (_pending.All(q => q.Id != admission)) _pending.Add(new QueuedPrompt(admission, text));
+                    }
+                }
+                if (status == "queued" && turnAlreadyLive) _activity.Queued();
+                else if (_activity.Current?.Kind == ActivityKind.Sending) _activity.Apply("message.start", null);
+            });
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
+        {
+            Set(() =>
+            {
+                if (local is not null)
+                {
+                    _localQueued.Remove(local);
+                    Error = $"Couldn't queue the message: {e.Message}";
+                }
+                if (prompt is not null) _reducer.FailPrompt(prompt, e.Message);
+                if (!_reducer.TurnLive) _activity.Clear();
+            });
+        }
+    }
+
+    /// <summary>Messages waiting behind the running turn, in send order: ours still in flight, then the gateway's queue.</summary>
+    public IReadOnlyList<QueuedPrompt> Queued
+    {
+        // A send whose row the gateway already lists (its receipt still on the way) shows once.
+        get { lock (_lock) return [.. _localQueued.Where(l => _pending.All(p => p.Text != l.Text)), .. _pending]; }
+    }
+
+    /// <summary>Withdraws a queued message before its turn starts.</summary>
+    public Task RemoveQueuedAsync(QueuedPrompt queued) => QueuedActionAsync(queued, "prompt.cancel", new JsonObject(), "remove");
+
+    /// <summary>Hands a queued message to the running turn now, instead of waiting for it to end.</summary>
+    public Task SteerQueuedAsync(QueuedPrompt queued) => QueuedActionAsync(queued, "prompt.steer_queued", new JsonObject(), "send");
+
+    /// <summary>Replaces a queued message's text (the gateway re-queues it at the back under a new id).</summary>
+    public Task EditQueuedAsync(QueuedPrompt queued, string text) =>
+        text.Trim() is { Length: > 0 } t
+            ? QueuedActionAsync(queued, "prompt.replace_queued", new JsonObject { ["text"] = t, ["submission_id"] = Guid.NewGuid().ToString() }, "edit")
+            : RemoveQueuedAsync(queued);
+
+    // The row goes (or changes) at once; the next pending list from the gateway is the truth either way.
+    private async Task QueuedActionAsync(QueuedPrompt queued, string method, JsonObject extra, string verb)
+    {
+        if (queued.Local || RuntimeId is null) return;
+        Set(() => _pending.RemoveAll(q => q.Id == queued.Id));
+        extra["session_id"] = RuntimeId;
+        extra["admission_id"] = queued.Id;
+        try { await _rpc.RequestAsync(method, Scoped(extra)).ConfigureAwait(false); }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
+        {
+            Set(() =>
+            {
+                if (_pending.All(q => q.Id != queued.Id)) _pending.Insert(0, queued);
+                Error = $"Couldn't {verb} the queued message: {e.Message}";
+            });
+        }
+    }
+
+    // The gateway's queue as of this session.info / snapshot. A queued row seen here and later reported started is a
+    // turn beginning: its message joins the transcript then. Rows first seen already started (the turn running when
+    // the chat opened) are in the stored transcript, and a row steered into the running turn has no turn of its own.
+    private bool ApplyPendingLocked(JsonArray pending)
+    {
+        var queued = new List<QueuedPrompt>();
+        var changed = false;
+        foreach (var entry in pending.OfType<JsonObject>())
+        {
+            if (QueuedPrompt.FromPending(entry) is not var (row, status, steering)) continue;
+            if (status == "queued")
+            {
+                queued.Add(row);
+                _seenQueued.Add(row.Id);
+            }
+            else if (status == "started" && !steering && _seenQueued.Contains(row.Id) && !_bubbleFor.ContainsKey(row.Id))
+            {
+                StartQueuedLocked(row.Id, row.Text);
+                changed = true;
+            }
+        }
+        if (!queued.SequenceEqual(_pending)) changed = true;
+        _pending.Clear();
+        _pending.AddRange(queued);
+        return changed;
+    }
+
+    private void StartQueuedLocked(string admission, string text)
+    {
+        if (_bubbleFor.ContainsKey(admission)) return;
+        _bubbleFor[admission] = _reducer.AddStartedPrompt(text);
+    }
+
+    /// <summary>Stops the running turn. The stream's <c>message.complete {status: interrupted}</c> settles the bubble.</summary>
+    public async Task InterruptAsync()
+    {
+        if (RuntimeId is null) return;
+        try
+        {
+            await _rpc.RequestAsync("session.interrupt", Scoped(new JsonObject
+            {
+                ["session_id"] = RuntimeId, ["execution_generation"] = ExecutionGeneration,
+            })).ConfigureAwait(false);
+        }
+        catch (GatewayRpcException e)
+        {
+            Set(() => Error = $"Couldn't stop: {e.Message}");
+        }
+    }
+
+    /// <summary>The tab closed: drop this subscription, leaving the session alive on the gateway (no end reason).</summary>
+    public async Task DetachAsync()
+    {
+        string? runtime, subscription;
+        lock (_lock) (runtime, subscription) = (RuntimeId, SubscriptionId);
+        if (runtime is null || subscription is null) return;
+        try
+        {
+            await _rpc.RequestAsync("session.detach", Scoped(new JsonObject { ["session_id"] = runtime, ["subscription_id"] = subscription }), TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException) { }
+    }
+
+    /// <summary>An event for this session (routed by id). Events from before the snapshot wait for it.</summary>
+    public void HandleEvent(GatewayEvent e)
+    {
+        TurnChange change;
+        lock (_lock)
+        {
+            if (!_attached)
+            {
+                if (_early.Count < 4096) _early.Add(e);
+                return;
+            }
+            change = ApplyLocked(e);
+        }
+        if (change != TurnChange.None) Changed?.Invoke(change == TurnChange.Structure);
+    }
+
+    private TurnChange ApplyLocked(GatewayEvent e)
+    {
+        if (e.Seq is { } seq)
+        {
+            if (seq <= _lastSeq) return TurnChange.None; // already in the snapshot, or a replay of a frame we applied
+            _lastSeq = seq;
+        }
+        if (e.ExecutionGeneration is { } generation && generation > ExecutionGeneration) ExecutionGeneration = generation;
+        if (e.Type == "session.info" && e.Payload?["execution_generation"] is { } g && Long(g) is { } gen && gen > ExecutionGeneration)
+            ExecutionGeneration = gen;
+        var routeMoved = e.Type == "session.info" && AdoptRouteLocked(e.Payload as JsonObject);
+        if (e.Type == "session.updated" && Long(e.Payload?["revision"]) is { } rev && rev > Revision) Revision = rev;
+        var change = _reducer.Apply(e);
+        if (routeMoved && change == TurnChange.None) change = TurnChange.Text;
+        var activityMoved = _activity.Apply(e.Type, e.Payload as JsonObject);
+        if (ApplyPromptEventLocked(e)) change = TurnChange.Structure;
+        var meter = _meter.Apply(e.Type, e.Payload as JsonObject);
+        if (meter != _meter) { _meter = meter; if (change == TurnChange.None) change = TurnChange.Text; }
+        if (e.Type == "session.info" && e.Payload?["pending"] is JsonArray pending && ApplyPendingLocked(pending)) change = TurnChange.Structure;
+        if (!_reducer.TurnLive && _activity.Current is not null) { _activity.Clear(); activityMoved = true; }
+        return change == TurnChange.None && activityMoved ? TurnChange.Text : change;
+    }
+
+    // The route fields of a session.info (or a snapshot's info); fields the frame leaves out keep their value.
+    private bool AdoptRouteLocked(JsonObject? info)
+    {
+        if (info is null) return false;
+        var before = (Model, Provider, Effort, EffortWire);
+        Model = Str(info, "model") ?? Model;
+        Provider = Str(info, "provider") ?? Provider;
+        Effort = Str(info, "reasoning_effort") ?? Effort;
+        if (Long(info["revision"]) is { } revision && revision > Revision) Revision = revision;
+        if (info.ContainsKey("reasoning_effort_wire") || info.ContainsKey("reasoning_effort")) EffortWire = Str(info, "reasoning_effort_wire");
+        return before != (Model, Provider, Effort, EffortWire);
+    }
+
+    /// <summary>What this chat can switch to. Asked each time the picker opens: providers sign in and out.</summary>
+    public async Task<ModelCatalog?> LoadModelsAsync()
+    {
+        var scope = new JsonObject();
+        if (RuntimeId is { } id) scope["session_id"] = id;
+        try { return ModelCatalog.Parse(await _rpc.RequestAsync("model.options", Scoped(scope), TimeSpan.FromSeconds(20)).ConfigureAwait(false) as JsonObject); }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or TimeoutException)
+        {
+            Set(() => Error = $"Couldn't list models: {e.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>Switches this chat to <paramref name="model"/> (the CLI's <c>/model</c>, session scope). A chat not
+    /// created yet keeps the pick and applies it when its first message creates it.</summary>
+    public Task SwitchModelAsync(ModelChoice model)
+    {
+        var before = (Model, Provider);
+        Set(() => { Model = model.Id; Provider = model.Provider; });
+        if (RuntimeId is null) { _pendingModel = model; return Task.CompletedTask; }
+        var payload = new JsonObject { ["model"] = model.Id, ["provider"] = model.Provider };
+        // Picking a model the gateway asked to confirm (cost, data policy, large context) again is the confirmation.
+        if (_confirm is { } c && c.Model == model) payload["confirm"] = c.Token;
+        _confirm = null;
+        return MutateAsync("model", payload, "switch model", () => (Model, Provider) = before, model);
+    }
+
+    private (ModelChoice Model, string Token)? _confirm;
+
+    // The owner's policy mutation for this chat, fenced on the revision and generation the pick was made against.
+    // A pick during a running turn is held for the next one; the session.info that follows repaints the route.
+    private async Task MutateAsync(string operation, JsonObject payload, string verb, Action restore, ModelChoice? model = null)
+    {
+        long revision, generation;
+        lock (_lock) (revision, generation) = (Revision, ExecutionGeneration);
+        try
+        {
+            // A sibling profile's chat needs its selector here too: without it the owner looks in the default profile.
+            var result = await _rpc.RequestAsync("session.mutate", Scoped(new JsonObject
+            {
+                ["session_id"] = RuntimeId, ["request_id"] = Guid.NewGuid().ToString(), ["operation"] = operation,
+                ["expected_revision"] = revision, ["expected_generation"] = generation, ["payload"] = payload,
+            })).ConfigureAwait(false) as JsonObject;
+            Set(() =>
+            {
+                // A committed policy change moves both fences; the next pick must name the new ones.
+                if (Long(result?["revision"]) is { } rev && rev > Revision) Revision = rev;
+                if (Long(result?["execution_generation"]) is { } gen && gen > ExecutionGeneration) ExecutionGeneration = gen;
+                if (Str(result, "status") == "confirmation_required" && model is not null && Str(result, "confirm") is { } token)
+                {
+                    restore();
+                    _confirm = (model, token);
+                    var why = (result!["warnings"] as JsonArray)?.OfType<JsonObject>().Select(w => Str(w, "message") ?? Str(w, "kind")).OfType<string>().FirstOrDefault();
+                    Error = $"{ModelCatalog.ConfirmText(model, why)}";
+                }
+            });
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
+        {
+            Set(() => { restore(); Error = $"Couldn't {verb}: {e.Message}"; });
+        }
+    }
+
+    /// <summary>Sets this chat's effort level (the CLI's <c>/reasoning</c>, session scope).</summary>
+    public Task SetEffortAsync(string effort)
+    {
+        var before = (Effort, EffortWire);
+        Set(() => { Effort = effort; EffortWire = null; });
+        if (RuntimeId is null) { _pendingEffort = effort; return Task.CompletedTask; }
+        // config.set rather than session.mutate: the owner turns it into the fenced mutation itself, and it also
+        // clears a typed /reasoning override that would otherwise shadow the pick.
+        return RouteCommandAsync("config.set", new JsonObject { ["key"] = "reasoning", ["value"] = effort, ["scope"] = "session" },
+            "change effort", () => (Effort, EffortWire) = before);
+    }
+
+    private ModelChoice? _pendingModel;
+    private string? _pendingEffort;
+
+    // The pick shows at once; a refusal puts the old pick back with the gateway's reason.
+    private async Task RouteCommandAsync(string method, JsonObject args, string verb, Action restore)
+    {
+        args["session_id"] = RuntimeId;
+        try { await _rpc.RequestAsync(method, Scoped(args)).ConfigureAwait(false); }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
+        {
+            Set(() => { restore(); Error = $"Couldn't {verb}: {e.Message}"; });
+        }
+    }
+
+    // A chat created by its first message takes the model and effort picked before it existed.
+    private async Task ApplyPendingRouteAsync()
+    {
+        if (Interlocked.Exchange(ref _pendingModel, null) is { } model) await SwitchModelAsync(model).ConfigureAwait(false);
+        if (Interlocked.Exchange(ref _pendingEffort, null) is { } effort) await SetEffortAsync(effort).ConfigureAwait(false);
+    }
+
+    /// <summary>Your own messages in this chat, oldest first, for Up-arrow recall in the composer: loaded rows and
+    /// this session's sends, blanks dropped, a message repeated back-to-back kept once.</summary>
+    public IReadOnlyList<string> PromptHistory()
+    {
+        lock (_lock)
+        {
+            var history = new List<string>();
+            // Commands typed in this session are recalled too, in the order they were run.
+            foreach (var text in _messages.Select(m => m switch
+                     {
+                         { Command: { } command } => command,
+                         { Role: ChatRole.User, Error: null } => m.PlainText.Trim(),
+                         _ => "",
+                     }))
+                if (text.Length > 0 && (history.Count == 0 || history[^1] != text)) history.Add(text);
+            return history;
+        }
+    }
+
+    /// <summary>Completions for a partly typed command ("/co" → compress, compact, context …), for the composer's menu.</summary>
+    public async Task<IReadOnlyList<SlashCompletion>> CompleteCommandAsync(string text)
+    {
+        var p = new JsonObject { ["text"] = text };
+        if (RuntimeId is { } id) p["session_id"] = id;
+        try { return SlashCommands.ParseCompletions(await _rpc.RequestAsync("complete.slash", Scoped(p), TimeSpan.FromSeconds(5)).ConfigureAwait(false)); }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or TimeoutException) { return []; }
+    }
+
+    /// <summary>
+    /// Runs what was typed when it is a slash command (else sends it as a message). The answer lands as a local note
+    /// under the command; a command that is the window's to act on (new chat, model picker) comes back as an outcome.
+    /// </summary>
+    public async Task<CommandOutcome> RunCommandAsync(string typed)
+    {
+        if (SlashCommands.Parse(typed) is not var (name, arg))
+        {
+            await SendAsync(SlashCommands.Unescape(typed)).ConfigureAwait(false);
+            return CommandOutcome.Done;
+        }
+        switch (name)
+        {
+            case "new" or "reset" or "clear":
+                return CommandOutcome.NewChat;
+            case "model" when arg.Length == 0:
+                return CommandOutcome.OpenModelPicker;
+            case "stop":
+                await InterruptAsync().ConfigureAwait(false);
+                return CommandOutcome.Stop;
+        }
+        var note = AddNote(typed.Trim());
+        if (RuntimeId is null)
+        {
+            FinishNote(note, "This chat has no session yet: send a message first, then run commands in it.", failed: true);
+            return CommandOutcome.Done;
+        }
+        try
+        {
+            switch (name)
+            {
+                case "compress" or "compact":
+                    var result = await MutationAsync("compress", arg.Length > 0 ? new JsonObject { ["focus"] = arg } : []).ConfigureAwait(false);
+                    var changed = Str(result, "status") is not ("preview" or "noop");
+                    // The stored history was rewritten: the transcript is read again so it shows what the model now sees.
+                    if (changed) await ReloadTranscriptAsync().ConfigureAwait(false);
+                    FinishNote(note, SlashCommands.CompressReport(result));
+                    break;
+                case "title" when arg.Length > 0:
+                    await _rpc.RequestAsync("session.title", Scoped(new JsonObject { ["session_id"] = RuntimeId, ["title"] = arg })).ConfigureAwait(false);
+                    FinishNote(note, $"Title set to “{arg}”.");
+                    break;
+                case "model":
+                    var catalog = await LoadModelsAsync().ConfigureAwait(false);
+                    var matches = catalog?.Filter(arg).SelectMany(p => p.Models).ToList() ?? [];
+                    // An exact id wins over the first fuzzy match ("/model claude-sonnet-5-5" vs "/model sonnet").
+                    if ((matches.FirstOrDefault(m => m.Id.Equals(arg, StringComparison.OrdinalIgnoreCase)) ?? matches.FirstOrDefault()) is not { } model)
+                    {
+                        FinishNote(note, $"No model matches “{arg}”.", failed: true);
+                        break;
+                    }
+                    await SwitchModelAsync(model).ConfigureAwait(false);
+                    FinishNote(note, Error is { } err && Model != model.Id ? err : $"Switched to {model.Label}.", failed: Model != model.Id);
+                    break;
+                default:
+                    var answer = await _rpc.RequestAsync("slash.exec", Scoped(new JsonObject
+                    {
+                        ["session_id"] = RuntimeId, ["command"] = typed.Trim()[1..],
+                    })).ConfigureAwait(false) as JsonObject;
+                    if (Str(answer, "type") == "send" && Str(answer, "message") is { } message)
+                    {
+                        // A command that becomes a prompt (/plan, a skill): its notice, then the prompt itself.
+                        FinishNote(note, Str(answer, "notice") ?? $"Sending `{Str(answer, "display") ?? typed.Trim()}`…");
+                        await SendAsync(message).ConfigureAwait(false);
+                    }
+                    else FinishNote(note, Str(answer, "output") ?? "Done.");
+                    break;
+            }
+        }
+        catch (GatewayRpcException e) when (e.Reason == "unsupported_command")
+        {
+            var hint = Str(e.ErrorData as JsonObject, "detail");
+            FinishNote(note, $"`/{name}` isn't available here." + (hint is null ? "" : $" {hint}"), failed: true);
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
+        {
+            FinishNote(note, $"Couldn't run `/{name}`: {e.Message}", failed: true);
+        }
+        return CommandOutcome.Done;
+    }
+
+    private ChatMessage AddNote(string command)
+    {
+        var note = new ChatMessage { Id = $"note-{Guid.NewGuid():N}", Role = ChatRole.System, Command = command, Pending = true, Timestamp = DateTimeOffset.Now };
+        Set(() => _messages.Add(note));
+        return note;
+    }
+
+    private void FinishNote(ChatMessage note, string text, bool failed = false) => Set(() =>
+    {
+        note.Parts.Clear();
+        note.Parts.Add(new TextPart { Text = text });
+        note.Pending = false;
+        if (failed) note.Error = "";
+        note.Touch();
+        // A reload may have replaced the list; the note stays the newest thing in it.
+        if (!_messages.Contains(note)) _messages.Add(note);
+    });
+
+    // The owner's fenced mutation, returning its receipt; the fences it moves are adopted for the next one.
+    private async Task<JsonObject?> MutationAsync(string operation, JsonObject payload)
+    {
+        long revision, generation;
+        lock (_lock) (revision, generation) = (Revision, ExecutionGeneration);
+        var result = await _rpc.RequestAsync("session.mutate", Scoped(new JsonObject
+        {
+            ["session_id"] = RuntimeId, ["request_id"] = Guid.NewGuid().ToString(), ["operation"] = operation,
+            ["expected_revision"] = revision, ["expected_generation"] = generation, ["payload"] = payload,
+        }), TimeSpan.FromMinutes(5)).ConfigureAwait(false) as JsonObject;
+        lock (_lock)
+        {
+            if (Long(result?["revision"]) is { } rev && rev > Revision) Revision = rev;
+            if (Long(result?["execution_generation"]) is { } gen && gen > ExecutionGeneration) ExecutionGeneration = gen;
+        }
+        return result;
+    }
+
+    // The newest page again, replacing what was loaded: after a compaction the old rows are no longer the history.
+    private async Task ReloadTranscriptAsync()
+    {
+        var (rows, cursor) = await ReadPageAsync(null).ConfigureAwait(false);
+        Set(() =>
+        {
+            var notes = _messages.Where(m => m.Command is not null).ToList();
+            _messages.Clear();
+            _messages.AddRange(TranscriptBuilder.Build(rows));
+            _messages.AddRange(notes);
+            _olderCursor = cursor;
+        });
+    }
+
+    /// <summary>Sets the profile's approval mode (manual, smart, off). It is a profile setting: every chat of the
+    /// profile follows, and the gateway re-sends <c>session.info</c> with the new mode.</summary>
+    public async Task SetApprovalModeAsync(string mode)
+    {
+        if (RuntimeId is null) return;
+        var before = Meter;
+        Set(() => _meter = _meter with { ApprovalMode = mode });
+        try
+        {
+            await _rpc.RequestAsync("config.set", Scoped(new JsonObject { ["session_id"] = RuntimeId, ["key"] = "approvals.mode", ["value"] = mode })).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
+        {
+            Set(() => { _meter = _meter with { ApprovalMode = before.ApprovalMode }; Error = $"Couldn't change approvals: {e.Message}"; });
+        }
+    }
+
+    /// <summary>A request frame the gateway sent this window for this session. True when it is a prompt this
+    /// session shows (it will be answered through the frame); false leaves it for the caller to decline.</summary>
+    public bool ClaimRequest(GatewayServerRequest request)
+    {
+        if (PendingPrompt.FromRequest(request) is not { } prompt) return false;
+        lock (_lock)
+        {
+            // The same approval may already be here as an event; the frame is the copy the asker waits on.
+            _prompts.RemoveAll(p => p.FrameId is null && (p.Answers(prompt.QueueId) || p.Answers(prompt.Id)));
+            AddPromptLocked(prompt);
+        }
+        Changed?.Invoke(true);
+        return true;
+    }
+
+    /// <summary>Answers an approval with one of its <see cref="PendingPrompt.Choices"/>.</summary>
+    public Task ApproveAsync(PendingPrompt prompt, string choice) =>
+        SettleAsync(prompt, prompt.FrameId is { } frame
+            ? () => _rpc.AnswerServerRequestAsync(frame, new JsonObject { ["choice"] = choice })
+            : () => _rpc.RequestAsync("approval.respond", Scoped(new JsonObject
+            {
+                ["session_id"] = RuntimeId, ["execution_generation"] = PromptGeneration(prompt), ["prompt_id"] = prompt.Id, ["choice"] = choice,
+            })));
+
+    /// <summary>Answers a clarify prompt: question id → answer (null or empty skips that question).</summary>
+    public Task AnswerAsync(PendingPrompt prompt, IReadOnlyDictionary<string, string?> answers) =>
+        SettleAsync(prompt, prompt.FrameId is { } frame
+            ? () => _rpc.AnswerServerRequestAsync(frame, new JsonObject
+            {
+                ["answers"] = new JsonObject(prompt.Questions.Select(q => KeyValuePair.Create(q.Id,
+                    (JsonNode?)(answers.TryGetValue(q.Id, out var a) && !string.IsNullOrWhiteSpace(a) ? JsonValue.Create(a) : null)))),
+                ["outcome"] = "submitted",
+            })
+            : () => _rpc.RequestAsync("clarify.respond", Scoped(new JsonObject
+            {
+                ["session_id"] = RuntimeId, ["execution_generation"] = PromptGeneration(prompt), ["prompt_id"] = prompt.Id,
+                // An empty answer is the gateway's documented skip.
+                ["answer"] = answers.TryGetValue(prompt.Questions[0].Id, out var answer) ? answer ?? "" : "",
+            })));
+
+    private long PromptGeneration(PendingPrompt prompt) => prompt.ExecutionGeneration > 0 ? prompt.ExecutionGeneration : ExecutionGeneration;
+
+    // The card goes at once (the answer is on its way); a refused answer puts it back with the reason.
+    private async Task SettleAsync(PendingPrompt prompt, Func<Task> send)
+    {
+        Set(() => RemovePromptLocked(p => ReferenceEquals(p, prompt)));
+        try { await send().ConfigureAwait(false); }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
+        {
+            Set(() => { AddPromptLocked(prompt); Error = $"Couldn't answer: {e.Message}"; });
+        }
+    }
+
+    private bool ApplyPromptEventLocked(GatewayEvent e)
+    {
+        var p = e.Payload as JsonObject;
+        switch (e.Type)
+        {
+            case "approval.request" or "clarify.request":
+                return PendingPrompt.FromEvent(p) is { } prompt && AddPromptLocked(prompt);
+            case "approval.settled" or "clarify.settled":
+                return Str(p, "prompt_id") is { } settled && RemovePromptLocked(x => x.Answers(settled));
+            case "request.cancel":
+                return Str(p, "id") is { } withdrawn && RemovePromptLocked(x => x.Answers(withdrawn));
+            case "message.complete":
+                // The turn ended: nothing it asked can still be waiting.
+                return RemovePromptLocked(_ => true);
+            default:
+                return false;
+        }
+    }
+
+    private bool AddPromptLocked(PendingPrompt prompt)
+    {
+        if (_prompts.Any(p => p.Answers(prompt.Id) || prompt.QueueId is { } q && p.Answers(q))) return false;
+        _prompts.Add(prompt);
+        _activity.AwaitingUser(prompt.Kind);
+        return true;
+    }
+
+    private bool RemovePromptLocked(Predicate<PendingPrompt> match)
+    {
+        if (_prompts.RemoveAll(match) == 0) return false;
+        if (_prompts.Count == 0) _activity.UserAnswered();
+        else _activity.AwaitingUser(_prompts[0].Kind);
+        return true;
+    }
+
+    /// <summary>What the working turn is doing right now; null when no turn is live.</summary>
+    public TurnActivity? Activity { get { lock (_lock) return _activity.Current; } }
+
+    /// <summary>When the live turn (or its send) began.</summary>
+    public DateTimeOffset? ActivityStarted { get { lock (_lock) return _activity.Started; } }
+
+    private void Set(Action change)
+    {
+        lock (_lock) change();
+        Changed?.Invoke(true);
+    }
+}

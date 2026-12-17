@@ -1,0 +1,133 @@
+@implements IDisposable
+
+@* This chat's model and effort, under the composer's text. Both act on this chat only. *@
+<div class="route-bar">
+  <span class="route-picker" data-popup-open="@(_open == Menu.Model ? "" : null)">
+    <button class="popup-close" data-popup-close hidden @onclick="Close"></button>
+    <button class="route-button" data-route="model" title="Model for this chat" @onclick="ToggleModels" disabled="@(Session is null)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 7.5l9 4.5 9-4.5zM3 12l9 4.5 9-4.5M3 16.5 12 21l9-4.5"/></svg>
+      <span>@(Session?.Model is { } m ? ActivityWording.ModelName(m) : "Model")</span>
+      <svg class="caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+    </button>
+    @if (_open == Menu.Model)
+    {
+      <span class="route-menu models" role="menu">
+        <input class="route-search" placeholder="Search models" @bind="_filter" @bind:event="oninput" @onkeydown="OnSearchKey" @ref="_search" />
+        @if (_catalog is null)
+        {
+          <span class="route-note muted">@(_loading ? "Loading models…" : "No models listed")</span>
+        }
+        else
+        {
+          @foreach (var provider in _catalog.Filter(_filter))
+          {
+            <span class="route-group">@provider.Name</span>
+            @foreach (var model in provider.Models)
+            {
+              var current = model.Id == Session?.Model && (Session?.Provider is null || model.Provider == Session.Provider);
+              <button role="menuitemradio" aria-checked="@current" class="@(current ? "current" : "")" data-model="@model.Id" title="@model.Id"
+                      @onclick="() => PickModel(model)">
+                <span>@model.Label</span>
+                @if (model.Label != model.Id && model.Id.Length <= 40) { <span class="muted">@model.Id</span> }
+              </button>
+            }
+          }
+        }
+      </span>
+    }
+  </span>
+
+  <span class="route-picker" data-popup-open="@(_open == Menu.Effort ? "" : null)">
+    <button class="popup-close" data-popup-close hidden @onclick="Close"></button>
+    <button class="route-button" data-route="effort" title="@EffortTitle" @onclick="ToggleEffort" disabled="@(Session is null || !Reasons)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.4 1 1.1 1 1.8V16h5v-.3c0-.7.4-1.4 1-1.8A6 6 0 0 0 12 3z"/></svg>
+      <span>@EffortText</span>
+      <svg class="caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+    </button>
+    @if (_open == Menu.Effort)
+    {
+      <span class="route-menu effort" role="menu">
+        @foreach (var level in ModelCatalog.Efforts)
+        {
+          var current = level == (Session?.Effort ?? "medium");
+          <button role="menuitemradio" aria-checked="@current" class="@(current ? "current" : "")" data-effort="@level" @onclick="() => PickEffort(level)">
+            <span>@ModelCatalog.EffortLabel(level)</span>
+          </button>
+        }
+      </span>
+    }
+  </span>
+</div>
+
+@code {
+    private enum Menu { None, Model, Effort }
+
+    [Parameter] public ChatSession? Session { get; set; }
+
+    private Menu _open;
+    private ModelCatalog? _catalog;
+    private bool _loading;
+    private string _filter = "";
+    private ElementReference _search;
+    private bool _focusSearch;
+
+    // A model the catalog says cannot reason has no effort to pick; unknown is offered one.
+    private bool Reasons => _catalog?.Find(Session?.Provider, Session?.Model)?.Reasoning ?? true;
+
+    // The pick, with the level the route really sends when it differs (the reference client's "XHigh→Max").
+    private string EffortText =>
+        !Reasons ? "No reasoning"
+        : Session?.EffortWire is { } wire && wire != Session.Effort ? $"{ModelCatalog.EffortLabel(Session.Effort)}→{ModelCatalog.EffortLabel(wire)}"
+        : ModelCatalog.EffortLabel(Session?.Effort ?? "medium");
+
+    private string EffortTitle => Reasons ? "Reasoning effort for this chat" : "This model has no reasoning effort";
+
+    private async Task ToggleModels()
+    {
+        if (_open == Menu.Model) { _open = Menu.None; return; }
+        _open = Menu.Model;
+        _filter = "";
+        _focusSearch = true;
+        if (Session is null) return;
+        _loading = true;
+        StateHasChanged();
+        _catalog = await Session.LoadModelsAsync() ?? _catalog;
+        _loading = false;
+    }
+
+    private async Task ToggleEffort()
+    {
+        _open = _open == Menu.Effort ? Menu.None : Menu.Effort;
+        if (_open == Menu.Effort && _catalog is null && Session is not null) _catalog = await Session.LoadModelsAsync();
+    }
+
+    private void Close() => _open = Menu.None;
+
+    private void PickModel(ModelChoice model)
+    {
+        _open = Menu.None;
+        if (Session is not null && (model.Id != Session.Model || model.Provider != Session.Provider)) _ = Session.SwitchModelAsync(model);
+    }
+
+    private void PickEffort(string level)
+    {
+        _open = Menu.None;
+        if (Session is not null && level != Session.Effort) _ = Session.SetEffortAsync(level);
+    }
+
+    private void OnSearchKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") _open = Menu.None;
+        // Enter takes the first match, so a typed name and Enter is a switch.
+        else if (e.Key == "Enter" && _catalog?.Filter(_filter).FirstOrDefault()?.Models.FirstOrDefault() is { } first) PickModel(first);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_focusSearch || _open != Menu.Model) return;
+        _focusSearch = false;
+        try { await _search.FocusAsync(); } catch (InvalidOperationException) { }
+    }
+
+    public void Dispose() { }
+}

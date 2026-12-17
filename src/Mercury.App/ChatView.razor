@@ -1,0 +1,212 @@
+@implements IDisposable
+@inject ChatHub Hub
+@inject TabStore Tabs
+@inject IJSRuntime JS
+
+<div class="chat @(_turnLive ? "working" : "")" data-tab="@TabId">
+  <div class="transcript" data-scroll @ref="_scroller">
+    <div class="transcript-content">
+      @if (_session is null)
+      {
+        <div class="empty-state muted">Connecting to Hermes…</div>
+      }
+      else if (_session.State is ChatLoadState.Loading or ChatLoadState.NotLoaded && _messages.Count == 0)
+      {
+        <div class="transcript-skeleton"><div></div><div></div><div></div></div>
+      }
+      else if (_session.State == ChatLoadState.Failed && _messages.Count == 0)
+      {
+        <div class="empty-state">
+          <p>Couldn't load this chat.</p>
+          <p class="muted">@_session.Error</p>
+          <button class="ghost-button" @onclick="Retry">Retry</button>
+        </div>
+      }
+      else if (_messages.Count == 0)
+      {
+        <div class="empty-state new-chat-hero">
+          <p class="hero-title">@(_tab?.Profile == ChatHub.LaunchProfile ? "Hermes" : _tab?.Profile)</p>
+          <p class="muted">What should we work on?</p>
+        </div>
+      }
+      else
+      {
+        @if (_hiddenCount > 0 || _session.HasOlder)
+        {
+          <div class="older-sentinel" data-older>
+            @if (_session.LoadingOlder) { <span class="muted">Loading earlier messages…</span> }
+            else { <button class="ghost-button" @onclick="LoadOlder">Earlier messages</button> }
+          </div>
+        }
+        @foreach (var message in _messages.Skip(_hiddenCount))
+        {
+          <MessageView @key="message.Id" Message="message" Version="message.Version" />
+        }
+      }
+    </div>
+  </div>
+  <button class="jump-latest" aria-label="Jump to latest" title="Jump to latest">
+    <svg viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
+  </button>
+  <div class="composer-wrap">
+    @* Pinned above the composer, outside the scrolling transcript: wherever the reader is, a working turn shows. *@
+    @foreach (var prompt in _prompts)
+    {
+      <PromptCard @key="prompt.Id" Prompt="prompt" Session="_session!" />
+    }
+    @if (_queued.Count > 0)
+    {
+      <QueueStrip Items="_queued" Session="_session!" />
+    }
+    <TurnActivityView Activity="_activity" Started="_activityStarted" Model="@_session?.Model" />
+    @if (_session?.Error is { } error && _session.State == ChatLoadState.Ready)
+    {
+      <div class="composer-notice">@error</div>
+    }
+    <div class="composer @(_turnLive ? "busy" : "")">
+      @* Uncontrolled on purpose: typing never round-trips through .NET; the page saves the draft and sends on Enter. *@
+      <textarea class="composer-input" data-draft-tab="@TabId" rows="1" placeholder="@(_turnLive ? "Working… you can type the next message" : "Ask anything")" aria-label="Message">@_initialDraft</textarea>
+      @* Model and effort sit left of Send, on the text's own row, as in the reference client. *@
+      <RouteBar Session="_session" />
+      <div class="composer-actions">
+        @if (_turnLive)
+        {
+          <button class="composer-stop" title="Stop (⌘.)" aria-label="Stop" @onclick="Stop">
+            <svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg>
+          </button>
+        }
+        else
+        {
+          <button class="composer-send" data-send-tab="@TabId" title="Send (Enter)" aria-label="Send">
+            <svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+          </button>
+        }
+      </div>
+    </div>
+  </div>
+</div>
+
+@code {
+    /// <summary>Bubbles rendered at first; older ones join as the reader scrolls up, so a long chat opens fast.</summary>
+    private const int InitialWindow = 60;
+    private const int WindowStep = 40;
+
+    [Parameter, EditorRequired] public Guid TabId { get; set; }
+
+    private ChatTab? _tab;
+    private ChatSession? _session;
+    private IReadOnlyList<ChatMessage> _messages = [];
+    private int _window = InitialWindow;
+    private int _hiddenCount;
+    private bool _turnLive;
+    private TurnActivity? _activity;
+    private DateTimeOffset? _activityStarted;
+    private IReadOnlyList<PendingPrompt> _prompts = [];
+    private IReadOnlyList<QueuedPrompt> _queued = [];
+    private string _initialDraft = "";
+    private bool _dirty = true;
+    private int _textQueued;
+    private ElementReference _scroller;
+    private DotNetObjectReference<ChatView>? _self;
+    private bool _attached;
+
+    protected override void OnInitialized()
+    {
+        _tab = Tabs.Find(TabId);
+        _initialDraft = _tab?.Draft ?? "";
+        Hub.SessionReady += OnSessionReady;
+        Bind(Hub.Get(TabId));
+    }
+
+    private void OnSessionReady(Guid tabId)
+    {
+        if (tabId != TabId || _session is not null) return;
+        InvokeAsync(() => { Bind(Hub.Get(TabId)); _dirty = true; StateHasChanged(); });
+    }
+
+    private void Bind(ChatSession? session)
+    {
+        if (session is null || ReferenceEquals(session, _session)) return;
+        if (_session is not null) _session.Changed -= OnChanged;
+        _session = session;
+        _session.Changed += OnChanged;
+        Snapshot();
+    }
+
+    private void Snapshot()
+    {
+        if (_session is null) return;
+        _messages = _session.Messages;
+        _turnLive = _session.TurnLive;
+        _activity = _session.Activity;
+        _activityStarted = _session.ActivityStarted;
+        _prompts = _session.Prompts;
+        _queued = _session.Queued;
+        _hiddenCount = Math.Max(0, _messages.Count - _window);
+    }
+
+    // Structure (a new bubble, a tool call, a turn's end) paints now; streamed text coalesces to one paint per
+    // 40 ms, so a fast stream costs ~25 renders a second, not one per token.
+    private void OnChanged(bool structural)
+    {
+        if (structural)
+        {
+            InvokeAsync(() => { Snapshot(); _dirty = true; StateHasChanged(); });
+            return;
+        }
+        if (Interlocked.Exchange(ref _textQueued, 1) == 1) return;
+        _ = Task.Delay(40).ContinueWith(_ => InvokeAsync(() =>
+        {
+            Interlocked.Exchange(ref _textQueued, 0);
+            Snapshot();
+            _dirty = true;
+            StateHasChanged();
+        }), TaskScheduler.Default);
+    }
+
+    // The pane re-renders only for its own session's changes, never for the tab bar's.
+    protected override bool ShouldRender()
+    {
+        if (!_dirty) return false;
+        _dirty = false;
+        return true;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_attached) return;
+        _attached = true;
+        _self = DotNetObjectReference.Create(this);
+        await JS.InvokeVoidAsync("mercury.attachTranscript", _scroller, _self, TabId.ToString());
+    }
+
+    /// <summary>The reader reached the top: show older bubbles already held, else fetch the next page.</summary>
+    [JSInvokable]
+    public async Task LoadOlder()
+    {
+        if (_session is null) return;
+        if (_hiddenCount > 0)
+        {
+            _window += WindowStep;
+        }
+        else if (_session.HasOlder)
+        {
+            var added = await _session.LoadOlderAsync();
+            _window += added;
+        }
+        Snapshot();
+        _dirty = true;
+        StateHasChanged();
+    }
+
+    private void Retry() => _ = _session?.OpenAsync();
+
+    private void Stop() => _ = _session?.InterruptAsync();
+
+    public void Dispose()
+    {
+        Hub.SessionReady -= OnSessionReady;
+        if (_session is not null) _session.Changed -= OnChanged;
+        _self?.Dispose();
+    }
+}

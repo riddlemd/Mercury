@@ -1,0 +1,15 @@
+using System.Text.Json.Nodes;
+
+namespace Mercury.Core.Gateway;
+
+/// <summary>A request the gateway sent this client (JSON-RPC with an id): it waits for one answer or a decline.</summary>
+public sealed record GatewayServerRequest(JsonNode Id, string Method, JsonObject Params)
+{
+    /// <summary>"No window here shows this session": a decline, so another attached window gets to answer.</summary>
+    public const int NotShownCode = 4404;
+
+    /// <summary>The methods a person answers; anything else this client has no handler for.</summary>
+    public static bool AsksAPerson(string method) => method is "approval" or "clarify" or "sudo" or "secret";
+
+    public string? SessionId => Params["session_id"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+}

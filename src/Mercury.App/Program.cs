@@ -1,0 +1,75 @@
+using Mercury.App;
+using Mercury.Core.Chat;
+using Mercury.Core.Gateway;
+using Mercury.Core.Sessions;
+using Mercury.Core.Shell;
+using Mercury.Core.Tabs;
+using Microsoft.Extensions.DependencyInjection;
+using Riftway;
+using Riftway.Blazor;
+
+var options = LaunchOptions.Parse(args);
+var app = RiftwayApp.Create();
+// A check or headless run gets a browser profile of its own, so it runs beside the user's open Mercury
+// (Chromium allows one process per profile directory) and leaves that profile's storage alone.
+if (options.Ephemeral)
+    app.SetPath("userData", Path.Combine(Path.GetTempPath(), $"mercury-ephemeral-{Environment.ProcessId}"));
+
+var tabs = new TabStore();
+// A self-check or headless run starts from no saved state and leaves the user's untouched.
+var persistence = options.Ephemeral ? null : new TabPersistence(tabs, TabPersistence.DefaultPath);
+persistence?.Attach();
+var layout = new ShellLayoutStore(options.Ephemeral ? null : ShellLayoutStore.DefaultPath);
+foreach (var session in options.Open) tabs.OpenSession(session, session.SessionId);
+
+var services = new ServiceCollection();
+services.AddRiftwayBlazor();
+services.AddSingleton<MainWindow>();
+services.AddSingleton(new WindowRole(Detached: false));
+services.AddSingleton(tabs);
+services.AddSingleton(layout);
+services.AddSingleton(new GatewayService(options.Target, new GatewayConnector(new EndpointCache(EndpointCache.DefaultPath))));
+services.AddSingleton(sp => new ChatsService(sp.GetRequiredService<GatewayService>(), tabs));
+services.AddSingleton(sp => new ChatHub(sp.GetRequiredService<GatewayService>(), tabs, hiddenSessions: options.SelfCheck));
+services.AddSingleton(sp => new ChatWindows(sp, tabs, sp.GetRequiredService<ChatHub>(), options.Headless));
+var provider = services.BuildServiceProvider();
+var gateway = provider.GetRequiredService<GatewayService>();
+var chats = provider.GetRequiredService<ChatsService>();
+var hub = provider.GetRequiredService<ChatHub>();
+
+app.Ready += (_, _) =>
+{
+    AppMenu.Install(tabs, layout, hub, provider.GetRequiredService<ChatWindows>());
+    var window = provider.GetRequiredService<MainWindow>().Open(options.Headless);
+    _ = Task.Run(() => gateway.ConnectAsync());
+    if (options.Capture is { } capturePath && !options.SelfCheck)
+    {
+        window.WebContents.ConsoleMessage += (_, e) => { if (e.Level >= ConsoleMessageLevel.Warning) Console.WriteLine($"console {e.Level}: {e.Message} ({e.SourceId}:{e.LineNumber})"); };
+        _ = Task.Run(async () =>
+        {
+            Environment.ExitCode = await Capture.RunAsync(window, capturePath, options.CaptureScript).ConfigureAwait(false);
+            app.Quit();
+        });
+        return;
+    }
+    if (!options.SelfCheck) return;
+    window.WebContents.ConsoleMessage += (_, e) => Console.WriteLine($"console {e.Level}: {e.Message} ({e.SourceId}:{e.LineNumber})");
+    window.WebContents.PreloadError += (_, e) => Console.WriteLine($"preload error {e.PreloadPath}: {e.Message}");
+    _ = Task.Run(async () =>
+    {
+        Environment.ExitCode = await SelfCheck.RunAsync(window, gateway, tabs, layout, hub, options.ExpectGateway, options.LiveTurn, options.LiveApproval, provider.GetRequiredService<ChatWindows>()).ConfigureAwait(false);
+        app.Quit();
+    });
+};
+
+var exit = app.Run();
+persistence?.Flush();
+hub.Dispose();
+await chats.DisposeAsync();
+await gateway.DisposeAsync();
+if (options.Ephemeral)
+{
+    try { Directory.Delete(app.GetPath("userData"), recursive: true); }
+    catch (IOException) { } // Chromium may still hold a file for a moment; the temp dir is cleaned eventually.
+}
+return exit != 0 ? exit : Environment.ExitCode;

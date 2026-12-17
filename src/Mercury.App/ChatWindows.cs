@@ -1,0 +1,94 @@
+using Mercury.Core;
+using Mercury.Core.Chat;
+using Mercury.Core.Gateway;
+using Mercury.Core.Sessions;
+using Mercury.Core.Shell;
+using Mercury.Core.Tabs;
+using Microsoft.Extensions.DependencyInjection;
+using Riftway;
+using Riftway.Blazor;
+
+namespace Mercury.App;
+
+/// <summary>Which kind of window a page is in: the main one, or a chat opened in a window of its own.</summary>
+public sealed record WindowRole(bool Detached);
+
+/// <summary>
+/// Chats opened in windows of their own ("New window" in the chat actions menu). Each window gets a service
+/// container that shares the app's singletons but holds its own <see cref="TabStore"/> and role, so the same
+/// <see cref="App"/> page and chat view serve it, without the panel and tab bar. A chat is in one place at a
+/// time: opening it in a window moves it out of the main window's tabs, and opening it again focuses that window.
+/// </summary>
+public sealed class ChatWindows(IServiceProvider root, TabStore mainTabs, ChatHub hub, bool headless)
+{
+    private readonly Lock _lock = new();
+    private readonly Dictionary<SessionRef, (BrowserWindow Window, TabStore Tabs)> _open = [];
+
+    /// <summary>Raised when a chat moves into or out of a window of its own.</summary>
+    public event Action? Changed;
+
+    public bool IsOpen(SessionRef session) { lock (_lock) return _open.ContainsKey(session); }
+
+    /// <summary>Brings the chat's own window forward; false when it has none.</summary>
+    public bool TryFocus(SessionRef session)
+    {
+        BrowserWindow? window;
+        lock (_lock) window = _open.TryGetValue(session, out var entry) ? entry.Window : null;
+        if (window is null) return false;
+        if (!headless) window.Show();
+        window.Focus();
+        return true;
+    }
+
+    /// <summary>⌘W in a chat's own window closes that window; false when the main window is the focused one.</summary>
+    public bool CloseFocused()
+    {
+        BrowserWindow? focused;
+        lock (_lock) focused = _open.Values.Select(e => e.Window).FirstOrDefault(w => w.IsFocused);
+        focused?.Close();
+        return focused is not null;
+    }
+
+    public BrowserWindow Open(SessionRef session, string title)
+    {
+        lock (_lock)
+            if (_open.TryGetValue(session, out var existing))
+            {
+                existing.Window.Focus();
+                return existing.Window;
+            }
+        if (mainTabs.FindBySession(session) is { } tab) mainTabs.Close(tab.Id);
+
+        var tabs = new TabStore();
+        tabs.OpenSession(session, title);
+        var services = new ServiceCollection();
+        services.AddRiftwayBlazor();
+        services.AddSingleton(tabs);
+        services.AddSingleton(new WindowRole(Detached: true));
+        services.AddSingleton(this);
+        services.AddSingleton(root.GetRequiredService<ShellLayoutStore>());
+        services.AddSingleton(root.GetRequiredService<GatewayService>());
+        services.AddSingleton(root.GetRequiredService<ChatsService>());
+        services.AddSingleton(hub);
+        var provider = services.BuildServiceProvider();
+        hub.Attach(tabs);
+
+        var window = new BrowserWindow(new BrowserWindowOptions
+        {
+            Width = 960, Height = 820, MinWidth = 480, MinHeight = 360, Title = $"{title} — {AppInfo.Name}",
+            TitleBarStyle = TitleBarStyle.HiddenInset, BackgroundColor = "#0d1117", Show = !headless,
+            WebPreferences = headless ? new WebPreferences { Offscreen = new OffscreenOptions { DeviceScaleFactor = 2 } } : new WebPreferences(),
+        });
+        lock (_lock) _open[session] = (window, tabs);
+        window.Closed += (_, _) =>
+        {
+            lock (_lock) _open.Remove(session);
+            hub.Detach(tabs);
+            Changed?.Invoke();
+            _ = provider.DisposeAsync().AsTask();
+        };
+        window.LoadBlazor<App>(provider);
+        Changed?.Invoke();
+        return window;
+    }
+}

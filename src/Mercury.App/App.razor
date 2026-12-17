@@ -1,0 +1,111 @@
+@implements IDisposable
+@inject ShellLayoutStore Layout
+@inject TabStore Tabs
+@inject ChatHub Hub
+@inject IJSRuntime JS
+@inject WindowRole Role
+
+<div class="window">
+@if (Role.Detached)
+{
+  @* A chat in a window of its own: the chat alone, with its status bar. *@
+  <div class="shell detached">
+    <section class="main">
+      <div class="titlebar-drag"></div>
+      <TabHost />
+    </section>
+  </div>
+}
+else
+{
+<div class="shell @(Layout.Layout.ChatsCollapsed ? "chats-collapsed" : "")" style="--chats-width: @(Layout.Layout.ChatsWidth)px">
+  <IconRail />
+  @if (!Layout.Layout.ChatsCollapsed)
+  {
+    <ChatsPanel />
+    <div class="splitter" id="chats-splitter" title="Drag to resize; double-click to reset"></div>
+  }
+  <section class="main">
+    <TabBar />
+    <TabHost />
+  </section>
+</div>
+}
+<StatusBar />
+</div>
+
+@code {
+    private DotNetObjectReference<App>? _self;
+
+    protected override void OnInitialized() => Layout.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        _self = DotNetObjectReference.Create(this);
+        await JS.InvokeVoidAsync("mercury.init", _self);
+    }
+
+    /// <summary>The splitter drag ends: the page moved the panel itself; this only records the width.</summary>
+    [JSInvokable]
+    public void SetChatsWidth(int width) => Layout.Update(l => l.WithChatsWidth(width));
+
+    [JSInvokable]
+    public void ResetChatsWidth() => Layout.Update(l => l with { ChatsWidth = ShellLayout.DefaultChatsWidth });
+
+    [JSInvokable]
+    public void SetDraft(string tabId, string draft)
+    {
+        if (Guid.TryParse(tabId, out var id)) Tabs.SetDraft(id, draft);
+    }
+
+    /// <summary>Enter in a composer: the page already cleared it; send through the tab's session.</summary>
+    [JSInvokable]
+    public void Send(string tabId, string text)
+    {
+        if (!Guid.TryParse(tabId, out var id) || Hub.Get(id) is not { } session || Tabs.Find(id) is not { } tab) return;
+        Tabs.SetDraft(id, "");
+        var command = SlashCommands.Parse(text);
+        // A new chat's tab takes its first prompt as a title until the gateway names it; a command is no title.
+        if (command is null && tab is { Session: null, Title: "New chat" })
+            Tabs.SetTitle(id, text.Trim().Length > 48 ? text.Trim()[..48] + "…" : text.Trim());
+        _ = RunAsync(session, tab, text);
+    }
+
+    // A command the window acts on (a new chat, the model picker) comes back from the session as an outcome.
+    private async Task RunAsync(ChatSession session, ChatTab tab, string text)
+    {
+        switch (await session.RunCommandAsync(text))
+        {
+            case CommandOutcome.NewChat:
+                await InvokeAsync(() => Tabs.NewChat(tab.Profile));
+                break;
+            case CommandOutcome.OpenModelPicker:
+                await JS.InvokeVoidAsync("mercury.openModelPicker", tab.Id.ToString());
+                break;
+        }
+    }
+
+    /// <summary>Completions for the composer's slash menu while a command name is being typed.</summary>
+    [JSInvokable]
+    public async Task<IReadOnlyList<SlashCompletion>> CompleteCommand(string tabId, string text) =>
+        Guid.TryParse(tabId, out var id) && Hub.Get(id) is { } session ? await session.CompleteCommandAsync(text) : [];
+
+    [JSInvokable]
+    public IReadOnlyList<string> PromptHistory(string tabId) =>
+        Guid.TryParse(tabId, out var id) && Hub.Get(id) is { } session ? session.PromptHistory() : [];
+
+    [JSInvokable]
+    public Task OpenExternal(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" or "mailto"
+            ? Riftway.Shell.OpenExternalAsync(uri.AbsoluteUri)
+            : Task.CompletedTask;
+
+    public void Dispose()
+    {
+        Layout.Changed -= OnChanged;
+        _self?.Dispose();
+    }
+}

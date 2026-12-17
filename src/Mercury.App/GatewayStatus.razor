@@ -1,0 +1,22 @@
+@implements IDisposable
+@inject GatewayService Gateway
+
+@* Only trouble is worth footer space: connected says nothing; connecting, dropped or failed say so. *@
+@if (Gateway.State != GatewayState.Connected)
+{
+  <span id="gateway-state" class="gateway-state @Gateway.State.ToString().ToLowerInvariant()" data-state="@Gateway.State.ToString().ToLowerInvariant()">
+    @Gateway.TargetLabel: @Gateway.State.ToString().ToLowerInvariant()
+  </span>
+  @if (Gateway.Error is { } error)
+  {
+    <span id="gateway-error" class="muted">@error</span>
+  }
+}
+
+@code {
+    protected override void OnInitialized() => Gateway.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Gateway.Changed -= OnChanged;
+}

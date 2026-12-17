@@ -1,0 +1,62 @@
+<div class="session-row @(Active ? "active" : "") @(Row.Unread ? "unread" : "") @(MenuOpen ? "menu-open" : "")" role="button" tabindex="0"
+     data-session="@Row.Id" title="@Row.DisplayTitle" @onclick="() => OnOpen.InvokeAsync(Row)"
+     @oncontextmenu="e => OnActions.InvokeAsync((Row, e.ClientX, e.ClientY))" @oncontextmenu:preventDefault>
+  @switch (Status)
+  {
+    case SessionStatus.Working:
+    case SessionStatus.Starting:
+      <span class="row-state spinner" aria-label="Working"></span>
+      break;
+    case SessionStatus.Waiting:
+      <span class="row-state waiting" aria-label="Needs you"></span>
+      break;
+    default:
+      <span class="row-state"></span>
+      break;
+  }
+  <span class="row-title">@Row.DisplayTitle</span>
+  @* Chat actions, beside the name: shown on hover, focus, or while its menu is open. *@
+  <button class="row-actions" data-popup-anchor="@(MenuOpen ? "" : null)" title="Chat actions" aria-label="Chat actions" aria-haspopup="menu"
+          @onclick:stopPropagation @onclick="e => OnActions.InvokeAsync((Row, e.ClientX, e.ClientY))">
+    <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+  </button>
+  @if (Row.Pinned)
+  {
+    <svg class="row-pin" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 4 4H6l4-4zM12 14v6"/></svg>
+  }
+  <span class="row-meta @StatusClass">@Meta</span>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SessionRow Row { get; set; } = null!;
+    [Parameter] public SessionStatus Status { get; set; }
+    [Parameter] public bool Active { get; set; }
+    [Parameter] public string TimeLabel { get; set; } = "";
+    [Parameter] public EventCallback<SessionRow> OnOpen { get; set; }
+    [Parameter] public EventCallback<(SessionRow Row, double X, double Y)> OnActions { get; set; }
+    [Parameter] public bool MenuOpen { get; set; }
+
+    private string Meta => Status switch
+    {
+        SessionStatus.Working or SessionStatus.Starting => "Working",
+        SessionStatus.Waiting => "Needs you",
+        _ => TimeLabel,
+    };
+
+    private string StatusClass => Status switch
+    {
+        SessionStatus.Working or SessionStatus.Starting => "working",
+        SessionStatus.Waiting => "waiting",
+        _ => "",
+    };
+
+    private (SessionRow, SessionStatus, bool, string, bool) _rendered;
+
+    protected override bool ShouldRender()
+    {
+        var now = (Row, Status, Active, TimeLabel, MenuOpen);
+        if (now.Equals(_rendered)) return false;
+        _rendered = now;
+        return true;
+    }
+}

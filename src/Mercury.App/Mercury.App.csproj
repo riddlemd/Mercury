@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Mercury</AssemblyName>
+    <RootNamespace>Mercury.App</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Riftway" />
+    <PackageReference Include="Riftway.Blazor" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+  </ItemGroup>
+
+  <!-- One runtime package per platform, so a build only downloads the Chromium it runs on. -->
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('OSX')) And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'Arm64'">
+    <PackageReference Include="Riftway.Runtime.osx-arm64" />
+  </ItemGroup>
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('OSX')) And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'X64'">
+    <PackageReference Include="Riftway.Runtime.osx-x64" />
+  </ItemGroup>
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))">
+    <PackageReference Include="Riftway.Runtime.win-x64" />
+  </ItemGroup>
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Linux'))">
+    <PackageReference Include="Riftway.Runtime.linux-x64" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Mercury.Core\Mercury.Core.csproj" />
+  </ItemGroup>
+
+</Project>

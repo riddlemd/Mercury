@@ -1,0 +1,126 @@
+@implements IDisposable
+@inject TabStore Tabs
+@inject ChatsService Chats
+@inject ShellLayoutStore Layout
+@inject ChatWindows Windows
+
+<aside class="chats-panel" aria-label="Chats">
+  <header class="panel-header">
+    <h1>Chats</h1>
+  </header>
+  <div class="panel-tools">
+    <button id="new-chat" class="new-chat" @onclick="() => Tabs.NewChat(DefaultProfile)">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg> New chat
+    </button>
+    <div class="panel-search">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.3-4.3"/></svg>
+      <input id="chats-search" type="search" placeholder="Search chats" aria-label="Search chats" @bind="_filter" @bind:event="oninput" />
+    </div>
+  </div>
+  <div class="panel-body" id="chats-list">
+    @if (Chats.Catalog is not { } catalog)
+    {
+      <p class="muted panel-empty">Connecting to Hermes…</p>
+    }
+    else
+    {
+      <div class="device-header"><span class="device-dot"></span>This device</div>
+      @foreach (var state in catalog.Profiles)
+      {
+        <ProfileCard @key="state.Profile.Name" State="state" Expanded="IsExpanded(state)" Filter="@_filter"
+                     ActiveSession="_activeSession" Minute="_minute" MenuFor="@_menuRow?.Id" OnActions="ShowActions"
+                     OnToggle="() => Toggle(state)" OnOpen="Open" OnNewChat="() => Tabs.NewChat(state.Profile.Name)"
+                     OnLoadMore="() => catalog.LoadMoreAsync(state.Profile.Name)" />
+      }
+    }
+  </div>
+  <ChatActionsMenu Row="_menuRow" X="_menuX" Y="_menuY" OnClose="CloseActions" OnNotice="Notice" />
+  @if (_notice is { } notice)
+  {
+    <div class="panel-notice @(notice.Failed ? "failed" : "")" role="status">@notice.Text</div>
+  }
+</aside>
+
+@code {
+    private string _filter = "";
+    private SessionRef? _activeSession;
+    private DateTimeOffset _minute = Minute(DateTimeOffset.Now);
+    private Timer? _clock;
+
+    private string DefaultProfile => Chats.Catalog?.Profiles.FirstOrDefault(p => p.Profile.IsDefault)?.Profile.Name ?? "default";
+
+    private static DateTimeOffset Minute(DateTimeOffset t) => new(t.Year, t.Month, t.Day, t.Hour, t.Minute, 0, t.Offset);
+
+    protected override void OnInitialized()
+    {
+        _activeSession = Tabs.Active?.Session;
+        Tabs.Changed += OnTabsChanged;
+        Chats.Changed += OnChanged;
+        Layout.Changed += OnChanged;
+        // One tick a minute moves the "5m" labels; rows whose label did not change skip the render.
+        _clock = new Timer(_ => InvokeAsync(() => { _minute = Minute(DateTimeOffset.Now); StateHasChanged(); }), null,
+            TimeSpan.FromSeconds(60 - DateTimeOffset.Now.Second), TimeSpan.FromMinutes(1));
+    }
+
+    // While searching every card opens; a card with a working session opens unless the user closed it.
+    private bool IsExpanded(ProfileSessions state) =>
+        _filter.Length > 0 || Layout.Layout.IsExpanded(state.Profile.Name, state.Rows.FirstOrDefault()?.LastActive, _minute)
+        || state.WorkingCount > 0 && !Layout.Layout.ProfileExpansion.ContainsKey(state.Profile.Name);
+
+    private void Toggle(ProfileSessions state)
+    {
+        var open = IsExpanded(state);
+        Layout.Update(l => l with { ProfileExpansion = l.ProfileExpansion.SetItem(state.Profile.Name, !open) });
+    }
+
+    // A chat in a window of its own comes forward there instead of opening a second copy in a tab.
+    private void Open(SessionRow row)
+    {
+        var session = new SessionRef(row.Profile, row.Id);
+        if (!Windows.TryFocus(session)) Tabs.OpenSession(session, row.DisplayTitle);
+    }
+
+    private SessionRow? _menuRow;
+    private double _menuX, _menuY;
+    private (string Text, bool Failed)? _notice;
+    private CancellationTokenSource? _noticeTimer;
+
+    private void ShowActions((SessionRow Row, double X, double Y) at)
+    {
+        // A second click on the open row's ⋯ closes its menu, as a toggle.
+        if (_menuRow?.Id == at.Row.Id) { _menuRow = null; return; }
+        (_menuRow, _menuX, _menuY) = (at.Row, at.X, at.Y);
+    }
+
+    private void CloseActions() => _menuRow = null;
+
+    private async Task Notice((string Text, bool Failed) notice)
+    {
+        _noticeTimer?.Cancel();
+        var timer = _noticeTimer = new CancellationTokenSource();
+        _notice = notice;
+        await InvokeAsync(StateHasChanged);
+        try { await Task.Delay(notice.Failed ? 6000 : 2500, timer.Token); }
+        catch (TaskCanceledException) { return; }
+        _notice = null;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private void OnTabsChanged()
+    {
+        var active = Tabs.Active?.Session;
+        if (active == _activeSession) return;
+        _activeSession = active;
+        InvokeAsync(StateHasChanged);
+    }
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        Tabs.Changed -= OnTabsChanged;
+        Chats.Changed -= OnChanged;
+        Layout.Changed -= OnChanged;
+        _clock?.Dispose();
+    }
+}

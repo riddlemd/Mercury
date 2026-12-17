@@ -1,0 +1,37 @@
+namespace Mercury.Core.Sessions;
+
+/// <summary>A profile (agent) on this device, as the chats panel shows it.</summary>
+public sealed record ProfileInfo(string Name, string Home, string Label, string Color, bool IsDefault, bool HasAvatar)
+{
+    /// <summary>A stable colour for a profile that set none, so its avatar never changes between launches.</summary>
+    public static string FallbackColor(string name)
+    {
+        var hash = 0u;
+        foreach (var c in name) hash = hash * 31 + c;
+        return $"hsl({hash % 360} 62% 58%)";
+    }
+}
+
+public enum SessionStatus { Idle, Starting, Waiting, Working }
+
+/// <summary>One stored session row in the panel.</summary>
+public sealed record SessionRow(
+    string Profile, string Id, string? Title, string? Preview, string? Source,
+    DateTimeOffset LastActive, int MessageCount, bool Pinned, bool Unread)
+{
+    public string DisplayTitle => !string.IsNullOrWhiteSpace(Title) ? Title!
+        : !string.IsNullOrWhiteSpace(Preview) ? Preview! : "New chat";
+}
+
+/// <summary>One sidebar fetch for a profile: rows newest first, or <see cref="NotModified"/>.</summary>
+public sealed record SidebarPage(IReadOnlyList<SessionRow> Rows, string? ETag, bool NotModified, bool Truncated, int? Total);
+
+/// <summary>Where the catalog reads from; the gateway in the app, a fake in tests.</summary>
+public interface ISessionSource
+{
+    Task<IReadOnlyList<ProfileInfo>> ListProfilesAsync(CancellationToken ct);
+    Task<SidebarPage> ListSessionsAsync(ProfileInfo profile, int limit, string? etag, CancellationToken ct);
+
+    /// <summary>The profile's sessions with a turn in flight; a session absent from the answer is idle.</summary>
+    Task<IReadOnlyDictionary<string, SessionStatus>> ActiveAsync(ProfileInfo profile, CancellationToken ct);
+}

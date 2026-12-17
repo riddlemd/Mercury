@@ -1,0 +1,25 @@
+<div class="markdown @(Streaming ? "streaming" : "")">@_html</div>
+
+@code {
+    [Parameter, EditorRequired] public TextPart Part { get; set; } = null!;
+    [Parameter] public int Version { get; set; }
+    [Parameter] public bool Streaming { get; set; }
+
+    private MarkupString _html;
+    private (TextPart?, int, bool) _rendered = (null, -1, false);
+
+    // Markdown is parsed only when the part's text changed: a finished message is parsed once, ever.
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(Part, _rendered.Item1) && Version == _rendered.Item2) return;
+        _html = new MarkupString(MarkdownRenderer.ToHtml(Part.Text));
+    }
+
+    protected override bool ShouldRender()
+    {
+        var now = (Part, Version, Streaming);
+        if (now == _rendered) return false;
+        _rendered = now;
+        return true;
+    }
+}

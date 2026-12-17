@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Backend protocol, state and logic with no UI dependency, so it is unit-testable without Chromium. -->
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Mercury.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Markdig" />
+  </ItemGroup>
+
+</Project>

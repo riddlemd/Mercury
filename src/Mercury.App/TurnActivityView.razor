@@ -1,0 +1,85 @@
+@implements IDisposable
+
+@if (Activity is { } activity)
+{
+  <div class="turn-activity kind-@activity.Kind.ToString().ToLowerInvariant() @(Wording.Prolonged ? "prolonged" : "")" role="status" aria-live="polite">
+    @* A bar that never stops moving while the turn is live: the plainest "still working" there is. *@
+    <span class="activity-sweep" aria-hidden="true"></span>
+    <span class="activity-icon">
+      @switch (activity.Kind)
+      {
+        case ActivityKind.RunningTool:
+        case ActivityKind.PreparingTool:
+          <svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17v3h3l5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-.5-.5-2.5z"/></svg>
+          break;
+        case ActivityKind.Thinking:
+          <svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.4 1 1.1 1 1.8V16h5v-.3c0-.7.4-1.4 1-1.8A6 6 0 0 0 12 3z"/></svg>
+          break;
+        case ActivityKind.Writing:
+          <svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/></svg>
+          break;
+        case ActivityKind.Delegating:
+          <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M7.5 8 11 15.5M16.5 8 13 15.5"/></svg>
+          break;
+        default:
+          <span class="activity-spinner"></span>
+          break;
+      }
+    </span>
+    <span class="activity-text">@Wording.Label</span>
+    @if (StepClock is { } step)
+    {
+      <span class="activity-step-clock" title="How long this step has been running">@step</span>
+    }
+    @if (activity.Detail is { } detail)
+    {
+      <span class="activity-detail">@detail</span>
+    }
+    @if (activity.Percent is { } percent)
+    {
+      <span class="activity-bar"><span style="width: @(Math.Clamp(percent, 0, 100))%"></span></span>
+    }
+    <span class="activity-meta">
+      @if (activity.Step > 1) { <span>step @activity.Step</span> }
+      <span title="Since the turn began">@Format(Started) total</span>
+    </span>
+  </div>
+}
+
+@code {
+    [Parameter] public TurnActivity? Activity { get; set; }
+    [Parameter] public DateTimeOffset? Started { get; set; }
+    [Parameter] public string? Model { get; set; }
+
+    private Timer? _clock;
+    private (TurnActivity?, string, string?, string) _rendered;
+
+    // Re-read every tick: a wait's words change with its length ("Waiting for X" → "· first token" → "· taking longer").
+    private (string Label, bool Prolonged) Wording => Activity is { } a
+        ? ActivityWording.Label(a, a.Since is { } s ? DateTimeOffset.Now - s : TimeSpan.Zero, Model)
+        : ("", false);
+
+    private static string Format(DateTimeOffset? from)
+    {
+        if (from is not { } t) return "";
+        var s = (int)Math.Max(0, (DateTimeOffset.Now - t).TotalSeconds);
+        return s < 60 ? $"{s}s" : $"{s / 60}m {s % 60:00}s";
+    }
+
+    // The current step's own clock, once it has run long enough that a reader might wonder whether anything is happening.
+    private string? StepClock => Activity?.Since is { } since && DateTimeOffset.Now - since >= TimeSpan.FromSeconds(3) ? Format(since) : null;
+
+    // Only the counters tick; they re-render this strip alone, never the transcript.
+    protected override void OnInitialized() =>
+        _clock = new Timer(_ => { if (Activity is not null) InvokeAsync(StateHasChanged); }, null, 1000, 1000);
+
+    protected override bool ShouldRender()
+    {
+        var now = (Activity, Format(Started), StepClock, Wording.Label);
+        if (now == _rendered) return false;
+        _rendered = now;
+        return true;
+    }
+
+    public void Dispose() => _clock?.Dispose();
+}

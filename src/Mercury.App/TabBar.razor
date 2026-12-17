@@ -1,0 +1,85 @@
+@implements IDisposable
+@inject TabStore Tabs
+@inject IJSRuntime JS
+
+<div class="tabbar" role="tablist" id="tabbar">
+  <div class="tabs" @ondragover:preventDefault>
+    @foreach (var (tab, index) in _tabs.Select((t, i) => (t, i)))
+    {
+      var active = tab.Id == _active;
+      <div @key="tab.Id" class="tab @(active ? "active" : "") @(tab.Id == _dragging ? "dragging" : "")" role="tab"
+           aria-selected="@(active ? "true" : "false")" data-tab="@tab.Id" title="@tab.Title" draggable="true"
+           @onclick="() => Tabs.Activate(tab.Id)" @onauxclick="e => Aux(e, tab.Id)"
+           @ondragstart="() => _dragging = tab.Id" @ondragend="() => _dragging = null"
+           @ondragover="() => DragOver(index)" @ondrop="() => Drop(index)">
+        <TabStatus TabId="tab.Id" />
+        <span class="tab-title">@tab.Title</span>
+        <button class="tab-close" title="Close (⌘W)" aria-label="Close tab" @onclick:stopPropagation @onclick="() => Tabs.Close(tab.Id)">
+          <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg>
+        </button>
+      </div>
+    }
+  </div>
+  <button class="tab-new" title="New chat (⌘T)" aria-label="New chat" @onclick='() => Tabs.NewChat("default")'>
+    <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+  </button>
+  <div class="tabbar-drag"></div>
+</div>
+
+@code {
+    private IReadOnlyList<ChatTab> _tabs = [];
+    private Guid? _active;
+    private Guid? _revealed;
+    private Guid? _dragging;
+
+    protected override void OnInitialized()
+    {
+        Snapshot();
+        Tabs.Changed += OnChanged;
+    }
+
+    private void Snapshot()
+    {
+        var snap = Tabs.Snapshot();
+        _tabs = snap.Tabs;
+        _active = snap.ActiveId;
+    }
+
+    // Draft keystrokes change the store too; the bar re-renders only when what it shows changed.
+    private void OnChanged() => InvokeAsync(() =>
+    {
+        var snap = Tabs.Snapshot();
+        var shown = snap.Tabs.Select(t => (t.Id, t.Title));
+        if (snap.ActiveId == _active && shown.SequenceEqual(_tabs.Select(t => (t.Id, t.Title)))) return;
+        _tabs = snap.Tabs;
+        _active = snap.ActiveId;
+        StateHasChanged();
+    });
+
+    private void Aux(MouseEventArgs e, Guid id)
+    {
+        if (e.Button == 1) Tabs.Close(id);
+    }
+
+    private void DragOver(int index)
+    {
+        if (_dragging is { } id) Tabs.Move(id, index);
+    }
+
+    private void Drop(int index)
+    {
+        if (_dragging is { } id) Tabs.Move(id, index);
+        _dragging = null;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_active is { } id && id != _revealed)
+        {
+            _revealed = id;
+            await JS.InvokeVoidAsync("mercury.revealTab", id.ToString());
+        }
+    }
+
+    public void Dispose() => Tabs.Changed -= OnChanged;
+}

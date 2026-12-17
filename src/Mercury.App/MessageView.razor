@@ -1,0 +1,110 @@
+<div class="message @RoleClass @(Message.Pending ? "pending" : "") @(Message.Unconfirmed ? "unconfirmed" : "") @(Message.Error is not null ? "failed" : "")"
+     data-message="@Message.Id">
+  @if (Message.Role == ChatRole.User)
+  {
+    <div class="bubble user-bubble">@Message.PlainText</div>
+  }
+  else if (Message.Command is { } command)
+  {
+    @* A slash command's answer: local to this window, never sent to the agent. *@
+    <div class="command-note @(Message.Error is not null ? "failed" : "")">
+      <div class="command-line"><code>@command</code>@if (Message.Pending) { <span class="command-running"></span> }</div>
+      @foreach (var part in Message.Parts.OfType<TextPart>())
+      {
+        <TextPartView Part="part" Version="part.Version" Streaming="false" />
+      }
+    </div>
+  }
+  else if (Message.Role == ChatRole.System)
+  {
+    <div class="system-note">@Message.PlainText</div>
+  }
+  else
+  {
+    var segments = Segments();
+    <div class="assistant-body">
+      @foreach (var segment in segments)
+      {
+        if (segment.Text is { } text)
+        {
+          <TextPartView @key="segment.Key" Part="text" Version="text.Version" Streaming="Message.Pending && segment.Last" />
+        }
+        else if (segment.Reasoning is { } reasoning)
+        {
+          @* Open whenever shown; Blazor leaves the attribute alone on re-render, so a reader's collapse sticks. *@
+          <details class="reasoning" open @key="segment.Key">
+            <summary>@(Message.Pending && segment.Last ? "Thinking…" : "Thought process")</summary>
+            <div class="reasoning-text">@reasoning.Text</div>
+          </details>
+        }
+        else
+        {
+          <StepGroup @key="segment.Key" Steps="segment.Steps" Version="segment.Version" Live="Message.Pending && segment.Last" />
+        }
+      }
+      @if (Message.Interrupted)
+      {
+        <div class="turn-tag">Stopped</div>
+      }
+    </div>
+  }
+  @if (Message.Error is { Length: > 0 } error)
+  {
+    <div class="message-error">@error</div>
+  }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ChatMessage Message { get; set; } = null!;
+
+    /// <summary>The message's version at the parent's render; an unchanged bubble skips its render entirely.</summary>
+    [Parameter] public int Version { get; set; }
+
+    private string RoleClass => Message.Role switch { ChatRole.User => "from-user", ChatRole.System => "from-system", _ => "from-assistant" };
+
+    private sealed record Segment(string Key, TextPart? Text, IReadOnlyList<ChatPart> Steps, int Version, bool Last, ReasoningPart? Reasoning = null);
+
+    /// <summary>Text and thought process stand alone; each run of tool calls between them becomes one step group.</summary>
+    private List<Segment> Segments()
+    {
+        var segments = new List<Segment>();
+        var run = new List<ChatPart>();
+        void Flush()
+        {
+            if (run.Count == 0) return;
+            var key = run[0] is ToolPart t ? $"g-{t.ToolId}" : $"g-{segments.Count}";
+            segments.Add(new Segment(key, null, [.. run], run.Sum(p => p.Version) + run.Count, false));
+            run.Clear();
+        }
+        for (var i = 0; i < Message.Parts.Count; i++)
+        {
+            switch (Message.Parts[i])
+            {
+                case TextPart text when text.Text.Length > 0:
+                    Flush();
+                    segments.Add(new Segment($"t-{i}", text, [], text.Version, false));
+                    break;
+                case ReasoningPart r when !string.IsNullOrWhiteSpace(r.Text):
+                    Flush();
+                    segments.Add(new Segment($"r-{i}", null, [], r.Version, false, r));
+                    break;
+                case ToolPart:
+                    run.Add(Message.Parts[i]);
+                    break;
+            }
+        }
+        Flush();
+        if (segments.Count > 0) segments[^1] = segments[^1] with { Last = true };
+        return segments;
+    }
+
+    private (ChatMessage?, int) _rendered;
+
+    protected override bool ShouldRender()
+    {
+        var now = (Message, Version);
+        if (now == _rendered) return false;
+        _rendered = now;
+        return true;
+    }
+}

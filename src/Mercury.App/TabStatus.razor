@@ -1,0 +1,54 @@
+@implements IDisposable
+@inject ChatHub Hub
+
+@if (_needsYou)
+{
+  <span class="tab-needs-you" title="Waiting for you" aria-label="Waiting for you"></span>
+}
+else if (_live)
+{
+  <span class="tab-working" title="Working" aria-label="Working"></span>
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid TabId { get; set; }
+
+    private ChatSession? _session;
+    private bool _live;
+    private bool _needsYou;
+
+    protected override void OnInitialized()
+    {
+        Hub.SessionReady += OnReady;
+        Bind();
+    }
+
+    private void OnReady(Guid tabId)
+    {
+        if (tabId == TabId) InvokeAsync(() => { Bind(); StateHasChanged(); });
+    }
+
+    private void Bind()
+    {
+        if (_session is not null || Hub.Get(TabId) is not { } session) return;
+        _session = session;
+        _session.Changed += OnChanged;
+        _live = session.TurnLive;
+        _needsYou = session.NeedsInput;
+    }
+
+    // Streamed text fires often; this only re-renders when working or waiting-for-you starts or stops.
+    private void OnChanged(bool _)
+    {
+        var (live, needsYou) = (_session?.TurnLive ?? false, _session?.NeedsInput ?? false);
+        if (live == _live && needsYou == _needsYou) return;
+        (_live, _needsYou) = (live, needsYou);
+        InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        Hub.SessionReady -= OnReady;
+        if (_session is not null) _session.Changed -= OnChanged;
+    }
+}

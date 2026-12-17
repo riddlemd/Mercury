@@ -1,0 +1,45 @@
+@implements IDisposable
+@inject TabStore Tabs
+@inject ChatHub Hub
+
+<div class="tabhost" id="tabhost">
+  @if (_tabs.Count == 0)
+  {
+    <div class="empty-state" id="no-tabs">
+      <p>No chat open.</p>
+      <p class="muted">Pick one from the panel, or start a new chat with ⌘T.</p>
+    </div>
+  }
+  @* Every open tab stays mounted; switching only flips which one is shown, so nothing reloads. *@
+  @foreach (var tab in _tabs)
+  {
+    <div @key="tab.Id" class="tabpane @(tab.Id == _active ? "active" : "")" data-tab="@tab.Id" role="tabpanel">
+      <ChatView TabId="tab.Id" />
+    </div>
+  }
+</div>
+
+@code {
+    private IReadOnlyList<ChatTab> _tabs = [];
+    private Guid? _active;
+
+    protected override void OnInitialized()
+    {
+        var snap = Tabs.Snapshot();
+        (_tabs, _active) = (snap.Tabs, snap.ActiveId);
+        Tabs.Changed += OnChanged;
+        if (_active is { } id) Hub.EnsureOpen(id);
+    }
+
+    // A tab's session opens the first time the tab is shown, then stays open while the tab does.
+    private void OnChanged() => InvokeAsync(() =>
+    {
+        var snap = Tabs.Snapshot();
+        if (snap.ActiveId == _active && snap.Tabs.Select(t => t.Id).SequenceEqual(_tabs.Select(t => t.Id))) return;
+        (_tabs, _active) = (snap.Tabs, snap.ActiveId);
+        if (_active is { } id) Hub.EnsureOpen(id);
+        StateHasChanged();
+    });
+
+    public void Dispose() => Tabs.Changed -= OnChanged;
+}

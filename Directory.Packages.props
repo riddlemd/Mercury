@@ -1,0 +1,26 @@
+<Project>
+
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <RiftwayVersion>0.1.0-preview.3</RiftwayVersion>
+    <!-- Riftway.Blazor pulls Components.WebView 10.0.0, whose Extensions.Validation has GHSA-rqwp-67g9-2w53. -->
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageVersion Include="Riftway" Version="$(RiftwayVersion)" />
+    <PackageVersion Include="Riftway.Blazor" Version="$(RiftwayVersion)" />
+    <PackageVersion Include="Riftway.Runtime.osx-arm64" Version="$(RiftwayVersion)" />
+    <PackageVersion Include="Riftway.Runtime.osx-x64" Version="$(RiftwayVersion)" />
+    <PackageVersion Include="Riftway.Runtime.win-x64" Version="$(RiftwayVersion)" />
+    <PackageVersion Include="Riftway.Runtime.linux-x64" Version="$(RiftwayVersion)" />
+    <PackageVersion Include="Microsoft.AspNetCore.Components.WebView" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Validation" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" />
+    <PackageVersion Include="Markdig" Version="1.6.0" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageVersion Include="xunit" Version="2.9.3" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+
+</Project>

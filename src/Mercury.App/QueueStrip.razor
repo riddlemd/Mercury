@@ -1,0 +1,75 @@
+@* Messages waiting behind the running turn, with the verbs the gateway serves for each. Pinned with the composer. *@
+<div class="queue-strip" aria-label="Queued messages">
+  <div class="queue-head">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/></svg>
+    <span>Queued · @Items.Count</span>
+    <span class="muted">runs after the current turn</span>
+  </div>
+  @foreach (var item in Items)
+  {
+    <div class="queue-row @(item.Local ? "sending" : "")" data-queued="@item.Id">
+      @if (_editing == item.Id)
+      {
+        <textarea class="queue-edit" rows="2" @bind="_draft" @bind:event="oninput" @onkeydown="e => OnEditKey(e, item)"></textarea>
+        <div class="queue-actions">
+          <button class="queue-button primary" data-action="save" @onclick="() => Save(item)">Save</button>
+          <button class="queue-button" data-action="cancel-edit" @onclick="() => _editing = null">Cancel</button>
+        </div>
+      }
+      else
+      {
+        <span class="queue-text" title="@item.Text">@item.Text</span>
+        @if (item.From is { } from)
+        {
+          <span class="queue-from">@from</span>
+        }
+        <div class="queue-actions">
+          @if (item.Local)
+          {
+            <span class="muted">Sending…</span>
+          }
+          else
+          {
+            @if (item.CanSteer)
+            {
+              <button class="queue-button" data-action="steer" title="Give it to the running turn now" @onclick="() => Session.SteerQueuedAsync(item)">Send now</button>
+            }
+            @if (item.CanEdit)
+            {
+              <button class="queue-button" data-action="edit" @onclick="() => Edit(item)">Edit</button>
+            }
+            <button class="queue-button remove" data-action="remove" title="Remove from the queue" aria-label="Remove" @onclick="() => Session.RemoveQueuedAsync(item)">
+              <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>
+            </button>
+          }
+        </div>
+      }
+    </div>
+  }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<QueuedPrompt> Items { get; set; } = [];
+    [Parameter, EditorRequired] public ChatSession Session { get; set; } = default!;
+
+    private string? _editing;
+    private string _draft = "";
+
+    private void Edit(QueuedPrompt item)
+    {
+        _editing = item.Id;
+        _draft = item.Text;
+    }
+
+    private void Save(QueuedPrompt item)
+    {
+        _editing = null;
+        if (_draft.Trim() != item.Text) _ = Session.EditQueuedAsync(item, _draft);
+    }
+
+    private void OnEditKey(KeyboardEventArgs e, QueuedPrompt item)
+    {
+        if (e.Key == "Enter" && !e.ShiftKey) Save(item);
+        else if (e.Key == "Escape") _editing = null;
+    }
+}

@@ -1,0 +1,82 @@
+<section class="profile-card @(Expanded ? "open" : "")" data-profile="@State.Profile.Name">
+  <div class="profile-head" role="button" tabindex="0" aria-expanded="@(Expanded ? "true" : "false")" @onclick="OnToggle">
+    <span class="avatar" style="--avatar: @State.Profile.Color">@Initial</span>
+    <span class="profile-label">@State.Profile.Label</span>
+    @if (State.WorkingCount > 0)
+    {
+      <span class="working-badge" title="@State.WorkingCount working">@State.WorkingCount</span>
+    }
+    else if (State.Total is > 0)
+    {
+      <span class="count">@State.Total</span>
+    }
+    <button class="icon-button profile-new" title="New chat with @State.Profile.Label" aria-label="New chat with @State.Profile.Label"
+            @onclick:stopPropagation @onclick="OnNewChat">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+    <svg class="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+  </div>
+  @if (Expanded)
+  {
+    var rows = Visible();
+    <div class="session-list">
+      @foreach (var row in rows)
+      {
+        <SessionRowView @key="row.Id" Row="row" Status="State.StatusOf(row.Id)"
+                        Active="ActiveSession is { } a && a.Profile == row.Profile && a.SessionId == row.Id"
+                        TimeLabel="@RelativeTime.Format(row.LastActive, Minute)" OnOpen="OnOpen"
+                        MenuOpen="MenuFor == row.Id" OnActions="OnActions" />
+      }
+      @if (!State.Loaded)
+      {
+        <div class="session-placeholder"></div><div class="session-placeholder"></div>
+      }
+      else if (rows.Count == 0)
+      {
+        <p class="muted session-empty">@(Filter.Length > 0 ? "No matches" : "No chats yet")</p>
+      }
+      @if (State.Error is { } error)
+      {
+        <p class="session-error" title="@error">Couldn't refresh</p>
+      }
+      @if (Filter.Length == 0 && State.Truncated)
+      {
+        <button class="load-more" @onclick="OnLoadMore">Load more</button>
+      }
+    </div>
+  }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public ProfileSessions State { get; set; } = null!;
+    [Parameter] public bool Expanded { get; set; }
+    [Parameter] public string Filter { get; set; } = "";
+    [Parameter] public SessionRef? ActiveSession { get; set; }
+    [Parameter] public DateTimeOffset Minute { get; set; }
+    [Parameter] public EventCallback OnToggle { get; set; }
+    [Parameter] public EventCallback<SessionRow> OnOpen { get; set; }
+    [Parameter] public EventCallback<(SessionRow Row, double X, double Y)> OnActions { get; set; }
+    /// <summary>The row whose actions menu is open, so its ⋯ stays shown.</summary>
+    [Parameter] public string? MenuFor { get; set; }
+    [Parameter] public EventCallback OnNewChat { get; set; }
+    [Parameter] public EventCallback OnLoadMore { get; set; }
+
+    private string Initial => State.Profile.Label.Length > 0 ? char.ToUpperInvariant(State.Profile.Label[0]).ToString() : "?";
+
+    // Pinned first, then the server's recency order; a filter matches title or preview.
+    private List<SessionRow> Visible() => [.. State.Rows
+        .Where(r => Filter.Length == 0 || r.DisplayTitle.Contains(Filter, StringComparison.CurrentCultureIgnoreCase)
+            || (r.Preview?.Contains(Filter, StringComparison.CurrentCultureIgnoreCase) ?? false))
+        .OrderByDescending(r => r.Pinned)];
+
+    private (ProfileSessions, bool, string, SessionRef?, DateTimeOffset) _rendered;
+
+    // A card re-renders only when what it shows moved: a profile whose state is unchanged costs nothing.
+    protected override bool ShouldRender()
+    {
+        var now = (State, Expanded, Filter, ActiveSession, Minute);
+        if (now.Equals(_rendered)) return false;
+        _rendered = now;
+        return true;
+    }
+}

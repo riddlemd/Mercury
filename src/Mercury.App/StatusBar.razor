@@ -1,0 +1,143 @@
+@implements IDisposable
+@inject TabStore Tabs
+@inject ChatHub Hub
+
+@* Spans the whole window, under the panel and the chat. The gauges are the active chat's. *@
+<footer class="statusbar">
+  <span class="spacer"></span>
+  @if (_session is { } session && _meter is { } m)
+  {
+    @if (m.ContextPercent is { } pct)
+    {
+      <span class="meter context @Level(pct)" title="@ContextTitle(m)">
+        <span class="meter-label">Context</span>
+        <span class="meter-bar"><span style="width: @(Math.Clamp(pct, 0, 100))%"></span></span>
+        <span class="meter-value">@(m.ContextEstimated ? "~" : "")@pct%</span>
+        @if (m.ContextLabel is { } size)
+        {
+          <span class="meter-size">@size</span>
+        }
+      </span>
+    }
+    @if (m.CacheSecondsLeft(DateTimeOffset.Now) is { } left)
+    {
+      <span class="meter cache @(left > 0 ? "warm" : "cold")" title="@CacheTitle(m, left)">
+        <span class="cache-dot"></span>
+        @(left > 0 ? $"Cache warm · {Clock(left)}" : "Cache cold")
+      </span>
+    }
+    @if (m.ApprovalMode is not null || m.Yolo)
+    {
+      <span class="approval-picker" data-popup-open="@(_menu ? "" : null)">
+        <button class="popup-close" data-popup-close hidden @onclick="() => _menu = false"></button>
+        <button class="meter approvals mode-@ModeClass(m)" title="@ApprovalTitle(m)" @onclick="() => _menu = !_menu">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/></svg>
+          Approvals: @ModeLabel(m)
+        </button>
+        @if (_menu)
+        {
+          <span class="approval-menu" role="menu">
+            @foreach (var (mode, label, hint) in Modes)
+            {
+              <button role="menuitemradio" aria-checked="@(m.ApprovalMode == mode)" class="@(m.ApprovalMode == mode ? "current" : "")" data-mode="@mode"
+                      @onclick="() => Pick(session, mode)">
+                <span>@label</span><span class="muted">@hint</span>
+              </button>
+            }
+            <span class="approval-menu-note muted">Applies to every chat of @(_profile)</span>
+          </span>
+        }
+      </span>
+    }
+  }
+  <GatewayStatus />
+</footer>
+
+@code {
+    private static readonly (string Mode, string Label, string Hint)[] Modes =
+    [
+        ("manual", "Manual", "ask before risky commands"),
+        ("smart", "Smart", "a model approves the safe ones"),
+        ("off", "Off", "never ask"),
+    ];
+
+    private ChatSession? _session;
+    private SessionMeter? _meter;
+    private string _profile = "";
+    private bool _menu;
+    private Timer? _clock;
+
+    protected override void OnInitialized()
+    {
+        Tabs.Changed += OnTabs;
+        Hub.SessionReady += OnReady;
+        Bind();
+        // Only the cache countdown moves on its own; a tick re-renders the footer alone, and only while it is warm.
+        _clock = new Timer(_ => { if (_meter?.CacheSecondsLeft(DateTimeOffset.Now) > 0) InvokeAsync(StateHasChanged); }, null, 1000, 1000);
+    }
+
+    private void OnTabs() => InvokeAsync(() => { if (Bind()) StateHasChanged(); });
+
+    private void OnReady(Guid tabId)
+    {
+        if (tabId == Tabs.ActiveId) InvokeAsync(() => { if (Bind()) StateHasChanged(); });
+    }
+
+    // Follows the active tab's session; true when that changed.
+    private bool Bind()
+    {
+        var next = Tabs.ActiveId is { } id ? Hub.Get(id) : null;
+        if (ReferenceEquals(next, _session)) return false;
+        if (_session is not null) _session.Changed -= OnSession;
+        _session = next;
+        _menu = false;
+        _profile = next?.Profile ?? "";
+        _meter = next?.Meter;
+        if (next is not null) next.Changed += OnSession;
+        return true;
+    }
+
+    // Sessions change on every streamed word; the footer re-renders only when its gauges did.
+    private void OnSession(bool _)
+    {
+        var meter = _session?.Meter;
+        if (meter == _meter) return;
+        _meter = meter;
+        InvokeAsync(StateHasChanged);
+    }
+
+    private void Pick(ChatSession session, string mode)
+    {
+        _menu = false;
+        _ = session.SetApprovalModeAsync(mode);
+    }
+
+    private static string Level(int pct) => pct >= 90 ? "high" : pct >= 70 ? "mid" : "low";
+
+    private static string Clock(int s) => s < 60 ? $"{s}s" : s < 3600 ? $"{s / 60}m {s % 60:00}s" : $"{s / 3600}h {s / 60 % 60:00}m";
+
+    private static string ModeClass(SessionMeter m) => m.Yolo ? "off" : m.ApprovalMode ?? "manual";
+
+    private static string ModeLabel(SessionMeter m) =>
+        m.Yolo ? "off (this chat)" : m.ApprovalMode switch { "manual" => "Manual", "smart" => "Smart", "off" => "Off", var other => other ?? "" };
+
+    private static string ContextTitle(SessionMeter m) =>
+        m.ContextUsed is { } u && m.ContextMax is { } max
+            ? $"{SessionMeter.Tokens(u)} of {SessionMeter.Tokens(max)} tokens in the context window{(m.ContextEstimated ? " (estimated)" : "")}"
+            : "Context window used";
+
+    private static string CacheTitle(SessionMeter m, int left) =>
+        (left > 0 ? "The prompt cache is warm: the next message re-reads the conversation cheaply." : "The prompt cache has expired: the next message pays to re-read the conversation.")
+        + (m.CacheHitPercent is { } hit ? $" Cache hits so far: {hit}%." : "");
+
+    private static string ApprovalTitle(SessionMeter m) =>
+        m.Yolo ? "Approvals are off for this chat alone." : "How the agent's risky commands get approved. Click to change.";
+
+    public void Dispose()
+    {
+        Tabs.Changed -= OnTabs;
+        Hub.SessionReady -= OnReady;
+        if (_session is not null) _session.Changed -= OnSession;
+        _clock?.Dispose();
+    }
+}

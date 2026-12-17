@@ -1,0 +1,50 @@
+/* The reference client's default "nous" palette (apps/shared/src/theme-presets.ts), dark and light. */
+:root {
+  color-scheme: dark;
+  --background: #0d1117;
+  --foreground: #e6edf3;
+  --card: #010409;
+  --muted: #1a1e24;
+  --muted-foreground: #7d8590;
+  --popover: #161b22;
+  --primary: #4a84fe;
+  --primary-foreground: #161616;
+  --secondary: #1d2e4f;
+  --accent: #17243a;
+  --border: #30363d;
+  --input: #0d1117;
+  --ring: #4a84fe;
+  --destructive: #f85149;
+  --sidebar-background: #010409;
+  --sidebar-border: #30363d;
+  --user-bubble: #07162c;
+  --user-bubble-border: #30363d;
+  --success: #3fb950;
+  --warning: #d29922;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --background: #ffffff;
+    --foreground: #1f2328;
+    --card: #f6f8fa;
+    --muted: #f6f6f6;
+    --muted-foreground: #656d76;
+    --popover: #ffffff;
+    --primary: #0053fd;
+    --primary-foreground: #ffffff;
+    --secondary: #deeaff;
+    --accent: #e3edff;
+    --border: #d0d7de;
+    --input: #ffffff;
+    --ring: #0053fd;
+    --destructive: #cf222e;
+    --sidebar-background: #f6f8fa;
+    --sidebar-border: #d0d7de;
+    --user-bubble: #dae7fd;
+    --user-bubble-border: #d0d7de;
+  }
+}

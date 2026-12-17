@@ -1,0 +1,76 @@
+using System.Text.Json;
+
+namespace Mercury.Core.Shell;
+
+public enum ShellSection { Chats, Agents, Skills, Schedules, Settings }
+
+/// <summary>The window's layout choices that survive a restart.</summary>
+public sealed record ShellLayout
+{
+    public const int MinChatsWidth = 220;
+    public const int MaxChatsWidth = 560;
+    public const int DefaultChatsWidth = 288;
+
+    public int ChatsWidth { get; init; } = DefaultChatsWidth;
+    public bool ChatsCollapsed { get; init; }
+    public ShellSection Section { get; init; } = ShellSection.Chats;
+
+    /// <summary>Profiles the user expanded (true) or collapsed (false) in the panel; absent ones follow <see cref="AutoExpand"/>.</summary>
+    public System.Collections.Immutable.ImmutableDictionary<string, bool> ProfileExpansion { get; init; } =
+        System.Collections.Immutable.ImmutableDictionary<string, bool>.Empty;
+
+    /// <summary>Whether a profile's card is open: the user's choice, else open when it has a session from the last week.</summary>
+    public bool IsExpanded(string profile, DateTimeOffset? newestActivity, DateTimeOffset now) =>
+        ProfileExpansion.TryGetValue(profile, out var chosen) ? chosen : AutoExpand(newestActivity, now);
+
+    public static bool AutoExpand(DateTimeOffset? newestActivity, DateTimeOffset now) =>
+        newestActivity is { } t && now - t < TimeSpan.FromDays(7);
+
+    public ShellLayout WithChatsWidth(int width) => this with { ChatsWidth = Math.Clamp(width, MinChatsWidth, MaxChatsWidth) };
+}
+
+/// <summary>Holds the <see cref="ShellLayout"/> and writes it on change (rare: a drag's end, a toggle).</summary>
+public sealed class ShellLayoutStore(string? path = null)
+{
+    public static string DefaultPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), AppInfo.Name, "layout.json");
+
+    private ShellLayout _layout = Load(path);
+
+    public event Action? Changed;
+
+    public ShellLayout Layout => _layout;
+
+    public void Update(Func<ShellLayout, ShellLayout> change)
+    {
+        var next = change(_layout);
+        next = next.WithChatsWidth(next.ChatsWidth);
+        if (next == _layout) return;
+        _layout = next;
+        Save();
+        Changed?.Invoke();
+    }
+
+    private static ShellLayout Load(string? path)
+    {
+        try
+        {
+            if (path is not null && File.Exists(path) && JsonSerializer.Deserialize<ShellLayout>(File.ReadAllText(path)) is { } saved)
+                return saved.WithChatsWidth(saved.ChatsWidth);
+        }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { }
+        return new ShellLayout();
+    }
+
+    private void Save()
+    {
+        if (path is null) return;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(_layout));
+            File.Move(path + ".tmp", path, overwrite: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+}

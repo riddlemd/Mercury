@@ -1,0 +1,140 @@
+@implements IDisposable
+
+@* The agent is blocked on the person. Pinned with the composer, so it is never scrolled out of sight. *@
+<div class="prompt-card kind-@Prompt.Kind.ToString().ToLowerInvariant()" role="alertdialog" aria-label="@Title" data-prompt="@Prompt.Id">
+  <div class="prompt-head">
+    <span class="prompt-icon" aria-hidden="true">
+      @if (Prompt.Kind == PromptKind.Approval)
+      {
+        <svg viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/><path d="M12 8v5M12 16.5v.01"/></svg>
+      }
+      else
+      {
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 16.5v.01"/></svg>
+      }
+    </span>
+    <span class="prompt-title">@Title</span>
+    @if (Remaining is { } left)
+    {
+      <span class="prompt-deadline" title="The agent stops waiting after this">@left</span>
+    }
+  </div>
+
+  @if (Prompt.Kind == PromptKind.Approval)
+  {
+    @if (Prompt.Description is { } description)
+    {
+      <p class="prompt-description">@description</p>
+    }
+    @if (Prompt.Command is { } command)
+    {
+      <pre class="prompt-command">@command</pre>
+    }
+    <div class="prompt-actions">
+      @foreach (var choice in Prompt.Choices)
+      {
+        <button class="prompt-choice @(choice == "deny" ? "deny" : choice == "once" ? "primary" : "")" data-choice="@choice" disabled="@_sent"
+                @onclick="() => Approve(choice)">@PendingPrompt.ChoiceLabel(choice)</button>
+      }
+    </div>
+  }
+  else
+  {
+    @foreach (var question in Prompt.Questions)
+    {
+      <div class="prompt-question" data-question="@question.Id">
+        <p class="prompt-description">@question.Question</p>
+        @if (question.Choices.Count > 0)
+        {
+          <div class="prompt-options">
+            @foreach (var option in question.Choices)
+            {
+              var picked = Picked(question.Id).Contains(option);
+              <button class="prompt-option @(picked ? "picked" : "")" data-option="@option" disabled="@_sent"
+                      @onclick="() => Pick(question, option)">@option</button>
+            }
+          </div>
+        }
+        <input class="prompt-input" placeholder="@(question.Choices.Count > 0 ? "Or type your own answer" : "Type your answer")" disabled="@_sent"
+               value="@(_typed.GetValueOrDefault(question.Id) ?? "")" @oninput="e => Type(question.Id, e)"
+               @onkeydown="OnKey" />
+      </div>
+    }
+    <div class="prompt-actions">
+      <button class="prompt-choice primary" data-choice="submit" disabled="@(_sent || !AnyAnswer)" @onclick="Submit">Send answer</button>
+      <button class="prompt-choice" data-choice="skip" disabled="@_sent" @onclick="Skip">Skip</button>
+    </div>
+  }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public PendingPrompt Prompt { get; set; } = default!;
+    [Parameter, EditorRequired] public ChatSession Session { get; set; } = default!;
+
+    private readonly Dictionary<string, List<string>> _picked = [];
+    private readonly Dictionary<string, string?> _typed = [];
+    private bool _sent;
+    private Timer? _clock;
+
+    private string Title => Prompt.Kind == PromptKind.Approval ? "Approve this action?" : Prompt.Questions.Count > 1 ? "Hermes has questions" : "Hermes has a question";
+
+    private string? Remaining => Prompt.Deadline is { } d
+        ? Math.Max(0, (int)(d - DateTimeOffset.Now).TotalSeconds) is var s && s < 60 ? $"{s}s" : $"{s / 60}m {s % 60:00}s"
+        : null;
+
+    private List<string> Picked(string qid) => _picked.TryGetValue(qid, out var l) ? l : _picked[qid] = [];
+
+    private bool AnyAnswer => Prompt.Questions.Any(q => Answer(q) is { Length: > 0 });
+
+    // Typed text wins over picked options: it is what the person wrote last, and the gateway takes one string.
+    private string? Answer(PromptQuestion q) =>
+        _typed.GetValueOrDefault(q.Id) is { } typed && !string.IsNullOrWhiteSpace(typed) ? typed.Trim()
+        : Picked(q.Id) is { Count: > 0 } picks ? string.Join(", ", picks) : null;
+
+    protected override void OnInitialized()
+    {
+        if (Prompt.Deadline is not null) _clock = new Timer(_ => InvokeAsync(StateHasChanged), null, 1000, 1000);
+    }
+
+    private void Type(string qid, ChangeEventArgs e) => _typed[qid] = e.Value?.ToString();
+
+    private void OnKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") Submit();
+    }
+
+    private void Approve(string choice)
+    {
+        _sent = true;
+        _ = Session.ApproveAsync(Prompt, choice);
+    }
+
+    private void Pick(PromptQuestion question, string option)
+    {
+        var picks = Picked(question.Id);
+        if (question.MultiSelect)
+        {
+            if (!picks.Remove(option)) picks.Add(option);
+            return;
+        }
+        picks.Clear();
+        picks.Add(option);
+        // One question, one choice: the click is the answer, as in the reference client.
+        if (Prompt.Questions.Count == 1) Submit();
+    }
+
+    private void Submit()
+    {
+        if (_sent || !AnyAnswer) return;
+        _sent = true;
+        _ = Session.AnswerAsync(Prompt, Prompt.Questions.ToDictionary(q => q.Id, Answer));
+    }
+
+    private void Skip()
+    {
+        _sent = true;
+        _ = Session.AnswerAsync(Prompt, Prompt.Questions.ToDictionary(q => q.Id, _ => (string?)null));
+    }
+
+    public void Dispose() => _clock?.Dispose();
+}
