@@ -281,6 +281,33 @@ public class ChatQueueTests
         var read = QueuedPrompt.FromPending(entry);
 
         // Then
-        Assert.Equal(("automation", "queued", false), (read!.Value.Prompt.From, read.Value.Status, read.Value.Steering));
+        Assert.Equal(("automation", "queued", false, true), (read!.Value.Prompt.From, read.Value.Status, read.Value.Steering, read.Value.Prompt.Automation));
+        Assert.False(QueuedPrompt.FromPending(Row("a2", "mine", "queued"))!.Value.Prompt.Automation);
+    }
+
+    [Fact]
+    public async Task Given_a_background_process_result_queued_then_started_When_its_turn_begins_Then_it_is_a_notice_never_the_persons_message()
+    {
+        // Given: the gateway queues the result as an automation entry (no notice marking on the entry itself)
+        var (_, session) = await OpenAsync();
+        var raw = "[IMPORTANT: Background process p1 completed normally (exit code 0).]";
+        var entry = Row("a9", raw, "queued");
+        entry["automation"] = true;
+        session.HandleEvent(Info(entry));
+        var queuedShown = session.Queued.Count;
+
+        // When: its turn starts (the start event carries the notice) and the entry reads started
+        session.HandleEvent(Ev("message.start", new JsonObject
+        {
+            ["turn_id"] = "t9", ["display_kind"] = "process_complete", ["display_text"] = "Background Process Finished: make", ["text"] = raw,
+        }.ToJsonString()));
+        var started = Row("a9", raw, "started");
+        started["automation"] = true;
+        session.HandleEvent(Info(started));
+
+        // Then
+        Assert.Equal(0, queuedShown);
+        Assert.DoesNotContain(session.Messages, m => m.Role == ChatRole.User && m.PlainText.Contains("IMPORTANT", StringComparison.Ordinal));
+        Assert.Contains(session.Messages, m => m.Notice == "Background Process Finished: make");
     }
 }

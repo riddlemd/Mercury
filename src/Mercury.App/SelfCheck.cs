@@ -187,6 +187,46 @@ internal static class SelfCheck
             Check(dragParts.Length == 3 && orders.Length == 2 && orders[0] != orders[1] && savedOrder == orders[1] && dragParts[1] == "true" && dragParts[2] == "0",
                 $"dragging an agent reorders the cards, saves the order and toggles nothing ('{dragged}')");
             layout.Update(l => l with { Orders = l.Orders.Remove(ShellLayout.ProfilesList(ShellLayout.LocalDevice)) });
+            // Right-clicking the footer lists every gauge; unticking one hides it, and the choice is saved.
+            var footer = await Js("""
+                (async () => {
+                  const bar = document.querySelector('.statusbar'), r = bar.getBoundingClientRect();
+                  bar.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.right - 300, clientY: r.top + 8, button: 2 }));
+                  await new Promise(z => setTimeout(z, 250));
+                  const menu = document.querySelector('.footer-menu');
+                  if (!menu) return 'no menu';
+                  const items = menu.querySelectorAll('[role=menuitemcheckbox]').length;
+                  const inside = menu.getBoundingClientRect().bottom <= innerHeight;
+                  menu.querySelector('[data-item=cache]').click();
+                  await new Promise(z => setTimeout(z, 200));
+                  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                  await new Promise(z => setTimeout(z, 150));
+                  return items + '|' + inside + '|' + !!document.querySelector('.footer-menu');
+                })()
+                """).ConfigureAwait(false);
+            Check(footer == "5|true|false" && !layout.Layout.FooterShown.Contains(FooterItems.Cache),
+                $"right-clicking the footer lists its 5 gauges inside the window; unticking hides one and Escape closes ('{footer}')");
+            layout.Update(l => l with { Footer = null });
+            // The Agents page lists this device's agents and fills the default agent's rows (read-only), then gives the chats back.
+            var agentsPage = await Js("""
+                (async () => {
+                  const wait = (f, ms) => new Promise(res => { const s = performance.now(); const t = () => { const v = f(); if (v || performance.now() - s > ms) res(v); else setTimeout(t, 50); }; t(); });
+                  const t0 = performance.now();
+                  document.querySelector('#rail-agents').click();
+                  if (!await wait(() => document.querySelector('.agents-machine[data-machine=local] .agent-card[data-agent=default]'), 15000)) return 'no directory';
+                  const listed = Math.round(performance.now() - t0);
+                  const cards = document.querySelectorAll('.agents-machine[data-machine=local] .agent-card[data-agent]').length;
+                  document.querySelector('.agent-card[data-agent=default]').click();
+                  const filled = await wait(() => { const v = [...document.querySelectorAll('.agent-row-value')]; return v.length >= 10 && !v.some(x => x.textContent === '…'); }, 15000);
+                  const failed = [...document.querySelectorAll('.agent-row-value.failed')].map(v => v.closest('.agent-row').dataset.row).join(',');
+                  document.querySelector('#rail-chats').click();
+                  await new Promise(z => setTimeout(z, 150));
+                  return cards + '|' + listed + '|' + !!filled + '|' + (failed || 'none') + '|' + !document.querySelector('.agents-page');
+                })()
+                """).ConfigureAwait(false);
+            var ap = agentsPage.Split('|');
+            Check(ap.Length == 5 && int.TryParse(ap[0], out var agentCards) && agentCards > 0 && ap[2] == "true" && ap[3] == "none" && ap[4] == "true",
+                $"the Agents page lists this device's agents, fills the default agent's rows and gives the chats back ('{agentsPage}')");
             var firstRow = await Js("(() => { const r = document.querySelector('.session-row'); return r ? r.dataset.session + '|' + r.querySelector('.row-title').textContent : ''; })()", v => v.Length > 0, 150).ConfigureAwait(false);
             Check(firstRow.Length > 0, $"an expanded profile shows its sessions ('{firstRow}')");
             if (firstRow.Split('|') is [var sessionId, var rowTitle])

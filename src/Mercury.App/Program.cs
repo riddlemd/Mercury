@@ -34,6 +34,9 @@ services.AddSingleton(sp => new ChatHub(sp.GetRequiredService<GatewayService>(),
 // The remotes Hermes desktop's Settings → Gateways registered; a self-check or capture run stays on this device.
 services.AddSingleton(sp => new GatewayPool(sp.GetRequiredService<GatewayService>(), sp.GetRequiredService<ChatsService>(),
     sp.GetRequiredService<ChatHub>(), tabs, options.Ephemeral && !options.Remotes ? [] : HermesConnections.Load(HermesConnections.DefaultPath)));
+// Plan limits (the footer's Anthropic meters) per machine, read from that machine's model catalog.
+services.AddSingleton(sp => new UsageMonitor(gw => sp.GetRequiredService<ChatHub>() is var h && h.IsConnected(gw) ? h.GatewayFor(gw)?.Channel : null));
+services.AddSingleton(new Mercury.Core.Agents.AgentsPageState());
 services.AddSingleton(sp => new ChatWindows(sp, tabs, sp.GetRequiredService<ChatHub>(), options.Headless));
 var provider = services.BuildServiceProvider();
 var gateway = provider.GetRequiredService<GatewayService>();

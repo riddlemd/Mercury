@@ -1,0 +1,12 @@
+@using Mercury.Core.Agents
+@* An agent's round badge: its chosen color (else the panel's color for its name) and its initial. *@
+<span class="agent-orb" style="--orb: @Color; --orb-size: @(Size)px" aria-hidden="true">@Initial</span>
+
+@code {
+    [Parameter, EditorRequired] public AgentRow Agent { get; set; } = null!;
+    [Parameter] public int Size { get; set; } = 40;
+
+    private string Color => Agent.Color is { Length: > 0 } c ? c : ProfileInfo.FallbackColor(Agent.Name);
+
+    private string Initial => Agent.Label.Length > 0 ? char.ToUpperInvariant(Agent.Label[0]).ToString() : "?";
+}

@@ -1,56 +1,104 @@
 @implements IDisposable
 @inject TabStore Tabs
 @inject ChatHub Hub
+@inject ShellLayoutStore Layout
+@inject UsageMonitor Usage
+@inject IJSRuntime JS
 
-@* Spans the whole window, under the panel and the chat. The gauges are the active chat's. *@
-<footer class="statusbar">
+@* Spans the whole window, under the panel and the chat. The gauges are the active chat's (the plan limits its
+   machine's); right-click picks which show, and they drag left/right to reorder (mercury.js). *@
+<footer class="statusbar" @oncontextmenu="OpenItemsMenu" @oncontextmenu:preventDefault>
   <span class="spacer"></span>
-  @if (_session is { } session && _meter is { } m)
-  {
-    @if (m.ContextPercent is { } pct)
+  <span class="footer-items" data-sort="@ShellLayout.FooterList" data-sort-axis="x">
+    @foreach (var id in Layout.Layout.FooterShown)
     {
-      <span class="meter context @Level(pct)" title="@ContextTitle(m)">
-        <span class="meter-label">Context</span>
-        <span class="meter-bar"><span style="width: @(Math.Clamp(pct, 0, 100))%"></span></span>
-        <span class="meter-value">@(m.ContextEstimated ? "~" : "")@pct%</span>
-        @if (m.ContextLabel is { } size)
-        {
-          <span class="meter-size">@size</span>
-        }
-      </span>
-    }
-    @if (m.CacheSecondsLeft(DateTimeOffset.Now) is { } left)
-    {
-      <span class="meter cache @(left > 0 ? "warm" : "cold")" title="@CacheTitle(m, left)">
-        <span class="cache-dot"></span>
-        @(left > 0 ? $"Cache warm · {Clock(left)}" : "Cache cold")
-      </span>
-    }
-    @if (m.ApprovalMode is not null || m.Yolo)
-    {
-      <span class="approval-picker" data-popup-open="@(_menu ? "" : null)">
-        <button class="popup-close" data-popup-close hidden @onclick="() => _menu = false"></button>
-        <button class="meter approvals mode-@ModeClass(m)" title="@ApprovalTitle(m)" @onclick="() => _menu = !_menu">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/></svg>
-          Approvals: @ModeLabel(m)
-        </button>
-        @if (_menu)
-        {
-          <span class="approval-menu" role="menu">
-            @foreach (var (mode, label, hint) in Modes)
+      @if (id == FooterItems.Context && _meter?.ContextPercent is { } pct)
+      {
+        <span @key="id" class="footer-item" data-sort-item="@id" data-sort-handle>
+          <span class="meter context @Level(pct)" title="@ContextTitle(_meter)">
+            <span class="meter-label">Context</span>
+            <span class="meter-bar"><span style="width: @(Math.Clamp(pct, 0, 100))%"></span></span>
+            <span class="meter-value">@(_meter.ContextEstimated ? "~" : "")@pct%</span>
+            @if (_meter.ContextLabel is { } size)
             {
-              <button role="menuitemradio" aria-checked="@(m.ApprovalMode == mode)" class="@(m.ApprovalMode == mode ? "current" : "")" data-mode="@mode"
-                      @onclick="() => Pick(session, mode)">
-                <span>@label</span><span class="muted">@hint</span>
-              </button>
+              <span class="meter-size">@size</span>
             }
-            <span class="approval-menu-note muted">Applies to every chat of @(_profile)</span>
           </span>
-        }
-      </span>
+        </span>
+      }
+      else if (id == FooterItems.Cache && _meter?.CacheSecondsLeft(DateTimeOffset.Now) is { } left)
+      {
+        <span @key="id" class="footer-item" data-sort-item="@id" data-sort-handle>
+          <span class="meter cache @(left > 0 ? "warm" : "cold")" title="@CacheTitle(_meter, left)">
+            <span class="cache-dot"></span>
+            @(left > 0 ? $"Cache warm · {Clock(left)}" : "Cache cold")
+          </span>
+        </span>
+      }
+      else if (id == FooterItems.Approvals && _session is { } session && _meter is { } m && (m.ApprovalMode is not null || m.Yolo))
+      {
+        <span @key="id" class="footer-item approval-picker" data-sort-item="@id" data-sort-handle data-popup-open="@(_menu ? "" : null)">
+          <button class="popup-close" data-popup-close hidden @onclick="() => _menu = false"></button>
+          <button class="meter approvals mode-@ModeClass(m)" title="@ApprovalTitle(m)" data-sort-grab @onclick="() => _menu = !_menu">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/></svg>
+            Approvals: @ModeLabel(m)
+          </button>
+          @if (_menu)
+          {
+            <span class="approval-menu" role="menu">
+              @foreach (var (mode, label, hint) in Modes)
+              {
+                <button role="menuitemradio" aria-checked="@(m.ApprovalMode == mode)" class="@(m.ApprovalMode == mode ? "current" : "")" data-mode="@mode"
+                        @onclick="() => Pick(session, mode)">
+                  <span>@label</span><span class="muted">@hint</span>
+                </button>
+              }
+              <span class="approval-menu-note muted">Applies to every chat of @(_profile)</span>
+            </span>
+          }
+        </span>
+      }
+      else if (LimitFor(id) is var (account, window, name))
+      {
+        <span @key="id" class="footer-item" data-sort-item="@id" data-sort-handle>
+          <span class="meter limit @Level((int)Math.Round(window.UsedPercent))" title="@LimitTitle(name, account, window)">
+            <span class="meter-label">@(id == FooterItems.AnthropicWeek ? "Anthropic 7d" : "Anthropic 5h")</span>
+            <span class="meter-bar"><span style="width: @(Math.Clamp(window.UsedPercent, 0, 100))%"></span></span>
+            <span class="meter-value">@(Math.Round(window.UsedPercent))%</span>
+            @if (window.ResetsAt is { } at)
+            {
+              <span class="meter-size">resets @AccountUsage.Until(at, DateTimeOffset.UtcNow)</span>
+            }
+          </span>
+        </span>
+      }
     }
-  }
+  </span>
   <GatewayStatus />
+  @if (_itemsMenu is var (x, y))
+  {
+    <div class="footer-menu" data-popup-open="" role="menu" aria-label="Footer items" style="left: @(x)px; top: @(y)px" @ref="_itemsMenuEl">
+      <button class="popup-close" data-popup-close hidden @onclick="() => _itemsMenu = null"></button>
+      <div class="footer-menu-title">Show in footer</div>
+      @foreach (var (id, label) in FooterItems.All)
+      {
+        var on = Layout.Layout.FooterShown.Contains(id);
+        <button role="menuitemcheckbox" aria-checked="@(on ? "true" : "false")" data-item="@id" @onclick="() => Layout.Update(l => l.ToggleFooterItem(id))">
+          <span class="footer-menu-check">@(on ? "✓" : "")</span>
+          <span>@label</span>
+          @if (Unavailable(id) is { } why)
+          {
+            <span class="muted footer-menu-hint">@why</span>
+          }
+        </button>
+      }
+      <hr />
+      <button data-item="reset" @onclick="() => Layout.Update(l => l with { Footer = null })">
+        <span class="footer-menu-check"></span><span>Reset to default</span>
+      </button>
+      <div class="footer-menu-note muted">Drag items to reorder them.</div>
+    </div>
+  }
 </footer>
 
 @code {
@@ -64,16 +112,26 @@
     private ChatSession? _session;
     private SessionMeter? _meter;
     private string _profile = "";
+    private string _gateway = GatewayRegistry.LocalId;
     private bool _menu;
+    private bool _turnLive;
+    private (double X, double Y)? _itemsMenu;
+    private ElementReference _itemsMenuEl;
+    private bool _fitMenu;
     private Timer? _clock;
+    private Timer? _minute;
 
     protected override void OnInitialized()
     {
         Tabs.Changed += OnTabs;
         Hub.SessionReady += OnReady;
+        Layout.Changed += OnLayout;
+        Usage.Changed += OnUsage;
         Bind();
-        // Only the cache countdown moves on its own; a tick re-renders the footer alone, and only while it is warm.
+        // Only the cache countdown moves by the second; a tick re-renders the footer alone, and only while it is warm.
         _clock = new Timer(_ => { if (_meter?.CacheSecondsLeft(DateTimeOffset.Now) > 0) InvokeAsync(StateHasChanged); }, null, 1000, 1000);
+        // Once a minute: the limits' "resets in" moves, and a read older than five minutes is renewed.
+        _minute = new Timer(_ => { _ = Usage.RefreshAsync(_gateway); InvokeAsync(StateHasChanged); }, null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
     }
 
     private void OnTabs() => InvokeAsync(() => { if (Bind()) StateHasChanged(); });
@@ -81,29 +139,75 @@
     private void OnReady(Guid tabId)
     {
         if (tabId == Tabs.ActiveId) InvokeAsync(() => { if (Bind()) StateHasChanged(); });
+        _ = Usage.RefreshAsync(_gateway);
     }
 
-    // Follows the active tab's session; true when that changed.
+    private void OnLayout() => InvokeAsync(StateHasChanged);
+
+    private void OnUsage(string gateway)
+    {
+        if (gateway == _gateway) InvokeAsync(StateHasChanged);
+    }
+
+    // Follows the active tab's session (and its machine, for the plan limits); true when that changed.
     private bool Bind()
     {
-        var next = Tabs.ActiveId is { } id ? Hub.Get(id) : null;
+        var tab = Tabs.Active;
+        _gateway = tab?.Gateway ?? GatewayRegistry.LocalId;
+        _ = Usage.RefreshAsync(_gateway);
+        var next = tab is not null ? Hub.Get(tab.Id) : null;
         if (ReferenceEquals(next, _session)) return false;
         if (_session is not null) _session.Changed -= OnSession;
         _session = next;
         _menu = false;
         _profile = next?.Profile ?? "";
         _meter = next?.Meter;
+        _turnLive = next?.TurnLive ?? false;
         if (next is not null) next.Changed += OnSession;
         return true;
     }
 
-    // Sessions change on every streamed word; the footer re-renders only when its gauges did.
-    private void OnSession(bool _)
+    // Sessions change on every streamed word; the footer re-renders only when its gauges did. A turn's end spent
+    // some of the plan, so the limits are read again (no sooner than half a minute after the last read).
+    private void OnSession(bool structural)
     {
+        var live = _session?.TurnLive ?? false;
+        if (_turnLive && !live) _ = Usage.RefreshAsync(_gateway, force: true);
+        _turnLive = live;
         var meter = _session?.Meter;
         if (meter == _meter) return;
         _meter = meter;
         InvokeAsync(StateHasChanged);
+    }
+
+    private (UsageAccount? Account, UsageWindow Window, string Provider)? LimitFor(string id)
+    {
+        var label = id switch { FooterItems.AnthropicWeek => AccountUsage.Week, FooterItems.AnthropicSession => AccountUsage.Session, _ => null };
+        if (label is null || Usage.Get(_gateway)?.FirstOrDefault(p => p.Slug == "anthropic") is not { } anthropic) return null;
+        return anthropic.Find(label) is var (account, window) ? (account, window, anthropic.Name) : null;
+    }
+
+    // Why a ticked item shows nothing right now, for the menu.
+    private string? Unavailable(string id) => id switch
+    {
+        FooterItems.AnthropicWeek or FooterItems.AnthropicSession when LimitFor(id) is null =>
+            Usage.Get(_gateway) is null ? "not read yet" : "not reported for this machine",
+        FooterItems.Context or FooterItems.Cache or FooterItems.Approvals when _session is null => "shows with a chat open",
+        _ => null,
+    };
+
+    private void OpenItemsMenu(MouseEventArgs e)
+    {
+        _menu = false;
+        _itemsMenu = (e.ClientX, e.ClientY);
+        _fitMenu = true;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_fitMenu || _itemsMenu is null) return;
+        _fitMenu = false;
+        await JS.InvokeVoidAsync("mercury.fitPopup", _itemsMenuEl);
     }
 
     private void Pick(ChatSession session, string mode)
@@ -130,6 +234,12 @@
         (left > 0 ? "The prompt cache is warm: the next message re-reads the conversation cheaply." : "The prompt cache has expired: the next message pays to re-read the conversation.")
         + (m.CacheHitPercent is { } hit ? $" Cache hits so far: {hit}%." : "");
 
+    private static string LimitTitle(string provider, UsageAccount? account, UsageWindow window) =>
+        $"{provider} plan, {window.Label.ToLowerInvariant()}: {Math.Round(window.UsedPercent)}% used"
+        + (window.ResetsAt is { } at ? $", resets {at.ToLocalTime():ddd HH:mm}" : "")
+        + (account is { Label.Length: > 0 } ? $" (login {account.Label})" : "")
+        + ". Read from the gateway every few minutes and after each reply.";
+
     private static string ApprovalTitle(SessionMeter m) =>
         m.Yolo ? "Approvals are off for this chat alone." : "How the agent's risky commands get approved. Click to change.";
 
@@ -137,7 +247,10 @@
     {
         Tabs.Changed -= OnTabs;
         Hub.SessionReady -= OnReady;
+        Layout.Changed -= OnLayout;
+        Usage.Changed -= OnUsage;
         if (_session is not null) _session.Changed -= OnSession;
         _clock?.Dispose();
+        _minute?.Dispose();
     }
 }

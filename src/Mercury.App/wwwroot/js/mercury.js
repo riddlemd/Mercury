@@ -402,21 +402,23 @@ window.mercury = (() => {
     if (e.button !== 0) return;
     const handle = e.target.closest?.('[data-sort-handle]');
     if (!handle) return;
-    // A control inside the handle (the row's ⋯, the card's +) keeps its own press.
+    // A control inside the handle (the row's ⋯, the card's +) keeps its own press, unless it is the item itself
+    // ([data-sort-grab]: the footer's approvals button), whose click is then swallowed after a drag like any other.
     const control = e.target.closest('button, input, a, select, textarea');
-    if (control && control !== handle && handle.contains(control)) return;
+    if (control && control !== handle && handle.contains(control) && !control.hasAttribute('data-sort-grab')) return;
     const target = sortableOf(handle);
     if (!target) return;
     const startX = e.clientX, startY = e.clientY;
+    const across = target.list.dataset.sortAxis === 'x';
     let drag = null;
     const move = ev => {
       if (!drag) {
         if (Math.abs(ev.clientY - startY) < SORT_THRESHOLD && Math.abs(ev.clientX - startX) < SORT_THRESHOLD) return;
-        drag = beginSort(target, startY);
+        drag = beginSort(target, across ? startX : startY, across);
         if (!drag) { cleanup(); return; }
       }
       ev.preventDefault();
-      drag.pointerY = ev.clientY;
+      drag.pointer = across ? ev.clientX : ev.clientY;
       updateSort(drag);
     };
     const up = () => { cleanup(); if (drag) endSort(drag, true); };
@@ -434,16 +436,19 @@ window.mercury = (() => {
     addEventListener('keydown', key, true);
   }
 
-  function beginSort({ item, list }, startY) {
+  // A list runs down (the chats panel) or across ([data-sort-axis=x]: the footer); "top"/"height" below are along it.
+  function beginSort({ item, list }, start, across = false) {
     const band = item.dataset.sortBand ?? '';
     const items = [...list.children].filter(c => c.matches('[data-sort-item]') && (c.dataset.sortBand ?? '') === band);
     if (items.length < 2) return null;
-    const scroller = list.closest('.panel-body') ?? document.scrollingElement;
-    const before = item.getBoundingClientRect().top + scroller.scrollTop;
+    const scroller = across ? null : list.closest('.panel-body');
+    const scrolled = () => scroller?.scrollTop ?? 0;
+    const edge = el => { const r = el.getBoundingClientRect(); return across ? { top: r.left, height: r.width } : { top: r.top, height: r.height }; };
+    const before = edge(item).top + scrolled();
     // A machine or agent travels folded: its chats hide while it (and its peers) move, so only headers trade places.
-    list.classList.add('sort-folding');
-    const scroll0 = scroller.scrollTop;
-    const rects = items.map(el => { const r = el.getBoundingClientRect(); return { el, top: r.top + scroll0, height: r.height }; });
+    if (!across) list.classList.add('sort-folding');
+    const scroll0 = scrolled();
+    const rects = items.map(el => { const r = edge(el); return { el, top: r.top + scroll0, height: r.height }; });
     const from = items.indexOf(item);
     // Folding what is above moves the pressed header; the drag starts from where it is now, under the pointer.
     const fold = rects[from].top - before;
@@ -451,13 +456,14 @@ window.mercury = (() => {
     document.body.classList.add('sorting');
     item.classList.add('sort-dragging');
     for (const r of rects) if (r.el !== item) r.el.style.transition = 'transform 150ms ease';
-    return { item, list, band, items, rects, from, to: from, startY: startY + fold, scroll0, scroller, pointerY: startY,
-      shift: rects[from].height + gap, raf: 0, velocity: 0, done: false };
+    return { item, list, band, items, rects, from, to: from, start: start + fold, scroll0, scroller, scrolled, across,
+      pointer: start, shift: rects[from].height + gap, raf: 0, velocity: 0, done: false };
   }
 
   function updateSort(d) {
-    const dy = d.pointerY - d.startY + (d.scroller.scrollTop - d.scroll0);
-    d.item.style.transform = `translateY(${dy}px)`;
+    const dy = d.pointer - d.start + (d.scrolled() - d.scroll0);
+    const axis = d.across ? 'X' : 'Y';
+    d.item.style.transform = `translate${axis}(${dy}px)`;
     const me = d.rects[d.from];
     const top = me.top + dy, bottom = top + me.height;
     // A neighbour is passed once the dragged item covers half of the smaller of the two.
@@ -471,17 +477,17 @@ window.mercury = (() => {
       d.rects.forEach((r, i) => {
         if (i === d.from) return;
         const off = d.from < to && i > d.from && i <= to ? -d.shift : d.from > to && i >= to && i < d.from ? d.shift : 0;
-        r.el.style.transform = off ? `translateY(${off}px)` : '';
+        r.el.style.transform = off ? `translate${axis}(${off}px)` : '';
       });
     }
-    autoScroll(d);
+    if (d.scroller) autoScroll(d);
   }
 
   // Near the panel's top or bottom edge the list scrolls under the dragged item, faster the closer to the edge.
   function autoScroll(d) {
     const r = d.scroller.getBoundingClientRect(), edge = 36;
-    d.velocity = d.pointerY < r.top + edge ? -Math.ceil((r.top + edge - d.pointerY) / 3)
-      : d.pointerY > r.bottom - edge ? Math.ceil((d.pointerY - (r.bottom - edge)) / 3) : 0;
+    d.velocity = d.pointer < r.top + edge ? -Math.ceil((r.top + edge - d.pointer) / 3)
+      : d.pointer > r.bottom - edge ? Math.ceil((d.pointer - (r.bottom - edge)) / 3) : 0;
     if (!d.velocity || d.raf) return;
     const tick = () => {
       if (!d.velocity || d.done) { d.raf = 0; return; }
@@ -538,17 +544,18 @@ window.mercury = (() => {
     e.preventDefault();
   }
 
-  // Alt+↑ / Alt+↓ on a focused machine header, agent or chat moves it one place, for the keyboard.
+  // Alt+↑ / Alt+↓ (Alt+← / Alt+→ in the footer) on a focused item moves it one place, for the keyboard.
   async function onSortKey(e) {
-    if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+    const step = { ArrowUp: -1, ArrowDown: 1, ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (!e.altKey || !step) return;
     const handle = e.target.closest?.('[data-sort-handle]');
     const target = handle && sortableOf(handle);
-    if (!target) return;
+    if (!target || (target.list.dataset.sortAxis === 'x') !== (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return;
     e.preventDefault();
     const { item, list } = target;
     const band = item.dataset.sortBand ?? '';
     const peers = [...list.children].filter(c => c.matches('[data-sort-item]') && (c.dataset.sortBand ?? '') === band);
-    const from = peers.indexOf(item), to = from + (e.key === 'ArrowUp' ? -1 : 1);
+    const from = peers.indexOf(item), to = from + step;
     if (to < 0 || to >= peers.length) return;
     const ids = sortIds(list);
     const a = ids.indexOf(item.dataset.sortItem), b = ids.indexOf(peers[to].dataset.sortItem);

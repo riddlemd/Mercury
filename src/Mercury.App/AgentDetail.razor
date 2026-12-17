@@ -1,0 +1,560 @@
+@implements IDisposable
+@using Mercury.Core.Agents
+@inject AgentsPageState Page
+@inject TabStore Tabs
+@inject ShellLayoutStore Layout
+@inject IJSRuntime JS
+
+@* One agent's settings, laid out as the reference client's agent page: who it is, how it thinks, what it can use,
+   how it works on its own. A row opens its panel; every change is saved on that agent's own machine. *@
+<header class="agents-header agent-header">
+  <div class="agent-title">
+    <nav class="breadcrumb"><button class="link" data-action="to-directory" @onclick="() => Page.Go(AgentsView.Directory)">Agents</button> <span class="muted">/</span> @Agent.Label</nav>
+    <div class="agent-title-row">
+      <AgentOrb Agent="Agent" Size="40" />
+      <h1>@Agent.Label</h1>
+      <span class="machine-badge @(Online ? "" : "off")">@Host.Label</span>
+      @if (Agent.IsDefault)
+      {
+        <span class="muted default-role">Default agent</span>
+      }
+    </div>
+  </div>
+  <span class="spacer"></span>
+  @if (Online)
+  {
+    <button class="btn primary" data-action="chat" @onclick="ChatWith">Chat with agent</button>
+  }
+  <span class="agent-menu-anchor" data-popup-open="@(_menu ? "" : null)">
+    <button class="popup-close" data-popup-close hidden @onclick="() => _menu = false"></button>
+    <button class="icon-button" title="More" aria-label="More" data-popup-anchor @onclick="() => _menu = !_menu">
+      <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>
+    </button>
+    @if (_menu)
+    {
+      <span class="agent-menu" role="menu">
+        <button role="menuitem" data-action="duplicate" @onclick="Duplicate">Duplicate agent</button>
+        <button role="menuitem" data-action="copy-path" @onclick="CopyPath">Copy agent folder path</button>
+        @if (!Agent.IsDefault)
+        {
+          <hr />
+          <button role="menuitem" class="danger" data-action="delete" @onclick="() => { _menu = false; _confirmDelete = true; }">Delete agent…</button>
+        }
+      </span>
+    }
+  </span>
+</header>
+
+@if (!Online)
+{
+  <p class="agents-banner">@Host.Label is offline. Its settings will show again once it reconnects.</p>
+}
+@if (_notice is { } notice)
+{
+  <p class="agents-banner @(notice.Failed ? "failed" : "")" role="status">@notice.Text</p>
+}
+
+<div class="agents-body agent-body">
+  @if (Page.View.Panel is null)
+  {
+    <section class="agent-section">
+      <h2>Who it is</h2>
+      @Row("name", "Name & color", Agent.Label, "")
+      @Row("instructions", "Instructions", _soul is null ? null : _soulExists ? Preview(_soul) : "Not written yet", "The system prompt and persona for this agent.")
+      @Row("style", "Conversation style", _settings is null ? null : _settings.Personality ?? "Default", "")
+      @Row("voice", "Voice", _settings is null ? null : _settings.Voice ?? "Default", "")
+    </section>
+    <section class="agent-section">
+      <h2>How it thinks</h2>
+      @Row("model", "AI model", _settings is null ? null : _settings.Model ?? Agent.Model ?? "Not set", Agent.Provider ?? "")
+      @Row("memory", "Memory", _settings is null ? null : AgentSummaries.Memory(_settings), "What it remembers between chats")
+      @Static("Usage", Host.Chats?.Catalog?.Find(Agent.Name)?.Count is { } chats ? (chats == 1 ? "1 chat" : $"{chats} chats") : "—")
+      @Static("AI providers & keys", "Shared by all your agents · set up in Hermes desktop")
+    </section>
+    <section class="agent-section">
+      <h2>What it can use</h2>
+      @Static("Connected apps", "Set up in Hermes desktop")
+      @Row("skills", "Skills", _skills is null ? null : AgentSummaries.OnOf(_skills.Count(s => s.Enabled), _skills.Count), "")
+      @Row("actions", "Actions", _toolsets is null ? null : AgentSummaries.OnOf(_toolsets.Count(t => t.Enabled), _toolsets.Count) + NeedsSetup(_toolsets), "")
+      @Row("plugins", "Plugins", _plugins is null ? null : AgentSummaries.Plugins(_plugins), "Extra features from Hermes Market")
+      @Static("Website logins", "Set up in Hermes desktop")
+    </section>
+    <section class="agent-section">
+      <h2>How it works on its own</h2>
+      @Row("chat-apps", "Chat apps", _chatApps is null ? null : AgentSummaries.ChatApps(_chatApps), "")
+      @Row("routines", "Routines", _routines is null ? null : AgentSummaries.Routines(_routines), "")
+      @Row("approvals", "Ask before acting", _settings is null ? null : AgentSummaries.Approval(_settings.ApprovalMode), "")
+    </section>
+    @if (_settings?.Workspace is { } cwd)
+    {
+      <section class="agent-section">
+        <h2>Advanced</h2>
+        @Static("Workspace", cwd)
+      </section>
+    }
+  }
+  else
+  {
+    <div class="agent-panel" data-panel="@Page.View.Panel">
+      <button class="link back" data-action="back" @onclick="() => Page.Go(AgentsView.Of(Host.Id, Agent.Name))">‹ @Agent.Label</button>
+      @switch (Page.View.Panel)
+      {
+        case "name":
+          <h2>Name & color</h2>
+          <label class="field">@(Agent.IsDefault ? "Display name" : "Name")
+            <span class="field-row">
+              <input id="agent-rename" value="@_rename" @oninput="e => _rename = Agent.IsDefault ? e.Value?.ToString() ?? string.Empty : AgentNames.Slug(e.Value?.ToString() ?? string.Empty)" />
+              <button class="btn" data-action="rename" disabled="@(_busy || _rename == CurrentName)" @onclick="RenameAsync">Rename</button>
+            </span>
+          </label>
+          <p class="muted hint">@(Agent.IsDefault ? "Sets a display name shown across the app. The internal ID stays \"default\"." : $"Renaming updates the agent’s directory and any wrapper scripts. {AgentNames.Hint}")</p>
+          <h3>Color</h3>
+          <div class="swatches">
+            @foreach (var color in AgentSummaries.Colors)
+            {
+              <button class="swatch @(string.Equals(Agent.Color, color, StringComparison.OrdinalIgnoreCase) ? "current" : "")" style="--swatch: @color"
+                      title="@color" aria-label="Color @color" data-color="@color" disabled="@_busy" @onclick="() => SetColorAsync(color)"></button>
+            }
+          </div>
+          break;
+
+        case "instructions":
+          <h2>Instructions</h2>
+          <p class="muted">The system prompt and persona for this agent. Every new chat starts from it.</p>
+          @if (_soul is null)
+          {
+            <p class="muted">Loading…</p>
+          }
+          else
+          {
+            @if (!_soulExists)
+            {
+              <p class="agents-note muted">This agent has no SOUL.md yet. Add instructions below and save to create it.</p>
+            }
+            <div class="soul-editor">
+              <div class="soul-head"><strong>SOUL.md</strong><span class="muted">Plain text or Markdown. Changes apply to new chats.</span></div>
+              <textarea id="soul-text" spellcheck="false" value="@Page.Text" @oninput="e => Page.Edit(e.Value?.ToString() ?? string.Empty)"></textarea>
+              <div class="soul-foot">
+                <span class="muted">SOUL.md · Characters: @Page.Text.Length@(Page.Dirty ? " · unsaved" : "")</span>
+                <button class="btn primary" data-action="save-soul" disabled="@(_busy || !Page.Dirty)" @onclick="SaveSoulAsync">Save</button>
+              </div>
+            </div>
+          }
+          break;
+
+        case "style":
+          <h2>Conversation style</h2>
+          <p class="muted">The personality new chats start in. Empty keeps the default.</p>
+          <label class="field">Personality
+            <span class="field-row">
+              <input id="agent-style" list="agent-styles" value="@_style" @oninput="e => _style = e.Value?.ToString() ?? string.Empty" placeholder="Default" />
+              <datalist id="agent-styles">@foreach (var p in _settings?.Personalities ?? []) { <option value="@p"></option> }</datalist>
+              <button class="btn" disabled="@(_busy || _style == (_settings?.Personality ?? ""))" @onclick='() => SetConfigAsync("display.personality", _style.Trim(), "Conversation style saved")'>Save</button>
+            </span>
+          </label>
+          break;
+
+        case "voice":
+          <h2>Voice</h2>
+          <p class="muted">The text-to-speech service used when the agent speaks.</p>
+          <div class="choice-list">
+            @foreach (var voice in _settings?.Voices ?? [])
+            {
+              <button class="choice @(voice == _settings?.Voice ? "current" : "")" data-voice="@voice" disabled="@_busy" @onclick='() => SetConfigAsync("tts.provider", voice, "Voice saved")'>@voice</button>
+            }
+          </div>
+          break;
+
+        case "model":
+          <h2>AI model</h2>
+          @if (_models is null)
+          {
+            <p class="muted">Loading models…</p>
+          }
+          else if (_models.Count == 0)
+          {
+            <p class="muted">No models are available yet.</p>
+          }
+          else
+          {
+            <input class="panel-search" placeholder="Search models" value="@_modelFilter" @oninput="e => _modelFilter = e.Value?.ToString() ?? string.Empty" />
+            @if (_confirmModel is { } pending)
+            {
+              <div class="agents-warning" role="alert">
+                <strong>Model Selection Warning</strong>
+                <p>@(pending.Message ?? "This model has a trade-off.") Confirm only if you accept this trade-off.</p>
+                <button class="btn" @onclick="() => _confirmModel = null">Cancel</button>
+                <button class="btn primary" @onclick="() => SetModelAsync(pending.Provider, pending.Model, true)">Confirm</button>
+              </div>
+            }
+            @foreach (var provider in _models)
+            {
+              var shown = provider.Models.Where(m => _modelFilter.Length == 0 || m.Contains(_modelFilter, StringComparison.OrdinalIgnoreCase) || provider.Name.Contains(_modelFilter, StringComparison.OrdinalIgnoreCase)).ToList();
+              if (shown.Count == 0) continue;
+              <h3>@provider.Name</h3>
+              <div class="choice-list">
+                @foreach (var model in shown.Take(80))
+                {
+                  <button class="choice @(model == _settings?.Model ? "current" : "")" data-model="@model" disabled="@_busy" @onclick="() => SetModelAsync(provider.Slug, model, false)">@model</button>
+                }
+              </div>
+            }
+          }
+          break;
+
+        case "memory":
+          <h2>Memory</h2>
+          <p class="muted">What it remembers between chats.</p>
+          @Toggle("Memory", "Notes the agent keeps across chats (MEMORY.md)", _settings?.MemoryEnabled == true, on => SetConfigAsync("memory.memory_enabled", on, "Memory saved"))
+          @Toggle("USER.md", "What it knows about you", _settings?.UserProfileEnabled == true, on => SetConfigAsync("memory.user_profile_enabled", on, "Memory saved"))
+          break;
+
+        case "skills":
+          <h2>Skills</h2>
+          <input class="panel-search" placeholder="Search skills" value="@_skillFilter" @oninput="e => _skillFilter = e.Value?.ToString() ?? string.Empty" />
+          @foreach (var group in (_skills ?? []).Where(s => Matches(s.Name, s.Description, _skillFilter)).GroupBy(s => s.Category.Length > 0 ? s.Category : "Other"))
+          {
+            <h3>@group.Key</h3>
+            @foreach (var skill in group)
+            {
+              @Toggle(skill.Name, skill.Description, skill.Enabled, on => SetSkillAsync(skill, on), skill.Locked)
+            }
+          }
+          break;
+
+        case "actions":
+          <h2>Actions</h2>
+          <p class="muted">Groups of tools the agent may use.</p>
+          @foreach (var toolset in _toolsets ?? [])
+          {
+            @Toggle(toolset.Label, toolset.Configured ? toolset.Description : $"{toolset.Description} · needs setup in Hermes desktop", toolset.Enabled, on => SetToolsetAsync(toolset, on), !toolset.Available)
+          }
+          break;
+
+        case "plugins":
+          <h2>Plugins</h2>
+          <input class="panel-search" placeholder="Search plugins" value="@_pluginFilter" @oninput="e => _pluginFilter = e.Value?.ToString() ?? string.Empty" />
+          @foreach (var plugin in (_plugins ?? []).Where(p => Matches(p.Name, p.Description, _pluginFilter)))
+          {
+            @Toggle(plugin.Name, plugin.Description, plugin.Enabled, on => SetPluginAsync(plugin, on))
+          }
+          break;
+
+        case "chat-apps":
+          <h2>Chat apps</h2>
+          <p class="muted">Where people can reach this agent. Connecting an app (tokens, accounts) is done in Hermes desktop for now.</p>
+          @foreach (var app in (_chatApps ?? []).OrderByDescending(a => a.Configured).ThenBy(a => a.Name))
+          {
+            <div class="agent-item">
+              <span class="agent-item-text"><strong>@app.Name</strong><span class="muted">@app.Description</span></span>
+              <span class="status-chip @(app.Enabled && app.Configured ? "on" : "")">@(app.Error ?? (app.Enabled && app.Configured ? "Connected" : app.Configured ? "Set up, off" : "Not set up"))</span>
+            </div>
+          }
+          break;
+
+        case "routines":
+          <h2>Routines</h2>
+          <p class="muted">Work the agent runs on a schedule.</p>
+          @if (_routines is { Count: 0 })
+          {
+            <p class="muted">No routines yet. Ask the agent in a chat to schedule one (“every morning, summarize …”).</p>
+          }
+          @foreach (var routine in _routines ?? [])
+          {
+            <div class="agent-item routine @(routine.Failing ? "failing" : "")" data-routine="@routine.Id">
+              <span class="agent-item-text">
+                <strong>@routine.Name</strong>
+                <span class="muted">@routine.Schedule@(routine.NextRunAt is { } next && !routine.Paused ? $" · next {next.ToLocalTime():ddd HH:mm}" : "")@(routine.Paused ? " · paused" : "")@(routine.Failing ? " · failed on its last run" : "")</span>
+              </span>
+              <button class="btn" disabled="@_busy" @onclick='() => RoutineAsync(routine, routine.Paused ? "resume" : "pause")'>@(routine.Paused ? "Resume" : "Pause")</button>
+              <button class="btn" disabled="@_busy" @onclick='() => RoutineAsync(routine, "trigger")'>Run now</button>
+            </div>
+          }
+          break;
+
+        case "approvals":
+          <h2>Ask before acting</h2>
+          <p class="muted">How the agent's risky commands get approved, in every chat of this agent.</p>
+          <div class="choice-list column">
+            @foreach (var (mode, label, hint) in AgentSummaries.ApprovalModes)
+            {
+              <button class="choice @(mode == _settings?.ApprovalMode ? "current" : "")" data-mode="@mode" disabled="@_busy" @onclick='() => SetConfigAsync("approvals.mode", mode, "Saved")'>
+                <strong>@label</strong> <span class="muted">@hint</span>
+              </button>
+            }
+          </div>
+          break;
+      }
+    </div>
+  }
+</div>
+
+@if (Page.Held is not null)
+{
+  <div class="agents-dialog-backdrop"></div>
+  <div class="agents-dialog" role="alertdialog" aria-label="Leave without saving?">
+    <h2>Leave without saving?</h2>
+    <p class="muted">Your changes to Instructions will be lost.</p>
+    <div class="agents-dialog-actions">
+      <button class="btn" data-action="keep-editing" @onclick="Page.KeepEditing" autofocus>Keep editing</button>
+      <button class="btn danger" data-action="discard" @onclick="Page.Discard">Discard changes</button>
+    </div>
+  </div>
+}
+
+@if (_confirmDelete)
+{
+  <div class="agents-dialog-backdrop" @onclick="() => _confirmDelete = _busy"></div>
+  <div class="agents-dialog" role="alertdialog" aria-label="Delete @Agent.Label?">
+    <h2>Delete @Agent.Label?</h2>
+    <p class="muted">This deletes the agent and its folder, with its chats, memory and skills. This can’t be undone.</p>
+    <div class="agents-dialog-actions">
+      <button class="btn" disabled="@_busy" @onclick="() => _confirmDelete = false">Cancel</button>
+      <button class="btn danger" data-action="confirm-delete" disabled="@_busy" @onclick="DeleteAsync">@(_busy ? "Deleting..." : "Delete agent")</button>
+    </div>
+  </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public GatewayHost Host { get; set; } = null!;
+    [Parameter, EditorRequired] public AgentRow Agent { get; set; } = null!;
+    [Parameter] public IReadOnlyList<AgentRow> Siblings { get; set; } = [];
+    [Parameter] public EventCallback OnChanged { get; set; }
+    [Parameter] public EventCallback OnDuplicate { get; set; }
+
+    private AgentSettings? _settings;
+    private string? _soul;
+    private bool _soulExists;
+    private IReadOnlyList<SkillRow>? _skills;
+    private IReadOnlyList<ToolsetRow>? _toolsets;
+    private IReadOnlyList<RoutineRow>? _routines;
+    private IReadOnlyList<ChatAppRow>? _chatApps;
+    private IReadOnlyList<PluginRow>? _plugins;
+    private IReadOnlyList<ModelProvider>? _models;
+    private readonly Dictionary<string, string> _failed = [];
+    private (string Text, bool Failed)? _notice;
+    private CancellationTokenSource? _noticeTimer;
+    private bool _menu, _busy, _confirmDelete;
+    private string _rename = "", _style = "", _modelFilter = "", _skillFilter = "", _pluginFilter = "";
+    private (string Provider, string Model, string? Message)? _confirmModel;
+    private string? _lastPanel;
+
+    private AgentsClient? Client => Host.Chats?.Agents;
+    private bool Online => Host.Service?.State == GatewayState.Connected && Client is not null;
+    private string CurrentName => Agent.IsDefault ? Agent.DisplayName ?? "" : Agent.Name;
+
+    protected override void OnInitialized()
+    {
+        Page.Changed += OnPage;
+        _rename = CurrentName;
+        _ = LoadAllAsync();
+    }
+
+    private void OnPage() => InvokeAsync(() =>
+    {
+        // Opening the model panel reads the catalog then; the other panels show what the page already loaded.
+        if (Page.View.Panel != _lastPanel)
+        {
+            _lastPanel = Page.View.Panel;
+            if (_lastPanel == "model" && _models is null) _ = Load("model", async c => _models = await c.ModelOptionsAsync(Agent.Name));
+            if (_lastPanel == "style") _style = _settings?.Personality ?? "";
+        }
+        StateHasChanged();
+    });
+
+    private Task LoadAllAsync() => Task.WhenAll(
+        Load("settings", async c => _settings = await c.GetSettingsAsync(Agent.Name)),
+        Load("instructions", async c => { var (text, exists) = await c.GetSoulAsync(Agent.Name); (_soul, _soulExists) = (text, exists); Page.Loaded(text); }),
+        Load("skills", async c => _skills = await c.SkillsAsync(Agent.Name)),
+        Load("actions", async c => _toolsets = await c.ToolsetsAsync(Agent.Name)),
+        Load("routines", async c => _routines = await c.RoutinesAsync(Agent.Name)),
+        Load("chat-apps", async c => _chatApps = await c.ChatAppsAsync(Agent.Name)),
+        Load("plugins", async c => _plugins = await c.PluginsAsync(Agent.Name)));
+
+    // Each row loads on its own: one failed read shows "Couldn't load" on that row, the rest still fill in.
+    private async Task Load(string key, Func<AgentsClient, Task> read)
+    {
+        if (Client is not { } client) return;
+        try
+        {
+            await read(client);
+            _failed.Remove(key);
+        }
+        catch (Exception e) when (IsFailure(e)) { _failed[key] = Message(e); }
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private static bool IsFailure(Exception e) => e is GatewayRpcException or GatewayConnectException or GatewayDisconnectedException or HttpRequestException or TaskCanceledException or TimeoutException;
+
+    private static string Message(Exception e) => e is GatewayRpcException rpc ? rpc.Reason : e.Message;
+
+    private RenderFragment Row(string panel, string label, string? value, string hint) => __builder =>
+    {
+        var failed = _failed.TryGetValue(panel == "name" ? "settings" : panel switch { "style" or "voice" or "model" or "memory" or "approvals" => "settings", _ => panel }, out var why);
+        <button class="agent-row" data-row="@panel" disabled="@(!Online)" @onclick="() => Page.Go(AgentsView.Of(Host.Id, Agent.Name, panel))">
+          <span class="agent-row-label">@label @if (hint.Length > 0) { <span class="muted">@hint</span> }</span>
+          <span class="agent-row-value @(failed ? "failed" : "")" title="@why">@(failed ? "Couldn't load" : value ?? "…")</span>
+          <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+        </button>
+    };
+
+    private static RenderFragment Static(string label, string value) => __builder =>
+    {
+        <div class="agent-row static">
+          <span class="agent-row-label">@label</span>
+          <span class="agent-row-value muted">@value</span>
+        </div>
+    };
+
+    private RenderFragment Toggle(string label, string hint, bool on, Func<bool, Task> set, bool locked = false) => __builder =>
+    {
+        <label class="agent-item toggle @(locked ? "locked" : "")" data-toggle="@label">
+          <span class="agent-item-text"><strong>@label</strong>@if (hint.Length > 0) { <span class="muted">@hint</span> }</span>
+          <input type="checkbox" role="switch" checked="@on" disabled="@(_busy || locked)" @onchange="e => set(e.Value is true)" />
+        </label>
+    };
+
+    private static bool Matches(string name, string description, string filter) =>
+        filter.Length == 0 || name.Contains(filter, StringComparison.OrdinalIgnoreCase) || description.Contains(filter, StringComparison.OrdinalIgnoreCase);
+
+    private static string Preview(string soul)
+    {
+        var line = soul.Split('\n').Select(l => l.Trim().TrimStart('#').Trim()).FirstOrDefault(l => l.Length > 0) ?? "";
+        return line.Length > 60 ? line[..60] + "…" : line.Length == 0 ? "Empty" : line;
+    }
+
+    private static string NeedsSetup(IReadOnlyList<ToolsetRow> toolsets) =>
+        toolsets.FirstOrDefault(t => t.Enabled && !t.Configured) is { } t ? $" · {t.Label} needs setup" : "";
+
+    private async Task Run(Func<AgentsClient, Task> action, string? done = null)
+    {
+        if (Client is not { } client || _busy) return;
+        _busy = true;
+        StateHasChanged();
+        try
+        {
+            await action(client);
+            if (done is not null) await Notice(done, false);
+        }
+        catch (Exception e) when (IsFailure(e)) { await Notice($"Couldn't save. {Message(e)}", true); }
+        finally
+        {
+            _busy = false;
+            StateHasChanged();
+        }
+    }
+
+    private Task SetConfigAsync(string path, object value, string done) => Run(async c =>
+    {
+        await c.SetConfigAsync(Agent.Name, path, System.Text.Json.Nodes.JsonValue.Create(value));
+        _settings = await c.GetSettingsAsync(Agent.Name);
+    }, done);
+
+    private Task SetSkillAsync(SkillRow skill, bool on) => Run(async c =>
+    {
+        await c.SetSkillAsync(Agent.Name, skill.Name, on);
+        _skills = [.. _skills!.Select(s => s.Name == skill.Name ? s with { Enabled = on } : s)];
+    });
+
+    private Task SetToolsetAsync(ToolsetRow toolset, bool on) => Run(async c =>
+    {
+        await c.SetToolsetAsync(Agent.Name, toolset.Name, on);
+        _toolsets = [.. _toolsets!.Select(t => t.Name == toolset.Name ? t with { Enabled = on } : t)];
+    });
+
+    private Task SetPluginAsync(PluginRow plugin, bool on) => Run(async c =>
+    {
+        var restart = await c.SetPluginAsync(Agent.Name, plugin.Key, on);
+        _plugins = await c.PluginsAsync(Agent.Name);
+        await Notice(restart ? $"{plugin.Name} {(on ? "on" : "off")}; it takes effect when the agent's gateway restarts." : $"{plugin.Name} {(on ? "on" : "off")}", false);
+    });
+
+    private Task RoutineAsync(RoutineRow routine, string action) => Run(async c =>
+    {
+        await c.RoutineActionAsync(Agent.Name, routine.Id, action);
+        _routines = await c.RoutinesAsync(Agent.Name);
+    }, action == "trigger" ? $"{routine.Name} started" : null);
+
+    private Task SetModelAsync(string provider, string model, bool confirmed) => Run(async c =>
+    {
+        _confirmModel = null;
+        var change = await c.SetModelAsync(Agent.Name, provider, model, confirmed);
+        if (change.ConfirmRequired) { _confirmModel = (provider, model, change.ConfirmMessage); return; }
+        _settings = await c.GetSettingsAsync(Agent.Name);
+        await Notice($"{Agent.Label} now uses {model}", false);
+        await OnChanged.InvokeAsync();
+    });
+
+    private Task SaveSoulAsync() => Run(async c =>
+    {
+        var (text, revision) = (Page.Text, Page.Revision);
+        await c.SaveSoulAsync(Agent.Name, text);
+        (_soul, _soulExists) = (text, true);
+        Page.Saved(text, revision);
+    }, "Instructions saved");
+
+    private Task SetColorAsync(string color) => Run(async c =>
+    {
+        await c.SetColorAsync(Agent.Name, color);
+        await OnChanged.InvokeAsync();
+        _ = Host.Chats!.ReloadAgentsAsync();
+    }, "Color saved");
+
+    private Task RenameAsync() => Run(async c =>
+    {
+        var next = _rename.Trim();
+        if (!Agent.IsDefault && AgentNames.Problem(next) is { } problem) throw new GatewayRpcException("rename", null, problem);
+        await c.RenameAsync(Agent.Name, next);
+        await OnChanged.InvokeAsync();
+        _ = Host.Chats!.ReloadAgentsAsync();
+        // The page follows the agent to its new id.
+        if (!Agent.IsDefault) Page.Go(AgentsView.Of(Host.Id, next, "name"));
+    }, "Agent renamed");
+
+    private Task DeleteAsync() => Run(async c =>
+    {
+        await c.DeleteAsync(Agent.Name);
+        _confirmDelete = false;
+        Page.Go(AgentsView.Directory);
+        await OnChanged.InvokeAsync();
+        _ = Host.Chats!.ReloadAgentsAsync();
+    }, "Agent deleted");
+
+    private async Task Duplicate()
+    {
+        _menu = false;
+        await OnDuplicate.InvokeAsync();
+    }
+
+    private async Task CopyPath()
+    {
+        _menu = false;
+        await Riftway.Clipboard.WriteTextAsync(Agent.Path);
+        await Notice("Agent folder path copied", false);
+    }
+
+    // A new chat with this agent, in the chats view (after the unsaved-instructions question, if any).
+    private void ChatWith() => Page.TryLeave(() =>
+    {
+        Tabs.NewChat(Agent.Name, gateway: Host.Id);
+        Layout.Update(l => l with { Section = ShellSection.Chats, ChatsCollapsed = false });
+    });
+
+    private async Task Notice(string text, bool failed)
+    {
+        _noticeTimer?.Cancel();
+        var timer = _noticeTimer = new CancellationTokenSource();
+        _notice = (text, failed);
+        await InvokeAsync(StateHasChanged);
+        try { await Task.Delay(failed ? 6000 : 2500, timer.Token); }
+        catch (TaskCanceledException) { return; }
+        _notice = null;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        Page.Changed -= OnPage;
+        _noticeTimer?.Cancel();
+    }
+}

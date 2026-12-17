@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json.Nodes;
 
 namespace Mercury.Core.Gateway;
@@ -9,6 +10,9 @@ namespace Mercury.Core.Gateway;
 public interface IRestClient : IDisposable
 {
     Task<RestResponse> GetAsync(string path, string? profileHome, string? etag = null, CancellationToken ct = default);
+
+    /// <summary>A write (POST/PUT/PATCH/DELETE) with an optional JSON body; the answer's body, if any.</summary>
+    Task<JsonNode?> SendAsync(HttpMethod method, string path, JsonNode? body, string? profileHome, CancellationToken ct = default);
 }
 
 /// <summary>
@@ -23,22 +27,34 @@ public sealed class RemoteHttpClient : IRestClient
     public RemoteHttpClient(GatewayTarget.Remote target, HttpMessageHandler? handler = null)
     {
         _target = target;
+        // Creating an agent can take minutes (skills seed); reads get their own 30 s limit.
         _http = new HttpClient(handler ?? new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All, AllowAutoRedirect = false })
         {
             BaseAddress = new Uri(target.BaseUrl.GetLeftPart(UriPartial.Path).TrimEnd('/') + "/"),
-            Timeout = TimeSpan.FromSeconds(30),
+            Timeout = TimeSpan.FromSeconds(300),
         };
     }
 
     public async Task<RestResponse> GetAsync(string path, string? profileHome, string? etag = null, CancellationToken ct = default)
     {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        return await SendCoreAsync(HttpMethod.Get, path, null, etag, timeout.Token).ConfigureAwait(false);
+    }
+
+    public async Task<JsonNode?> SendAsync(HttpMethod method, string path, JsonNode? body, string? profileHome, CancellationToken ct = default) =>
+        (await SendCoreAsync(method, path, body, null, ct).ConfigureAwait(false)).Body;
+
+    private async Task<RestResponse> SendCoreAsync(HttpMethod method, string path, JsonNode? body, string? etag, CancellationToken ct)
+    {
         // A path like "//host/x" would retarget the request, token and all, at another origin.
         if (!path.StartsWith('/') || path.StartsWith("//", StringComparison.Ordinal))
             throw new ArgumentException("REST path must start with a single '/'", nameof(path));
-        using var request = new HttpRequestMessage(HttpMethod.Get, path.TrimStart('/'));
+        using var request = new HttpRequestMessage(method, path.TrimStart('/'));
         request.Headers.Add("X-Hermes-Session-Token", _target.SessionToken);
         foreach (var (name, value) in _target.Headers ?? new Dictionary<string, string>()) request.Headers.TryAddWithoutValidation(name, value);
         if (etag is not null) request.Headers.IfNoneMatch.Add(EntityTagHeaderValue.Parse(etag));
+        if (body is not null) request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
         using var response = await _http.SendAsync(request, ct).ConfigureAwait(false);
         var newTag = response.Headers.ETag?.ToString();
         if (response.StatusCode == HttpStatusCode.NotModified) return new RestResponse(null, newTag ?? etag, true);
@@ -49,15 +65,11 @@ public sealed class RemoteHttpClient : IRestClient
         if ((int)response.StatusCode is >= 300 and < 400 || text.TrimStart().StartsWith('<'))
             throw new GatewayAuthException("The gateway answered with a sign-in page instead of data; check its address and headers");
         if (!response.IsSuccessStatusCode)
-            throw new GatewayRpcException($"GET {path.Split('?')[0]}", (int)response.StatusCode, ReasonOf(text) ?? response.ReasonPhrase ?? "http_error");
+            throw new GatewayRpcException($"{method.Method} {path.Split('?')[0]}", (int)response.StatusCode, ReasonOf(text) ?? response.ReasonPhrase ?? "http_error");
         return new RestResponse(text.Length == 0 ? null : JsonNode.Parse(text), newTag, false);
     }
 
-    private static string? ReasonOf(string body)
-    {
-        try { return JsonNode.Parse(body)?["detail"]?.ToString() ?? JsonNode.Parse(body)?["error"]?.ToString(); }
-        catch (System.Text.Json.JsonException) { return null; }
-    }
+    private static string? ReasonOf(string body) => body.TrimStart().StartsWith('{') ? NativeHttpClient.ReasonOf(body) : null;
 
     public void Dispose() => _http.Dispose();
 }

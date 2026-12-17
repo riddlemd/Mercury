@@ -540,6 +540,8 @@ public sealed class ChatSession
             // A notice the gateway queued for itself is not the person's message: no queue row, no bubble.
             if (entry["display_kind"] is JsonValue dk && dk.TryGetValue<string>(out var kind) && (GatewayNotice.IsNotice(kind) || kind == GatewayNotice.Hidden)) continue;
             if (QueuedPrompt.FromPending(entry) is not var (row, status, steering)) continue;
+            // An automation's result is no message of the person's either: its turn's message.start paints the notice.
+            if (row.Automation) continue;
             if (status == "queued")
             {
                 queued.Add(row);

@@ -18,8 +18,13 @@
 }
 else
 {
-<div class="shell @(Layout.Layout.ChatsCollapsed ? "chats-collapsed" : "")" style="--chats-width: @(Layout.Layout.ChatsWidth)px">
+<div class="shell @(Layout.Layout.ChatsCollapsed ? "chats-collapsed" : "") @(AgentsOpen ? "agents-open" : "")" style="--chats-width: @(Layout.Layout.ChatsWidth)px">
   <IconRail />
+  @* The Agents page covers the panel and the chat; they stay mounted (hidden) underneath, so leaving it reloads nothing. *@
+  @if (AgentsOpen)
+  {
+    <AgentsPage />
+  }
   @if (!Layout.Layout.ChatsCollapsed)
   {
     <ChatsPanel />
@@ -36,6 +41,8 @@ else
 
 @code {
     private DotNetObjectReference<App>? _self;
+
+    private bool AgentsOpen => Layout.Layout.Section == ShellSection.Agents;
 
     protected override void OnInitialized() => Layout.Changed += OnChanged;
 
@@ -59,7 +66,8 @@ else
     [JSInvokable]
     public void Reorder(string list, string[] ids)
     {
-        if (list.Length > 0 && ids.Length > 0) Layout.Update(l => l.WithOrder(list, ids));
+        if (list == ShellLayout.FooterList) Layout.Update(l => l.WithFooterOrder(ids));
+        else if (list.Length > 0 && ids.Length > 0) Layout.Update(l => l.WithOrder(list, ids));
     }
 
     [JSInvokable]

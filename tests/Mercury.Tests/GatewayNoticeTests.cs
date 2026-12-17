@@ -115,6 +115,24 @@ public class GatewayNoticeTests
     }
 
     [Fact]
+    public void Given_a_live_notice_start_with_its_own_title_When_it_starts_Then_the_line_uses_that_title()
+    {
+        // Given
+        var messages = new List<ChatMessage>();
+        var reducer = new TurnReducer(messages);
+
+        // When
+        reducer.Apply(Ev("message.start", new JsonObject
+        {
+            ["turn_id"] = "t2", ["display_kind"] = "process_complete", ["display_text"] = "Background Process Finished: make test",
+            ["text"] = "[IMPORTANT: Background process p2 completed normally (exit code 0).]",
+        }));
+
+        // Then
+        Assert.Equal("Background Process Finished: make test", messages[0].Notice);
+    }
+
+    [Fact]
     public void Given_an_ordinary_turn_When_it_starts_Then_the_persons_prompt_is_confirmed_as_before()
     {
         // Given

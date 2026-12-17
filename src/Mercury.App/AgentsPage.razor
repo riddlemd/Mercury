@@ -1,0 +1,225 @@
+@implements IDisposable
+@using Mercury.Core.Agents
+@inject GatewayPool Pool
+@inject ShellLayoutStore Layout
+@inject AgentsPageState Page
+
+@* The Agents page: every machine's agents, or one agent's settings. It covers the chats panel and the chat while
+   open; the chats stay mounted underneath, so going back never reloads them. *@
+<section class="agents-page" aria-label="Agents">
+  <div class="titlebar-drag"></div>
+  @if (Page.View.IsDirectory)
+  {
+    <header class="agents-header">
+      <div>
+        <h1>Agents</h1>
+        <p class="muted">Every agent on this device and the machines you connect. Open one to see and change its settings.</p>
+      </div>
+    </header>
+    <div class="agents-body" id="agents-directory">
+      @foreach (var host in ManualOrder.Apply(Pool.Hosts, h => h.Id, Layout.Layout.OrderOf(ShellLayout.DevicesList)))
+      {
+        var state = _lists.GetValueOrDefault(host.Id);
+        <section @key="host.Id" class="agents-machine" data-machine="@host.Id">
+          <div class="agents-machine-head">
+            <span class="device-dot @(Online(host) ? "" : "off")"></span>
+            <h2>@host.Label</h2>
+            @if (state?.Directory is { } d)
+            {
+              <span class="muted">@(d.Agents.Count == 1 ? "1 agent" : $"{d.Agents.Count} agents")</span>
+            }
+            <span class="spacer"></span>
+            @if (host.Chats?.Agents is not null)
+            {
+              <button class="btn" data-action="create-agent" @onclick="() => OpenCreate(host, null)">
+                <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg> Create agent
+              </button>
+            }
+          </div>
+          @if (host.Problem is { } problem)
+          {
+            <p class="muted agents-note">@problem</p>
+          }
+          else if (host.Chats?.Agents is null)
+          {
+            <p class="muted agents-note">@(host.Service?.State == GatewayState.Failed ? $"{host.Label} is offline. Its agents will show again once it reconnects." : "Connecting…")</p>
+          }
+          else if (state?.Error is { } error)
+          {
+            <p class="agents-error">Failed to load agents. <span class="muted">@error</span> <button class="link" @onclick="() => LoadAsync(host)">Retry</button></p>
+          }
+          else if (state?.Directory is not { } directory)
+          {
+            <div class="agents-grid"><div class="agent-card placeholder"></div><div class="agent-card placeholder"></div></div>
+          }
+          else
+          {
+            @foreach (var gone in directory.UnfinishedDeletes)
+            {
+              <p class="agents-error">Deleting “@gone.Name” didn't finish. <span class="muted">@gone.Message</span></p>
+            }
+            <div class="agents-grid">
+              @foreach (var agent in directory.Agents)
+              {
+                <button @key="agent.Name" class="agent-card" data-agent="@agent.Name" @onclick="() => Page.Go(AgentsView.Of(host.Id, agent.Name))">
+                  <AgentOrb Agent="agent" Size="44" />
+                  <span class="agent-card-text">
+                    <span class="agent-card-name">@agent.Label</span>
+                    <span class="muted">@(agent.IsDefault ? $"Default · {host.Label}" : host.Label)</span>
+                  </span>
+                </button>
+              }
+            </div>
+          }
+        </section>
+      }
+    </div>
+  }
+  else if (Pool.Find(Page.View.Gateway!) is { } host && _lists.GetValueOrDefault(host.Id)?.Directory?.Agents.FirstOrDefault(a => a.Name == Page.View.Agent) is { } agent)
+  {
+    <AgentDetail @key="(host.Id + '/' + agent.Name)" Host="host" Agent="agent" Siblings="_lists[host.Id].Directory!.Agents"
+                 OnChanged="() => LoadAsync(host)" OnDuplicate="() => OpenCreate(host, agent.Name)" />
+  }
+  else
+  {
+    <header class="agents-header"><div><button class="link" @onclick="() => Page.Go(AgentsView.Directory)">‹ Agents</button><h1>Agent not found</h1></div></header>
+    <p class="muted agents-note">It may have been renamed or deleted, or its machine is offline.</p>
+  }
+
+  @if (_create is { } create)
+  {
+    <div class="agents-dialog-backdrop" @onclick="CloseCreate"></div>
+    <form class="agents-dialog" role="dialog" aria-label="@(create.CloneFrom is null ? "New agent" : "Duplicate agent")" @onsubmit="CreateAsync" @onsubmit:preventDefault>
+      <h2>@(create.CloneFrom is null ? "New agent" : "Duplicate agent")</h2>
+      <p class="muted">Each agent has its own instructions, settings, skills, and chats.@(Pool.Hosts.Count > 1 ? $" It is created on {create.Host.Label}." : "")</p>
+      <label>Name
+        <input id="new-agent-name" value="@create.Name" placeholder="my-agent" autocomplete="off" @oninput="e => create.Name = AgentNames.Slug(e.Value?.ToString() ?? string.Empty)" />
+      </label>
+      <p class="muted hint">@AgentNames.Hint</p>
+      <label>Clone from
+        <select @bind="create.CloneFromValue">
+          <option value="">None (blank)</option>
+          @foreach (var a in _lists.GetValueOrDefault(create.Host.Id)?.Directory?.Agents ?? [])
+          {
+            <option value="@a.Name">@a.Label</option>
+          }
+        </select>
+      </label>
+      <p class="muted hint">Copies settings, skills, and SOUL.md instructions from the selected agent.</p>
+      <label>SOUL.md (optional)
+        <textarea rows="5" @bind="create.Soul" placeholder="@SoulPlaceholder"></textarea>
+      </label>
+      @if (create.Error is { } err)
+      {
+        <p class="agents-error" role="alert">@err</p>
+      }
+      <div class="agents-dialog-actions">
+        <button type="button" class="btn" @onclick="CloseCreate" disabled="@create.Busy">Cancel</button>
+        <button type="submit" class="btn primary" disabled="@create.Busy">@(create.Done ? "Agent created" : create.Busy ? "Creating..." : "Create agent")</button>
+      </div>
+    </form>
+  }
+</section>
+
+@code {
+    private sealed class MachineList
+    {
+        public AgentDirectory? Directory;
+        public string? Error;
+    }
+
+    private sealed class CreateForm(GatewayHost host, string? cloneFrom)
+    {
+        public GatewayHost Host = host;
+        public string? CloneFrom = cloneFrom;
+        public string Name = "";
+        public string CloneFromValue = cloneFrom ?? "default";
+        public string Soul = "";
+        public string? Error;
+        public bool Busy, Done;
+    }
+
+    private readonly Dictionary<string, MachineList> _lists = [];
+    private readonly HashSet<string> _loading = [];
+    private CreateForm? _create;
+
+    private const string SoulPlaceholder = "Instructions for this agent.\nLeave blank to keep the cloned or empty default.";
+
+    private static bool Online(GatewayHost host) => host.Service?.State == GatewayState.Connected;
+
+    protected override void OnInitialized()
+    {
+        Pool.Changed += OnPool;
+        Page.Changed += OnPage;
+        foreach (var host in Pool.Hosts) _ = LoadAsync(host);
+    }
+
+    // A machine that connects (or reconnects) after the page opened lists its agents then.
+    private void OnPool() => InvokeAsync(() =>
+    {
+        foreach (var host in Pool.Hosts)
+            if (host.Chats?.Agents is not null && !_lists.ContainsKey(host.Id)) _ = LoadAsync(host);
+        StateHasChanged();
+    });
+
+    private void OnPage() => InvokeAsync(StateHasChanged);
+
+    private async Task LoadAsync(GatewayHost host)
+    {
+        if (host.Chats?.Agents is not { } agents || !_loading.Add(host.Id)) return;
+        var list = _lists.GetValueOrDefault(host.Id) ?? (_lists[host.Id] = new MachineList());
+        try
+        {
+            list.Directory = await agents.ListAsync();
+            list.Error = null;
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayConnectException or HttpRequestException or TaskCanceledException)
+        {
+            list.Error = e.Message;
+        }
+        finally { _loading.Remove(host.Id); }
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private void OpenCreate(GatewayHost host, string? cloneFrom) => _create = new CreateForm(host, cloneFrom);
+
+    private void CloseCreate()
+    {
+        if (_create is { Busy: false }) _create = null;
+    }
+
+    private async Task CreateAsync()
+    {
+        if (_create is not { Busy: false } form || form.Host.Chats?.Agents is not { } agents) return;
+        if (AgentNames.Problem(form.Name) is { } problem) { form.Error = problem; return; }
+        if (_lists.GetValueOrDefault(form.Host.Id)?.Directory?.Agents.Any(a => a.Name == form.Name) == true)
+        {
+            form.Error = $"An agent named “{form.Name}” already exists on {form.Host.Label}.";
+            return;
+        }
+        (form.Busy, form.Error) = (true, null);
+        StateHasChanged();
+        try
+        {
+            await agents.CreateAsync(form.Name, form.CloneFromValue.Length == 0 ? null : form.CloneFromValue, form.Soul);
+            form.Done = true;
+            StateHasChanged();
+            await LoadAsync(form.Host);
+            _ = form.Host.Chats.ReloadAgentsAsync();
+            await Task.Delay(800);
+            _create = null;
+            Page.Go(AgentsView.Of(form.Host.Id, form.Name));
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayConnectException or HttpRequestException or TaskCanceledException)
+        {
+            form.Error = e is GatewayRpcException rpc ? rpc.Reason : "Failed to create agent";
+        }
+        finally { form.Busy = false; }
+    }
+
+    public void Dispose()
+    {
+        Pool.Changed -= OnPool;
+        Page.Changed -= OnPage;
+    }
+}

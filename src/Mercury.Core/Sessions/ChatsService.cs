@@ -41,6 +41,12 @@ public sealed class ChatsService : IAsyncDisposable
     /// <summary>The chat actions menu's gateway calls; null until connected.</summary>
     public SessionActions? Actions { get; private set; }
 
+    /// <summary>This machine's agent management (the Agents page); null until connected.</summary>
+    public Mercury.Core.Agents.AgentsClient? Agents { get; private set; }
+
+    /// <summary>An agent was created, renamed or deleted: the panel re-lists this machine's agents.</summary>
+    public Task ReloadAgentsAsync() => Catalog?.LoadAsync(_stop.Token) ?? Task.CompletedTask;
+
     /// <summary>Runs a chat action, then re-reads that profile's list so the panel shows the result at once.</summary>
     public async Task RunActionAsync(string profile, Func<SessionActions, Task> action)
     {
@@ -61,6 +67,7 @@ public sealed class ChatsService : IAsyncDisposable
             : channel.LocalEndpoint is { } endpoint ? new NativeHttpClient(endpoint) : null;
         if (_http is null) return;
         var catalog = new SessionCatalog(new GatewaySessionSource(channel, _http, GatewayId));
+        Agents = new Mercury.Core.Agents.AgentsClient(_http, channel, local: _gateway.Target is not GatewayTarget.Remote);
         catalog.Changed += OnCatalogChanged;
         channel.EventReceived += OnEvent;
         var http = _http;

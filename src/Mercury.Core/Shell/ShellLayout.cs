@@ -60,6 +60,32 @@ public sealed record ShellLayout
     {
         Orders = Orders.SetItem(list, [.. ids.Distinct(StringComparer.Ordinal)]),
     };
+
+    /// <summary>The footer's shown items, left to right; null until the person changes them (then <see cref="FooterItems.Default"/>).</summary>
+    public System.Collections.Immutable.ImmutableList<string>? Footer { get; init; }
+
+    public const string FooterList = "footer";
+
+    public IReadOnlyList<string> FooterShown =>
+        Footer is null ? FooterItems.Default : [.. Footer.Where(FooterItems.Known).Distinct(StringComparer.Ordinal)];
+
+    /// <summary>Shows a hidden item (at the right end) or hides a shown one.</summary>
+    public ShellLayout ToggleFooterItem(string id)
+    {
+        var shown = FooterShown;
+        return this with { Footer = shown.Contains(id) ? [.. shown.Where(i => i != id)] : [.. shown, id] };
+    }
+
+    /// <summary>A drag reordered the footer. <paramref name="dragged"/> holds only the items that were on screen (one
+    /// with nothing to show isn't); each takes the next shown slot that held one of them, and the rest stay put.</summary>
+    public ShellLayout WithFooterOrder(IReadOnlyList<string> dragged)
+    {
+        var moved = dragged.Where(FooterItems.Known).Distinct(StringComparer.Ordinal).ToList();
+        var shown = FooterShown;
+        var queue = new Queue<string>(moved.Where(shown.Contains));
+        var order = shown.Select(id => moved.Contains(id) && queue.Count > 0 ? queue.Dequeue() : id).ToList();
+        return this with { Footer = [.. order] };
+    }
 }
 
 /// <summary>Holds the <see cref="ShellLayout"/> and writes it on change (rare: a drag's end, a toggle).</summary>

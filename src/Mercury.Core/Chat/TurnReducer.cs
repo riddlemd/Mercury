@@ -45,7 +45,9 @@ public sealed class TurnReducer(List<ChatMessage> messages)
                 {
                     var text = Str(p, "text");
                     messages.RemoveAll(m => m is { Role: ChatRole.User, RowId: null } && text is not null && m.PlainText == text.Trim());
-                    messages.Add(NoticeMessage($"notice-{turnId ?? Guid.NewGuid().ToString("N")}", kind!, p?["display_metadata"], text, null, DateTimeOffset.Now));
+                    // A live start carries the card's title at the top level; a stored row nests it in display_metadata.
+                    var meta = p?["display_metadata"] ?? (Str(p, "display_text") is { } title ? new JsonObject { ["display_text"] = title } : null);
+                    messages.Add(NoticeMessage($"notice-{turnId ?? Guid.NewGuid().ToString("N")}", kind!, meta, text, null, DateTimeOffset.Now));
                 }
                 else if (kind != GatewayNotice.Hidden) ConfirmPrompt();
                 _turnId = turnId;

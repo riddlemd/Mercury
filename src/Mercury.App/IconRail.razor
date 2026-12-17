@@ -1,12 +1,13 @@
 @implements IDisposable
 @inject ShellLayoutStore Layout
+@inject Mercury.Core.Agents.AgentsPageState Agents
 
 <nav class="rail" aria-label="Sections">
   <div class="rail-drag"></div>
   <button id="rail-chats" class="rail-button @(Active(ShellSection.Chats))" title="Chats (⌘B toggles the panel)" @onclick="ToggleChats">
     <svg viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4z"/></svg>
   </button>
-  <button class="rail-button" disabled title="Agents (coming)"><svg viewBox="0 0 24 24"><rect x="5" y="7" width="14" height="11" rx="2"/><path d="M12 3v4M9 12h.01M15 12h.01"/></svg></button>
+  <button id="rail-agents" class="rail-button @(Layout.Layout.Section == ShellSection.Agents ? "active" : "")" title="Agents" @onclick="OpenAgents"><svg viewBox="0 0 24 24"><rect x="5" y="7" width="14" height="11" rx="2"/><path d="M12 3v4M9 12h.01M15 12h.01"/></svg></button>
   <button class="rail-button" disabled title="Skills (coming)"><svg viewBox="0 0 24 24"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9z"/></svg></button>
   <button class="rail-button" disabled title="Schedules (coming)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></button>
   <div class="rail-spacer"></div>
@@ -16,10 +17,21 @@
 @code {
     private string Active(ShellSection s) => Layout.Layout.Section == s && !Layout.Layout.ChatsCollapsed ? "active" : "";
 
-    // The Chats button doubles as the panel toggle, as in the reference client.
-    private void ToggleChats() => Layout.Update(l => l.Section == ShellSection.Chats
-        ? l with { ChatsCollapsed = !l.ChatsCollapsed }
-        : l with { Section = ShellSection.Chats, ChatsCollapsed = false });
+    private void OpenAgents() => Layout.Update(l => l with { Section = ShellSection.Agents });
+
+    // The Chats button doubles as the panel toggle, as in the reference client. Leaving the Agents page with unsaved
+    // instructions asks first (the page's own guard holds the move).
+    private void ToggleChats()
+    {
+        if (Layout.Layout.Section == ShellSection.Agents)
+        {
+            Agents.TryLeave(() => Layout.Update(l => l with { Section = ShellSection.Chats, ChatsCollapsed = false }));
+            return;
+        }
+        Layout.Update(l => l.Section == ShellSection.Chats
+            ? l with { ChatsCollapsed = !l.ChatsCollapsed }
+            : l with { Section = ShellSection.Chats, ChatsCollapsed = false });
+    }
 
     protected override void OnInitialized() => Layout.Changed += OnChanged;
 

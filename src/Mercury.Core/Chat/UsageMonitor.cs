@@ -1,0 +1,58 @@
+using System.Collections.Concurrent;
+using System.Text.Json.Nodes;
+using Mercury.Core.Gateway;
+
+namespace Mercury.Core.Chat;
+
+/// <summary>
+/// The latest plan limits per gateway (each machine has its own logins), read from <c>model.options</c>. A read is
+/// skipped while the last is younger than <see cref="MaxAge"/>; a forced read (a turn just spent some) still waits
+/// <see cref="MinGap"/> after the last, so a burst of turns costs one request.
+/// </summary>
+public sealed class UsageMonitor(Func<string, IGatewayRpc?> channelFor, Func<DateTimeOffset>? clock = null)
+{
+    public static readonly TimeSpan MaxAge = TimeSpan.FromMinutes(5);
+    public static readonly TimeSpan MinGap = TimeSpan.FromSeconds(30);
+
+    private readonly Func<DateTimeOffset> _now = clock ?? (() => DateTimeOffset.UtcNow);
+    private readonly Lock _lock = new();
+    private readonly ConcurrentDictionary<string, (IReadOnlyList<ProviderUsage> Usage, DateTimeOffset At)> _latest = new();
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _asked = new();
+    private readonly ConcurrentDictionary<string, Task> _inflight = new();
+
+    /// <summary>Raised (on any thread) with the gateway whose limits were read anew.</summary>
+    public event Action<string>? Changed;
+
+    public IReadOnlyList<ProviderUsage>? Get(string gateway) => _latest.TryGetValue(gateway, out var entry) ? entry.Usage : null;
+
+    public Task RefreshAsync(string gateway, bool force = false)
+    {
+        lock (_lock)
+        {
+            if (_inflight.TryGetValue(gateway, out var running)) return running;
+            var now = _now();
+            if (_asked.TryGetValue(gateway, out var last) && now - last < (force ? MinGap : MaxAge)) return Task.CompletedTask;
+            if (channelFor(gateway) is not { } rpc) return Task.CompletedTask;
+            _asked[gateway] = now;
+            var read = ReadAsync(gateway, rpc, now);
+            // A read that finished at once (a cached answer, a refusal) is not left behind to block the next one.
+            if (!read.IsCompleted)
+            {
+                _inflight[gateway] = read;
+                read.ContinueWith(_ => _inflight.TryRemove(new KeyValuePair<string, Task>(gateway, read)), TaskScheduler.Default);
+            }
+            return read;
+        }
+    }
+
+    private async Task ReadAsync(string gateway, IGatewayRpc rpc, DateTimeOffset now)
+    {
+        try
+        {
+            var result = await rpc.RequestAsync("model.options", new JsonObject(), TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            _latest[gateway] = (AccountUsage.Parse(result), now);
+            Changed?.Invoke(gateway);
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or TimeoutException) { }
+    }
+}
