@@ -129,7 +129,64 @@ public class ActivityTrackerTests
         tracker.Apply("status.update", P("""{"kind":"compacting","text":"summarising 240 messages"}"""));
 
         // Then
-        Assert.Equal(new TurnActivity(ActivityKind.Status, "Compacting the conversation", "summarising 240 messages"), tracker.Current! with { Since = null });
+        Assert.Equal(new TurnActivity(ActivityKind.Status, ActivityTracker.CompactingLabel, "summarising 240 messages"), tracker.Current! with { Since = null });
+        Assert.True(tracker.Compacting);
+    }
+
+    [Fact]
+    public void Given_compaction_running_When_the_turn_sends_other_work_Then_the_line_holds_until_the_gateway_reports_it_done()
+    {
+        // Given
+        var tracker = new ActivityTracker();
+        tracker.Apply("status.update", P("""{"kind":"compacting","text":"summarising"}"""));
+
+        // When
+        tracker.Apply("tool.start", P("""{"tool_id":"t0","name":"read_file","context":"a.cs"}"""));
+        tracker.Apply("status.update", P("""{"kind":"lifecycle","text":"retrying the provider"}"""));
+        var during = tracker.Current!.Text;
+        tracker.Apply("status.update", P("""{"kind":"compacted","text":"✓ Context compaction complete — continuing turn..."}"""));
+        var done = (tracker.Current!.Text, tracker.Compacting);
+        tracker.Apply("tool.start", P("""{"tool_id":"t","name":"terminal","context":"make"}"""));
+
+        // Then
+        Assert.Equal(ActivityTracker.CompactingLabel, during);
+        Assert.Equal(("Context compacted", false), done);
+        Assert.Equal(ActivityKind.RunningTool, tracker.Current!.Kind);
+    }
+
+    [Fact]
+    public void Given_a_manual_compress_When_it_ends_with_ready_Then_the_hold_lifts_and_a_stray_ready_changes_nothing()
+    {
+        // Given
+        var tracker = new ActivityTracker();
+        tracker.Apply("tool.start", P("""{"tool_id":"t","name":"terminal","context":"make"}"""));
+
+        // When
+        tracker.Apply("status.update", P("""{"kind":"ready","text":"ready"}"""));
+        var untouched = tracker.Current!.Kind;
+        tracker.Apply("status.update", P("""{"kind":"compressing","text":"compressing"}"""));
+        var held = tracker.Compacting;
+        tracker.Apply("status.update", P("""{"kind":"ready","text":"ready"}"""));
+
+        // Then
+        Assert.Equal(ActivityKind.RunningTool, untouched);
+        Assert.True(held);
+        Assert.False(tracker.Compacting);
+    }
+
+    [Fact]
+    public void Given_compaction_running_When_the_turn_ends_Then_nothing_is_left_holding()
+    {
+        // Given
+        var tracker = new ActivityTracker();
+        tracker.Apply("status.update", P("""{"kind":"compacting","text":"summarising"}"""));
+
+        // When
+        tracker.Apply("message.complete", P("""{}"""));
+
+        // Then
+        Assert.False(tracker.Compacting);
+        Assert.Null(tracker.Current);
     }
 
     [Fact]

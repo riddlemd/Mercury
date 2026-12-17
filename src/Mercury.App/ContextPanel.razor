@@ -1,0 +1,108 @@
+@using System.Text.RegularExpressions
+@* The context meter's panel (the reference client's "Context Usage"): how full the window is, what fills it, how many
+   times it has been compacted, and a button to compact now. *@
+<div class="context-panel" role="dialog" aria-label="Context usage">
+  <div class="context-panel-head">
+    <span class="context-panel-title">Context Usage</span>
+    @if (Percent is { } pct)
+    {
+      <span class="context-panel-full">@pct% Full</span>
+    }
+  </div>
+  @if (Used is { } used && Max is { } max && max > 0)
+  {
+    <div class="context-panel-tokens">@(Estimated ? "~" : "")@SessionMeter.Tokens(used) / @SessionMeter.Tokens(max) Tokens</div>
+  }
+  @if (Meter?.Compressions is { } count)
+  {
+    <div class="context-panel-compressions" title="Times this chat's context was summarised to make room">Compressions: @count</div>
+  }
+  @if (_breakdown is { Categories.Count: > 0 } b)
+  {
+    <div class="context-bar">
+      @foreach (var c in b.Categories.Where(c => c.Tokens > 0))
+      {
+        <span title="@c.Label · ~@SessionMeter.Tokens(c.Tokens)" style="width: @b.Share(c).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)%; background: @Color(c)"></span>
+      }
+    </div>
+    <ul class="context-categories">
+      @foreach (var c in b.Categories)
+      {
+        <li><span class="context-swatch" style="background: @Color(c)"></span><span class="context-cat-label">@c.Label</span><span class="context-cat-tokens">~@SessionMeter.Tokens(c.Tokens)</span></li>
+      }
+    </ul>
+  }
+  else if (_loading)
+  {
+    <div class="context-panel-empty muted">Loading breakdown…</div>
+  }
+  else
+  {
+    <div class="context-panel-empty muted">No context data yet</div>
+  }
+  <div class="context-compact">
+    @if (_confirm)
+    {
+      <p class="muted">Compress this chat into a summary?</p>
+      <div class="context-compact-actions">
+        <button class="context-compact-go" disabled="@Busy" @onclick="Compact">Compact</button>
+        <button class="context-compact-cancel" @onclick="() => _confirm = false">Cancel</button>
+      </div>
+    }
+    else if (_working)
+    {
+      <p class="muted">Compacting…</p>
+    }
+    else
+    {
+      <p class="muted">@(Busy ? "Finish or stop the current reply first" : "Summarize older context to make room. Continue in this same conversation.")</p>
+      <button class="context-compact-ask" disabled="@Busy" @onclick="() => _confirm = true">Compact conversation</button>
+    }
+  </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ChatSession Session { get; set; } = null!;
+    [Parameter] public SessionMeter? Meter { get; set; }
+    [Parameter] public bool Busy { get; set; }
+
+    private ContextBreakdown? _breakdown;
+    private bool _loading;
+    private bool _confirm;
+    private bool _working;
+    private int? _loadedFor = -1;
+
+    // The header prefers the breakdown's figures (keyed to this session, measured once a turn ran), else the meter's.
+    // Mid-reply the breakdown is the turn's starting snapshot, so the meter's live reading wins then.
+    private bool UseBreakdown => !Busy && _breakdown is { Max: > 0 };
+    private long? Used => UseBreakdown ? _breakdown!.Used : Meter?.ContextUsed;
+    private long? Max => UseBreakdown ? _breakdown!.Max : Meter?.ContextMax;
+    private int? Percent => UseBreakdown ? _breakdown!.Percent : Meter?.ContextPercent;
+    private bool Estimated => UseBreakdown ? _breakdown!.Estimated : Meter?.ContextEstimated ?? false;
+
+    // Read again when it opens and after each compaction; mid-reply the gateway's snapshot is the turn's start.
+    protected override async Task OnParametersSetAsync()
+    {
+        var key = Meter?.Compressions ?? 0;
+        if (_loadedFor == key) return;
+        _loadedFor = key;
+        _loading = true;
+        _breakdown = await Session.ContextBreakdownAsync();
+        _loading = false;
+    }
+
+    private async Task Compact()
+    {
+        _confirm = false;
+        _working = true;
+        await Session.RunCommandAsync("/compress");
+        _working = false;
+        _loadedFor = -1;
+    }
+
+    // The gateway names its colours as theme variables; anything else (a stray value) gets the category's own.
+    private static readonly Regex s_cssVar = new(@"^var\(--[a-z0-9-]+\)$", RegexOptions.Compiled);
+
+    private static string Color(ContextCategory c) =>
+        s_cssVar.IsMatch(c.Color) ? c.Color : $"var(--context-usage-{c.Id.Replace('_', '-')}, var(--muted-foreground))";
+}

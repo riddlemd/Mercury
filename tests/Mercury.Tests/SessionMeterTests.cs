@@ -244,4 +244,18 @@ public class SessionMeterTests
         Assert.Equal("smart", session.Meter.ApprovalMode);
         Assert.Contains("permission_denied", session.Error);
     }
+
+    [Fact]
+    public void Given_usage_reporting_compressions_When_applied_Then_the_count_is_kept_until_a_frame_carries_a_new_one()
+    {
+        // Given
+        var meter = new SessionMeter();
+
+        // When
+        var counted = meter.Apply("session.usage", J("""{"usage":{"context_used":120000,"context_max":1000000,"compressions":3}}"""));
+        var later = counted.Apply("session.usage", J("""{"usage":{"context_used":130000,"context_max":1000000}}"""));
+
+        // Then
+        Assert.Equal((3, 3), (counted.Compressions, later.Compressions));
+    }
 }

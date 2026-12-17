@@ -23,6 +23,13 @@ public sealed partial class ActivityTracker
 
     public TurnActivity? Current { get; private set; }
 
+    /// <summary>Auto-compaction (or a manual /compress) is running: the line says so, and nothing else the turn sends
+    /// replaces it until the gateway reports it finished (the reference client's fixed "Compacting…").</summary>
+    public bool Compacting { get; private set; }
+
+    /// <summary>What the activity line says while compacting.</summary>
+    public const string CompactingLabel = "Compacting…";
+
     /// <summary>When the turn (or the send that starts it) began; the activity line counts from here.</summary>
     public DateTimeOffset? Started { get; private set; }
 
@@ -38,6 +45,7 @@ public sealed partial class ActivityTracker
     {
         Current = null;
         Started = null;
+        Compacting = false;
     }
 
     /// <summary>A prompt sent while a turn runs waits behind it; the running turn's line says so beneath its own work.</summary>
@@ -121,8 +129,22 @@ public sealed partial class ActivityTracker
             {
                 var kind = Str(p, "kind");
                 var text = Str(p, "text");
+                // compacting/compacted is auto-compaction's pair; a manual /compress says compressing/ready.
+                if (kind is "compacting" or "compressing")
+                {
+                    Compacting = true;
+                    Set(ActivityKind.Status, CompactingLabel, string.IsNullOrWhiteSpace(text) ? null : Trim(text!));
+                    break;
+                }
+                if (kind is "compacted" or "ready")
+                {
+                    if (!Compacting) break;
+                    Compacting = false;
+                    Set(ActivityKind.Status, "Context compacted", null);
+                    break;
+                }
                 if (kind is "heartbeat" || string.IsNullOrWhiteSpace(text)) break;
-                Set(ActivityKind.Status, kind == "compacting" ? "Compacting the conversation" : Trim(text!), kind == "compacting" ? Trim(text!) : null);
+                Set(ActivityKind.Status, Trim(text!), null);
                 break;
             }
             case "message.complete":
@@ -138,6 +160,8 @@ public sealed partial class ActivityTracker
 
     private void Set(ActivityKind kind, string text, string? detail = null, int? percent = null)
     {
+        // While compacting the label holds: the turn's other events (a heartbeat-like step, thinking) wait for it.
+        if (Compacting && text != CompactingLabel) return;
         // A new step (another kind or another action) restarts the step clock; progress and detail keep it.
         var since = Current is { } c && c.Kind == kind && c.Text == text ? c.Since : DateTimeOffset.Now;
         var next = new TurnActivity(kind, text, string.IsNullOrWhiteSpace(detail) ? null : Trim(detail!), percent, _step, since);

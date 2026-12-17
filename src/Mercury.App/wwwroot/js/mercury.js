@@ -752,8 +752,7 @@ window.mercury = (() => {
   const PIN_SLACK = 48;
   // The timeline rail (option 7 of the scroll mockups): one evenly spaced dash per message you sent. The dash for the
   // answer you're reading grows and fills left to right as you read through that answer, so a long answer still
-  // shows movement; earlier dashes stay lightly filled. While you scroll, that message floats beside its dash for a
-  // moment. A click glides to a message, and the dot under the dashes says whether the view follows new output
+  // shows movement; earlier dashes stay lightly filled. A click glides to a message, and the dot under the dashes says whether the view follows new output
   // (filled) or stays where you left it (hollow; click to follow). Built from the page's own bubbles, so it covers
   // what is loaded; the dashed top line loads earlier messages.
   const RAIL_PITCH = 9;
@@ -764,14 +763,10 @@ window.mercury = (() => {
     const live = document.createElement('button');
     live.type = 'button';
     live.className = 'rail-live';
-    const label = document.createElement('div');
-    label.className = 'rail-label';
-    label.setAttribute('aria-hidden', 'true');
     root.append(ticksBox, live);
-    root.parentElement.append(label);
     live.addEventListener('click', () => state.pin());
     let entries = [];
-    let active = -1, frame = 0, queued = 0, lastTop = scroller.scrollTop, labelTimer = 0;
+    let active = -1, frame = 0, queued = 0;
 
     const preview = text => {
       const line = text.replace(/\s+/g, ' ').trim();
@@ -846,35 +841,30 @@ window.mercury = (() => {
         const width = i === active ? `${(p * 100).toFixed(1)}%` : '0%';
         if (fill.style.width !== width) fill.style.width = width;
       }
-      // While scrolling, the message being answered floats beside its dash, then fades.
-      if (Math.abs(scroller.scrollTop - lastTop) > 1 && ticks[active] && !entries[active]?.older) {
-        const tick = ticks[active], box = root.parentElement.getBoundingClientRect(), t = tick.getBoundingClientRect();
-        label.textContent = entries[active].text;
-        label.style.top = `${(t.top + t.height / 2 - box.top).toFixed(1)}px`;
-        label.classList.add('shown');
-        clearTimeout(labelTimer);
-        labelTimer = setTimeout(() => label.classList.remove('shown'), 1200);
-      }
-      lastTop = scroller.scrollTop;
       const following = state.pinned;
       live.title = following ? 'Following new messages' : 'Not following new messages · click to follow';
       live.setAttribute('aria-label', live.title);
       paintPin();
     };
-    // The prompt pin: the last message you sent above the top of the view, once its bubble has scrolled out of
-    // sight, so the answer being read always shows what it answers. Click goes back to it.
+    // The prompt pin: the message whose answer is at the top of the view (the section being read), shown only while
+    // no message you sent is on screen: its own bubble has scrolled away above and no newer one is in view yet.
+    // Click goes back to it.
     const pin = root.parentElement.querySelector('[data-prompt-pin]');
     let pinned = null;
     const paintPin = () => {
       if (!pin) return;
-      const top = scroller.getBoundingClientRect().top + 2;
-      let found = null;
+      const view = scroller.getBoundingClientRect();
+      const boxOf = e => (e.el.querySelector('.user-bubble') ?? e.el).getBoundingClientRect();
+      let section = -1;
       for (let i = entries.length - 1; i >= 0; i--) {
-        const el = entries[i].el;
-        if (!el) break;
-        const bubble = el.querySelector('.user-bubble') ?? el;
-        if (bubble.getBoundingClientRect().bottom < top) { found = entries[i]; break; }
-        if (el.getBoundingClientRect().top < top) break; // inside this bubble: it is still on screen
+        if (!entries[i].el) break;
+        if (entries[i].el.getBoundingClientRect().top <= view.top + 2) { section = i; break; }
+      }
+      let found = section >= 0 ? entries[section] : null;
+      for (let i = Math.max(section, 0); found && i < entries.length; i++) {
+        if (!entries[i].el) continue;
+        const box = boxOf(entries[i]);
+        if (box.bottom > view.top + 2 && box.top < view.bottom - 2) found = null;
       }
       if (found === pinned) return;
       pinned = found;

@@ -14,8 +14,9 @@
     {
       @if (id == FooterItems.Context && _meter?.ContextPercent is { } pct)
       {
-        <span @key="id" class="footer-item" data-sort-item="@id" data-sort-handle>
-          <span class="meter context @Level(pct)" title="@ContextTitle(_meter)">
+        <span @key="id" class="footer-item context-picker" data-sort-item="@id" data-sort-handle data-popup-open="@(_contextPanel ? "" : null)">
+          <button class="popup-close" data-popup-close hidden @onclick="() => _contextPanel = false"></button>
+          <button class="meter context @Level(pct)" title="@ContextTitle(_meter)" data-sort-grab @onclick="() => { _menu = false; _contextPanel = !_contextPanel; }">
             <span class="meter-label">Context</span>
             <span class="meter-bar"><span style="width: @(Math.Clamp(pct, 0, 100))%"></span></span>
             <span class="meter-value">@(_meter.ContextEstimated ? "~" : "")@pct%</span>
@@ -23,7 +24,18 @@
             {
               <span class="meter-size">@size</span>
             }
-          </span>
+            @* After the first compaction: the layers glyph and the count (the reference client's meter). *@
+            @if (_meter.Compressions is > 0 and var count)
+            {
+              <span class="meter-compressions" title="Compacted @count @(count == 1 ? "time" : "times")">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg>@count
+              </span>
+            }
+          </button>
+          @if (_contextPanel && _session is { } chat)
+          {
+            <ContextPanel Session="chat" Meter="_meter" Busy="_turnLive" />
+          }
         </span>
       }
       else if (id == FooterItems.Cache && _meter?.CacheSecondsLeft(DateTimeOffset.Now) is { } left)
@@ -114,6 +126,7 @@
     private string _profile = "";
     private string _gateway = GatewayRegistry.LocalId;
     private bool _menu;
+    private bool _contextPanel;
     private bool _turnLive;
     private (double X, double Y)? _itemsMenu;
     private ElementReference _itemsMenuEl;
@@ -160,6 +173,7 @@
         if (_session is not null) _session.Changed -= OnSession;
         _session = next;
         _menu = false;
+        _contextPanel = false;
         _profile = next?.Profile ?? "";
         _meter = next?.Meter;
         _turnLive = next?.TurnLive ?? false;
@@ -173,9 +187,11 @@
     {
         var live = _session?.TurnLive ?? false;
         if (_turnLive && !live) _ = Usage.RefreshAsync(_gateway, force: true);
+        // The open context panel's Compact button follows the turn (disabled while a reply runs).
+        var liveMoved = _turnLive != live && _contextPanel;
         _turnLive = live;
         var meter = _session?.Meter;
-        if (meter == _meter) return;
+        if (meter == _meter && !liveMoved) return;
         _meter = meter;
         InvokeAsync(StateHasChanged);
     }

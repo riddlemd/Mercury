@@ -1299,6 +1299,25 @@ public sealed class ChatSession
         });
     }
 
+    /// <summary>What fills the context window now (<c>session.context_breakdown</c>); null without a session or on
+    /// failure.</summary>
+    public async Task<ContextBreakdown?> ContextBreakdownAsync()
+    {
+        if (RuntimeId is null) return null;
+        try
+        {
+            var result = await _rpc.RequestAsync("session.context_breakdown", Scoped(new JsonObject { ["session_id"] = RuntimeId })).ConfigureAwait(false);
+            return ContextBreakdown.Parse(result as JsonObject);
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Auto-compaction is running in this chat's turn (the activity line holds "Compacting…").</summary>
+    public bool Compacting { get { lock (_lock) return _activity.Compacting; } }
+
     /// <summary>Sets the profile's approval mode (manual, smart, off). It is a profile setting: every chat of the
     /// profile follows, and the gateway re-sends <c>session.info</c> with the new mode.</summary>
     public async Task SetApprovalModeAsync(string mode)

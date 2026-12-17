@@ -150,9 +150,7 @@ body.resizing iframe, body.resizing .tabhost { pointer-events: none; }
 /* One gutter for the transcript and everything pinned under it, so text and composer share their edges. A wide
    cap only stops lines running across a very large screen. */
 .chat { --chat-gutter: 36px; --chat-max: 1600px; }
-.transcript-content { max-width: var(--chat-max); min-height: 100%; margin: 0 auto; padding: 24px var(--chat-gutter) 12px; display: flex; flex-direction: column; gap: 18px; transition: padding-bottom .25s ease; }
-/* Room under the newest line while a reply streams, so it is never pressed against the strip and composer. */
-.chat.working .transcript-content { padding-bottom: 64px; }
+.transcript-content { max-width: var(--chat-max); min-height: 100%; margin: 0 auto; padding: 24px var(--chat-gutter) 12px; display: flex; flex-direction: column; gap: 18px; }
 .transcript-content > .empty-state { flex: 1; }
 .composer-wrap { flex: none; padding: 0 var(--chat-gutter) 16px; }
 .composer { position: relative; display: flex; align-items: flex-end; gap: 6px; max-width: var(--chat-max); margin: 0 auto; border: 1px solid var(--border); border-radius: 14px; background: var(--card); padding: 10px 10px 10px 14px; }
@@ -245,13 +243,10 @@ body.resizing iframe, body.resizing .tabhost { pointer-events: none; }
 .rail-tick[aria-current]:hover .rail-bar { width: 26px; }
 .rail-tick.older .rail-bar { border-top: 1px dashed var(--muted-foreground); background: none; height: 1px; }
 .rail-tick:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--border); border-radius: 4px; }
-/* The message being answered, floating beside its dash while you scroll. */
-.rail-label { position: absolute; right: 46px; z-index: 5; max-width: min(260px, 45%); padding: 3px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--popover); color: var(--foreground); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transform: translateY(-50%); transition: opacity .2s, top .15s; pointer-events: none; }
-.rail-label.shown { opacity: 1; }
 /* Under the dashes: following new output (filled) or holding still (hollow, click to follow). */
 .rail-live { flex: none; width: 8px; height: 8px; margin: 6px 6px 2px 0; padding: 0; border: 1.5px solid var(--muted-foreground); border-radius: 50%; background: none; cursor: pointer; }
 .timeline-rail.following .rail-live { border-color: var(--primary); background: var(--primary); cursor: default; }
-@media (prefers-reduced-motion: reduce) { .rail-bar, .timeline-rail, .rail-label, .jump-latest { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .rail-bar, .timeline-rail, .jump-latest { transition: none; } }
 /* The last thing you said, pinned top right (where your bubbles sit) once it has scrolled away; two lines at most. */
 .prompt-pin { position: absolute; top: 8px; right: calc(max(var(--chat-gutter), (100% - var(--chat-max)) / 2 + var(--chat-gutter)) + 20px); z-index: 4; display: -webkit-box; max-width: min(620px, 62%); padding: 6px 12px; border: 1px solid var(--user-bubble-border); border-radius: 14px 14px 4px 14px; background: color-mix(in srgb, var(--user-bubble) 92%, transparent); color: var(--foreground); font: 13px/1.45 var(--font-sans); text-align: left; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow-wrap: anywhere; box-shadow: 0 6px 18px rgb(0 0 0 / .28); backdrop-filter: blur(10px); cursor: pointer; opacity: 0; pointer-events: none; transform: translateY(-6px); transition: opacity .16s, transform .2s cubic-bezier(.22,1,.36,1); }
 .prompt-pin.shown { opacity: 1; pointer-events: auto; transform: none; }
@@ -524,6 +519,37 @@ body.sorting .statusbar { pointer-events: none; }
 .meter.cache.warm .cache-dot { background: var(--success, #30a46c); box-shadow: 0 0 0 2px color-mix(in srgb, var(--success, #30a46c) 25%, transparent); }
 .meter.cache.warm { color: var(--foreground); }
 .approval-picker { position: relative; }
+/* The context meter is a button: it opens the Context Usage panel. */
+.context-picker { position: relative; }
+.meter.context { height: 20px; padding: 0 6px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.meter.context:hover { border-color: var(--border); color: var(--foreground); }
+.meter-compressions { display: inline-flex; align-items: center; gap: 2px; color: var(--muted-foreground); }
+.meter-compressions svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+.context-panel { position: absolute; bottom: calc(100% + 6px); right: 0; z-index: 10; display: flex; flex-direction: column; gap: 8px; width: 290px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); box-shadow: 0 8px 24px rgb(0 0 0 / .35); color: var(--foreground); font-size: 12px; white-space: normal; cursor: default; }
+.context-panel-head { display: flex; align-items: baseline; justify-content: space-between; }
+.context-panel-title { font-weight: 600; font-size: 13px; }
+.context-panel-full, .context-panel-tokens, .context-panel-compressions { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.context-bar { display: flex; height: 6px; overflow: hidden; border-radius: 999px; background: var(--border); }
+.context-bar span { height: 100%; }
+.context-categories { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.context-categories li { display: flex; align-items: center; gap: 6px; }
+.context-swatch { flex: none; width: 8px; height: 8px; border-radius: 2px; }
+.context-cat-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); }
+.context-cat-tokens { flex: none; font-variant-numeric: tabular-nums; }
+.context-panel-empty { padding: 4px 0; }
+.context-compact { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
+.context-compact p { margin: 0; font-size: 11px; }
+.context-compact-actions { display: flex; gap: 6px; }
+.context-compact button { height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); color: var(--foreground); font: 500 12px var(--font-sans); cursor: pointer; }
+.context-compact button:hover:not(:disabled) { background: var(--muted); }
+.context-compact button:disabled { opacity: .5; cursor: default; }
+.context-compact-go { border-color: var(--primary) !important; color: var(--primary) !important; }
+:root {
+  --context-usage-system: color-mix(in srgb, var(--muted-foreground) 70%, transparent);
+  --context-usage-tools: #a371f7; --context-usage-rules: #3fb950; --context-usage-skills: #d29922;
+  --context-usage-mcp: color-mix(in srgb, #f85149 72%, #a371f7); --context-usage-subagents: color-mix(in srgb, #4a84fe 70%, #39c5cf);
+  --context-usage-memory: color-mix(in srgb, #e3803c 80%, #d29922); --context-usage-conversation: #39c5cf;
+}
 .meter.approvals { height: 20px; padding: 0 6px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .meter.approvals:hover { border-color: var(--border); color: var(--foreground); }
 .meter.approvals svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; }

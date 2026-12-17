@@ -13,6 +13,9 @@ public sealed record SessionMeter
     public long? ContextMax { get; init; }
     public bool ContextEstimated { get; init; }
 
+    /// <summary>Context compressions (auto or manual) in the live agent so far; null when the gateway hasn't said.</summary>
+    public int? Compressions { get; init; }
+
     /// <summary>When the prompt cache goes cold; a past time means cold now; null is unknown.</summary>
     public DateTimeOffset? CacheWarmUntil { get; init; }
 
@@ -68,6 +71,7 @@ public sealed record SessionMeter
         var percent = JsonNumber.Int(usage?["context_percent"]);
         var warm = usage?["cache_warm_until"] ?? flat?["prompt_cache_warm_until"];
         var hit = JsonNumber.Int(usage?["cache_hit_pct"]);
+        var compressions = JsonNumber.Int(usage?["compressions"]);
         var estimated = usage?["context_estimated"] is JsonValue e && e.TryGetValue<bool>(out var est) ? est : (bool?)null;
         return this with
         {
@@ -78,6 +82,7 @@ public sealed record SessionMeter
             ContextEstimated = estimated ?? ContextEstimated,
             CacheWarmUntil = JsonNumber.Read(warm) is { } w ? DateTimeOffset.FromUnixTimeMilliseconds((long)(w * 1000)) : CacheWarmUntil,
             CacheHitPercent = hit ?? CacheHitPercent,
+            Compressions = compressions ?? Compressions,
         };
     }
 
