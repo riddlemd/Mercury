@@ -64,6 +64,8 @@
   @* The conversation's timeline: a dash per message you sent, where you are among them, and whether the view is
      following new output. Drawn by the page (its children are the page's, never Blazor's). *@
   <nav class="timeline-rail" aria-label="Conversation timeline" data-timeline></nav>
+  @* The last thing you said, pinned at the top once it has scrolled out of view (drawn by the page). *@
+  <button type="button" class="prompt-pin" data-prompt-pin aria-hidden="true" tabindex="-1"></button>
   <div class="composer-wrap">
     @* Pinned above the composer, outside the scrolling transcript: wherever the reader is, a working turn shows. *@
     @* One waiting prompt at a time, as the reference client's card stack; the next shows when this one is answered. *@

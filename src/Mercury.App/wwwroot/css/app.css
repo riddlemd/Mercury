@@ -145,7 +145,8 @@ body.resizing iframe, body.resizing .tabhost { pointer-events: none; }
 /* Chat */
 .chat { position: relative; display: flex; flex-direction: column; height: 100%; }
 /* Scroll anchoring stays on: older messages loading above keep the reader's place. */
-.transcript { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+/* Nothing in a chat scrolls it sideways: wide content (code, tables) scrolls inside its own box. */
+.transcript { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
 /* One gutter for the transcript and everything pinned under it, so text and composer share their edges. A wide
    cap only stops lines running across a very large screen. */
 .chat { --chat-gutter: 36px; --chat-max: 1600px; }
@@ -229,21 +230,34 @@ body.resizing iframe, body.resizing .tabhost { pointer-events: none; }
 .jump-latest:hover { color: var(--foreground); }
 .jump-latest svg { width: 14px; height: 14px; }
 .jump-latest.shown { opacity: 1; pointer-events: auto; transform: translate(-50%, 0) scale(1); }
-/* The timeline rail: dashes beside the chat's right edge, one per message sent, the current one lit. */
-.timeline-rail { position: absolute; right: 6px; top: 50%; z-index: 4; display: flex; flex-direction: column; align-items: flex-end; width: 48px; transform: translateY(-50%); opacity: .55; transition: opacity .18s; }
+/* The timeline rail: an evenly spaced dash per message sent; the current one grows and fills as you read its answer. */
+.timeline-rail { position: absolute; right: 6px; top: 50%; z-index: 4; display: flex; flex-direction: column; align-items: flex-end; width: 40px; transform: translateY(-50%); opacity: .6; transition: opacity .18s; }
 .timeline-rail:hover, .timeline-rail:focus-within { opacity: 1; }
 .timeline-rail.empty { display: none; }
-.rail-ticks { position: relative; flex: 1; min-height: 0; width: 100%; overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain; scrollbar-width: none; }
+.rail-ticks { flex: 1; min-height: 0; width: 100%; overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain; scrollbar-width: none; }
 .rail-ticks::-webkit-scrollbar { display: none; }
-.rail-tick { display: flex; align-items: center; justify-content: flex-end; width: 100%; height: 7px; padding: 0 6px 0 0; border: 0; background: none; cursor: pointer; }
-.rail-bar { width: .5rem; height: 1px; border-radius: 999px; background: var(--muted-foreground); opacity: .65; transition: width 180ms cubic-bezier(.2,.8,.2,1); }
-.rail-tick[aria-current] .rail-bar { height: 2px; background: var(--primary); opacity: 1; }
-.rail-tick.older .rail-bar { border-top: 1px dashed var(--muted-foreground); background: none; }
+.rail-tick { display: flex; align-items: center; justify-content: flex-end; width: 100%; height: 9px; padding: 0 6px 0 0; border: 0; background: none; cursor: pointer; }
+.rail-bar { position: relative; width: 12px; height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--muted-foreground) 55%, transparent); overflow: hidden; transition: width .18s cubic-bezier(.2,.8,.2,1); }
+.rail-bar b { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--primary); }
+.rail-tick.done .rail-bar { background: color-mix(in srgb, var(--primary) 45%, var(--muted-foreground)); }
+.rail-tick[aria-current] .rail-bar { width: 26px; background: color-mix(in srgb, var(--muted-foreground) 55%, transparent); }
+.rail-tick:hover .rail-bar { width: 22px; }
+.rail-tick[aria-current]:hover .rail-bar { width: 26px; }
+.rail-tick.older .rail-bar { border-top: 1px dashed var(--muted-foreground); background: none; height: 1px; }
 .rail-tick:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--border); border-radius: 4px; }
+/* The message being answered, floating beside its dash while you scroll. */
+.rail-label { position: absolute; right: 46px; z-index: 5; max-width: min(260px, 45%); padding: 3px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--popover); color: var(--foreground); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transform: translateY(-50%); transition: opacity .2s, top .15s; pointer-events: none; }
+.rail-label.shown { opacity: 1; }
 /* Under the dashes: following new output (filled) or holding still (hollow, click to follow). */
 .rail-live { flex: none; width: 8px; height: 8px; margin: 6px 6px 2px 0; padding: 0; border: 1.5px solid var(--muted-foreground); border-radius: 50%; background: none; cursor: pointer; }
 .timeline-rail.following .rail-live { border-color: var(--primary); background: var(--primary); cursor: default; }
-@media (prefers-reduced-motion: reduce) { .rail-bar, .timeline-rail, .jump-latest { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .rail-bar, .timeline-rail, .rail-label, .jump-latest { transition: none; } }
+/* The last thing you said, pinned top right (where your bubbles sit) once it has scrolled away; two lines at most. */
+.prompt-pin { position: absolute; top: 8px; right: calc(max(var(--chat-gutter), (100% - var(--chat-max)) / 2 + var(--chat-gutter)) + 20px); z-index: 4; display: -webkit-box; max-width: min(620px, 62%); padding: 6px 12px; border: 1px solid var(--user-bubble-border); border-radius: 14px 14px 4px 14px; background: color-mix(in srgb, var(--user-bubble) 92%, transparent); color: var(--foreground); font: 13px/1.45 var(--font-sans); text-align: left; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow-wrap: anywhere; box-shadow: 0 6px 18px rgb(0 0 0 / .28); backdrop-filter: blur(10px); cursor: pointer; opacity: 0; pointer-events: none; transform: translateY(-6px); transition: opacity .16s, transform .2s cubic-bezier(.22,1,.36,1); }
+.prompt-pin.shown { opacity: 1; pointer-events: auto; transform: none; }
+.prompt-pin:hover { border-color: var(--muted-foreground); }
+.prompt-pin:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .prompt-pin { transition: none; } }
 
 /* Messages: a finished bubble off screen costs no layout or paint. */
 .message { content-visibility: auto; contain-intrinsic-size: auto 80px; }
@@ -318,7 +332,7 @@ body.resizing iframe, body.resizing .tabhost { pointer-events: none; }
 .kind-thinking .activity-icon, .kind-writing .activity-icon, .kind-delegating .activity-icon { animation: pulse 1.6s ease-in-out infinite; }
 .activity-spinner { width: 11px; height: 11px; border: 1.5px solid var(--primary); border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
-.activity-text { flex: none; color: var(--foreground); font-weight: 550; }
+.activity-text { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--foreground); font-weight: 550; }
 .activity-detail { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 12.5px var(--font-mono); }
 .activity-bar { flex: none; width: 80px; height: 4px; border-radius: 2px; background: var(--muted); overflow: hidden; }
 .activity-bar span { display: block; height: 100%; background: var(--primary); transition: width .2s; }
@@ -390,7 +404,7 @@ body.resizing iframe, body.resizing .tabhost { pointer-events: none; }
 .tool-card.running .tool-status { width: 10px; height: 10px; background: none; border: 1.5px solid var(--warning); border-right-color: transparent; animation: spin .8s linear infinite; }
 .tool-card.failed .tool-status { background: var(--destructive); }
 /* A step reads as a sentence: "Ran  dotnet test", "Edited  ChatSession.cs  +12 −3". */
-.tool-title { flex: none; font-size: 13px; font-weight: 550; }
+.tool-title { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-weight: 550; }
 .tool-target { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted-foreground); font: 12.5px var(--font-mono); }
 .tool-meta.exit-failed { color: var(--destructive); }
 .diff-stats { font: 12px var(--font-mono); }
@@ -415,6 +429,21 @@ body.resizing iframe, body.resizing .tabhost { pointer-events: none; }
 .file-problem { color: var(--destructive); font-size: 12px; }
 .file-thumb { align-self: flex-start; padding: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--background); overflow: hidden; cursor: zoom-in; }
 .file-thumb img { display: block; max-width: min(360px, 100%); max-height: 220px; }
+/* Files a reply names: a path link in the text, and a MEDIA card (name, folder, Finder button, image thumbnail). */
+.markdown a.file-ref { font-family: var(--font-mono); font-size: .92em; overflow-wrap: anywhere; cursor: pointer; }
+.markdown a.file-ref.file-missing { color: var(--muted-foreground); cursor: help; text-decoration: none; }
+.file-card { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: min(520px, 100%); margin: 2px 0; padding: 7px 8px 7px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); vertical-align: middle; cursor: pointer; }
+.file-card:hover { border-color: color-mix(in srgb, var(--primary) 50%, var(--border)); }
+.file-card:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.file-card .file-icon { width: 18px; height: 18px; }
+.file-card-text { display: flex; flex: 1; flex-direction: column; min-width: 0; line-height: 1.3; }
+.file-card-name { overflow: hidden; color: var(--foreground); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.file-card-dir { overflow: hidden; color: var(--muted-foreground); font: 11.5px var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
+.file-card.has-thumb { display: inline-grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+.file-card-thumb { grid-column: 1 / -1; display: block; max-width: min(360px, 100%); max-height: 220px; border-radius: 6px; object-fit: contain; background: var(--background); }
+.file-card.file-missing { cursor: help; opacity: .7; }
+.file-card.file-missing .file-card-reveal { display: none; }
+.file-problem-tip { margin-left: 6px; color: var(--destructive); font-size: 12px; }
 /* The files a finished turn changed: one quiet card under the last reply. */
 .changed-files { margin: 6px 0 4px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); font-size: 13px; }
 .cf-head { margin: 0 0 6px 4px; font-weight: 600; }
@@ -454,8 +483,10 @@ body.resizing iframe, body.resizing .tabhost { pointer-events: none; }
 .step-head:hover { background: var(--muted); }
 .step-head .tool-status.spin { width: 10px; height: 10px; background: none; border: 1.5px solid var(--warning); border-right-color: transparent; animation: spin .8s linear infinite; }
 .step-head .tool-status.failed { background: var(--destructive); }
-.step-summary { flex: none; font-size: 13px; font-weight: 600; }
-.step-names { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted-foreground); font: 12.5px var(--font-mono); }
+/* The summary is a sentence (and while live, names the running command): it shrinks with an ellipsis before the
+   card grows, the tool names giving way first. */
+.step-summary { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-weight: 600; }
+.step-names { flex: 1 100 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted-foreground); font: 12.5px var(--font-mono); }
 .step-group.open .chevron { transform: none; }
 .step-list { display: flex; flex-direction: column; gap: 6px; padding: 4px 8px 8px; border-top: 1px solid var(--border); }
 

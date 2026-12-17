@@ -7,7 +7,7 @@ else
   <div class="step-group @(IsOpen ? "open" : "") @(Running > 0 ? "running" : "")">
     <button class="step-head" @onclick="Toggle" aria-expanded="@(IsOpen ? "true" : "false")">
       <span class="tool-status @(Running > 0 ? "spin" : Failed > 0 ? "failed" : "")"></span>
-      <span class="step-summary">@Summary</span>
+      <span class="step-summary" title="@Summary">@Summary</span>
       <span class="step-names">@Names</span>
       <svg class="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
     </button>

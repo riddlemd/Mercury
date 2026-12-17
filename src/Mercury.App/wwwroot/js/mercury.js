@@ -12,6 +12,11 @@ window.mercury = (() => {
     document.addEventListener('keydown', onComposerKey);
     document.addEventListener('keydown', onWindowEscape);
     document.addEventListener('click', onClick);
+    // A MEDIA card is focusable: Enter opens it, ⌘Enter shows it in Finder.
+    document.addEventListener('keydown', e => {
+      const card = e.key === 'Enter' && e.target.classList?.contains('file-card') ? e.target : null;
+      if (card) { e.preventDefault(); openReplyFile(card, e.metaKey); }
+    });
     document.addEventListener('pointerdown', closePopupsOutside, true);
     document.addEventListener('keydown', e => { if (e.key === 'Escape') closePopups(null); });
     document.addEventListener('pointerdown', onSortDown);
@@ -476,6 +481,14 @@ window.mercury = (() => {
       if (input) { send(input); input.focus(); }
       return;
     }
+    const fileRef = e.target.closest?.('a.file-ref, .file-card');
+    if (fileRef) {
+      e.preventDefault();
+      // Click opens the file; the card's magnifier or ⌘-click shows it in Finder (the reference client's pair).
+      const reveal = e.metaKey || !!e.target.closest('.file-card-reveal');
+      openReplyFile(fileRef, reveal);
+      return;
+    }
     const link = e.target.closest?.('a.ext-link');
     if (link) {
       e.preventDefault();
@@ -550,7 +563,55 @@ window.mercury = (() => {
   function queueDiagrams() {
     if (diagramQueued) return;
     diagramQueued = true;
-    requestAnimationFrame(() => { diagramQueued = false; focusOpened(); drawDiagrams(); highlightCode(); });
+    requestAnimationFrame(() => { diagramQueued = false; focusOpened(); drawDiagrams(); highlightCode(); checkReplyFiles(); });
+  }
+
+  // Files a reply names (a MEDIA card, a link to a path, a path in the text). The page asks the app once per file
+  // whether it opens here (a remote chat's or a deleted file greys out, saying why) and fetches an image's thumbnail.
+  const tabOf = el => el.closest('[data-tab]')?.dataset.tab ?? '';
+  function showFileProblem(el, problem) {
+    el.classList.add('file-missing');
+    el.title = problem;
+    el.querySelector('.file-card-dir')?.replaceChildren(problem);
+  }
+  async function openReplyFile(el, reveal) {
+    const problem = await app?.invokeMethodAsync('OpenFile', el.dataset.path, tabOf(el), reveal);
+    if (!problem) return;
+    showFileProblem(el, problem);
+    const tip = document.createElement('span');
+    tip.className = 'file-problem-tip';
+    tip.textContent = problem;
+    el.after(tip);
+    setTimeout(() => tip.remove(), 2600);
+  }
+  async function checkReplyFiles() {
+    const fresh = [...document.querySelectorAll('.markdown:not(.streaming) :is(a.file-ref, .file-card):not([data-checked])')];
+    if (!fresh.length || !app) return;
+    const byTab = new Map();
+    for (const el of fresh) {
+      el.dataset.checked = '1';
+      const tab = tabOf(el);
+      if (!byTab.has(tab)) byTab.set(tab, []);
+      byTab.get(tab).push(el);
+    }
+    for (const [tab, els] of byTab) {
+      let problems;
+      try { problems = await app.invokeMethodAsync('FileProblems', els.map(el => el.dataset.path), tab); }
+      catch { continue; }
+      els.forEach((el, i) => {
+        if (problems[i]) { showFileProblem(el, problems[i]); return; }
+        if (el.dataset.kind !== 'image') return;
+        app.invokeMethodAsync('FileThumb', el.dataset.path, tab).then(src => {
+          if (!src || !el.isConnected) return;
+          const img = document.createElement('img');
+          img.className = 'file-card-thumb';
+          img.alt = el.querySelector('.file-card-name')?.textContent ?? '';
+          img.src = src;
+          el.prepend(img);
+          el.classList.add('has-thumb');
+        }).catch(() => {});
+      });
+    }
   }
 
   // Syntax colours for finished code blocks and for edit diffs (highlight.js with GitHub's themes, the pair Electron
@@ -689,11 +750,13 @@ window.mercury = (() => {
   // scroll up, nothing moves under them (the browser's scroll anchoring keeps their place as older messages load
   // above), and a button offers the way back down.
   const PIN_SLACK = 48;
-  // The timeline rail (the reference client's): a dash per message you sent, top to bottom, beside the chat. The dash
-  // for the part you're reading is lit, the dashes near the pointer widen, a click glides there, and the dot under
-  // them says whether the view follows new output (filled, "Following") or stays where you left it (hollow; click
-  // to follow again). Built from the page's own bubbles, so it covers what is loaded; "earlier" loads more.
-  const RAIL_PITCH = 7;
+  // The timeline rail (option 7 of the scroll mockups): one evenly spaced dash per message you sent. The dash for the
+  // answer you're reading grows and fills left to right as you read through that answer, so a long answer still
+  // shows movement; earlier dashes stay lightly filled. While you scroll, that message floats beside its dash for a
+  // moment. A click glides to a message, and the dot under the dashes says whether the view follows new output
+  // (filled) or stays where you left it (hollow; click to follow). Built from the page's own bubbles, so it covers
+  // what is loaded; the dashed top line loads earlier messages.
+  const RAIL_PITCH = 9;
   function timelineRail(root, scroller, content, state) {
     root.replaceChildren();
     const ticksBox = document.createElement('div');
@@ -701,10 +764,14 @@ window.mercury = (() => {
     const live = document.createElement('button');
     live.type = 'button';
     live.className = 'rail-live';
+    const label = document.createElement('div');
+    label.className = 'rail-label';
+    label.setAttribute('aria-hidden', 'true');
     root.append(ticksBox, live);
+    root.parentElement.append(label);
     live.addEventListener('click', () => state.pin());
     let entries = [];
-    let active = -1, hover = null, frame = 0, queued = 0;
+    let active = -1, frame = 0, queued = 0, lastTop = scroller.scrollTop, labelTimer = 0;
 
     const preview = text => {
       const line = text.replace(/\s+/g, ' ').trim();
@@ -727,67 +794,102 @@ window.mercury = (() => {
           tick.dataset.index = i;
           const bar = document.createElement('span');
           bar.className = 'rail-bar';
+          bar.append(document.createElement('b'));
           tick.append(bar);
           return tick;
         }));
-        root.style.height = `min(${entries.length * RAIL_PITCH + 18}px, 50%)`;
+        root.style.height = `min(${entries.length * RAIL_PITCH + 22}px, 60%)`;
         active = -1;
       }
       root.classList.toggle('empty', entries.length === 0);
     };
-    // The lit dash: the last message you sent whose top has passed the top of the view; while following, the newest.
+    const topOf = el => el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    // The answer being read: the last message you sent whose top has passed the top of the view (the newest while
+    // following), and how far through its answer the view is, 0..1, up to the next message or the end.
     const current = () => {
       const last = entries.length - 1;
-      if (last < 0) return -1;
-      if (state.pinned) return last;
-      const top = scroller.getBoundingClientRect().top + 12;
+      if (last < 0) return { i: -1, p: 0 };
+      if (state.pinned) return { i: last, p: 1 };
+      const view = scroller.scrollTop + 24;
       let lo = 0, hi = last, found = -1;
       while (lo <= hi) {
         const mid = (lo + hi) >> 1;
         const el = entries[mid].el;
-        if (!el || el.getBoundingClientRect().top <= top) { found = mid; lo = mid + 1; } else hi = mid - 1;
+        if (!el || topOf(el) <= view) { found = mid; lo = mid + 1; } else hi = mid - 1;
       }
-      return found < 0 ? (entries[0].el ? 0 : Math.min(1, last)) : found;
+      if (found < 0) return { i: entries[0].el ? 0 : Math.min(1, last), p: 0 };
+      if (!entries[found].el) return { i: found, p: 0 };
+      const start = topOf(entries[found].el);
+      const end = found < last ? topOf(entries[found + 1].el) : scroller.scrollHeight;
+      return { i: found, p: Math.max(0, Math.min(1, (view - start) / Math.max(1, end - start))) };
     };
-    // Dashes widen near the lit one and the pointer: 0.5rem, up to 1rem, falling off over three dashes.
-    const curve = d => Math.abs(d) > 3 ? 0 : Math.exp(-(d * d) / 1.35);
     const paint = () => {
       frame = 0;
-      const next = current();
+      const { i: next, p } = current();
       const ticks = ticksBox.children;
       if (next !== active) {
         ticks[active]?.removeAttribute('aria-current');
         ticks[next]?.setAttribute('aria-current', 'location');
         active = next;
         // Keep the lit dash in sight when the rail itself scrolls (a very long chat).
-        if (hover === null && ticks[next]) {
-          const y = next * RAIL_PITCH, h = ticksBox.clientHeight;
+        const tick = ticks[next];
+        if (tick) {
+          const y = tick.offsetTop, h = ticksBox.clientHeight;
           if (y < ticksBox.scrollTop) ticksBox.scrollTop = y;
           else if (y + RAIL_PITCH > ticksBox.scrollTop + h) ticksBox.scrollTop = y + RAIL_PITCH - h;
         }
       }
       for (const tick of ticks) {
         const i = +tick.dataset.index;
-        const width = hover === null ? '' : `${(0.5 + 0.5 * Math.max(curve(i - active), curve(i - hover))).toFixed(4)}rem`;
-        const bar = tick.firstChild;
-        if (bar.style.width !== width) bar.style.width = width;
+        tick.classList.toggle('done', i < active);
+        const fill = tick.firstChild.firstChild;
+        const width = i === active ? `${(p * 100).toFixed(1)}%` : '0%';
+        if (fill.style.width !== width) fill.style.width = width;
       }
+      // While scrolling, the message being answered floats beside its dash, then fades.
+      if (Math.abs(scroller.scrollTop - lastTop) > 1 && ticks[active] && !entries[active]?.older) {
+        const tick = ticks[active], box = root.parentElement.getBoundingClientRect(), t = tick.getBoundingClientRect();
+        label.textContent = entries[active].text;
+        label.style.top = `${(t.top + t.height / 2 - box.top).toFixed(1)}px`;
+        label.classList.add('shown');
+        clearTimeout(labelTimer);
+        labelTimer = setTimeout(() => label.classList.remove('shown'), 1200);
+      }
+      lastTop = scroller.scrollTop;
       const following = state.pinned;
       live.title = following ? 'Following new messages' : 'Not following new messages · click to follow';
       live.setAttribute('aria-label', live.title);
+      paintPin();
     };
+    // The prompt pin: the last message you sent above the top of the view, once its bubble has scrolled out of
+    // sight, so the answer being read always shows what it answers. Click goes back to it.
+    const pin = root.parentElement.querySelector('[data-prompt-pin]');
+    let pinned = null;
+    const paintPin = () => {
+      if (!pin) return;
+      const top = scroller.getBoundingClientRect().top + 2;
+      let found = null;
+      for (let i = entries.length - 1; i >= 0; i--) {
+        const el = entries[i].el;
+        if (!el) break;
+        const bubble = el.querySelector('.user-bubble') ?? el;
+        if (bubble.getBoundingClientRect().bottom < top) { found = entries[i]; break; }
+        if (el.getBoundingClientRect().top < top) break; // inside this bubble: it is still on screen
+      }
+      if (found === pinned) return;
+      pinned = found;
+      pin.classList.toggle('shown', !!found);
+      pin.setAttribute('aria-hidden', found ? 'false' : 'true');
+      pin.tabIndex = found ? 0 : -1;
+      if (found) { pin.textContent = found.text; pin.title = `You said: ${found.el.querySelector('.user-bubble')?.textContent.trim() ?? found.text}`; }
+    };
+    pin?.addEventListener('click', () => { if (pinned) glideTo(pinned.el); });
     const update = () => { if (!frame) frame = requestAnimationFrame(paint); };
     const rebuild = () => {
       if (queued) return;
       queued = requestAnimationFrame(() => { queued = 0; build(); paint(); });
     };
 
-    ticksBox.addEventListener('pointermove', e => {
-      const box = ticksBox.getBoundingClientRect();
-      hover = Math.max(0, Math.min(entries.length - 1, (e.clientY - box.top + ticksBox.scrollTop) / RAIL_PITCH - 0.5));
-      update();
-    });
-    ticksBox.addEventListener('pointerleave', () => { hover = null; update(); });
     ticksBox.addEventListener('click', e => {
       const tick = e.target.closest('.rail-tick');
       const entry = entries[+tick?.dataset.index];

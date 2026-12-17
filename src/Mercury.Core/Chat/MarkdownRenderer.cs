@@ -24,17 +24,28 @@ public static class MarkdownRenderer
 
     public static string ToHtml(string markdown)
     {
-        var document = Markdown.Parse(markdown, s_pipeline);
-        foreach (var link in document.Descendants<LinkInline>())
+        var document = Markdown.Parse(ReplyFiles.RewriteMedia(markdown), s_pipeline);
+        foreach (var auto in document.Descendants<AutolinkInline>().ToList())
+            if (ReplyFiles.MediaPath(auto.Url) is { } handed) auto.ReplaceBy(new HtmlInline(FileCard(handed)));
+        foreach (var link in document.Descendants<LinkInline>().ToList())
         {
             if (link.IsImage) continue;
             var url = link.Url ?? "";
-            // Only web and mail links stay clickable; anything else (javascript:, file:) renders as plain text.
+            if (ReplyFiles.LinkPath(url) is { } path)
+            {
+                link.Url = "";
+                link.GetAttributes().AddClass("file-ref");
+                link.GetAttributes().AddProperty("data-path", path);
+                link.GetAttributes().AddProperty("title", path);
+                continue;
+            }
+            // Only web and mail links stay clickable; anything else (javascript:, data:) renders as plain text.
             if (!(url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
                   || url.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase)))
                 link.Url = "";
             link.GetAttributes().AddClass("ext-link");
         }
+        LinkBarePaths(document);
         foreach (var image in document.Descendants<LinkInline>().Where(l => l.IsImage))
             image.Url = ""; // remote images would load without asking; show the alt text instead
         foreach (var code in document.Descendants<FencedCodeBlock>())
@@ -54,6 +65,64 @@ public static class MarkdownRenderer
 
     /// <summary>Whether a fence's language asks for a diagram.</summary>
     public static bool IsDiagram(string? info) => string.Equals(info?.Trim(), "mermaid", StringComparison.OrdinalIgnoreCase);
+
+    private static readonly string s_home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+    // The file a MEDIA line hands over, as a card the page opens (click), reveals (the magnifier or ⌘-click) and, for
+    // an image, fills with a thumbnail. Raw HTML in messages stays disabled: this markup is built here, escaped.
+    private static string FileCard(string path)
+    {
+        var name = Path.GetFileName(path.TrimEnd('/'));
+        var dir = Path.GetDirectoryName(path) ?? "";
+        if (dir.StartsWith(s_home + "/", StringComparison.Ordinal) || dir == s_home) dir = "~" + dir[s_home.Length..];
+        var kind = ReplyFiles.IsImage(path) ? "image" : "file";
+        string E(string s) => System.Net.WebUtility.HtmlEncode(s);
+        return $"""<span class="file-card" data-path="{E(path)}" data-kind="{kind}" role="button" tabindex="0" title="Open {E(path)}"><svg class="file-icon" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg><span class="file-card-text"><span class="file-card-name">{E(name)}</span><span class="file-card-dir">{E(dir)}</span></span><button type="button" class="icon-action file-card-reveal" aria-label="Show in Finder" title="Show in Finder"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button></span>""";
+    }
+
+    // A full path written in the text becomes a file link; text inside links and code (separate nodes) is left alone.
+    private static void LinkBarePaths(MarkdownDocument document)
+    {
+        // The parser splits text at characters that might open emphasis (~, _, *), so "~/a_b.txt" can arrive as
+        // several pieces; rejoin neighbours first or a path is cut where it is split.
+        foreach (var container in document.Descendants<LeafBlock>().Select(b => b.Inline).OfType<ContainerInline>()
+                     .Concat(document.Descendants<ContainerInline>()).Distinct().ToList())
+        {
+            var child = container.FirstChild;
+            while (child is not null)
+            {
+                if (child is LiteralInline left && left.NextSibling is LiteralInline right)
+                {
+                    left.Content = new Markdig.Helpers.StringSlice(left.Content.ToString() + right.Content.ToString());
+                    right.Remove();
+                    continue;
+                }
+                child = child.NextSibling;
+            }
+        }
+        foreach (var literal in document.Descendants<LiteralInline>().ToList())
+        {
+            if (literal.FirstParentOfType<LinkInline>() is not null) continue;
+            var text = literal.Content.ToString();
+            var spans = ReplyFiles.FindPaths(text);
+            if (spans.Count == 0) continue;
+            var at = 0;
+            foreach (var (start, length) in spans)
+            {
+                if (start > at) literal.InsertBefore(new LiteralInline(text[at..start]));
+                var path = text.Substring(start, length);
+                var link = new LinkInline("", "");
+                link.AppendChild(new LiteralInline(path));
+                link.GetAttributes().AddClass("file-ref");
+                link.GetAttributes().AddProperty("data-path", path);
+                link.GetAttributes().AddProperty("title", path);
+                literal.InsertBefore(link);
+                at = start + length;
+            }
+            if (at < text.Length) literal.InsertBefore(new LiteralInline(text[at..]));
+            literal.Remove();
+        }
+    }
 
     // Each code block sits in a wrapper the page decorates: the copy button, and for a mermaid fence the diagram,
     // which the page draws beside the source (the source stays for streaming, a failed parse, and copying).

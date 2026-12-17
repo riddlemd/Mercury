@@ -131,6 +131,50 @@ else
             ? Riftway.Shell.OpenExternalAsync(uri.AbsoluteUri)
             : Task.CompletedTask;
 
+    private static readonly string s_home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+    // A file a reply names opens only when its chat runs on this Mac: the path is the agent's.
+    private string? RemoteOf(string tabId) =>
+        Guid.TryParse(tabId, out var id) && Tabs.Find(id) is { } tab && tab.Gateway != Mercury.Core.Gateway.GatewayRegistry.LocalId ? tab.Gateway : null;
+
+    private static bool Exists(string p) => System.IO.File.Exists(p) || System.IO.Directory.Exists(p);
+
+    /// <summary>Opens a file a reply names in the app that opens it, or shows it in Finder. Returns why it couldn't,
+    /// or null.</summary>
+    [JSInvokable]
+    public async Task<string?> OpenFile(string path, string tabId, bool reveal)
+    {
+        if (ReplyFiles.Problem(path, RemoteOf(tabId), s_home, Exists) is { } problem) return problem;
+        var local = new ToolFile(path).Local(s_home)!;
+        if (reveal) { Riftway.Shell.ShowItemInFolder(local); return null; }
+        var error = await Riftway.Shell.OpenPathAsync(local);
+        return string.IsNullOrEmpty(error) ? null : error;
+    }
+
+    /// <summary>For each path a reply names, why it can't be opened here, or null: the page greys those out.</summary>
+    [JSInvokable]
+    public IReadOnlyList<string?> FileProblems(string[] paths, string tabId)
+    {
+        var remote = RemoteOf(tabId);
+        return [.. paths.Select(p => ReplyFiles.Problem(p, remote, s_home, Exists))];
+    }
+
+    /// <summary>A thumbnail for an image a reply hands over, as a data URL; null when it isn't one or is too big.</summary>
+    [JSInvokable]
+    public async Task<string?> FileThumb(string path, string tabId)
+    {
+        if (ReplyFiles.Problem(path, RemoteOf(tabId), s_home, Exists) is not null) return null;
+        var local = new ToolFile(path).Local(s_home)!;
+        try
+        {
+            var info = new System.IO.FileInfo(local);
+            if (!info.Exists || info.Length > 8 * 1024 * 1024) return null;
+            var bytes = await System.IO.File.ReadAllBytesAsync(local);
+            return Attachments.SniffImage(bytes) is { } mime ? Attachments.DataUrl(mime, bytes) : null;
+        }
+        catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException) { return null; }
+    }
+
     public void Dispose()
     {
         Layout.Changed -= OnChanged;
