@@ -13,6 +13,9 @@ window.mercury = (() => {
     document.addEventListener('click', onClick);
     document.addEventListener('pointerdown', closePopupsOutside, true);
     document.addEventListener('keydown', e => { if (e.key === 'Escape') closePopups(null); });
+    document.addEventListener('pointerdown', onSortDown);
+    document.addEventListener('keydown', onSortKey);
+    window.addEventListener('click', swallowClickAfterSort, true);
   }
 
   // Popups (model, effort, approvals menus) close on a press anywhere outside them, or Escape. Each open popup
@@ -374,6 +377,190 @@ window.mercury = (() => {
     new MutationObserver(watchSentinel).observe(content, { childList: true });
     watchSentinel();
     follow(true);
+  }
+
+  // Reordering in the chats panel: machines, a machine's agents, an agent's chats. A list is a [data-sort] element whose
+  // direct children are [data-sort-item]s; a press on an item's own [data-sort-handle] that moves 5 px starts a drag,
+  // and items only trade places with siblings in the same list and [data-sort-band] (pinned chats stay among pinned).
+  // Only transforms move during the drag (Blazor owns the DOM order); on release .NET gets the new order and
+  // re-renders, and the transforms come off as Blazor moves the nodes, so nothing flashes back to the old order.
+  const SORT_THRESHOLD = 5;
+  let sortEndedAt = -1e9;
+
+  function sortableOf(handle) {
+    const item = handle.closest('[data-sort-item]');
+    const list = item?.parentElement;
+    if (!item || !list?.matches('[data-sort]') || list.closest('[data-sort-off]')) return null;
+    return { item, list };
+  }
+
+  function sortIds(list) {
+    return [...list.children].filter(c => c.matches('[data-sort-item]')).map(c => c.dataset.sortItem);
+  }
+
+  function onSortDown(e) {
+    if (e.button !== 0) return;
+    const handle = e.target.closest?.('[data-sort-handle]');
+    if (!handle) return;
+    // A control inside the handle (the row's ⋯, the card's +) keeps its own press.
+    const control = e.target.closest('button, input, a, select, textarea');
+    if (control && control !== handle && handle.contains(control)) return;
+    const target = sortableOf(handle);
+    if (!target) return;
+    const startX = e.clientX, startY = e.clientY;
+    let drag = null;
+    const move = ev => {
+      if (!drag) {
+        if (Math.abs(ev.clientY - startY) < SORT_THRESHOLD && Math.abs(ev.clientX - startX) < SORT_THRESHOLD) return;
+        drag = beginSort(target, startY);
+        if (!drag) { cleanup(); return; }
+      }
+      ev.preventDefault();
+      drag.pointerY = ev.clientY;
+      updateSort(drag);
+    };
+    const up = () => { cleanup(); if (drag) endSort(drag, true); };
+    const cancel = () => { cleanup(); if (drag) endSort(drag, false); };
+    const key = ev => { if (ev.key === 'Escape' && drag) { ev.stopPropagation(); cancel(); } };
+    function cleanup() {
+      removeEventListener('pointermove', move);
+      removeEventListener('pointerup', up);
+      removeEventListener('pointercancel', cancel);
+      removeEventListener('keydown', key, true);
+    }
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', up);
+    addEventListener('pointercancel', cancel);
+    addEventListener('keydown', key, true);
+  }
+
+  function beginSort({ item, list }, startY) {
+    const band = item.dataset.sortBand ?? '';
+    const items = [...list.children].filter(c => c.matches('[data-sort-item]') && (c.dataset.sortBand ?? '') === band);
+    if (items.length < 2) return null;
+    const scroller = list.closest('.panel-body') ?? document.scrollingElement;
+    const before = item.getBoundingClientRect().top + scroller.scrollTop;
+    // A machine or agent travels folded: its chats hide while it (and its peers) move, so only headers trade places.
+    list.classList.add('sort-folding');
+    const scroll0 = scroller.scrollTop;
+    const rects = items.map(el => { const r = el.getBoundingClientRect(); return { el, top: r.top + scroll0, height: r.height }; });
+    const from = items.indexOf(item);
+    // Folding what is above moves the pressed header; the drag starts from where it is now, under the pointer.
+    const fold = rects[from].top - before;
+    const gap = Math.max(0, rects[1].top - rects[0].top - rects[0].height);
+    document.body.classList.add('sorting');
+    item.classList.add('sort-dragging');
+    for (const r of rects) if (r.el !== item) r.el.style.transition = 'transform 150ms ease';
+    return { item, list, band, items, rects, from, to: from, startY: startY + fold, scroll0, scroller, pointerY: startY,
+      shift: rects[from].height + gap, raf: 0, velocity: 0, done: false };
+  }
+
+  function updateSort(d) {
+    const dy = d.pointerY - d.startY + (d.scroller.scrollTop - d.scroll0);
+    d.item.style.transform = `translateY(${dy}px)`;
+    const me = d.rects[d.from];
+    const top = me.top + dy, bottom = top + me.height;
+    // A neighbour is passed once the dragged item covers half of the smaller of the two.
+    let to = d.from;
+    for (let i = d.from + 1; i < d.rects.length; i++)
+      if (bottom > d.rects[i].top + Math.min(d.rects[i].height, me.height) / 2) to = i;
+    for (let i = d.from - 1; i >= 0; i--)
+      if (top < d.rects[i].top + d.rects[i].height - Math.min(d.rects[i].height, me.height) / 2) to = i;
+    if (to !== d.to) {
+      d.to = to;
+      d.rects.forEach((r, i) => {
+        if (i === d.from) return;
+        const off = d.from < to && i > d.from && i <= to ? -d.shift : d.from > to && i >= to && i < d.from ? d.shift : 0;
+        r.el.style.transform = off ? `translateY(${off}px)` : '';
+      });
+    }
+    autoScroll(d);
+  }
+
+  // Near the panel's top or bottom edge the list scrolls under the dragged item, faster the closer to the edge.
+  function autoScroll(d) {
+    const r = d.scroller.getBoundingClientRect(), edge = 36;
+    d.velocity = d.pointerY < r.top + edge ? -Math.ceil((r.top + edge - d.pointerY) / 3)
+      : d.pointerY > r.bottom - edge ? Math.ceil((d.pointerY - (r.bottom - edge)) / 3) : 0;
+    if (!d.velocity || d.raf) return;
+    const tick = () => {
+      if (!d.velocity || d.done) { d.raf = 0; return; }
+      const before = d.scroller.scrollTop;
+      d.scroller.scrollTop += d.velocity;
+      if (d.scroller.scrollTop === before) { d.raf = 0; return; }
+      updateSort(d);
+      d.raf = d.velocity ? requestAnimationFrame(tick) : 0;
+    };
+    d.raf = requestAnimationFrame(tick);
+  }
+
+  function endSort(d, commit) {
+    d.done = true;
+    if (d.raf) cancelAnimationFrame(d.raf);
+    document.body.classList.remove('sorting');
+    sortEndedAt = performance.now();
+    const clear = () => {
+      d.list.classList.remove('sort-folding');
+      for (const r of d.rects) { r.el.style.transition = 'none'; r.el.style.transform = ''; }
+      d.item.classList.remove('sort-dragging');
+      requestAnimationFrame(() => { for (const r of d.rects) r.el.style.transition = ''; });
+    };
+    if (!commit || d.to === d.from) {
+      // Nothing moved: everything glides back.
+      for (const r of d.rects) { r.el.style.transition = 'transform 150ms ease'; r.el.style.transform = ''; }
+      setTimeout(() => { d.list.classList.remove('sort-folding'); d.item.classList.remove('sort-dragging'); for (const r of d.rects) r.el.style.transition = ''; }, 160);
+      return;
+    }
+    const band = d.items.map(el => el.dataset.sortItem);
+    const [moved] = band.splice(d.from, 1);
+    band.splice(d.to, 0, moved);
+    let k = 0;
+    const ids = [...d.list.children].filter(c => c.matches('[data-sort-item]'))
+      .map(c => (c.dataset.sortBand ?? '') === d.band ? band[k++] : c.dataset.sortItem);
+    commitOrder(d.list, ids, clear);
+  }
+
+  // The transforms come off in the same task Blazor reorders the nodes (a mutation callback runs before paint).
+  function commitOrder(list, ids, clear) {
+    let cleared = false;
+    const once = () => { if (cleared) return; cleared = true; observer.disconnect(); clear(); };
+    const observer = new MutationObserver(once);
+    observer.observe(list, { childList: true });
+    setTimeout(once, 500);
+    return app?.invokeMethodAsync('Reorder', list.dataset.sort, ids);
+  }
+
+  // The click that ends a drag must not also open the chat or toggle the card it started on.
+  function swallowClickAfterSort(e) {
+    if (performance.now() - sortEndedAt > 400) return;
+    sortEndedAt = -1e9;
+    e.stopPropagation();
+    e.preventDefault();
+  }
+
+  // Alt+↑ / Alt+↓ on a focused machine header, agent or chat moves it one place, for the keyboard.
+  async function onSortKey(e) {
+    if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+    const handle = e.target.closest?.('[data-sort-handle]');
+    const target = handle && sortableOf(handle);
+    if (!target) return;
+    e.preventDefault();
+    const { item, list } = target;
+    const band = item.dataset.sortBand ?? '';
+    const peers = [...list.children].filter(c => c.matches('[data-sort-item]') && (c.dataset.sortBand ?? '') === band);
+    const from = peers.indexOf(item), to = from + (e.key === 'ArrowUp' ? -1 : 1);
+    if (to < 0 || to >= peers.length) return;
+    const ids = sortIds(list);
+    const a = ids.indexOf(item.dataset.sortItem), b = ids.indexOf(peers[to].dataset.sortItem);
+    [ids[a], ids[b]] = [ids[b], ids[a]];
+    const id = item.dataset.sortItem, name = list.dataset.sort;
+    await commitOrder(list, ids, () => {});
+    // Moving a focused node blurs it; focus follows the item to its new place.
+    requestAnimationFrame(() => {
+      const moved = [...document.querySelectorAll('[data-sort]')].find(l => l.dataset.sort === name)
+        ?.querySelector(`:scope > [data-sort-item="${CSS.escape(id)}"]`);
+      (moved?.matches('[data-sort-handle]') ? moved : moved?.querySelector('[data-sort-handle]'))?.focus({ preventScroll: true });
+    });
   }
 
   function revealTab(id) {

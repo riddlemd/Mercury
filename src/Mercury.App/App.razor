@@ -55,6 +55,13 @@ else
     [JSInvokable]
     public void ResetChatsWidth() => Layout.Update(l => l with { ChatsWidth = ShellLayout.DefaultChatsWidth });
 
+    /// <summary>A drag in the chats panel ended: <paramref name="ids"/> is that list's new order, top to bottom.</summary>
+    [JSInvokable]
+    public void Reorder(string list, string[] ids)
+    {
+        if (list.Length > 0 && ids.Length > 0) Layout.Update(l => l.WithOrder(list, ids));
+    }
+
     [JSInvokable]
     public void SetDraft(string tabId, string draft)
     {

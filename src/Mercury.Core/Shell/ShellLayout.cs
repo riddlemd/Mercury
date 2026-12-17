@@ -41,6 +41,25 @@ public sealed record ShellLayout
     };
 
     public ShellLayout WithChatsWidth(int width) => this with { ChatsWidth = Math.Clamp(width, MinChatsWidth, MaxChatsWidth) };
+
+    /// <summary>Hand-picked orders from dragging in the chats panel, one per list: <see cref="DevicesList"/>, a machine's
+    /// agents (<see cref="ProfilesList"/>), an agent's chats (<see cref="ChatsList"/>). A list never shown in an order
+    /// keeps its natural one.</summary>
+    public System.Collections.Immutable.ImmutableDictionary<string, System.Collections.Immutable.ImmutableList<string>> Orders { get; init; } =
+        System.Collections.Immutable.ImmutableDictionary<string, System.Collections.Immutable.ImmutableList<string>>.Empty;
+
+    public const string DevicesList = "devices";
+
+    public static string ProfilesList(string device) => $"profiles:{device}";
+
+    public static string ChatsList(string device, string profile) => $"chats:{device}/{profile}";
+
+    public IReadOnlyList<string> OrderOf(string list) => Orders.TryGetValue(list, out var order) ? order : [];
+
+    public ShellLayout WithOrder(string list, IEnumerable<string> ids) => this with
+    {
+        Orders = Orders.SetItem(list, [.. ids.Distinct(StringComparer.Ordinal)]),
+    };
 }
 
 /// <summary>Holds the <see cref="ShellLayout"/> and writes it on change (rare: a drag's end, a toggle).</summary>

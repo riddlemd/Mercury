@@ -164,6 +164,29 @@ internal static class SelfCheck
                 """).ConfigureAwait(false);
             Check(slot.StartsWith("0|1|", StringComparison.Ordinal) && slot.EndsWith("same-slot", StringComparison.Ordinal),
                 $"a profile's + is hidden until wanted and then sits in the count's slot beside the chevron ('{slot}')");
+            // Dragging an agent's header down one place reorders the cards and saves the order; the drop opens nothing.
+            var dragged = await Js("""
+                (async () => {
+                  const list = document.querySelector('.device-profiles[data-sort="profiles:local"]');
+                  const ids = () => [...list.children].map(c => c.dataset.sortItem).join(',');
+                  const first = list.children[0], head = first.querySelector('.profile-head');
+                  const open = first.classList.contains('open'), before = ids(), r = head.getBoundingClientRect();
+                  const o = y => ({ bubbles: true, cancelable: true, clientX: r.left + 20, clientY: y, button: 0, pointerId: 1, isPrimary: true });
+                  head.dispatchEvent(new PointerEvent('pointerdown', o(r.top + 5)));
+                  for (let i = 1; i <= 10; i++) { window.dispatchEvent(new PointerEvent('pointermove', o(r.top + 5 + i * 4))); await new Promise(z => setTimeout(z, 16)); }
+                  window.dispatchEvent(new PointerEvent('pointerup', o(r.top + 45)));
+                  head.click();
+                  await new Promise(z => setTimeout(z, 400));
+                  const leftover = [...list.children].filter(c => c.style.transform).length;
+                  return before + '>' + ids() + '|' + (first.classList.contains('open') === open) + '|' + leftover;
+                })()
+                """).ConfigureAwait(false);
+            var dragParts = dragged.Split('|');
+            var orders = dragParts[0].Split('>');
+            var savedOrder = string.Join(",", layout.Layout.OrderOf(ShellLayout.ProfilesList(ShellLayout.LocalDevice)));
+            Check(dragParts.Length == 3 && orders.Length == 2 && orders[0] != orders[1] && savedOrder == orders[1] && dragParts[1] == "true" && dragParts[2] == "0",
+                $"dragging an agent reorders the cards, saves the order and toggles nothing ('{dragged}')");
+            layout.Update(l => l with { Orders = l.Orders.Remove(ShellLayout.ProfilesList(ShellLayout.LocalDevice)) });
             var firstRow = await Js("(() => { const r = document.querySelector('.session-row'); return r ? r.dataset.session + '|' + r.querySelector('.row-title').textContent : ''; })()", v => v.Length > 0, 150).ConfigureAwait(false);
             Check(firstRow.Length > 0, $"an expanded profile shows its sessions ('{firstRow}')");
             if (firstRow.Split('|') is [var sessionId, var rowTitle])

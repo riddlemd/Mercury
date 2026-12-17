@@ -17,15 +17,18 @@
       <input id="chats-search" type="search" placeholder="Search chats" aria-label="Search chats" @bind="_filter" @bind:event="oninput" />
     </div>
   </div>
-  <div class="panel-body" id="chats-list">
-    @foreach (var host in Pool.Hosts)
+  @* Machines, a machine's agents and an agent's chats reorder by dragging (mercury.js); each list stays in its own
+     container, so nothing moves to another machine or agent. A search shows a subset, so it pauses dragging. *@
+  <div class="panel-body" id="chats-list" data-sort="@ShellLayout.DevicesList" data-sort-off="@(_filter.Length > 0 ? "true" : null)">
+    @foreach (var host in ManualOrder.Apply(Pool.Hosts, h => h.Id, Layout.Layout.OrderOf(ShellLayout.DevicesList)))
     {
       var catalog = host.Chats?.Catalog;
       var open = _filter.Length > 0 || !Layout.Layout.IsDeviceCollapsed(host.Id);
       var (status, statusText) = Status(host);
       @* A machine's group minimizes from its header; a search opens it so its matches show. *@
-      <div @key="host.Id" class="device-header @(open ? "open" : "") @status" role="button" tabindex="0" aria-expanded="@(open ? "true" : "false")"
-           data-device="@host.Id" title="@(statusText ?? (open ? "Minimize" : "Expand"))"
+      <section @key="host.Id" class="device-group" data-sort-item="@host.Id">
+      <div class="device-header @(open ? "open" : "") @status" role="button" tabindex="0" aria-expanded="@(open ? "true" : "false")"
+           data-device="@host.Id" data-sort-handle title="@(statusText ?? (open ? "Minimize" : "Expand"))"
            @onclick="() => Layout.Update(l => l.ToggleDevice(host.Id))">
         <span class="device-dot"></span><span class="device-name">@host.Label</span>
         @if (status is "connecting" or "offline")
@@ -38,20 +41,25 @@
       {
         @if (catalog is null)
         {
-          <p class="muted panel-empty device-empty" data-device-empty="@host.Id">@(statusText ?? "Connecting to Hermes…")</p>
+          <p class="muted panel-empty device-empty" data-device-empty="@host.Id" data-sort-body>@(statusText ?? "Connecting to Hermes…")</p>
         }
         else
         {
-          @foreach (var state in catalog.Profiles)
+          <div class="device-profiles" data-sort="@ShellLayout.ProfilesList(host.Id)" data-sort-body>
+          @foreach (var state in ManualOrder.Apply(catalog.Profiles, p => p.Profile.Name, Layout.Layout.OrderOf(ShellLayout.ProfilesList(host.Id))))
           {
             var key = ExpansionKey(host, state);
+            var chats = ShellLayout.ChatsList(host.Id, state.Profile.Name);
             <ProfileCard @key="key" State="state" Expanded="IsExpanded(key, state)" Filter="@_filter"
                          ActiveSession="_activeSession" Minute="_minute" MenuFor="@_menuRow?.Ref" OnActions="ShowActions"
                          OnToggle="() => Toggle(key, state)" OnOpen="Open" OnNewChat="() => Tabs.NewChat(state.Profile.Name, gateway: host.Id)"
-                         OnLoadMore="() => catalog.LoadMoreAsync(state.Profile.Name)" />
+                         OnLoadMore="() => catalog.LoadMoreAsync(state.Profile.Name)"
+                         Order="Layout.Layout.OrderOf(chats)" SortList="@chats" />
           }
+          </div>
         }
       }
+      </section>
     }
   </div>
   <ChatActionsMenu Row="_menuRow" X="_menuX" Y="_menuY" OnClose="CloseActions" OnNotice="Notice" />

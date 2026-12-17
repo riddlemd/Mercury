@@ -1,5 +1,5 @@
 <div class="session-row @(Active ? "active" : "") @(Row.Unread ? "unread" : "") @(MenuOpen ? "menu-open" : "")" role="button" tabindex="0"
-     data-session="@Row.Id" title="@Row.DisplayTitle" @onclick="() => OnOpen.InvokeAsync(Row)"
+     data-session="@Row.Id" title="@Row.DisplayTitle" data-sort-item="@Row.Id" data-sort-handle data-sort-band="@(Row.Pinned ? "pinned" : "")" @onclick="() => OnOpen.InvokeAsync(Row)"
      @oncontextmenu="e => OnActions.InvokeAsync((Row, e.ClientX, e.ClientY))" @oncontextmenu:preventDefault>
   @switch (Status)
   {
