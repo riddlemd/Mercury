@@ -14,9 +14,12 @@ desktop app: the `tui_gateway` WebSocket RPC and the dashboard REST API.
 
 ## Next up
 
-- **Remote gateways** (in progress): Settings → Gateways lists this device and any remote Hermes gateway reached by URL
-  (LAN, Tailscale or internet); every gateway stays connected and the chats panel groups chats by gateway, as the
-  reference client does. Protocol notes: [remote-protocol.md](remote-protocol.md).
+- **Remote gateways** (in progress): done: every token-mode remote in the Hermes home's shared
+  `gateway-connections.json` (what the reference client's Settings → Gateways writes) connects beside this device,
+  gets its own section in the chats panel (minimize, connecting/offline state, its agents and chats), and its chats
+  open, stream and run actions over that machine's connection. An unreachable remote is retried; a refused token is
+  not. Left: a Settings → Gateways page to add and edit remotes from Mercury, reconnecting after a dropped socket,
+  and browser (OAuth) sign-in. Protocol notes: [remote-protocol.md](remote-protocol.md).
 - **Subagent work**: show what delegated subagents are doing inside a turn (the reference client's subagent rows,
   their status and steer box); Mercury shows none of it yet.
 - **Bot Chats**: each bot profile's canonical "Bot Chat" (sent apart from the chat list) is not shown anywhere yet.

@@ -20,10 +20,12 @@ public sealed class WebSocketTransport(ClientWebSocket socket) : IMessageTranspo
 
     public string? SubProtocol => socket.SubProtocol;
 
-    public static async Task<WebSocketTransport> ConnectAsync(Uri uri, IEnumerable<string> subProtocols, CancellationToken ct)
+    public static async Task<WebSocketTransport> ConnectAsync(Uri uri, IEnumerable<string> subProtocols, CancellationToken ct,
+        IReadOnlyDictionary<string, string>? headers = null)
     {
         var socket = new ClientWebSocket();
         foreach (var p in subProtocols) socket.Options.AddSubProtocol(p);
+        foreach (var (name, value) in headers ?? new Dictionary<string, string>()) socket.Options.SetRequestHeader(name, value);
         // The gateway is loopback or explicitly named; a system proxy must never sit in between.
         socket.Options.Proxy = null;
         socket.Options.KeepAliveInterval = TimeSpan.Zero;

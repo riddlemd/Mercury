@@ -1,6 +1,6 @@
 @implements IDisposable
 @inject TabStore Tabs
-@inject ChatsService Chats
+@inject GatewayPool Pool
 @inject ShellLayoutStore Layout
 @inject ChatWindows Windows
 
@@ -18,19 +18,39 @@
     </div>
   </div>
   <div class="panel-body" id="chats-list">
-    @if (Chats.Catalog is not { } catalog)
+    @foreach (var host in Pool.Hosts)
     {
-      <p class="muted panel-empty">Connecting to Hermes…</p>
-    }
-    else
-    {
-      <div class="device-header"><span class="device-dot"></span>This device</div>
-      @foreach (var state in catalog.Profiles)
+      var catalog = host.Chats?.Catalog;
+      var open = _filter.Length > 0 || !Layout.Layout.IsDeviceCollapsed(host.Id);
+      var (status, statusText) = Status(host);
+      @* A machine's group minimizes from its header; a search opens it so its matches show. *@
+      <div @key="host.Id" class="device-header @(open ? "open" : "") @status" role="button" tabindex="0" aria-expanded="@(open ? "true" : "false")"
+           data-device="@host.Id" title="@(statusText ?? (open ? "Minimize" : "Expand"))"
+           @onclick="() => Layout.Update(l => l.ToggleDevice(host.Id))">
+        <span class="device-dot"></span><span class="device-name">@host.Label</span>
+        @if (status is "connecting" or "offline")
+        {
+          <span class="device-state">@(status == "connecting" ? "Connecting…" : "Offline")</span>
+        }
+        <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </div>
+      @if (open)
       {
-        <ProfileCard @key="state.Profile.Name" State="state" Expanded="IsExpanded(state)" Filter="@_filter"
-                     ActiveSession="_activeSession" Minute="_minute" MenuFor="@_menuRow?.Id" OnActions="ShowActions"
-                     OnToggle="() => Toggle(state)" OnOpen="Open" OnNewChat="() => Tabs.NewChat(state.Profile.Name)"
-                     OnLoadMore="() => catalog.LoadMoreAsync(state.Profile.Name)" />
+        @if (catalog is null)
+        {
+          <p class="muted panel-empty device-empty" data-device-empty="@host.Id">@(statusText ?? "Connecting to Hermes…")</p>
+        }
+        else
+        {
+          @foreach (var state in catalog.Profiles)
+          {
+            var key = ExpansionKey(host, state);
+            <ProfileCard @key="key" State="state" Expanded="IsExpanded(key, state)" Filter="@_filter"
+                         ActiveSession="_activeSession" Minute="_minute" MenuFor="@_menuRow?.Ref" OnActions="ShowActions"
+                         OnToggle="() => Toggle(key, state)" OnOpen="Open" OnNewChat="() => Tabs.NewChat(state.Profile.Name, gateway: host.Id)"
+                         OnLoadMore="() => catalog.LoadMoreAsync(state.Profile.Name)" />
+          }
+        }
       }
     }
   </div>
@@ -47,15 +67,33 @@
     private DateTimeOffset _minute = Minute(DateTimeOffset.Now);
     private Timer? _clock;
 
-    private string DefaultProfile => Chats.Catalog?.Profiles.FirstOrDefault(p => p.Profile.IsDefault)?.Profile.Name ?? "default";
+    private string DefaultProfile => Pool.Hosts[0].Chats?.Catalog?.Profiles.FirstOrDefault(p => p.Profile.IsDefault)?.Profile.Name ?? "default";
 
     private static DateTimeOffset Minute(DateTimeOffset t) => new(t.Year, t.Month, t.Day, t.Hour, t.Minute, 0, t.Offset);
+
+    // This device keeps the profile name as its key, so saved open/closed states carry over; a remote's names can repeat
+    // this device's ("default" on both), so they are scoped by the machine.
+    private static string ExpansionKey(GatewayHost host, ProfileSessions state) =>
+        host.IsLocal ? state.Profile.Name : $"{host.Id}/{state.Profile.Name}";
+
+    // The header's state class and its reason: connecting, offline (with why), or nothing once the list is in.
+    private static (string? Class, string? Text) Status(GatewayHost host) => host switch
+    {
+        { Problem: { } problem } => ("offline", problem),
+        { Chats.Catalog: not null } => (null, null),
+        { Service: { State: GatewayState.Failed or GatewayState.Disconnected, Error: var error } } when !host.IsLocal =>
+            ("offline", error ?? "Not connected"),
+        { IsLocal: false } => ("connecting", null),
+        _ => (null, null),
+    };
 
     protected override void OnInitialized()
     {
         _activeSession = Tabs.Active?.Session;
         Tabs.Changed += OnTabsChanged;
-        Chats.Changed += OnChanged;
+        foreach (var host in Pool.Hosts)
+            if (host.Chats is { } chats) chats.Changed += OnChanged;
+        Pool.Changed += OnChanged;
         Layout.Changed += OnChanged;
         // One tick a minute moves the "5m" labels; rows whose label did not change skip the render.
         _clock = new Timer(_ => InvokeAsync(() => { _minute = Minute(DateTimeOffset.Now); StateHasChanged(); }), null,
@@ -63,21 +101,20 @@
     }
 
     // While searching every card opens; a card with a working session opens unless the user closed it.
-    private bool IsExpanded(ProfileSessions state) =>
-        _filter.Length > 0 || Layout.Layout.IsExpanded(state.Profile.Name, state.Rows.FirstOrDefault()?.LastActive, _minute)
-        || state.WorkingCount > 0 && !Layout.Layout.ProfileExpansion.ContainsKey(state.Profile.Name);
+    private bool IsExpanded(string key, ProfileSessions state) =>
+        _filter.Length > 0 || Layout.Layout.IsExpanded(key, state.Rows.FirstOrDefault()?.LastActive, _minute)
+        || state.WorkingCount > 0 && !Layout.Layout.ProfileExpansion.ContainsKey(key);
 
-    private void Toggle(ProfileSessions state)
+    private void Toggle(string key, ProfileSessions state)
     {
-        var open = IsExpanded(state);
-        Layout.Update(l => l with { ProfileExpansion = l.ProfileExpansion.SetItem(state.Profile.Name, !open) });
+        var open = IsExpanded(key, state);
+        Layout.Update(l => l with { ProfileExpansion = l.ProfileExpansion.SetItem(key, !open) });
     }
 
     // A chat in a window of its own comes forward there instead of opening a second copy in a tab.
     private void Open(SessionRow row)
     {
-        var session = new SessionRef(row.Profile, row.Id);
-        if (!Windows.TryFocus(session)) Tabs.OpenSession(session, row.DisplayTitle);
+        if (!Windows.TryFocus(row.Ref)) Tabs.OpenSession(row.Ref, row.DisplayTitle);
     }
 
     private SessionRow? _menuRow;
@@ -88,7 +125,7 @@
     private void ShowActions((SessionRow Row, double X, double Y) at)
     {
         // A second click on the open row's ⋯ closes its menu, as a toggle.
-        if (_menuRow?.Id == at.Row.Id) { _menuRow = null; return; }
+        if (_menuRow?.Ref == at.Row.Ref) { _menuRow = null; return; }
         (_menuRow, _menuX, _menuY) = (at.Row, at.X, at.Y);
     }
 
@@ -119,7 +156,9 @@
     public void Dispose()
     {
         Tabs.Changed -= OnTabsChanged;
-        Chats.Changed -= OnChanged;
+        foreach (var host in Pool.Hosts)
+            if (host.Chats is { } chats) chats.Changed -= OnChanged;
+        Pool.Changed -= OnChanged;
         Layout.Changed -= OnChanged;
         _clock?.Dispose();
     }

@@ -18,6 +18,14 @@ public static class TranscriptBuilder
             var role = Str(row, "role");
             var stamp = Unix(row["timestamp"]);
             var rowId = Long(row["row_id"]);
+            var displayKind = Str(row, "display_kind");
+            // Model scaffolding nobody wrote or reads.
+            if (displayKind == GatewayNotice.Hidden && role is "user" or "assistant") continue;
+            if (role == "user" && GatewayNotice.IsNotice(displayKind))
+            {
+                messages.Add(NoticeMessage(Key("n", rowId, stamp, messages.Count), displayKind!, row["display_metadata"], Str(row, "text"), rowId, stamp));
+                continue;
+            }
             switch (role)
             {
                 case "user":
@@ -61,6 +69,14 @@ public static class TranscriptBuilder
             }
         }
         return messages;
+    }
+
+    /// <summary>A gateway notice: one line (<see cref="ChatMessage.Notice"/>) with the result, if any, as its text.</summary>
+    public static ChatMessage NoticeMessage(string id, string kind, JsonNode? displayMetadata, string? content, long? rowId, DateTimeOffset? stamp)
+    {
+        var notice = new ChatMessage { Id = id, Role = ChatRole.System, RowId = rowId, Timestamp = stamp, Notice = GatewayNotice.Title(kind, displayMetadata) };
+        if (GatewayNotice.Body(content) is { } body) notice.Parts.Add(new TextPart { Text = body, Sealed = true });
+        return notice;
     }
 
     /// <summary>The assistant bubble rows after the last user row join, opening one if the last bubble is not one.</summary>

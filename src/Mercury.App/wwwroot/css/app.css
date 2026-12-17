@@ -12,6 +12,9 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 /* The rail holds the inset window buttons (13–65 px from the left edge): 78 px leaves them the same 13 px margin on
    both sides, so they never reach the chats panel. */
 .shell { --rail-width: 78px; display: grid; grid-template-columns: var(--rail-width) var(--chats-width) 0 minmax(0, 1fr); flex: 1; min-height: 0; }
+/* The one row is the window's height, never its tallest child's: a long chat list scrolls inside the panel
+   instead of stretching the row and pushing the composer below the window. */
+.shell { grid-template-rows: minmax(0, 1fr); }
 .shell.chats-collapsed { grid-template-columns: var(--rail-width) minmax(0, 1fr); }
 
 /* Icon rail; its top clears the inset traffic lights and drags the window. */
@@ -24,7 +27,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .rail-button:disabled { opacity: .35; cursor: default; }
 
 /* Chats panel */
-.chats-panel { display: flex; flex-direction: column; min-width: 0; background: var(--sidebar-background); border-right: 1px solid var(--sidebar-border); }
+.chats-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--sidebar-background); border-right: 1px solid var(--sidebar-border); }
 .panel-header { display: flex; align-items: center; height: 56px; padding: 12px 16px 0; -webkit-app-region: drag; }
 .panel-header h1 { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: -.01em; }
 .new-chat { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--muted); cursor: pointer; text-align: left; }
@@ -36,8 +39,18 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .panel-search input { flex: 1; min-width: 0; height: 30px; border: 0; outline: 0; background: transparent; color: var(--foreground); font: inherit; font-size: 13px; }
 .panel-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 4px 8px 12px; scrollbar-gutter: stable; }
 .panel-empty { padding: 8px; font-size: 13px; }
-.device-header { display: flex; align-items: center; gap: 8px; padding: 8px 6px 6px; font-size: 13px; color: var(--muted-foreground); }
+.device-header { display: flex; align-items: center; gap: 8px; margin: 2px 0 4px; padding: 6px 6px; border-radius: 7px; font-size: 13px; color: var(--muted-foreground); cursor: pointer; user-select: none; }
+.device-header:hover { background: var(--muted); color: var(--foreground); }
+.device-header:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.device-name { flex: 1; }
+.device-header.open .chevron { transform: none; }
 .device-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
+/* A remote still dialing pulses; one that can't be reached (asleep, refused, unreadable token) goes grey. */
+.device-header.connecting .device-dot { background: var(--warning, #d29922); animation: device-pulse 1.2s ease-in-out infinite; }
+.device-header.offline .device-dot { background: color-mix(in srgb, var(--muted-foreground) 60%, transparent); }
+.device-state { flex: none; font-size: 11.5px; color: var(--muted-foreground); }
+.device-empty { padding: 2px 8px 8px 21px; font-size: 12.5px; }
+@keyframes device-pulse { 50% { opacity: .35; } }
 
 /* Profile (agent) cards */
 .profile-card { margin: 0 0 6px; }
@@ -53,8 +66,12 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .icon-button { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted-foreground); cursor: pointer; }
 .icon-button:hover { background: var(--border); color: var(--foreground); }
 .icon-button svg { width: 15px; height: 15px; }
-.profile-new { opacity: 0; }
-.profile-head:hover .profile-new, .profile-new:focus-visible { opacity: 1; }
+/* The count's slot, right beside the chevron: hovering the count (or focusing the +) swaps it for the new-chat +. */
+.profile-end { position: relative; flex: none; display: flex; align-items: center; justify-content: flex-end; min-width: 24px; height: 24px; }
+/* Transparent rather than removed, so Tab still reaches it (and focus then shows it). */
+.profile-new { position: absolute; right: 0; top: 0; opacity: 0; pointer-events: none; }
+.profile-end:hover .profile-new, .profile-end:focus-within .profile-new { opacity: 1; pointer-events: auto; }
+.profile-end:hover .count, .profile-end:hover .working-badge, .profile-end:focus-within .count, .profile-end:focus-within .working-badge { visibility: hidden; }
 .chevron { width: 15px; height: 15px; color: var(--muted-foreground); transform: rotate(-90deg); transition: transform .12s ease; }
 .profile-card.open .chevron { transform: none; }
 .session-list { display: flex; flex-direction: column; gap: 1px; padding: 4px 0 2px; }
@@ -180,6 +197,17 @@ body.resizing iframe, body.resizing .tabhost { pointer-events: none; }
 .message-error { margin-top: 6px; padding: 7px 10px; border: 1px solid color-mix(in srgb, var(--destructive) 50%, transparent); border-radius: 8px; color: var(--destructive); font-size: 13px; }
 .from-user .message-error { max-width: 78%; }
 .system-note { align-self: center; padding: 3px 10px; border-radius: 10px; background: var(--muted); color: var(--muted-foreground); font-size: 12px; }
+/* A gateway notice (a subagent or process finished): one grey line; clicking it shows the result. */
+.gateway-notice { align-self: stretch; font-size: 12.5px; color: var(--muted-foreground); }
+.gateway-notice > summary, div.gateway-notice { display: flex; align-items: center; gap: 8px; padding: 2px 4px; border-radius: 6px; list-style: none; cursor: default; }
+.gateway-notice > summary { cursor: pointer; }
+.gateway-notice > summary::-webkit-details-marker { display: none; }
+.gateway-notice > summary:hover { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 5%, transparent); }
+.gateway-notice > summary::after { content: ""; width: 6px; height: 6px; margin-left: 2px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); opacity: .7; }
+.gateway-notice[open] > summary::after { transform: rotate(45deg); }
+.notice-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: color-mix(in srgb, var(--muted-foreground) 70%, transparent); }
+.notice-title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.notice-body { margin: 4px 0 4px 18px; padding: 8px 12px; border-left: 2px solid var(--border); color: var(--foreground); font-size: 13px; max-height: 50vh; overflow: auto; }
 /* A slash command's local answer: the command, then its output, set apart from the conversation. */
 .command-note { align-self: stretch; padding: 8px 12px; border: 1px solid var(--border); border-left: 3px solid var(--primary); border-radius: 8px; background: color-mix(in srgb, var(--card) 70%, transparent); font-size: 13px; }
 .command-note.failed { border-left-color: var(--destructive, #e5484d); }

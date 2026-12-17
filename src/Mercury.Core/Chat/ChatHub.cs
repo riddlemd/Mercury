@@ -6,22 +6,25 @@ namespace Mercury.Core.Chat;
 
 /// <summary>
 /// Every open tab's <see cref="ChatSession"/>. Sessions open lazily (the first time their tab is shown) and stay open
-/// while the tab does, so switching back never reloads. Gateway events are routed by session id, never by which tab
-/// is active, so a background tab keeps streaming. A closed tab detaches its subscription.
+/// while the tab does, so switching back never reloads. Each tab belongs to one gateway (this device or a remote);
+/// a gateway's events are routed by session id to its own tabs only, never by which tab is active, so a background
+/// tab keeps streaming. A closed tab detaches its subscription.
 /// </summary>
 public sealed class ChatHub : IDisposable
 {
     /// <summary>The profile a session needs no selector for: the one the gateway ticket was minted for.</summary>
     public const string LaunchProfile = "default";
 
-    private readonly GatewayService _gateway;
     private readonly TabStore _tabs;
     // The main window's tabs, then each detached window's; a tab id is unique across all of them.
     private readonly List<TabStore> _stores;
     private readonly Lock _storesLock = new();
     private readonly bool _hiddenSessions;
-    private readonly ConcurrentDictionary<Guid, ChatSession> _byTab = new();
-    private GatewayChannel? _channel;
+    private readonly ConcurrentDictionary<Guid, (ChatSession Session, string Gateway)> _byTab = new();
+    private readonly ConcurrentDictionary<string, GatewayService> _gateways = new();
+    private readonly ConcurrentDictionary<string, GatewayChannel> _channels = new();
+    private readonly ConcurrentDictionary<string, Action> _gatewayHandlers = new();
+    private readonly ConcurrentDictionary<GatewayChannel, (Action<GatewayEvent> Route, Func<GatewayServerRequest, bool> Claim)> _channelHandlers = new();
     private readonly ConcurrentQueue<SessionRef> _hiddenCreated = new();
 
     /// <summary>The hidden chats this hub created (self-check runs only), so the run can delete what it made.</summary>
@@ -29,13 +32,21 @@ public sealed class ChatHub : IDisposable
 
     public ChatHub(GatewayService gateway, TabStore tabs, bool hiddenSessions = false)
     {
-        _gateway = gateway;
         _tabs = tabs;
         _stores = [tabs];
         _hiddenSessions = hiddenSessions;
         _tabs.Changed += OnTabsChanged;
-        _gateway.Changed += OnGatewayChanged;
-        OnGatewayChanged();
+        AddGateway(GatewayRegistry.LocalId, gateway);
+    }
+
+    /// <summary>Serves tabs of another gateway (a remote) from <paramref name="gateway"/>'s connection.</summary>
+    public void AddGateway(string id, GatewayService gateway)
+    {
+        if (!_gateways.TryAdd(id, gateway)) return;
+        Action handler = () => OnGatewayChanged(id, gateway);
+        _gatewayHandlers[id] = handler;
+        gateway.Changed += handler;
+        handler();
     }
 
     /// <summary>Raised when a tab's session object appears (a view waiting for it re-renders).</summary>
@@ -67,18 +78,25 @@ public sealed class ChatHub : IDisposable
         return null;
     }
 
-    public bool Connected => _channel is not null && _gateway.State == GatewayState.Connected;
+    /// <summary>This device's gateway is connected.</summary>
+    public bool Connected => IsConnected(GatewayRegistry.LocalId);
 
-    /// <summary>The tab's session, created (not yet opened) on first ask; null until the gateway is connected.</summary>
+    public bool IsConnected(string gateway) =>
+        _channels.ContainsKey(gateway) && _gateways.TryGetValue(gateway, out var g) && g.State == GatewayState.Connected;
+
+    /// <summary>The gateway serving <paramref name="gateway"/>'s tabs, if Mercury knows it.</summary>
+    public GatewayService? GatewayFor(string gateway) => _gateways.GetValueOrDefault(gateway);
+
+    /// <summary>The tab's session, created (not yet opened) on first ask; null until its gateway is connected.</summary>
     public ChatSession? Get(Guid tabId)
     {
-        if (_byTab.TryGetValue(tabId, out var existing)) return existing;
-        if (_channel is not { } channel || FindTab(tabId) is not var (store, tab)) return null;
+        if (_byTab.TryGetValue(tabId, out var existing)) return existing.Session;
+        if (FindTab(tabId) is not var (store, tab) || !_channels.TryGetValue(tab.Gateway, out var channel)) return null;
         var session = new ChatSession(channel, tab.Profile, tab.Session?.SessionId, tab.Profile == LaunchProfile, _hiddenSessions);
-        if (!_byTab.TryAdd(tabId, session)) return _byTab[tabId];
+        if (!_byTab.TryAdd(tabId, (session, tab.Gateway))) return _byTab[tabId].Session;
         session.Created += storedId =>
         {
-            var created = new SessionRef(tab.Profile, storedId);
+            var created = new SessionRef(tab.Profile, storedId, tab.Gateway);
             if (_hiddenSessions) _hiddenCreated.Enqueue(created);
             store.BindSession(tabId, created);
         };
@@ -92,34 +110,43 @@ public sealed class ChatHub : IDisposable
         if (Get(tabId) is { } session) _ = session.OpenAsync();
     }
 
-    private void OnGatewayChanged()
+    private void OnGatewayChanged(string id, GatewayService gateway)
     {
-        if (_gateway.State != GatewayState.Connected || _gateway.Channel is not { } channel || ReferenceEquals(channel, _channel)) return;
-        _channel = channel;
-        channel.EventReceived += Route;
-        channel.ServerRequestReceived = Claim;
+        if (gateway.State != GatewayState.Connected || gateway.Channel is not { } channel) return;
+        if (_channels.TryGetValue(id, out var current) && ReferenceEquals(current, channel)) return;
+        if (current is not null && _channelHandlers.TryRemove(current, out var old))
+        {
+            current.EventReceived -= old.Route;
+            if (current.ServerRequestReceived == old.Claim) current.ServerRequestReceived = null;
+        }
+        _channels[id] = channel;
+        Action<GatewayEvent> route = e => Route(id, e);
+        Func<GatewayServerRequest, bool> claim = r => Claim(id, r);
+        _channelHandlers[channel] = (route, claim);
+        channel.EventReceived += route;
+        channel.ServerRequestReceived = claim;
         foreach (var store in Stores)
         {
-            if (store.ActiveId is { } active) EnsureOpen(active);
-            foreach (var tab in store.Tabs) SessionReady?.Invoke(tab.Id);
+            if (store.Active is { } active && active.Gateway == id) EnsureOpen(active.Id);
+            foreach (var tab in store.Tabs.Where(t => t.Gateway == id)) SessionReady?.Invoke(tab.Id);
         }
     }
 
-    private void Route(GatewayEvent e)
+    private void Route(string gateway, GatewayEvent e)
     {
         if (string.IsNullOrEmpty(e.SessionId)) return;
-        foreach (var session in _byTab.Values)
-            if (session.RuntimeId == e.SessionId || session.RuntimeId is null && session.StoredId == e.SessionId)
+        foreach (var (session, owner) in _byTab.Values)
+            if (owner == gateway && (session.RuntimeId == e.SessionId || session.RuntimeId is null && session.StoredId == e.SessionId))
                 session.HandleEvent(e);
     }
 
     // A prompt frame goes to the open tab showing its session; with none, the channel declines it so another
     // window (or the gateway's own fallback) answers instead of the agent waiting on a card nobody sees.
-    private bool Claim(GatewayServerRequest request)
+    private bool Claim(string gateway, GatewayServerRequest request)
     {
         if (request.SessionId is not { Length: > 0 } id) return false;
-        foreach (var session in _byTab.Values)
-            if ((session.RuntimeId == id || session.RuntimeId is null && session.StoredId == id) && session.ClaimRequest(request))
+        foreach (var (session, owner) in _byTab.Values)
+            if (owner == gateway && (session.RuntimeId == id || session.RuntimeId is null && session.StoredId == id) && session.ClaimRequest(request))
                 return true;
         return false;
     }
@@ -127,21 +154,22 @@ public sealed class ChatHub : IDisposable
     private void OnTabsChanged()
     {
         var open = Stores.SelectMany(s => s.Tabs).Select(t => t.Id).ToHashSet();
-        foreach (var (tabId, session) in _byTab)
+        foreach (var (tabId, entry) in _byTab)
         {
             if (open.Contains(tabId)) continue;
-            if (_byTab.TryRemove(tabId, out _)) _ = session.DetachAsync();
+            if (_byTab.TryRemove(tabId, out _)) _ = entry.Session.DetachAsync();
         }
     }
 
     public void Dispose()
     {
         foreach (var store in Stores) store.Changed -= OnTabsChanged;
-        _gateway.Changed -= OnGatewayChanged;
-        if (_channel is not null)
+        foreach (var (id, handler) in _gatewayHandlers)
+            if (_gateways.TryGetValue(id, out var gateway)) gateway.Changed -= handler;
+        foreach (var (channel, handlers) in _channelHandlers)
         {
-            _channel.EventReceived -= Route;
-            if (_channel.ServerRequestReceived == Claim) _channel.ServerRequestReceived = null;
+            channel.EventReceived -= handlers.Route;
+            if (channel.ServerRequestReceived == handlers.Claim) channel.ServerRequestReceived = null;
         }
     }
 }

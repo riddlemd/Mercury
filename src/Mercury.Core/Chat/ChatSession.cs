@@ -537,6 +537,8 @@ public sealed class ChatSession
         var changed = false;
         foreach (var entry in pending.OfType<JsonObject>())
         {
+            // A notice the gateway queued for itself is not the person's message: no queue row, no bubble.
+            if (entry["display_kind"] is JsonValue dk && dk.TryGetValue<string>(out var kind) && (GatewayNotice.IsNotice(kind) || kind == GatewayNotice.Hidden)) continue;
             if (QueuedPrompt.FromPending(entry) is not var (row, status, steering)) continue;
             if (status == "queued")
             {

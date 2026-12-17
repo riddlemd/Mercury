@@ -26,6 +26,20 @@ public sealed record ShellLayout
     public static bool AutoExpand(DateTimeOffset? newestActivity, DateTimeOffset now) =>
         newestActivity is { } t && now - t < TimeSpan.FromDays(7);
 
+    /// <summary>The key of this device's group in the chats panel; each remote gateway gets a key of its own.</summary>
+    public const string LocalDevice = "local";
+
+    /// <summary>Machine groups the user minimized in the chats panel.</summary>
+    public System.Collections.Immutable.ImmutableHashSet<string> CollapsedDevices { get; init; } =
+        System.Collections.Immutable.ImmutableHashSet<string>.Empty;
+
+    public bool IsDeviceCollapsed(string device) => CollapsedDevices.Contains(device);
+
+    public ShellLayout ToggleDevice(string device) => this with
+    {
+        CollapsedDevices = CollapsedDevices.Contains(device) ? CollapsedDevices.Remove(device) : CollapsedDevices.Add(device),
+    };
+
     public ShellLayout WithChatsWidth(int width) => this with { ChatsWidth = Math.Clamp(width, MinChatsWidth, MaxChatsWidth) };
 }
 

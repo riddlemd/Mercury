@@ -25,7 +25,7 @@ public sealed class GatewayConnector
         var (transport, endpoint) = target switch
         {
             GatewayTarget.Local local => await ConnectLocalAsync(local.Profile, ct).ConfigureAwait(false),
-            GatewayTarget.Remote remote => ((IMessageTransport)await WebSocketTransport.ConnectAsync(RemoteWebSocketUri(remote), [], ct).ConfigureAwait(false), null),
+            GatewayTarget.Remote remote => ((IMessageTransport)await WebSocketTransport.ConnectAsync(RemoteWebSocketUri(remote), [], ct, remote.Headers).ConfigureAwait(false), null),
             _ => throw new ArgumentOutOfRangeException(nameof(target)),
         };
 

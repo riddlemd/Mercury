@@ -31,17 +31,22 @@ services.AddSingleton(layout);
 services.AddSingleton(new GatewayService(options.Target, new GatewayConnector(new EndpointCache(EndpointCache.DefaultPath))));
 services.AddSingleton(sp => new ChatsService(sp.GetRequiredService<GatewayService>(), tabs));
 services.AddSingleton(sp => new ChatHub(sp.GetRequiredService<GatewayService>(), tabs, hiddenSessions: options.SelfCheck));
+// The remotes Hermes desktop's Settings → Gateways registered; a self-check or capture run stays on this device.
+services.AddSingleton(sp => new GatewayPool(sp.GetRequiredService<GatewayService>(), sp.GetRequiredService<ChatsService>(),
+    sp.GetRequiredService<ChatHub>(), tabs, options.Ephemeral && !options.Remotes ? [] : HermesConnections.Load(HermesConnections.DefaultPath)));
 services.AddSingleton(sp => new ChatWindows(sp, tabs, sp.GetRequiredService<ChatHub>(), options.Headless));
 var provider = services.BuildServiceProvider();
 var gateway = provider.GetRequiredService<GatewayService>();
 var chats = provider.GetRequiredService<ChatsService>();
 var hub = provider.GetRequiredService<ChatHub>();
+var pool = provider.GetRequiredService<GatewayPool>();
 
 app.Ready += (_, _) =>
 {
     AppMenu.Install(tabs, layout, hub, provider.GetRequiredService<ChatWindows>());
     var window = provider.GetRequiredService<MainWindow>().Open(options.Headless);
     _ = Task.Run(() => gateway.ConnectAsync());
+    pool.Start();
     if (options.Capture is { } capturePath && !options.SelfCheck)
     {
         window.WebContents.ConsoleMessage += (_, e) => { if (e.Level >= ConsoleMessageLevel.Warning) Console.WriteLine($"console {e.Level}: {e.Message} ({e.SourceId}:{e.LineNumber})"); };
@@ -92,6 +97,7 @@ static async Task DeleteTestChatsAsync(ChatHub hub, ChatsService chats)
 var exit = app.Run();
 persistence?.Flush();
 hub.Dispose();
+await pool.DisposeAsync();
 await chats.DisposeAsync();
 await gateway.DisposeAsync();
 if (options.Ephemeral)

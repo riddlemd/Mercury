@@ -11,7 +11,7 @@ public sealed record RestResponse(JsonNode? Body, string? ETag, bool NotModified
 /// REST to the local gateway owner. Every request carries a fresh one-use <c>native-http</c> ticket minted for
 /// the profile the route reads (the owner refuses a ticket for another profile with <c>profile_scope_mismatch</c>).
 /// </summary>
-public sealed class NativeHttpClient : IDisposable
+public sealed class NativeHttpClient : IRestClient
 {
     private readonly GatewayEndpoint _endpoint;
     private readonly Func<GatewayEndpoint, CancellationToken, Task<string>> _mint;

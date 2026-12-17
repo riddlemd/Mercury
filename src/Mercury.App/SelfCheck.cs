@@ -141,6 +141,29 @@ internal static class SelfCheck
 
             var cards = await Js("String(document.querySelectorAll('.profile-card').length)", v => v != "0", 150).ConfigureAwait(false);
             Check(cards != "0", $"the panel lists this device's profiles ({cards} cards)");
+            // This device's header minimizes its group and brings it back.
+            await page.ExecuteJavaScriptAsync("document.querySelector('.device-header[data-device=local]').click()").ConfigureAwait(false);
+            var minimized = await Js("String(document.querySelectorAll('.profile-card').length)", v => v == "0", 30).ConfigureAwait(false);
+            var stored = layout.Layout.IsDeviceCollapsed(ShellLayout.LocalDevice);
+            await page.ExecuteJavaScriptAsync("document.querySelector('.device-header[data-device=local]').click()").ConfigureAwait(false);
+            var reopened = await Js("String(document.querySelectorAll('.profile-card').length)", v => v == cards, 30).ConfigureAwait(false);
+            Check(minimized == "0" && stored && reopened == cards && !layout.Layout.IsDeviceCollapsed(ShellLayout.LocalDevice),
+                $"This device's header minimizes its profiles and expands them again ({cards} → {minimized} → {reopened})");
+            // A card's count sits beside the chevron; the new-chat + takes its place on hover (shown here by focus).
+            var slot = await Js("""
+                (() => {
+                  const head = [...document.querySelectorAll('.profile-head')].find(h => h.querySelector('.count, .working-badge')) ?? document.querySelector('.profile-head');
+                  const end = head.querySelector('.profile-end'), chevron = head.querySelector('.chevron'), plus = head.querySelector('.profile-new');
+                  const before = getComputedStyle(plus).opacity;
+                  plus.focus();
+                  const r = end.getBoundingClientRect(), p = plus.getBoundingClientRect(), c = chevron.getBoundingClientRect();
+                  const out = before + '|' + getComputedStyle(plus).opacity + '|' + Math.round(c.left - r.right) + '|' + (Math.round(p.right) === Math.round(r.right) ? 'same-slot' : 'moved');
+                  plus.blur();
+                  return out;
+                })()
+                """).ConfigureAwait(false);
+            Check(slot.StartsWith("0|1|", StringComparison.Ordinal) && slot.EndsWith("same-slot", StringComparison.Ordinal),
+                $"a profile's + is hidden until wanted and then sits in the count's slot beside the chevron ('{slot}')");
             var firstRow = await Js("(() => { const r = document.querySelector('.session-row'); return r ? r.dataset.session + '|' + r.querySelector('.row-title').textContent : ''; })()", v => v.Length > 0, 150).ConfigureAwait(false);
             Check(firstRow.Length > 0, $"an expanded profile shows its sessions ('{firstRow}')");
             if (firstRow.Split('|') is [var sessionId, var rowTitle])

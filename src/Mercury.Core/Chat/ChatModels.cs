@@ -59,6 +59,10 @@ public sealed class ChatMessage
     /// <summary>Set on a local note answering a slash command: the command as typed. Never sent, never stored.</summary>
     public string? Command { get; internal set; }
 
+    /// <summary>Set on a gateway notice (a subagent or process finishing, a model switch): the one line shown; the
+    /// result folds under it.</summary>
+    public string? Notice { get; internal set; }
+
     /// <summary>Bumped on every change to the message or any part.</summary>
     public int Version { get; internal set; }
 

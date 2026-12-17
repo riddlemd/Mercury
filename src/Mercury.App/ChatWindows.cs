@@ -69,6 +69,7 @@ public sealed class ChatWindows(IServiceProvider root, TabStore mainTabs, ChatHu
         services.AddSingleton(root.GetRequiredService<ShellLayoutStore>());
         services.AddSingleton(root.GetRequiredService<GatewayService>());
         services.AddSingleton(root.GetRequiredService<ChatsService>());
+        services.AddSingleton(root.GetRequiredService<GatewayPool>());
         services.AddSingleton(hub);
         var provider = services.BuildServiceProvider();
         hub.Attach(tabs);

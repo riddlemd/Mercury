@@ -80,7 +80,7 @@ else
         switch (await session.RunCommandAsync(text))
         {
             case CommandOutcome.NewChat:
-                await InvokeAsync(() => Tabs.NewChat(tab.Profile));
+                await InvokeAsync(() => Tabs.NewChat(tab.Profile, gateway: tab.Gateway));
                 break;
             case CommandOutcome.OpenModelPicker:
                 await JS.InvokeVoidAsync("mercury.openModelPicker", tab.Id.ToString());

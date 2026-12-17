@@ -39,7 +39,15 @@ public sealed class TurnReducer(List<ChatMessage> messages)
                 if (turnId is not null && turnId == _turnId && Live is not null) return TurnChange.None;
                 // A new turn while an older one still looks live: that one's end was lost, so it is over now.
                 if (Live is { } stale) SettleBubble(stale, interrupted: false);
-                ConfirmPrompt();
+                // A turn the gateway started itself (a subagent or process finished) opens with its notice, not a
+                // message of the person's; a queued copy of the same text shown as theirs is replaced.
+                if (Str(p, "display_kind") is var kind && GatewayNotice.IsNotice(kind))
+                {
+                    var text = Str(p, "text");
+                    messages.RemoveAll(m => m is { Role: ChatRole.User, RowId: null } && text is not null && m.PlainText == text.Trim());
+                    messages.Add(NoticeMessage($"notice-{turnId ?? Guid.NewGuid().ToString("N")}", kind!, p?["display_metadata"], text, null, DateTimeOffset.Now));
+                }
+                else if (kind != GatewayNotice.Hidden) ConfirmPrompt();
                 _turnId = turnId;
                 _segment = -1;
                 _segmentEnd = 0;

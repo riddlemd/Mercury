@@ -5,6 +5,10 @@ namespace Mercury.Core.Gateway;
 /// <summary>No connection could be made; nothing was sent.</summary>
 public class GatewayConnectException(string message, Exception? inner = null) : Exception(message, inner);
 
+/// <summary>A remote gateway refused the credentials (a 401/403, a 4401 close, or an access proxy's sign-in page).
+/// Never retried: the person has to fix the token or headers.</summary>
+public sealed class GatewayAuthException(string message, Exception? inner = null) : GatewayConnectException(message, inner);
+
 /// <summary>The connection dropped; a request in flight has an unknown outcome.</summary>
 public sealed class GatewayDisconnectedException(string message, Exception? inner = null) : Exception(message, inner);
 

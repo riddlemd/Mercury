@@ -7,10 +7,12 @@ namespace Mercury.App;
 /// Command-line options. A remote token comes from the environment only: argv is visible to every local user.
 /// <c>--headless</c> renders offscreen (no window, no focus taken); with <c>--open profile:session</c> and
 /// <c>--capture file.png</c> it opens that chat, writes a picture of the window once the transcript painted, and quits.
+/// A remote's chat opens as <c>--open gateway/profile:session</c>; <c>--remotes</c> connects the registered remotes in such a run.
 /// </summary>
 internal sealed record LaunchOptions(
     GatewayTarget Target, bool SelfCheck, bool ExpectGateway, bool Headless,
-    IReadOnlyList<SessionRef> Open, string? Capture, string? CaptureScript, bool LiveTurn = false, bool LiveApproval = false)
+    IReadOnlyList<SessionRef> Open, string? Capture, string? CaptureScript, bool LiveTurn = false, bool LiveApproval = false,
+    bool Remotes = false)
 {
     /// <summary>Runs that must not read or change the user's saved tabs and layout.</summary>
     public bool Ephemeral => SelfCheck || Headless;
@@ -27,9 +29,10 @@ internal sealed record LaunchOptions(
         var open = Values("--open")
             .Select(v => v.Split(':', 2))
             .Where(p => p.Length == 2 && p[0].Length > 0 && p[1].Length > 0)
-            .Select(p => new SessionRef(p[0], p[1]))
+            .Select(p => p[0].Split('/', 2) is [var gw, var profile] ? new SessionRef(profile, p[1], gw) : new SessionRef(p[0], p[1]))
             .ToList();
         return new LaunchOptions(target, args.Contains("--self-check"), args.Contains("--expect-gateway"), args.Contains("--headless"),
-            open, Value("--capture"), Value("--capture-js"), args.Contains("--live-turn"), args.Contains("--live-approval"));
+            open, Value("--capture"), Value("--capture-js"), args.Contains("--live-turn"), args.Contains("--live-approval"),
+            args.Contains("--remotes"));
     }
 }

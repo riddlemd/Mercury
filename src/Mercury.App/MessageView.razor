@@ -15,6 +15,26 @@
       }
     </div>
   }
+  else if (Message.Notice is { } notice)
+  {
+    @* Written by the gateway, not the person: one quiet line, the result folded under it. *@
+    @if (Message.Parts.OfType<TextPart>().Any())
+    {
+      <details class="gateway-notice">
+        <summary><span class="notice-dot" aria-hidden="true"></span><span class="notice-title">@notice</span></summary>
+        <div class="notice-body">
+          @foreach (var part in Message.Parts.OfType<TextPart>())
+          {
+            <TextPartView Part="part" Version="part.Version" Streaming="false" />
+          }
+        </div>
+      </details>
+    }
+    else
+    {
+      <div class="gateway-notice"><span class="notice-dot" aria-hidden="true"></span><span class="notice-title">@notice</span></div>
+    }
+  }
   else if (Message.Role == ChatRole.System)
   {
     <div class="system-note">@Message.PlainText</div>

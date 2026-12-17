@@ -1,6 +1,6 @@
 @using Mercury.Core.Sessions
 @inject TabStore Tabs
-@inject ChatsService Chats
+@inject GatewayPool Pool
 @inject ChatWindows Windows
 @inject IJSRuntime JS
 
@@ -36,7 +36,7 @@
     }
     else
     {
-      var session = new SessionRef(row.Profile, row.Id);
+      var session = row.Ref;
       var inTab = Tabs.FindBySession(session) is not null;
       <button role="menuitem" data-action="open-tab" disabled="@inTab" @onclick="() => Run(OpenInTab)">
         <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 9h18M8 5v4"/></svg>
@@ -46,7 +46,8 @@
         <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 8h18"/></svg>
         New window @if (Windows.IsOpen(session)) { <span class="hint">Open</span> }
       </button>
-      <button role="menuitem" data-action="terminal" @onclick="() => Run(OpenInTerminal)">
+      @* The terminal opens on this Mac, so a remote's chat (stored on that machine) can't resume there. *@
+      <button role="menuitem" data-action="terminal" disabled="@(row.Gateway != GatewayRegistry.LocalId)" @onclick="() => Run(OpenInTerminal)">
         <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 10 3 2-3 2M12 15h5"/></svg>
         Open in terminal
       </button>
@@ -90,6 +91,9 @@
 }
 
 @code {
+    // The row's own machine runs its actions; this device's list and a remote's are separate.
+    private ChatsService Chats => Pool.ChatsFor(Row!.Gateway) ?? throw new GatewayDisconnectedException("Not connected to that machine");
+
     /// <summary>The chat the menu is open for; null when closed.</summary>
     [Parameter] public SessionRow? Row { get; set; }
     [Parameter] public double X { get; set; }
@@ -134,13 +138,13 @@
 
     private Task OpenInTab()
     {
-        Tabs.OpenSession(new SessionRef(Row!.Profile, Row.Id), Row.DisplayTitle);
+        Tabs.OpenSession(Row!.Ref, Row.DisplayTitle);
         return Task.CompletedTask;
     }
 
     private Task NewWindow()
     {
-        Windows.Open(new SessionRef(Row!.Profile, Row.Id), Row.DisplayTitle);
+        Windows.Open(Row!.Ref, Row.DisplayTitle);
         return Task.CompletedTask;
     }
 
@@ -172,7 +176,7 @@
         await Run(async () =>
         {
             await Chats.RunActionAsync(row.Profile, a => a.RenameAsync(row.Profile, row.Id, title));
-            if (title.Trim().Length > 0) Tabs.SetTitle(new SessionRef(row.Profile, row.Id), title.Trim());
+            if (title.Trim().Length > 0) Tabs.SetTitle(row.Ref, title.Trim());
             await OnNotice.InvokeAsync(("Renamed", false));
         });
     }
@@ -182,7 +186,7 @@
         var row = Row!;
         string branched = "";
         await Chats.RunActionAsync(row.Profile, async a => branched = await a.BranchAsync(row.Profile, row.Id));
-        Tabs.OpenSession(new SessionRef(row.Profile, branched), $"{row.DisplayTitle} (branch)");
+        Tabs.OpenSession(new SessionRef(row.Profile, branched, row.Gateway), $"{row.DisplayTitle} (branch)");
     }
 
     private async Task Export()
@@ -221,6 +225,6 @@
     // An archived or deleted chat leaves the open tabs too, as it left the list.
     private void CloseEverywhere(SessionRow row)
     {
-        if (Tabs.FindBySession(new SessionRef(row.Profile, row.Id)) is { } tab) Tabs.Close(tab.Id);
+        if (Tabs.FindBySession(row.Ref) is { } tab) Tabs.Close(tab.Id);
     }
 }

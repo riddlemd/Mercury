@@ -9,7 +9,7 @@ namespace Mercury.Core.Sessions;
 /// The catalog's data from the local gateway owner: the roster over the socket (<c>profiles.list</c>), each
 /// profile's recents from the REST sidebar route (as the reference client), live status from <c>session.active_list</c>.
 /// </summary>
-public sealed class GatewaySessionSource(GatewayChannel channel, NativeHttpClient http) : ISessionSource
+public sealed class GatewaySessionSource(GatewayChannel channel, IRestClient http, string gateway = GatewayRegistry.LocalId) : ISessionSource
 {
     /// <summary>Not conversations: tool integrations, one-shot runs and sub-agents (the reference client hides the same).</summary>
     internal const string ExcludedSources = "acp,kanban,oneshot,subagent,tool";
@@ -27,7 +27,7 @@ public sealed class GatewaySessionSource(GatewayChannel channel, NativeHttpClien
         var response = await http.GetAsync(path, profile.Home, etag, ct).ConfigureAwait(false);
         return response.NotModified
             ? new SidebarPage([], response.ETag, true, false, null)
-            : ParseSidebar(response.Body, profile.Name) with { ETag = response.ETag };
+            : ParseSidebar(response.Body, profile.Name, gateway) with { ETag = response.ETag };
     }
 
     public async Task<IReadOnlyDictionary<string, SessionStatus>> ActiveAsync(ProfileInfo profile, CancellationToken ct)
@@ -53,7 +53,7 @@ public sealed class GatewaySessionSource(GatewayChannel channel, NativeHttpClien
         return [.. list.OrderByDescending(p => p.IsDefault).ThenBy(p => p.Label, StringComparer.CurrentCultureIgnoreCase)];
     }
 
-    internal static SidebarPage ParseSidebar(JsonNode? body, string profile)
+    internal static SidebarPage ParseSidebar(JsonNode? body, string profile, string gateway = GatewayRegistry.LocalId)
     {
         var recents = body?["recents"];
         if (recents?["failed"]?.GetValueKind() == JsonValueKind.True)
@@ -68,7 +68,7 @@ public sealed class GatewaySessionSource(GatewayChannel channel, NativeHttpClien
                 LastActive: Unix(r["last_active"] ?? r["started_at"]),
                 MessageCount: Int(r["message_count"]) ?? 0,
                 Pinned: r["pinned"]?.GetValueKind() == JsonValueKind.True,
-                Unread: r["unread"]?.GetValueKind() == JsonValueKind.True));
+                Unread: r["unread"]?.GetValueKind() == JsonValueKind.True) { Gateway = gateway });
         }
         var truncated = recents?["profiles_truncated"]?[profile]?.GetValueKind() == JsonValueKind.True;
         var total = Int(recents?["profiles_usage"]?[profile]?["sessions"]);

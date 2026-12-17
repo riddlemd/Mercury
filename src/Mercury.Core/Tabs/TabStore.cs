@@ -1,13 +1,14 @@
 namespace Mercury.Core.Tabs;
 
-/// <summary>A stored session on this device: the profile that owns it and its id.</summary>
-public sealed record SessionRef(string Profile, string SessionId);
+/// <summary>A stored session: the gateway holding it (<c>local</c> is this device), the profile that owns it, its id.</summary>
+public sealed record SessionRef(string Profile, string SessionId, string Gateway = Mercury.Core.Gateway.GatewayRegistry.LocalId);
 
 /// <summary>
 /// One chat tab. <see cref="Id"/> is the tab's identity for its whole life; <see cref="Session"/> is null
 /// for a new chat until its first prompt mints a session, so a tab never changes identity when that happens.
 /// </summary>
-public sealed record ChatTab(Guid Id, string Profile, SessionRef? Session, string Title, string Draft);
+public sealed record ChatTab(Guid Id, string Profile, SessionRef? Session, string Title, string Draft,
+    string Gateway = Mercury.Core.Gateway.GatewayRegistry.LocalId);
 
 /// <summary>
 /// The open chat tabs and which is active. Rules: a session is open in at most one tab (opening it again
@@ -42,12 +43,12 @@ public sealed class TabStore
             _activeId = existing.Id;
             return existing;
         }
-        return InsertAndActivate(new ChatTab(Guid.NewGuid(), session.Profile, session, title, ""));
+        return InsertAndActivate(new ChatTab(Guid.NewGuid(), session.Profile, session, title, "", session.Gateway));
     });
 
-    /// <summary>Opens a new, session-less chat for <paramref name="profile"/>.</summary>
-    public ChatTab NewChat(string profile, string title = "New chat") =>
-        Mutate(() => InsertAndActivate(new ChatTab(Guid.NewGuid(), profile, null, title, "")));
+    /// <summary>Opens a new, session-less chat for <paramref name="profile"/> on <paramref name="gateway"/>.</summary>
+    public ChatTab NewChat(string profile, string title = "New chat", string gateway = Mercury.Core.Gateway.GatewayRegistry.LocalId) =>
+        Mutate(() => InsertAndActivate(new ChatTab(Guid.NewGuid(), profile, null, title, "", gateway)));
 
     /// <summary>
     /// A new chat's first prompt minted <paramref name="session"/>. If another tab already shows that session
@@ -63,7 +64,7 @@ public sealed class TabStore
             _tabs.RemoveAt(dup);
             index = IndexOf(tabId);
         }
-        _tabs[index] = _tabs[index] with { Session = session, Profile = session.Profile };
+        _tabs[index] = _tabs[index] with { Session = session, Profile = session.Profile, Gateway = session.Gateway };
         return true;
     });
 

@@ -6,7 +6,7 @@ using Mercury.Core.Tabs;
 namespace Mercury.Core.Sessions;
 
 /// <summary>
-/// Owns the <see cref="SessionCatalog"/> for the current gateway connection: builds it when the gateway connects,
+/// Owns the <see cref="SessionCatalog"/> for one gateway connection (this device's or a remote's): builds it when it connects,
 /// feeds it <c>sessions.changed</c>, polls live status, and keeps open tabs' titles in step with the panel.
 /// </summary>
 public sealed class ChatsService : IAsyncDisposable
@@ -16,12 +16,14 @@ public sealed class ChatsService : IAsyncDisposable
     private readonly TimeSpan _busyPoll;
     private readonly TimeSpan _idlePoll;
     private readonly CancellationTokenSource _stop = new();
-    private NativeHttpClient? _http;
+    private IRestClient? _http;
     private Task? _poller;
 
-    public ChatsService(GatewayService gateway, TabStore tabs, TimeSpan? busyPoll = null, TimeSpan? idlePoll = null)
+    public ChatsService(GatewayService gateway, TabStore tabs, TimeSpan? busyPoll = null, TimeSpan? idlePoll = null,
+        string gatewayId = GatewayRegistry.LocalId)
     {
         _gateway = gateway;
+        GatewayId = gatewayId;
         _tabs = tabs;
         _busyPoll = busyPoll ?? TimeSpan.FromSeconds(3);
         _idlePoll = idlePoll ?? TimeSpan.FromSeconds(20);
@@ -31,7 +33,12 @@ public sealed class ChatsService : IAsyncDisposable
 
     public SessionCatalog? Catalog { get; private set; }
 
-    /// <summary>The chat actions menu's gateway calls; null until connected to a local gateway.</summary>
+    /// <summary>The gateway this list belongs to; <c>local</c> is this device.</summary>
+    public string GatewayId { get; }
+
+    public GatewayService Gateway => _gateway;
+
+    /// <summary>The chat actions menu's gateway calls; null until connected.</summary>
     public SessionActions? Actions { get; private set; }
 
     /// <summary>Runs a chat action, then re-reads that profile's list so the panel shows the result at once.</summary>
@@ -48,9 +55,12 @@ public sealed class ChatsService : IAsyncDisposable
     private void OnGatewayChanged()
     {
         if (_gateway.State != GatewayState.Connected || Catalog is not null) return;
-        if (_gateway.Channel is not { LocalEndpoint: { } endpoint } channel) return; // Remote servers: not yet.
-        _http = new NativeHttpClient(endpoint);
-        var catalog = new SessionCatalog(new GatewaySessionSource(channel, _http));
+        if (_gateway.Channel is not { } channel) return;
+        // A remote has one credential for all its profiles; this device mints a REST ticket per profile home.
+        _http = _gateway.Target is GatewayTarget.Remote remote ? new RemoteHttpClient(remote)
+            : channel.LocalEndpoint is { } endpoint ? new NativeHttpClient(endpoint) : null;
+        if (_http is null) return;
+        var catalog = new SessionCatalog(new GatewaySessionSource(channel, _http, GatewayId));
         catalog.Changed += OnCatalogChanged;
         channel.EventReceived += OnEvent;
         var http = _http;
@@ -104,10 +114,19 @@ public sealed class ChatsService : IAsyncDisposable
     private void OnCatalogChanged()
     {
         if (Catalog is { } catalog)
-            foreach (var tab in _tabs.Tabs)
-                if (tab.Session is { } s && catalog.FindRow(s.Profile, s.SessionId) is { } row)
-                    _tabs.SetTitle(s, row.DisplayTitle);
+            foreach (var (session, title) in Retitles(_tabs.Tabs, GatewayId, catalog.FindRow))
+                _tabs.SetTitle(session, title);
         Changed?.Invoke();
+    }
+
+    /// <summary>The open tabs whose chat this gateway's list names, with that name. Only this gateway's tabs: the same
+    /// session id on another machine is a different chat.</summary>
+    internal static IEnumerable<(SessionRef Session, string Title)> Retitles(
+        IEnumerable<ChatTab> tabs, string gatewayId, Func<string, string, SessionRow?> findRow)
+    {
+        foreach (var tab in tabs)
+            if (tab.Session is { } s && s.Gateway == gatewayId && findRow(s.Profile, s.SessionId) is { } row)
+                yield return (s, row.DisplayTitle);
     }
 
     public async ValueTask DisposeAsync()
