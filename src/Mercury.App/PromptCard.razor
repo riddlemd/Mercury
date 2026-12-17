@@ -1,133 +1,180 @@
 @implements IDisposable
 
-@* The agent is blocked on the person. Pinned with the composer, so it is never scrolled out of sight. *@
-<div class="prompt-card kind-@Prompt.Kind.ToString().ToLowerInvariant()" role="alertdialog" aria-label="@Title" data-prompt="@Prompt.Id">
-  <div class="prompt-head">
-    <span class="prompt-icon" aria-hidden="true">
-      @if (Prompt.Kind == PromptKind.Approval)
-      {
-        <svg viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/><path d="M12 8v5M12 16.5v.01"/></svg>
-      }
-      else
-      {
-        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 16.5v.01"/></svg>
-      }
-    </span>
-    <span class="prompt-title">@Title</span>
-    @if (Remaining is { } left)
-    {
-      <span class="prompt-deadline" title="The agent stops waiting after this">@left</span>
-    }
-  </div>
-
-  @if (Prompt.Kind == PromptKind.Approval)
-  {
-    @if (Prompt.Description is { } description)
-    {
-      <p class="prompt-description">@description</p>
-    }
-    @if (Prompt.Command is { } command)
-    {
-      <pre class="prompt-command">@command</pre>
-    }
-    <div class="prompt-actions">
-      @foreach (var choice in Prompt.Choices)
-      {
-        <button class="prompt-choice @(choice == "deny" ? "deny" : choice == "once" ? "primary" : "")" data-choice="@choice" disabled="@_sent"
-                @onclick="() => Approve(choice)">@PendingPrompt.ChoiceLabel(choice)</button>
-      }
+@* The agent is blocked on the person. Pinned with the composer, so it is never scrolled out of sight; drawn like the
+   reference client's cards: a quiet heading, the command or questions, and the answers at the bottom right. *@
+@if (Prompt.Kind == PromptKind.Approval)
+{
+  <article class="prompt-card approval" role="alertdialog" aria-label="Approval needed" data-prompt="@Prompt.Id" data-approval-stack>
+    <div class="pc-head">
+      <svg class="pc-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 10 3 2-3 2M12 15h5"/></svg>
+      <span>@Prompt.Heading</span>
+      <span class="pc-meta">
+        @if (Total > 1) { <span>@Position / @Total</span> }
+        @if (Remaining is { } left) { <span title="The agent stops waiting after this">@left</span> }
+      </span>
     </div>
-  }
-  else
-  {
-    @foreach (var question in Prompt.Questions)
+    @if (Prompt.Details.Length > 0)
     {
-      <div class="prompt-question" data-question="@question.Id">
-        <p class="prompt-description">@question.Question</p>
-        @if (question.Choices.Count > 0)
-        {
-          <div class="prompt-options">
-            @foreach (var option in question.Choices)
-            {
-              var picked = Picked(question.Id).Contains(option);
-              <button class="prompt-option @(picked ? "picked" : "")" data-option="@option" disabled="@_sent"
-                      @onclick="() => Pick(question, option)">@option</button>
-            }
-          </div>
-        }
-        <input class="prompt-input" placeholder="@(question.Choices.Count > 0 ? "Or type your own answer" : "Type your answer")" disabled="@_sent"
-               value="@(_typed.GetValueOrDefault(question.Id) ?? "")" @oninput="e => Type(question.Id, e)"
-               @onkeydown="OnKey" />
+      <pre class="pc-command">@Prompt.Details</pre>
+    }
+    @if (_confirmAlways)
+    {
+      <div class="pc-confirm">
+        <p class="pc-confirm-title">Always allow this command?</p>
+        <p class="pc-confirm-text">This adds the “@(Prompt.Description ?? Prompt.Command)” pattern to your permanent allowlist (~/.hermes/config.yaml). Hermes won’t ask again for commands like this — in this session or any future one.</p>
+        <div class="pc-actions">
+          <button class="pc-btn text" @onclick="() => _confirmAlways = false">Cancel</button>
+          <button class="pc-btn danger" data-choice="always" disabled="@_sent" @onclick='() => Approve("always")'>Always allow</button>
+        </div>
       </div>
     }
-    <div class="prompt-actions">
-      <button class="prompt-choice primary" data-choice="submit" disabled="@(_sent || !AnyAnswer)" @onclick="Submit">Send answer</button>
-      <button class="prompt-choice" data-choice="skip" disabled="@_sent" @onclick="Skip">Skip</button>
+    else
+    {
+      <div class="pc-actions">
+        @if (Has("deny"))
+        {
+          <button class="pc-btn text" data-choice="deny" data-approval-deny disabled="@_sent" @onclick='() => Approve("deny")'>@PendingPrompt.ChoiceLabel("deny")</button>
+        }
+        @if (Has("session") || Has("always"))
+        {
+          <span class="pc-more" data-popup-open="@(_more ? "" : null)">
+            <button class="popup-close" data-popup-close hidden @onclick="() => _more = false"></button>
+            <button class="pc-btn secondary" aria-haspopup="menu" disabled="@_sent" @onclick="() => _more = !_more">
+              Always allow…
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            @if (_more)
+            {
+              <div class="pc-menu" role="menu">
+                @if (Has("session"))
+                {
+                  <button role="menuitem" data-choice="session" @onclick='() => Approve("session")'>Allow this session</button>
+                }
+                @if (Has("always"))
+                {
+                  <button role="menuitem" data-choice="always-menu" @onclick="() => { _more = false; _confirmAlways = true; }">Always allow…</button>
+                }
+                @if (Has("deny"))
+                {
+                  <button role="menuitem" class="danger" @onclick='() => Approve("deny")'>Reject</button>
+                }
+              </div>
+            }
+          </span>
+        }
+        <button class="pc-btn primary" data-choice="once" data-approval-run disabled="@_sent" @onclick='() => Approve("once")'>
+          @PendingPrompt.ChoiceLabel("once") <span class="pc-key" aria-hidden="true">↵</span>
+        </button>
+      </div>
+    }
+  </article>
+}
+else
+{
+  <div class="prompt-clarify" data-prompt="@Prompt.Id">
+    <article class="prompt-card clarify" role="alertdialog" aria-label="Question from Hermes">
+      <div class="pc-head quiet">
+        <span>@(Prompt.Questions.Count == 1 ? "1 question" : $"{Answered} of {Prompt.Questions.Count} answered")</span>
+        <span class="pc-meta">
+          @if (Remaining is { } left) { <span title="The agent stops waiting after this">@left</span> }
+          <svg class="pc-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v10H9l-4 4z"/><path d="M10.5 8.6a1.6 1.6 0 1 1 2.2 1.5c-.5.2-.7.6-.7 1.1M12 13.2v.01"/></svg>
+        </span>
+      </div>
+      @foreach (var question in Prompt.Questions)
+      {
+        var stage = Stage(question.Id);
+        <div class="pc-question" data-question="@question.Id">
+          <div class="pc-question-head">
+            <span class="pc-question-text">@question.Question</span>
+            @if (question.Choices.Count > 0)
+            {
+              <span class="pc-hint">@(question.MultiSelect ? "Select all that apply" : "Pick one")</span>
+            }
+          </div>
+          @if (question.Choices.Count > 0)
+          {
+            <div class="pc-options" role="group">
+              @for (var i = 0; i < question.Choices.Count; i++)
+              {
+                var option = question.Choices[i];
+                var (text, recommended) = PendingPrompt.SplitRecommended(option);
+                var picked = stage.IsPicked(option);
+                <button class="pc-option @(picked ? "picked" : "")" data-option="@option" aria-pressed="@(picked ? "true" : "false")" disabled="@_sent"
+                        @onclick="() => stage.Pick(question, option)">
+                  <span class="pc-letter">@PendingPrompt.LetterFor(i)</span>
+                  <span class="pc-option-text">@text@if (recommended) { <span class="pc-recommended"> @PendingPrompt.RecommendedTag</span> }</span>
+                </button>
+              }
+              <label class="pc-option other @(stage.Other && stage.Draft.Trim().Length > 0 || question.MultiSelect && stage.Draft.Trim().Length > 0 ? "picked" : "")">
+                <span class="pc-letter">@PendingPrompt.LetterFor(question.Choices.Count)</span>
+                <textarea class="pc-input" rows="1" placeholder="Other (type your answer)" disabled="@_sent" value="@stage.Draft"
+                          @oninput="e => stage.Type(question, e.Value?.ToString() ?? string.Empty)" @onkeydown="OnKey"></textarea>
+              </label>
+            </div>
+          }
+          else
+          {
+            <textarea class="pc-input standalone" rows="1" placeholder="Type your answer…" disabled="@_sent" value="@stage.Draft"
+                      @oninput="e => stage.Type(question, e.Value?.ToString() ?? string.Empty)" @onkeydown="OnKey"></textarea>
+          }
+        </div>
+      }
+    </article>
+    <div class="pc-actions outside">
+      <button class="pc-btn text small" data-choice="skip" disabled="@_sent" @onclick="Skip">Skip</button>
+      <button class="pc-btn primary small" data-choice="submit" disabled="@(_sent || Answered == 0)" @onclick="Submit">
+        Confirm and continue <span class="pc-key" aria-hidden="true">⏎</span>
+      </button>
     </div>
-  }
-</div>
+  </div>
+}
 
 @code {
     [Parameter, EditorRequired] public PendingPrompt Prompt { get; set; } = default!;
     [Parameter, EditorRequired] public ChatSession Session { get; set; } = default!;
+    /// <summary>Which of the waiting prompts this is, and how many wait (the reference client shows "1 / 2").</summary>
+    [Parameter] public int Position { get; set; } = 1;
+    [Parameter] public int Total { get; set; } = 1;
 
-    private readonly Dictionary<string, List<string>> _picked = [];
-    private readonly Dictionary<string, string?> _typed = [];
+    private readonly Dictionary<string, ClarifyStage> _stages = [];
     private bool _sent;
+    private bool _more;
+    private bool _confirmAlways;
     private Timer? _clock;
 
-    private string Title => Prompt.Kind == PromptKind.Approval ? "Approve this action?" : Prompt.Questions.Count > 1 ? "Hermes has questions" : "Hermes has a question";
+    private bool Has(string choice) => Prompt.Choices.Contains(choice);
 
     private string? Remaining => Prompt.Deadline is { } d
         ? Math.Max(0, (int)(d - DateTimeOffset.Now).TotalSeconds) is var s && s < 60 ? $"{s}s" : $"{s / 60}m {s % 60:00}s"
         : null;
 
-    private List<string> Picked(string qid) => _picked.TryGetValue(qid, out var l) ? l : _picked[qid] = [];
+    private ClarifyStage Stage(string qid) => _stages.TryGetValue(qid, out var s) ? s : _stages[qid] = new ClarifyStage();
 
-    private bool AnyAnswer => Prompt.Questions.Any(q => Answer(q) is { Length: > 0 });
-
-    // Typed text wins over picked options: it is what the person wrote last, and the gateway takes one string.
-    private string? Answer(PromptQuestion q) =>
-        _typed.GetValueOrDefault(q.Id) is { } typed && !string.IsNullOrWhiteSpace(typed) ? typed.Trim()
-        : Picked(q.Id) is { Count: > 0 } picks ? string.Join(", ", picks) : null;
+    private int Answered => Prompt.Questions.Count(q => Stage(q.Id).Answer(q) is not null);
 
     protected override void OnInitialized()
     {
         if (Prompt.Deadline is not null) _clock = new Timer(_ => InvokeAsync(StateHasChanged), null, 1000, 1000);
     }
 
-    private void Type(string qid, ChangeEventArgs e) => _typed[qid] = e.Value?.ToString();
-
+    // Enter in an answer field confirms once every question has an answer; Shift+Enter is a new line.
     private void OnKey(KeyboardEventArgs e)
     {
-        if (e.Key == "Enter") Submit();
+        if (e.Key == "Enter" && !e.ShiftKey && Answered == Prompt.Questions.Count) Submit();
     }
 
     private void Approve(string choice)
     {
         _sent = true;
+        _more = false;
         _ = Session.ApproveAsync(Prompt, choice);
-    }
-
-    private void Pick(PromptQuestion question, string option)
-    {
-        var picks = Picked(question.Id);
-        if (question.MultiSelect)
-        {
-            if (!picks.Remove(option)) picks.Add(option);
-            return;
-        }
-        picks.Clear();
-        picks.Add(option);
-        // One question, one choice: the click is the answer, as in the reference client.
-        if (Prompt.Questions.Count == 1) Submit();
     }
 
     private void Submit()
     {
-        if (_sent || !AnyAnswer) return;
+        if (_sent || Answered == 0) return;
         _sent = true;
-        _ = Session.AnswerAsync(Prompt, Prompt.Questions.ToDictionary(q => q.Id, Answer));
+        _ = Session.AnswerAsync(Prompt, Prompt.Questions.ToDictionary(q => q.Id, q => Stage(q.Id).Answer(q)));
     }
 
     private void Skip()

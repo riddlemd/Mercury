@@ -50,9 +50,10 @@
   </button>
   <div class="composer-wrap">
     @* Pinned above the composer, outside the scrolling transcript: wherever the reader is, a working turn shows. *@
-    @foreach (var prompt in _prompts)
+    @* One waiting prompt at a time, as the reference client's card stack; the next shows when this one is answered. *@
+    @if (_prompts.Count > 0)
     {
-      <PromptCard @key="prompt.Id" Prompt="prompt" Session="_session!" />
+      <PromptCard @key="_prompts[0].Id" Prompt="_prompts[0]" Session="_session!" Position="1" Total="_prompts.Count" />
     }
     @if (_queued.Count > 0)
     {

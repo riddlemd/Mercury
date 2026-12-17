@@ -297,10 +297,10 @@ public class ChatPromptTests
     }
 
     [Theory]
-    [InlineData("once", "Allow once")]
+    [InlineData("once", "Run")]
     [InlineData("session", "Allow this session")]
-    [InlineData("always", "Always allow")]
-    [InlineData("deny", "Deny")]
+    [InlineData("always", "Always allow…")]
+    [InlineData("deny", "Reject")]
     [InlineData("view", "View")]
     public void Given_a_choice_When_labelled_Then_it_reads_as_an_action(string choice, string label)
     {

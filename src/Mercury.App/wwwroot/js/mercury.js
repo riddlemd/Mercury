@@ -87,6 +87,7 @@ window.mercury = (() => {
   function onComposerKey(e) {
     const input = e.target;
     if (!input.dataset?.draftTab) return;
+    if (input.value.trim() === '' && approvalKey(e, input.closest('.tabpane'))) return;
     if (onSlashKey(e, input)) return;
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'Escape') { onRecallKey(e, input); return; }
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
@@ -195,6 +196,24 @@ window.mercury = (() => {
   function openModelPicker(tab) {
     document.querySelector(`.tabpane[data-tab="${tab}"] .route-button[data-route=model]`)?.click();
   }
+
+  // An approval card answers to the keyboard as in the reference client: Enter runs the command, Escape rejects it,
+  // from an empty composer or with nothing editable focused. True when the key was the card's.
+  function approvalKey(e, pane) {
+    if ((e.key !== 'Enter' && e.key !== 'Escape') || e.isComposing || e.shiftKey || e.altKey || e.repeat) return false;
+    const stack = (pane ?? document.querySelector('.tabpane.active'))?.querySelector('[data-approval-stack]');
+    const button = stack?.querySelector(e.key === 'Enter' ? '[data-approval-run]:not(:disabled)' : '[data-approval-deny]:not(:disabled)');
+    if (!button || stack.querySelector('[data-popup-open]')) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    button.click();
+    return true;
+  }
+  document.addEventListener('keydown', e => {
+    const t = e.target;
+    if (t?.dataset?.draftTab || t?.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(t?.tagName ?? '')) return;
+    approvalKey(e, null);
+  });
 
   // Up-arrow recall, as in a shell: Up on the first line steps back through this chat's own messages, Down on the
   // last line steps forward, and past the newest (or Escape) the draft that was being typed comes back. Inside a

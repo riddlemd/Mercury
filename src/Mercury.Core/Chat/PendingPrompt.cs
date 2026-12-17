@@ -38,15 +38,38 @@ public sealed record PendingPrompt
     public bool Answers(string? id) =>
         id is not null && (id == Id || id == QueueId || FrameId is JsonValue f && f.ToString() == id);
 
-    /// <summary>What a choice says on its button.</summary>
+    /// <summary>What a choice says, in the reference client's words: Run, Reject, Allow this session, Always allow….</summary>
     public static string ChoiceLabel(string choice) => choice switch
     {
-        "once" => "Allow once",
+        "once" => "Run",
         "session" => "Allow this session",
-        "always" => "Always allow",
-        "deny" => "Deny",
+        "always" => "Always allow…",
+        "deny" => "Reject",
         _ => choice.Length > 0 ? char.ToUpperInvariant(choice[0]) + choice[1..] : choice,
     };
+
+    // A plugin approve rule names a synthetic target ("<tool> (plugin approval rule)") while the real change sits in
+    // the description: the card shows the description then, as it does when there is no command at all.
+    private static readonly System.Text.RegularExpressions.Regex SyntheticCommand = new(@"^<[^>]+> \(", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>The card shows the description instead of the command (no command, or a synthetic one).</summary>
+    public bool ShowsDescription => Command?.Trim() is not { Length: > 0 } command || SyntheticCommand.IsMatch(command);
+
+    /// <summary>The text in the card's box: the command, or the description when that is what explains it.</summary>
+    public string Details => (ShowsDescription ? Description : Command)?.Trim() ?? "";
+
+    /// <summary>The card's small heading.</summary>
+    public string Heading => ShowsDescription ? "Command details" : "Command";
+
+    /// <summary>The agent's marked pick ends with this; the card shows it dimmed after the option.</summary>
+    public const string RecommendedTag = "(Recommended)";
+
+    /// <summary>An option split into what it says and whether the agent recommends it.</summary>
+    public static (string Text, bool Recommended) SplitRecommended(string choice) =>
+        choice.EndsWith(RecommendedTag, StringComparison.Ordinal) ? (choice[..^RecommendedTag.Length].TrimEnd(), true) : (choice, false);
+
+    /// <summary>The letter key of an option: A, B, C ….</summary>
+    public static string LetterFor(int index) => ((char)('A' + index)).ToString();
 
     /// <summary>An <c>approval.request</c>/<c>clarify.request</c> event payload, or a snapshot's <c>prompts</c> entry.</summary>
     public static PendingPrompt? FromEvent(JsonObject? p)
