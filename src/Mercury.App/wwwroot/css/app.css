@@ -369,8 +369,45 @@ body.resizing iframe, body.resizing .tabhost { pointer-events: none; }
 .tool-status { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--success); }
 .tool-card.running .tool-status { width: 10px; height: 10px; background: none; border: 1.5px solid var(--warning); border-right-color: transparent; animation: spin .8s linear infinite; }
 .tool-card.failed .tool-status { background: var(--destructive); }
-.tool-name { flex: none; font: 12.5px var(--font-mono); font-weight: 600; }
-.tool-context { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted-foreground); font: 12.5px var(--font-mono); }
+/* A step reads as a sentence: "Ran  dotnet test", "Edited  ChatSession.cs  +12 −3". */
+.tool-title { flex: none; font-size: 13px; font-weight: 550; }
+.tool-target { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted-foreground); font: 12.5px var(--font-mono); }
+.tool-meta.exit-failed { color: var(--destructive); }
+.diff-stats { font: 12px var(--font-mono); }
+.diff-added { color: var(--diff-add-fg); }
+.diff-removed { color: var(--diff-remove-fg); }
+.tool-command pre { margin: 0; padding: 8px 10px; border-radius: 7px; background: var(--background); font: 12px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
+.prompt-sign { color: var(--muted-foreground); user-select: none; }
+.tool-cwd { margin-top: 3px; color: var(--muted-foreground); font: 11.5px var(--font-mono); overflow-wrap: anywhere; }
+.tool-field { display: flex; gap: 8px; margin: 4px 0; font-size: 12.5px; }
+.tool-field-label { flex: none; min-width: 64px; color: var(--muted-foreground); }
+.tool-field-value { min-width: 0; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 12px; }
+.tool-error { margin: 6px 0; padding: 6px 10px; border-radius: 7px; background: color-mix(in srgb, var(--destructive) 12%, transparent); color: var(--destructive); font: 12px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tool-detail > * + * { margin-top: 8px; }
+.tool-raw summary { color: var(--muted-foreground); font-size: 11.5px; cursor: pointer; user-select: none; }
+/* A file a step touched: a link that opens it, a button that shows it in Finder, a thumbnail for an image. */
+.tool-file { display: flex; flex-direction: column; gap: 6px; }
+.file-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.file-icon { flex: none; width: 14px; height: 14px; fill: none; stroke: var(--muted-foreground); stroke-width: 1.8; stroke-linejoin: round; }
+.file-link { min-width: 0; padding: 0; border: 0; background: none; color: var(--primary); font: 12px var(--font-mono); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.file-link:hover { text-decoration: underline; text-underline-offset: 2px; }
+.file-path { min-width: 0; color: var(--muted-foreground); font: 12px var(--font-mono); overflow-wrap: anywhere; cursor: help; }
+.file-problem { color: var(--destructive); font-size: 12px; }
+.file-thumb { align-self: flex-start; padding: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--background); overflow: hidden; cursor: zoom-in; }
+.file-thumb img { display: block; max-width: min(360px, 100%); max-height: 220px; }
+.tool-raw[open] summary { margin-bottom: 4px; }
+/* An edit's change, coloured like a code review: added lines green, removed red, numbered by the file. */
+.diff-view { max-height: 360px; overflow: auto; border: 1px solid var(--border); border-radius: 7px; background: var(--background); font: 12px/1.55 var(--font-mono); }
+.diff-line { display: flex; min-width: max-content; border-left: 2px solid transparent; }
+.diff-line.add { border-left-color: var(--diff-add-border); background: var(--diff-add-bg); color: var(--diff-add-fg); }
+.diff-line.remove { border-left-color: var(--diff-remove-border); background: var(--diff-remove-bg); color: var(--diff-remove-fg); }
+.diff-line.gap { justify-content: center; padding: 1px 0; color: var(--muted-foreground); background: var(--muted); }
+.diff-no { flex: none; width: 44px; padding-right: 10px; text-align: right; color: var(--muted-foreground); opacity: .7; user-select: none; }
+.diff-text { padding-right: 12px; white-space: pre; }
+:root { --diff-add-bg: rgb(46 160 67 / .15); --diff-add-border: #2ea043; --diff-add-fg: #aff5b4; --diff-remove-bg: rgb(248 81 73 / .15); --diff-remove-border: #f85149; --diff-remove-fg: #ffdcd7; }
+@media (prefers-color-scheme: light) {
+  :root { --diff-add-bg: #e6ffec; --diff-add-border: #2ea043; --diff-add-fg: #116329; --diff-remove-bg: #ffebe9; --diff-remove-border: #cf222e; --diff-remove-fg: #82071e; }
+}
 .tool-meta { flex: none; margin-left: auto; color: var(--muted-foreground); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .tool-card .chevron { flex: none; }
 .tool-card.open .chevron { transform: none; }

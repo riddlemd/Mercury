@@ -116,6 +116,7 @@ public sealed class TurnReducer(List<ChatMessage> messages)
                 tool.Status = p?["is_error"]?.GetValueKind() == JsonValueKind.True ? ToolStatus.Failed : ToolStatus.Done;
                 tool.Result = Str(p, "result_text") ?? Str(p, "summary") ?? (p?["result"] is { } r ? AsText(r) : tool.Result);
                 tool.DurationS = JsonNumber.Read(p?["duration_s"]) ?? tool.DurationS;
+                tool.InlineDiff = Str(p, "inline_diff") ?? Str(p?["tool_result_metadata"] as JsonObject, "inline_diff") ?? tool.InlineDiff;
                 tool.Context ??= Str(p, "context");
                 owner.Touch(tool);
                 return TurnChange.Structure;

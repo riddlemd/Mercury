@@ -1,45 +1,106 @@
 <div class="tool-card @StatusClass @(_open ? "open" : "")">
-  <button class="tool-head" @onclick="() => _open = !_open" aria-expanded="@(_open ? "true" : "false")">
+  <button class="tool-head" @onclick="() => _open = !_open" aria-expanded="@(_open ? "true" : "false")" title="@View.Target">
     <span class="tool-status" aria-label="@Part.Status"></span>
-    <span class="tool-name">@DisplayName</span>
-    @if (!string.IsNullOrWhiteSpace(Part.Context))
+    <span class="tool-title">@View.Title</span>
+    @if (View.Target is { Length: > 0 } target)
     {
-      <span class="tool-context">@Part.Context</span>
+      <span class="tool-target">@target</span>
     }
-    <span class="tool-meta">@Meta</span>
+    @if (View.Diff is { } stats && Part.Status != ToolStatus.Running)
+    {
+      var (added, removed) = Diff.Stats(stats);
+      <span class="tool-meta diff-stats"><span class="diff-added">+@added</span> <span class="diff-removed">−@removed</span></span>
+    }
+    else if (View.Meta is { } meta)
+    {
+      <span class="tool-meta @(View.ExitCode is not null and not 0 ? "exit-failed" : "")">@meta</span>
+    }
     <svg class="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
   </button>
   @if (_open)
   {
     <div class="tool-detail">
-      @if (!string.IsNullOrEmpty(Part.Args))
+      @if (View.Command is { } command)
       {
-        <div class="tool-label">Input</div>
-        <pre>@Pretty(Part.Args)</pre>
+        @* The command as it ran: the part of a shell step that matters. *@
+        <div class="tool-command">
+          <pre><span class="prompt-sign">@(Part.Name == "terminal" ? "$" : "›")</span> @command</pre>
+          @if (View.WorkingDirectory is { } dir)
+          {
+            <div class="tool-cwd">in @dir</div>
+          }
+        </div>
       }
-      <div class="tool-label">Output</div>
-      @if (Ansi.TerminalOutput(Part.Name, Part.Result) is { } terminal)
+      @foreach (var file in View.Files)
       {
-        @* A shell's output as the terminal printed it: colours kept, escape codes never shown raw. *@
-        <pre class="terminal-output">@foreach (var run in Ansi.Parse(Clip(terminal)))
+        <FileLink @key="file.Path" File="file" />
+      }
+      @foreach (var field in View.Fields)
+      {
+        <div class="tool-field"><span class="tool-field-label">@field.Label</span><span class="tool-field-value">@field.Value</span></div>
+      }
+      @if (View.Diff is { } diff)
+      {
+        <div class="diff-view" role="group" aria-label="Changes">
+          @foreach (var line in diff)
+          {
+            @if (line.Kind == DiffKind.Gap)
+            {
+              <div class="diff-line gap">⋯</div>
+            }
+            else
+            {
+              <div class="diff-line @KindClass(line.Kind)"><span class="diff-no">@(line.NewNo ?? line.OldNo)</span><span class="diff-text">@line.Text</span></div>
+            }
+          }
+        </div>
+      }
+      @if (View.Error is { } error)
+      {
+        <div class="tool-error">@error</div>
+      }
+      @if (View.Output is { } text)
+      {
+        @if (View.OutputIsTerminal)
         {
-          @if (run.Bold || run.Color is not null)
+          @* A shell's output as the terminal printed it: colours kept, escape codes never shown raw. *@
+          <pre class="terminal-output">@foreach (var run in Ansi.Parse(text))
           {
-            <span class="@(run.Bold ? "ansi-bold" : "") @(run.Color is { } c ? $"ansi-{c}" : "")">@run.Text</span>
-          }
-          else
+            @if (run.Bold || run.Color is not null)
+            {
+              <span class="@(run.Bold ? "ansi-bold" : "") @(run.Color is { } c ? $"ansi-{c}" : "")">@run.Text</span>
+            }
+            else
+            {
+              <text>@run.Text</text>
+            }
+          }</pre>
+        }
+        else
+        {
+          <pre class="tool-output">@text</pre>
+        }
+      }
+      else if (Part.Status == ToolStatus.Running && View.Diff is null)
+      {
+        <p class="muted tool-none">Running…</p>
+      }
+      @if (!string.IsNullOrEmpty(Part.Args) || !string.IsNullOrEmpty(Part.Result))
+      {
+        @* Everything the call carried, for when the summary above isn't enough. *@
+        <details class="tool-raw">
+          <summary>Raw details</summary>
+          @if (!string.IsNullOrEmpty(Part.Args))
           {
-            <text>@run.Text</text>
+            <div class="tool-label">Input</div>
+            <pre>@Pretty(Part.Args)</pre>
           }
-        }</pre>
-      }
-      else if (!string.IsNullOrEmpty(Part.Result))
-      {
-        <pre>@Clip(Pretty(Part.Result))</pre>
-      }
-      else
-      {
-        <p class="muted tool-none">@(Part.Status == ToolStatus.Running ? "Running…" : "Not kept in the stored transcript.")</p>
+          @if (!string.IsNullOrEmpty(Part.Result))
+          {
+            <div class="tool-label">Output</div>
+            <pre>@Clip(Pretty(Part.Result))</pre>
+          }
+        </details>
       }
     </div>
   }
@@ -52,19 +113,24 @@
     [Parameter] public int Version { get; set; }
 
     private bool _open;
+    private bool _diffShown;
+    private ToolView View = null!;
     private (ToolPart?, int, bool) _rendered = (null, -1, false);
 
-    // MCP tools arrive as "mcp__server__tool"; show the tool's own name.
-    private string DisplayName => Part.Name.StartsWith("mcp__", StringComparison.Ordinal) ? Part.Name.Split("__")[^1] : Part.Name;
+    protected override void OnParametersSet()
+    {
+        View = ToolViews.For(Part);
+        // A finished edit opens on its diff once (the reference client's default): the change is what was delivered.
+        if (!_diffShown && View.Diff is not null && Part.Status == ToolStatus.Done)
+        {
+            _open = true;
+            _diffShown = true;
+        }
+    }
 
     private string StatusClass => Part.Status switch { ToolStatus.Running => "running", ToolStatus.Failed => "failed", _ => "done" };
 
-    private string Meta => Part.Status switch
-    {
-        ToolStatus.Running => "running",
-        ToolStatus.Failed => "failed",
-        _ => Part.DurationS is { } s ? (s < 1 ? $"{s * 1000:0} ms" : $"{s:0.0} s") : "",
-    };
+    private static string KindClass(DiffKind kind) => kind switch { DiffKind.Add => "add", DiffKind.Remove => "remove", _ => "context" };
 
     private static string Pretty(string text)
     {

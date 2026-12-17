@@ -1,0 +1,87 @@
+@* A file a step touched, as a link: it opens in the app that opens it, and can be shown in Finder. A looked-at image
+   shows a thumbnail. A file on another machine, or gone from this one, is plain text saying why. *@
+<div class="tool-file @(File.IsImage && _thumb is not null ? "has-thumb" : "")">
+  @if (_thumb is { } thumb)
+  {
+    <button type="button" class="file-thumb" title="Open @Shown" @onclick="Open"><img src="@thumb" alt="@System.IO.Path.GetFileName(_local)" /></button>
+  }
+  <span class="file-row">
+    <svg class="file-icon" viewBox="0 0 24 24">
+      @if (File.IsFolder)
+      {
+        <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+      }
+      else
+      {
+        <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>
+      }
+    </svg>
+    @if (_local is not null)
+    {
+      <button type="button" class="file-link" title="Open @Shown" @onclick="Open">@Shown</button>
+      <button type="button" class="icon-action" aria-label="Show in Finder" title="Show in Finder" @onclick="Reveal">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      </button>
+    }
+    else
+    {
+      <span class="file-path" title="@Why">@Shown</span>
+    }
+    @if (_problem is { } problem)
+    {
+      <span class="file-problem">@problem</span>
+    }
+  </span>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ToolFile File { get; set; } = null!;
+
+    /// <summary>The chat's tab: a file is openable only when its chat runs on this Mac.</summary>
+    [CascadingParameter] public ChatTab? Tab { get; set; }
+
+    private const long MaxThumbBytes = 8 * 1024 * 1024;
+    private static readonly string s_home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+    private string? _local;
+    private string? _thumb;
+    private string? _problem;
+    private ToolFile? _loaded;
+
+    private bool OnThisMac => Tab is null || Tab.Gateway == GatewayRegistry.LocalId;
+
+    // The path as a person reads it: the home folder as "~".
+    private string Shown => _local is { } p && p.StartsWith(s_home + "/", StringComparison.Ordinal) ? "~" + p[s_home.Length..] : File.Path;
+
+    private string Why => !OnThisMac ? $"On {Tab!.Gateway}: open it on that machine" : File.Local(s_home) is null ? "Not a full path" : "Not on this Mac any more";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (ReferenceEquals(_loaded, File) || _loaded == File) return;
+        _loaded = File;
+        _thumb = null;
+        var path = OnThisMac ? File.Local(s_home) : null;
+        _local = path is not null && (System.IO.File.Exists(path) || Directory.Exists(path)) ? path : null;
+        if (_local is null || !File.IsImage) return;
+        try
+        {
+            var info = new FileInfo(_local);
+            if (!info.Exists || info.Length > MaxThumbBytes) return;
+            var bytes = await System.IO.File.ReadAllBytesAsync(_local);
+            if (Attachments.SniffImage(bytes) is { } mime) _thumb = Attachments.DataUrl(mime, bytes);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    private async Task Open()
+    {
+        if (_local is null) return;
+        var error = await Riftway.Shell.OpenPathAsync(_local);
+        _problem = string.IsNullOrEmpty(error) ? null : error;
+    }
+
+    private void Reveal()
+    {
+        if (_local is not null) Riftway.Shell.ShowItemInFolder(_local);
+    }
+}

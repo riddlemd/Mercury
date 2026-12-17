@@ -33,6 +33,9 @@ public sealed class ToolPart : ChatPart
     public ToolStatus Status { get; internal set; }
     public string? Result { get; internal set; }
     public double? DurationS { get; internal set; }
+
+    /// <summary>The gateway's preview of what an edit changed (<c>tool.complete</c>'s <c>inline_diff</c>).</summary>
+    public string? InlineDiff { get; internal set; }
 }
 
 /// <summary>
