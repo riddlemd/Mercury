@@ -15,6 +15,10 @@ window.mercury = (() => {
     document.addEventListener('keydown', e => { if (e.key === 'Escape') closePopups(null); });
     document.addEventListener('pointerdown', onSortDown);
     document.addEventListener('keydown', onSortKey);
+    document.addEventListener('paste', onComposerPaste);
+    document.addEventListener('dragover', onFileDrag);
+    document.addEventListener('dragleave', onFileDragLeave);
+    document.addEventListener('drop', onFileDrop);
     window.addEventListener('click', swallowClickAfterSort, true);
   }
 
@@ -274,7 +278,8 @@ window.mercury = (() => {
 
   function send(input) {
     const text = input.value;
-    if (!text.trim()) return;
+    // Files alone are a message too (the composer's chips carry them; .NET holds the bytes).
+    if (!text.trim() && !Number(input.dataset.attachments)) return;
     const tab = input.dataset.draftTab;
     recall.delete(input);
     input.value = '';
@@ -284,6 +289,77 @@ window.mercury = (() => {
     const scroller = input.closest('.chat')?.querySelector('.transcript');
     if (scroller?._mercury) scroller._mercury.pin();
     app?.invokeMethodAsync('Send', tab, text);
+  }
+
+  // Attachments. A pasted or dropped file's bytes go to the chat's .NET view, which makes the chip and keeps them
+  // until the message is sent; a picked file never passes through here (the native picker gives .NET its path).
+  // Over this size a file can't go at all (file.attach's 256 MB), so it is refused before it is read.
+  const MAX_ATTACH_BYTES = 256 * 1024 * 1024;
+  // The reference client's large-paste threshold: longer text becomes a pasted_content file.
+  const LARGE_PASTE_CHARS = 3000;
+
+  async function attachFiles(chat, files) {
+    const view = chat?._view;
+    if (!view) return;
+    for (const file of files) {
+      if (file.size > MAX_ATTACH_BYTES) {
+        view.invokeMethodAsync('AttachProblem', `${file.name || 'That file'} is too large to attach (the limit is 256 MB).`);
+        continue;
+      }
+      const base64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ''));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      }).catch(() => null);
+      if (base64 === null) view.invokeMethodAsync('AttachProblem', `Couldn't read ${file.name || 'that file'}.`);
+      else await view.invokeMethodAsync('AddFileBytes', file.name || 'image.png', base64);
+    }
+  }
+
+  function onComposerPaste(e) {
+    const input = e.target.closest?.('.composer-input');
+    if (!input) return;
+    const chat = input.closest('.chat');
+    const files = [...(e.clipboardData?.files ?? [])];
+    if (files.length) {
+      e.preventDefault();
+      attachFiles(chat, files);
+      return;
+    }
+    const text = e.clipboardData?.getData('text/plain') ?? '';
+    if (text.length > LARGE_PASTE_CHARS && chat?._view) {
+      e.preventDefault();
+      chat._view.invokeMethodAsync('AddPastedText', text);
+    }
+  }
+
+  const carriesFiles = e => [...(e.dataTransfer?.types ?? [])].includes('Files');
+  let dropChat = null;
+  function setDropChat(chat) {
+    if (dropChat === chat) return;
+    dropChat?.classList.remove('drop-active');
+    dropChat = chat;
+    dropChat?.classList.add('drop-active');
+  }
+  // Every file drag is claimed, so a file let go anywhere never makes the window navigate to it.
+  function onFileDrag(e) {
+    if (!carriesFiles(e)) return;
+    e.preventDefault();
+    const chat = e.target.closest?.('.chat');
+    e.dataTransfer.dropEffect = chat ? 'copy' : 'none';
+    setDropChat(chat);
+  }
+  function onFileDragLeave(e) {
+    // Leaving the window (no element to enter) ends the hint; moving between children doesn't.
+    if (carriesFiles(e) && !e.relatedTarget) setDropChat(null);
+  }
+  function onFileDrop(e) {
+    if (!carriesFiles(e)) return;
+    e.preventDefault();
+    const chat = e.target.closest?.('.chat');
+    setDropChat(null);
+    if (chat) attachFiles(chat, [...e.dataTransfer.files]);
   }
 
   function onClick(e) {
@@ -307,6 +383,9 @@ window.mercury = (() => {
   const PIN_SLACK = 48;
   function attachTranscript(scroller, view, tab) {
     if (!scroller || scroller._mercury) return;
+    // Pastes and drops on this chat hand their files to this view.
+    const chat = scroller.closest('.chat');
+    if (chat) chat._view = view;
     const content = scroller.querySelector('.transcript-content');
     const jump = scroller.parentElement.querySelector('.jump-latest');
     const state = {
@@ -581,5 +660,8 @@ window.mercury = (() => {
     if (input && !document.activeElement?.closest?.('.chats-panel')) input.focus({ preventScroll: true });
   }
 
-  return { init, revealTab, attachTranscript, openModelPicker, fitPopup };
+  // A box that keeps to its end as lines arrive (a subagent's transcript tail).
+  function scrollToEnd(el) { if (el) el.scrollTop = el.scrollHeight; }
+
+  return { init, revealTab, attachTranscript, openModelPicker, fitPopup, scrollToEnd };
 })();

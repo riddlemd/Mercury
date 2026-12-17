@@ -1,0 +1,100 @@
+@inject TabStore Tabs
+@inject ChatWindows Windows
+
+@* The children still working, pinned above the composer (the reference client's status stack): each can be steered,
+   stopped, opened as its own chat, and its live transcript read. A background child outlives the turn that started
+   it, so this stays until it finishes. Nested children sit under their parent. *@
+@if (Items.Count > 0)
+{
+  <div class="subagent-strip">
+    <button class="subagent-head" aria-expanded="@(_open ? "true" : "false")" @onclick="() => _open = !_open">
+      <svg class="subagent-icon" viewBox="0 0 24 24"><circle cx="12" cy="7" r="3"/><circle cx="6" cy="17" r="2.5"/><circle cx="18" cy="17" r="2.5"/><path d="M12 10v3M12 13l-5 2M12 13l5 2"/></svg>
+      <span>@Items.Count @(Items.Count == 1 ? "Subagent" : "Subagents")</span>
+      <svg class="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+    </button>
+    @if (_open)
+    {
+      <div class="subagent-list">
+        @foreach (var (item, level) in SubagentTracker.Tree(Items))
+        {
+          <div class="subagent-item @(item.Id == _selected ? "selected" : "")" style="--level: @level" @key="item.Id">
+            <button class="subagent-line" title="@item.Goal" aria-expanded="@(item.Id == _selected ? "true" : "false")" @onclick="() => Select(item.Id)">
+              <span class="tool-status spin"></span>
+              <span class="subagent-text">
+                <span class="subagent-goal">@item.Goal</span>
+                <span class="subagent-activity">@(item.LastLine ?? (item.Status == SubagentStatus.Queued ? "Queued" : "Waiting for activity"))</span>
+              </span>
+              <Elapsed Since="item.StartedAt" />
+            </button>
+            @if (item.Id == _selected)
+            {
+              <div class="subagent-controls">
+                @if (item.AcceptingSteer)
+                {
+                  <input class="subagent-steer" placeholder="Instructions for this subagent" aria-label="Instructions for this subagent"
+                         @bind="_steer" @bind:event="oninput" @onkeydown="e => OnKey(e, item.Id)" disabled="@_busy" />
+                  <button class="ghost-button" disabled="@(_busy || _steer.Trim().Length == 0)" @onclick="() => Steer(item.Id)">Steer</button>
+                }
+                else
+                {
+                  <span class="subagent-note inline">It's past its last checkpoint and won't take instructions now.</span>
+                }
+                <button class="ghost-button danger" disabled="@_busy" @onclick="() => Stop(item.Id)">Stop</button>
+                @if (item.ChildSessionId is { } child && Tab is { } tab)
+                {
+                  <button class="ghost-button" @onclick="() => SubagentChats.Open(Tabs, Windows, tab, child, item.Goal)">Open chat</button>
+                }
+                @if (_note is { } note)
+                {
+                  <span class="subagent-note">@note</span>
+                }
+              </div>
+              <SubagentTailView @key="item.Id" Session="Session" SubagentId="@item.Id" />
+            }
+          </div>
+        }
+      </div>
+    }
+  </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<SubagentState> Items { get; set; } = [];
+    [Parameter, EditorRequired] public ChatSession Session { get; set; } = null!;
+
+    /// <summary>The parent chat's tab: a child's own chat opens on the same machine and agent.</summary>
+    [Parameter] public ChatTab? Tab { get; set; }
+
+    private bool _open = true;
+    private string? _selected;
+    private string _steer = "";
+    private string? _note;
+    private bool _busy;
+
+    private void Select(string id)
+    {
+        _selected = _selected == id ? null : id;
+        _steer = "";
+        _note = null;
+    }
+
+    private async Task OnKey(KeyboardEventArgs e, string id)
+    {
+        if (e.Key == "Enter" && _steer.Trim().Length > 0) await Steer(id);
+    }
+
+    private async Task Steer(string id)
+    {
+        _busy = true;
+        _note = await Session.SteerSubagentAsync(id, _steer);
+        if (_note.StartsWith("Queued", StringComparison.Ordinal)) _steer = "";
+        _busy = false;
+    }
+
+    private async Task Stop(string id)
+    {
+        _busy = true;
+        _note = await Session.StopSubagentAsync(id);
+        _busy = false;
+    }
+}

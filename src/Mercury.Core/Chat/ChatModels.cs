@@ -44,6 +44,10 @@ public sealed class ChatMessage
     public required string Id { get; init; }
     public required ChatRole Role { get; init; }
     public List<ChatPart> Parts { get; } = [];
+
+    /// <summary>A user message's files and images, shown with it; never part of <see cref="PlainText"/>.</summary>
+    public List<MessageAttachment> Attachments { get; } = [];
+
     public long? RowId { get; internal set; }
     public DateTimeOffset? Timestamp { get; internal set; }
 

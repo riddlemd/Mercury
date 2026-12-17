@@ -47,6 +47,22 @@ public sealed class ChatsService : IAsyncDisposable
     /// <summary>An agent was created, renamed or deleted: the panel re-lists this machine's agents.</summary>
     public Task ReloadAgentsAsync() => Catalog?.LoadAsync(_stop.Token) ?? Task.CompletedTask;
 
+    /// <summary>An image the gateway keeps (a sent attachment) as a data URL, through <c>/api/media</c>, which reads
+    /// only its own media folders; null when it can't be shown.</summary>
+    public async Task<string?> MediaAsync(string profile, string path, CancellationToken ct = default)
+    {
+        if (_http is not { } http) return null;
+        try
+        {
+            var answer = await http.GetAsync($"/api/media?path={Uri.EscapeDataString(path)}", Catalog?.Find(profile)?.Profile.Home, ct: ct).ConfigureAwait(false);
+            return answer.Body?["data_url"] is JsonValue v && v.TryGetValue<string>(out var url) && url.StartsWith("data:image/", StringComparison.Ordinal) ? url : null;
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or HttpRequestException or TaskCanceledException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Runs a chat action, then re-reads that profile's list so the panel shows the result at once.</summary>
     public async Task RunActionAsync(string profile, Func<SessionActions, Task> action)
     {

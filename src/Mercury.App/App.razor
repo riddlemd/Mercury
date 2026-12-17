@@ -84,7 +84,7 @@ else
         Tabs.SetDraft(id, "");
         var command = SlashCommands.Parse(text);
         // A new chat's tab takes its first prompt as a title until the gateway names it; a command is no title.
-        if (command is null && tab is { Session: null, Title: "New chat" })
+        if (command is null && text.Trim().Length > 0 && tab is { Session: null, Title: "New chat" })
             Tabs.SetTitle(id, text.Trim().Length > 48 ? text.Trim()[..48] + "…" : text.Trim());
         _ = RunAsync(session, tab, text);
     }

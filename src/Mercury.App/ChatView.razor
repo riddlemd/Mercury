@@ -38,13 +38,19 @@
             else { <button class="ghost-button" @onclick="LoadOlder">Earlier messages</button> }
           </div>
         }
+        <CascadingValue Value="_tab" IsFixed="true">
+        <CascadingValue Value="_session">
         @foreach (var message in _messages.Skip(_hiddenCount))
         {
           <MessageView @key="message.Id" Message="message" Version="message.Version" />
         }
+        </CascadingValue>
+        </CascadingValue>
       }
     </div>
   </div>
+  @* Shown by the page while files are dragged over this chat. *@
+  <div class="drop-overlay" aria-hidden="true"><span>Drop files to attach</span></div>
   <button class="jump-latest" aria-label="Jump to latest" title="Jump to latest">
     <svg viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
   </button>
@@ -59,14 +65,47 @@
     {
       <QueueStrip Items="_queued" Session="_session!" />
     }
+    @if (_liveSubagents.Count > 0)
+    {
+      <SubagentStrip Items="_liveSubagents" Session="_session!" Tab="_tab" />
+    }
     <TurnActivityView Activity="_activity" Started="_activityStarted" Model="@_session?.Model" />
     @if (_session?.Error is { } error && _session.State == ChatLoadState.Ready)
     {
       <div class="composer-notice">@error</div>
     }
+    @if (_attachProblem is { } problem)
+    {
+      <div class="composer-notice">@problem</div>
+    }
     <div class="composer @(_turnLive ? "busy" : "")">
+      @if (_files.Count > 0)
+      {
+        <div class="composer-files">
+          @foreach (var file in _files)
+          {
+            <span class="composer-file" @key="file.Id" title="@(file.LocalPath ?? file.Name)">
+              @if (file.PreviewUrl is { } preview)
+              {
+                <img src="@preview" alt="" />
+              }
+              else
+              {
+                <span class="composer-file-icon"><FileIcon Kind="file.Kind" /></span>
+              }
+              <span class="composer-file-text"><span class="composer-file-name">@file.Name</span><span class="muted">@Attachments.Size(file.Size)</span></span>
+              <button class="composer-file-remove" title="Remove" aria-label="Remove @file.Name" @onclick="() => Remove(file.Id)">
+                <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+              </button>
+            </span>
+          }
+        </div>
+      }
+      <button class="composer-attach" title="Attach files" aria-label="Attach files" @onclick="PickFiles">
+        <svg viewBox="0 0 24 24"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9-9a3.7 3.7 0 0 1 5.2 5.2l-9 9a1.8 1.8 0 0 1-2.6-2.6l8.3-8.3"/></svg>
+      </button>
       @* Uncontrolled on purpose: typing never round-trips through .NET; the page saves the draft and sends on Enter. *@
-      <textarea class="composer-input" data-draft-tab="@TabId" rows="1" placeholder="@(_turnLive ? "Working… you can type the next message" : "Ask anything")" aria-label="Message">@_initialDraft</textarea>
+      <textarea class="composer-input" data-draft-tab="@TabId" data-attachments="@_files.Count" rows="1" placeholder="@(_turnLive ? "Working… you can type the next message" : "Ask anything")" aria-label="Message">@_initialDraft</textarea>
       @* Model and effort sit left of Send, on the text's own row, as in the reference client. *@
       <RouteBar Session="_session" />
       <div class="composer-actions">
@@ -104,6 +143,9 @@
     private DateTimeOffset? _activityStarted;
     private IReadOnlyList<PendingPrompt> _prompts = [];
     private IReadOnlyList<QueuedPrompt> _queued = [];
+    private IReadOnlyList<ComposerAttachment> _files = [];
+    private IReadOnlyList<SubagentState> _liveSubagents = [];
+    private string? _attachProblem;
     private string _initialDraft = "";
     private bool _dirty = true;
     private int _textQueued;
@@ -143,6 +185,8 @@
         _activityStarted = _session.ActivityStarted;
         _prompts = _session.Prompts;
         _queued = _session.Queued;
+        _files = _session.DraftAttachments;
+        _liveSubagents = [.. _session.Subagents.Where(s => s.Live)];
         _hiddenCount = Math.Max(0, _messages.Count - _window);
     }
 
@@ -203,6 +247,68 @@
     private void Retry() => _ = _session?.OpenAsync();
 
     private void Stop() => _ = _session?.InterruptAsync();
+
+    private void Remove(string id)
+    {
+        _attachProblem = null;
+        _session?.RemoveAttachment(id);
+    }
+
+    /// <summary>The paperclip: the system's file picker, several at once; each file becomes a chip.</summary>
+    private async Task PickFiles()
+    {
+        if (_session is null) return;
+        var picked = await Riftway.Dialog.ShowOpenDialogAsync(new Riftway.OpenDialogOptions
+        {
+            Title = "Attach files", ButtonLabel = "Attach",
+            Properties = Riftway.OpenDialogProperties.OpenFile | Riftway.OpenDialogProperties.MultiSelections,
+        });
+        if (picked.Canceled) return;
+        var problems = new List<string>();
+        foreach (var path in picked.FilePaths)
+        {
+            var (attachment, problem) = await Attachments.FromFileAsync(path);
+            if (Offer(attachment, problem) is { } p) problems.Add(p);
+        }
+        ShowProblems(problems);
+    }
+
+    /// <summary>A file pasted or dropped on this chat, its bytes read by the page.</summary>
+    [JSInvokable]
+    public Task AddFileBytes(string name, string base64) => InvokeAsync(() =>
+    {
+        if (_session is null) return;
+        byte[] bytes;
+        try { bytes = Convert.FromBase64String(base64); }
+        catch (FormatException) { ShowProblems([$"Couldn't read {name}."]); return; }
+        var (attachment, problem) = Attachments.FromBytes(name, bytes);
+        ShowProblems(Offer(attachment, problem) is { } p ? [p] : []);
+    });
+
+    /// <summary>A paste too long for the composer becomes a text file, as in the reference client.</summary>
+    [JSInvokable]
+    public Task AddPastedText(string text) => InvokeAsync(() =>
+    {
+        if (_session is null) return;
+        var (attachment, problem) = Attachments.FromBytes(Attachments.PasteName(DateTimeOffset.Now), System.Text.Encoding.UTF8.GetBytes(text));
+        ShowProblems(Offer(attachment, problem) is { } p ? [p] : []);
+    });
+
+    // The chip joins the composer, or the reason it can't.
+    private string? Offer(ComposerAttachment? attachment, string? problem) =>
+        problem ?? (attachment is null || _session is null ? null : _session.AddAttachment(attachment));
+
+    /// <summary>The page refused a file before reading it (too large to carry at all).</summary>
+    [JSInvokable]
+    public Task AttachProblem(string message) => InvokeAsync(() => ShowProblems([message]));
+
+    private void ShowProblems(IReadOnlyList<string> problems)
+    {
+        _attachProblem = problems.Count == 0 ? null : string.Join(" ", problems);
+        Snapshot();
+        _dirty = true;
+        StateHasChanged();
+    }
 
     public void Dispose()
     {

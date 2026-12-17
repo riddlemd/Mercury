@@ -20,8 +20,23 @@ desktop app: the `tui_gateway` WebSocket RPC and the dashboard REST API.
   open, stream and run actions over that machine's connection. An unreachable remote is retried; a refused token is
   not. Left: a Settings → Gateways page to add and edit remotes from Mercury, reconnecting after a dropped socket,
   and browser (OAuth) sign-in. Protocol notes: [remote-protocol.md](remote-protocol.md).
-- **Subagent work**: show what delegated subagents are doing inside a turn (the reference client's subagent rows,
-  their status and steer box); Mercury shows none of it yet.
+- **Attachments** (done, first cut): the paperclip opens the system picker; pasting an image or file, dropping files
+  on a chat, or pasting more than 3,000 characters of text adds a chip (thumbnail or kind icon, name, size, ×).
+  Images and clips go up as bytes (`image.attach_bytes` / `media.attach_bytes`) and ride `prompt.submit`'s
+  `attachments`; other files go through `file.attach` (by path on this Mac, as bytes to a remote) and lead the text
+  as `@file:` refs. A message with files always queues (never redirects), a slash command refuses them, and a failed
+  staging puts them back in the composer. Sent and stored messages show their files above the bubble (stored images
+  read back through `/api/media`, click for full size). Left: audio/video players in the bubble, folder and URL
+  attach, a file preview pane, keeping chips across a restart. Protocol: [attachments-protocol.md](attachments-protocol.md).
+- **Subagent work** (done, first cut): a `delegate_task` call shows as a card in its turn (one row per task:
+  status glyph, goal, model and time, a live timer, the child's latest activity), never folded into a step run.
+  Live children also sit in a strip above the composer, where each can be steered (`subagent.steer`) or stopped
+  (`subagent.interrupt`); a background child stays there after its turn ends, until it finishes. A reopened chat
+  rebuilds the card from the stored call (rows "ran in the background", as the reference client shows them). Opening
+  a chat re-reads its children (`subagent.list`) and replays their events from the ring, so a child still working
+  after a restart shows again; nested children sit under their parent in the strip; each live child's panel has
+  Open chat (its own stored session in a tab; also the card's goal) and the live transcript tail (`subagent.tail`,
+  every 2 s); a child past its last checkpoint says it won't take instructions. Left: the reference client's
+  separate Agents spawn-tree panel; a running child's own chat shows only its goal until it finishes (the gateway
+  doesn't stream it there; the tail covers that). Protocol: [subagents-protocol.md](subagents-protocol.md).
 - **Bot Chats**: each bot profile's canonical "Bot Chat" (sent apart from the chat list) is not shown anywhere yet.
-- **Internal notifications**: gateway-injected rows (`display_kind`, e.g. background-process notices) show as the
-  person's own messages; they should be styled or hidden as the reference client does.

@@ -121,10 +121,11 @@ public sealed class TurnReducer(List<ChatMessage> messages)
     }
 
     /// <summary>The sent prompt bubble, shown before the gateway confirms it.</summary>
-    public ChatMessage AddPrompt(string text)
+    public ChatMessage AddPrompt(string text, IEnumerable<MessageAttachment>? attachments = null)
     {
         var prompt = new ChatMessage { Id = $"local-{Guid.NewGuid():N}", Role = ChatRole.User, Unconfirmed = true, Timestamp = DateTimeOffset.Now };
         prompt.Parts.Add(new TextPart { Text = text });
+        if (attachments is not null) prompt.Attachments.AddRange(attachments);
         messages.Add(prompt);
         TurnLive = true;
         _promptAt = DateTimeOffset.Now;
@@ -175,11 +176,15 @@ public sealed class TurnReducer(List<ChatMessage> messages)
     /// A queued message's turn started: its bubble joins the transcript, confirmed. A reply still marked live is over
     /// (the gateway starts one turn at a time), and an opened-but-empty reply bubble moves below the prompt.
     /// </summary>
-    public ChatMessage AddStartedPrompt(string text)
+    public ChatMessage AddStartedPrompt(string text, IReadOnlyList<MessageAttachment>? attachments = null)
     {
         if (Live is { Parts.Count: > 0 } stale) SettleBubble(stale, interrupted: false);
         var prompt = new ChatMessage { Id = $"queued-{Guid.NewGuid():N}", Role = ChatRole.User, Timestamp = DateTimeOffset.Now };
-        prompt.Parts.Add(new TextPart { Text = text });
+        // Sent from here, its attachments are known; queued elsewhere, they ride the text as refs. Either way the
+        // refs never show as typed text.
+        var (typed, refs) = Attachments.Split(text);
+        prompt.Parts.Add(new TextPart { Text = typed });
+        prompt.Attachments.AddRange(attachments is { Count: > 0 } ? attachments : refs);
         var at = messages.Count > 0 && messages[^1] is { Role: ChatRole.Assistant, Pending: true, Parts.Count: 0 } ? messages.Count - 1 : messages.Count;
         messages.Insert(at, prompt);
         TurnLive = true;

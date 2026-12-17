@@ -1,0 +1,22 @@
+@implements IDisposable
+
+@* A live elapsed time ("12s", "1m 5s"), ticking once a second on its own so nothing else re-renders. *@
+<span class="elapsed">@Format(DateTimeOffset.Now - Since)</span>
+
+@code {
+    [Parameter, EditorRequired] public DateTimeOffset Since { get; set; }
+
+    private Timer? _timer;
+
+    protected override void OnInitialized() =>
+        _timer = new Timer(_ => InvokeAsync(StateHasChanged), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+
+    /// <summary>The reference client's "Ns" / "Nm Ns" / "Nh Nm".</summary>
+    public static string Format(TimeSpan span)
+    {
+        var s = Math.Max(0, (long)span.TotalSeconds);
+        return s < 60 ? $"{s}s" : s < 3600 ? $"{s / 60}m {s % 60}s" : $"{s / 3600}h {s % 3600 / 60}m";
+    }
+
+    public void Dispose() => _timer?.Dispose();
+}

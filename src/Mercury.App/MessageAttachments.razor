@@ -1,0 +1,51 @@
+@using System.Collections.Concurrent
+@inject GatewayPool Pool
+
+@* A user message's files: images as thumbnails (a click opens them full size), everything else as a chip. *@
+<div class="message-files">
+  @foreach (var item in Items)
+  {
+    var source = Source(item);
+    if (item.Kind == AttachmentKind.Image && source is not null)
+    {
+      <button class="file-thumb" title="@item.Name" aria-label="Open @item.Name" @onclick="() => _open = source">
+        <img src="@source" alt="@item.Name" />
+      </button>
+    }
+    else
+    {
+      <span class="file-chip" title="@(item.Path ?? item.Name)"><FileIcon Kind="item.Kind" /><span class="file-chip-name">@item.Name</span></span>
+    }
+  }
+</div>
+@if (_open is { } open)
+{
+  <div class="lightbox" role="dialog" aria-label="Image" @onclick="() => _open = null">
+    <img src="@open" alt="" />
+  </div>
+}
+
+@code {
+    // Stored images come back through the gateway once per window, not once per render or per tab.
+    private static readonly ConcurrentDictionary<(string Gateway, string Path), Task<string?>> Loaded = new();
+
+    [Parameter, EditorRequired] public IReadOnlyList<MessageAttachment> Items { get; set; } = [];
+
+    /// <summary>The chat's tab: which machine and agent keep the stored images.</summary>
+    [CascadingParameter] public ChatTab? Tab { get; set; }
+
+    private string? _open;
+    private readonly HashSet<string> _awaiting = [];
+
+    private string? Source(MessageAttachment item)
+    {
+        if (item.PreviewUrl is { } preview) return preview;
+        if (item.Kind != AttachmentKind.Image || item.Path is not { } path || Tab is not { } tab) return null;
+        var load = Loaded.GetOrAdd((tab.Gateway, path), key => Pool.ChatsFor(tab.Gateway) is { } chats
+            ? chats.MediaAsync(tab.Profile, key.Path) : Task.FromResult<string?>(null));
+        if (load.IsCompletedSuccessfully) return load.Result;
+        // Paint the thumbnail once it arrives; a failed read stays a chip.
+        if (_awaiting.Add(path)) _ = load.ContinueWith(_ => InvokeAsync(StateHasChanged), TaskScheduler.Default);
+        return null;
+    }
+}

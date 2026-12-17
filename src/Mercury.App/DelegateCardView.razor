@@ -1,0 +1,89 @@
+@inject TabStore Tabs
+@inject ChatWindows Windows
+
+@* A delegate_task call's card: one row per task, as the reference client's delegate.tsx draws it. A goal opens that
+   child's own chat once the gateway has named it. *@
+@if (Rows is { } rows)
+{
+  <div class="delegate-card">
+    @foreach (var (row, i) in rows.Select((r, i) => (r, i)))
+    {
+      <div class="delegate-row @Css(row.Status)" @key="i">
+        <span class="delegate-glyph" title="@Label(row.Status)" aria-label="@Label(row.Status)">
+          @switch (row.Status)
+          {
+            case SubagentStatus.Completed:
+              <svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+              break;
+            case SubagentStatus.Failed or SubagentStatus.Interrupted:
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg>
+              break;
+            case SubagentStatus.Dispatched:
+              <span class="delegate-dot"></span>
+              break;
+            default:
+              <span class="tool-status spin"></span>
+              break;
+          }
+        </span>
+        <div class="delegate-main">
+          <div class="delegate-top">
+            @if (row.ChildSessionId is { } child && Tab is { } tab)
+            {
+              <button class="delegate-goal link" title="Open this subagent's chat: @row.Goal" @onclick="() => SubagentChats.Open(Tabs, Windows, tab, child, row.Goal)">@row.Goal</button>
+            }
+            else
+            {
+              <span class="delegate-goal" title="@row.Goal">@row.Goal</span>
+            }
+            @if (Meta(row) is { Length: > 0 } meta)
+            {
+              <span class="delegate-meta">@meta</span>
+            }
+            @if (row.Status is SubagentStatus.Running or SubagentStatus.Queued && row.StartedAt is { } since)
+            {
+              <Elapsed Since="since" />
+            }
+          </div>
+          @if (row.LastLine is { } line)
+          {
+            <div class="delegate-line" title="@line">@line</div>
+          }
+        </div>
+      </div>
+    }
+  </div>
+}
+else
+{
+  <ToolCard Part="Tool" Version="Tool.Version" />
+}
+
+@code {
+    [Parameter, EditorRequired] public ToolPart Tool { get; set; } = null!;
+    [Parameter] public int Version { get; set; }
+
+    /// <summary>The chat the call ran in: where its children's live state is.</summary>
+    [CascadingParameter] public ChatSession? Session { get; set; }
+
+    /// <summary>The chat's tab: a child's own chat opens on its machine and agent.</summary>
+    [CascadingParameter] public ChatTab? Tab { get; set; }
+
+    private IReadOnlyList<DelegateRow>? Rows => DelegateCard.Rows(Tool, Session?.Subagents ?? []);
+
+    private static string Css(SubagentStatus status) => status.ToString().ToLowerInvariant();
+
+    private static string Label(SubagentStatus status) => status switch
+    {
+        SubagentStatus.Completed => "Done",
+        SubagentStatus.Failed or SubagentStatus.Interrupted => "Error",
+        SubagentStatus.Dispatched => "Ran in the background",
+        SubagentStatus.Queued => "Queued",
+        _ => "Running",
+    };
+
+    private static string Meta(DelegateRow row) => string.Join(" · ", new[]
+    {
+        row.Model, row.DurationSeconds is { } d && row.Status is not (SubagentStatus.Running or SubagentStatus.Queued) ? Elapsed.Format(TimeSpan.FromSeconds(d)) : null,
+    }.Where(s => !string.IsNullOrEmpty(s)));
+}

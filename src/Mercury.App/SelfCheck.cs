@@ -227,6 +227,37 @@ internal static class SelfCheck
             var ap = agentsPage.Split('|');
             Check(ap.Length == 5 && int.TryParse(ap[0], out var agentCards) && agentCards > 0 && ap[2] == "true" && ap[3] == "none" && ap[4] == "true",
                 $"the Agents page lists this device's agents, fills the default agent's rows and gives the chats back ('{agentsPage}')");
+            // A pasted image becomes a chip with its thumbnail (held by the session, not the page); × takes it off.
+            var paste = await Js("""
+                (async () => {
+                  const wait = (f, ms) => new Promise(res => { const s = performance.now(); const t = () => { const v = f(); if (v || performance.now() - s > ms) res(v); else setTimeout(t, 50); }; t(); });
+                  const pane = document.querySelector('.tabpane.active .chat');
+                  const input = pane?.querySelector('.composer-input');
+                  if (!input || !pane._view) return 'no composer';
+                  const canvas = document.createElement('canvas'); canvas.width = 40; canvas.height = 30;
+                  canvas.getContext('2d').fillRect(0, 0, 40, 30);
+                  const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
+                  const dt = new DataTransfer(); dt.items.add(new File([blob], 'image.png', { type: 'image/png' }));
+                  const t0 = performance.now();
+                  input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+                  if (!await wait(() => pane.querySelector('.composer-file img'), 5000)) return 'no chip';
+                  return Math.round(performance.now() - t0) + '|' + pane.closest('.tabpane').dataset.tab + '|' + input.dataset.attachments;
+                })()
+                """).ConfigureAwait(false);
+            var pasted = paste.Split('|');
+            var draftHeld = pasted.Length == 3 && Guid.TryParse(pasted[1], out var pasteTab) && hub.Get(pasteTab)?.DraftAttachments is [{ Kind: AttachmentKind.Image }];
+            Check(draftHeld && pasted[2] == "1" && int.TryParse(pasted[0], out var pasteMs) && pasteMs < 1000,
+                $"a pasted image becomes a thumbnail chip the session holds, within a second ('{paste}' ms|tab|count)");
+            var removed = await Js("""
+                (async () => {
+                  const pane = document.querySelector('.tabpane.active .chat');
+                  pane.querySelector('.composer-file-remove')?.click();
+                  for (let i = 0; i < 60 && pane.querySelector('.composer-file'); i++) await new Promise(r => setTimeout(r, 50));
+                  return String(pane.querySelectorAll('.composer-file').length);
+                })()
+                """).ConfigureAwait(false);
+            Check(removed == "0" && pasted.Length == 3 && Guid.TryParse(pasted[1], out var removedTab) && hub.Get(removedTab)?.DraftAttachments.Count == 0,
+                $"the chip's × takes the file back out of the message ('{removed}' left)");
             var firstRow = await Js("(() => { const r = document.querySelector('.session-row'); return r ? r.dataset.session + '|' + r.querySelector('.row-title').textContent : ''; })()", v => v.Length > 0, 150).ConfigureAwait(false);
             Check(firstRow.Length > 0, $"an expanded profile shows its sessions ('{firstRow}')");
             if (firstRow.Split('|') is [var sessionId, var rowTitle])

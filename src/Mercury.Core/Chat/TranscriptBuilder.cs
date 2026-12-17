@@ -30,7 +30,9 @@ public static class TranscriptBuilder
             {
                 case "user":
                     var user = new ChatMessage { Id = Key("u", rowId, stamp, messages.Count), Role = ChatRole.User, RowId = rowId, Timestamp = stamp };
-                    user.Parts.Add(new TextPart { Text = Str(row, "text") ?? "" });
+                    var (typed, attachments) = Attachments.Split(Str(row, "text") ?? "");
+                    user.Parts.Add(new TextPart { Text = typed });
+                    user.Attachments.AddRange(attachments);
                     messages.Add(user);
                     break;
                 case "system":

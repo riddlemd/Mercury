@@ -1,0 +1,53 @@
+@implements IDisposable
+
+@* The end of a child's live transcript, re-read every 2 s while it shows (the reference client's "Extended transcript"). *@
+<div class="subagent-tail">
+  <div class="subagent-tail-head">Extended transcript <span class="muted">· Showing the latest 16 KiB</span></div>
+  @if (_tail is { Available: true } tail)
+  {
+    <pre class="subagent-tail-text" @ref="_box">@tail.Text</pre>
+  }
+  else
+  {
+    <div class="muted subagent-tail-empty">@(_loaded ? "Live transcript unavailable" : "Loading…")</div>
+  }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ChatSession Session { get; set; } = null!;
+    [Parameter, EditorRequired] public string SubagentId { get; set; } = "";
+
+    [Inject] private IJSRuntime JS { get; set; } = null!;
+
+    private SubagentTail? _tail;
+    private bool _loaded;
+    private ElementReference _box;
+    private Timer? _timer;
+    private int _reading;
+
+    protected override void OnInitialized() =>
+        _timer = new Timer(_ => _ = ReadAsync(), null, TimeSpan.Zero, TimeSpan.FromSeconds(2));
+
+    private async Task ReadAsync()
+    {
+        // One read at a time: a slow gateway must not stack polls.
+        if (Interlocked.Exchange(ref _reading, 1) == 1) return;
+        try
+        {
+            var tail = await Session.SubagentTailAsync(SubagentId);
+            await InvokeAsync(() =>
+            {
+                var moved = tail?.Text != _tail?.Text;
+                _tail = tail;
+                _loaded = true;
+                StateHasChanged();
+                // New lines keep the box at its end, as a terminal would.
+                if (moved && tail is { Available: true }) _ = JS.InvokeVoidAsync("mercury.scrollToEnd", _box).AsTask();
+            });
+        }
+        catch (ObjectDisposedException) { }
+        finally { Interlocked.Exchange(ref _reading, 0); }
+    }
+
+    public void Dispose() => _timer?.Dispose();
+}

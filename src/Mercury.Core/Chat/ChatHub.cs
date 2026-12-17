@@ -92,7 +92,10 @@ public sealed class ChatHub : IDisposable
     {
         if (_byTab.TryGetValue(tabId, out var existing)) return existing.Session;
         if (FindTab(tabId) is not var (store, tab) || !_channels.TryGetValue(tab.Gateway, out var channel)) return null;
-        var session = new ChatSession(channel, tab.Profile, tab.Session?.SessionId, tab.Profile == LaunchProfile, _hiddenSessions);
+        var session = new ChatSession(channel, tab.Profile, tab.Session?.SessionId, tab.Profile == LaunchProfile, _hiddenSessions)
+        {
+            GatewayReadsLocalFiles = tab.Gateway == GatewayRegistry.LocalId,
+        };
         if (!_byTab.TryAdd(tabId, (session, tab.Gateway))) return _byTab[tabId].Session;
         session.Created += storedId =>
         {

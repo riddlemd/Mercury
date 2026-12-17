@@ -25,7 +25,10 @@ public sealed class ChatSession
     private readonly List<QueuedPrompt> _pending = [];
     private readonly HashSet<string> _seenQueued = [];
     private readonly Dictionary<string, ChatMessage> _bubbleFor = [];
+    private readonly List<ComposerAttachment> _draftAttachments = [];
+    private readonly Dictionary<string, IReadOnlyList<MessageAttachment>> _attachmentsFor = [];
     private readonly TurnReducer _reducer;
+    private readonly SubagentTracker _subagents = new();
     private readonly ActivityTracker _activity = new();
     private readonly List<GatewayEvent> _early = [];
     private string? _olderCursor;
@@ -49,6 +52,41 @@ public sealed class ChatSession
 
     /// <summary>A new chat this session mints stays out of every chat list (self-checks).</summary>
     public bool Hidden { get; }
+
+    /// <summary>The gateway runs on this Mac and can open a picked file by its path, so only images and clips need
+    /// their bytes sent; a remote one gets every file's bytes.</summary>
+    public bool GatewayReadsLocalFiles { get; init; }
+
+    /// <summary>Files waiting in this chat's composer, in the order added. They go with the next message.</summary>
+    public IReadOnlyList<ComposerAttachment> DraftAttachments
+    {
+        get { lock (_lock) return [.. _draftAttachments]; }
+    }
+
+    /// <summary>Adds a file to the composer; the reason instead when it can't go (the gateway's ten-media limit).</summary>
+    public string? AddAttachment(ComposerAttachment attachment)
+    {
+        string? problem = null;
+        Set(() =>
+        {
+            if (attachment.IsMedia && _draftAttachments.Count(a => a.IsMedia) >= Attachments.MaxMedia)
+                problem = $"A message can carry up to {Attachments.MaxMedia} images and clips.";
+            else _draftAttachments.Add(attachment);
+        });
+        return problem;
+    }
+
+    public void RemoveAttachment(string id) => Set(() => _draftAttachments.RemoveAll(a => a.Id == id));
+
+    private List<ComposerAttachment> TakeDraftAttachments()
+    {
+        lock (_lock)
+        {
+            var taken = _draftAttachments.ToList();
+            _draftAttachments.Clear();
+            return taken;
+        }
+    }
 
     /// <summary>The durable id (the panel's row id); null for a new chat until its first prompt.</summary>
     public string? StoredId { get; private set; }
@@ -147,6 +185,7 @@ public sealed class ChatSession
             var snapshot = await resume.ConfigureAwait(false) as JsonObject;
             await AdoptSnapshotAsync(snapshot).ConfigureAwait(false);
             _ = RefreshBusyModeAsync();
+            _ = RefreshSubagentsAsync();
         }
         catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
         {
@@ -185,6 +224,8 @@ public sealed class ChatSession
                     _reducer.Apply(ev);
                 _activity.Apply(ev.Type, ev.Payload as JsonObject);
                 ApplyPromptEventLocked(ev);
+                // A turn reopened mid-delegation: its children's events are in the ring too.
+                if (ev.Type.StartsWith("subagent.", StringComparison.Ordinal)) ApplySubagentLocked(ev.Type, ev.Payload as JsonObject);
             }
             if (snapshot["pending"] is JsonArray queue) ApplyPendingLocked(queue);
             _meter = _meter.Apply("session.info", snapshot["info"] as JsonObject);
@@ -315,13 +356,17 @@ public sealed class ChatSession
         }
     }
 
-    /// <summary>Sends a prompt; a new chat mints its session first. The prompt shows at once, unconfirmed.</summary>
+    /// <summary>Sends a prompt with the composer's attachments; a new chat mints its session first. The prompt shows
+    /// at once, unconfirmed.</summary>
     public async Task SendAsync(string text)
     {
         text = text.Trim();
-        if (text.Length == 0) return;
-        if (CorrectionMode() is { } mode && await CorrectAsync(text, mode).ConfigureAwait(false)) return;
-        await SubmitAsync(text).ConfigureAwait(false);
+        var attachments = TakeDraftAttachments();
+        if (text.Length == 0 && attachments.Count == 0) return;
+        // A redirect or steer carries text only (the reference client: no tool-result image carriage), so a message
+        // with attachments always waits for the next turn, whatever the busy setting says.
+        if (attachments.Count == 0 && CorrectionMode() is { } mode && await CorrectAsync(text, mode).ConfigureAwait(false)) return;
+        await SubmitAsync(text, attachments).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -402,20 +447,22 @@ public sealed class ChatSession
         return outcome != CorrectionOutcome.Undelivered;
     }
 
-    private async Task SubmitAsync(string text)
+    private async Task SubmitAsync(string text, IReadOnlyList<ComposerAttachment> attachments)
     {
         ChatMessage? prompt = null;
         QueuedPrompt? local = null;
         bool turnAlreadyLive = false;
+        var shown = attachments.Select(a => a.Display).ToList();
+        var label = text.Length > 0 ? text : string.Join(", ", attachments.Select(a => a.Name));
         Set(() =>
         {
             turnAlreadyLive = _reducer.TurnLive;
             // Behind a running turn the message waits in the queue strip, not the transcript: it joins the transcript
             // when its own turn starts, so it never lands in the middle of the reply still streaming.
-            if (turnAlreadyLive) _localQueued.Add(local = new QueuedPrompt($"local-{Guid.NewGuid():N}", text, Local: true));
+            if (turnAlreadyLive) _localQueued.Add(local = new QueuedPrompt($"local-{Guid.NewGuid():N}", label, Local: true));
             else
             {
-                prompt = _reducer.AddPrompt(text);
+                prompt = _reducer.AddPrompt(text, shown);
                 _activity.Sending();
             }
         });
@@ -446,10 +493,14 @@ public sealed class ChatSession
             {
                 await OpenAsync().ConfigureAwait(false);
             }
-            var receipt = await _rpc.RequestAsync("prompt.submit", Scoped(new JsonObject
+            var sessionId = RuntimeId ?? StoredId;
+            var (wireText, media) = await StageAsync(sessionId!, text, attachments).ConfigureAwait(false);
+            var submit = new JsonObject
             {
-                ["session_id"] = RuntimeId ?? StoredId, ["text"] = text, ["submission_id"] = Guid.NewGuid().ToString(),
-            })).ConfigureAwait(false) as JsonObject;
+                ["session_id"] = sessionId, ["text"] = wireText, ["submission_id"] = Guid.NewGuid().ToString(),
+            };
+            if (media is not null) submit["attachments"] = media;
+            var receipt = await _rpc.RequestAsync("prompt.submit", Scoped(submit)).ConfigureAwait(false) as JsonObject;
             var status = Str(receipt, "status");
             var admission = Str(receipt, "admission_id");
             Set(() =>
@@ -467,19 +518,22 @@ public sealed class ChatSession
                     else
                     {
                         _seenQueued.Add(admission);
+                        if (shown.Count > 0) _attachmentsFor[admission] = shown;
                         // The queue strip shows it until the gateway's pending list does (or its turn already began).
                         if (status == "started") StartQueuedLocked(admission, text);
-                        else if (_pending.All(q => q.Id != admission)) _pending.Add(new QueuedPrompt(admission, text));
+                        else if (_pending.All(q => q.Id != admission)) _pending.Add(new QueuedPrompt(admission, label));
                     }
                 }
                 if (status == "queued" && turnAlreadyLive) _activity.Queued();
                 else if (_activity.Current?.Kind == ActivityKind.Sending) _activity.Apply("message.start", null);
             });
         }
-        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or AttachmentException)
         {
             Set(() =>
             {
+                // Nothing reached the agent: the files go back to the composer, ready to send again.
+                if (attachments.Count > 0) _draftAttachments.InsertRange(0, attachments.Where(a => _draftAttachments.All(d => d.Id != a.Id)));
                 if (local is not null)
                 {
                     _localQueued.Remove(local);
@@ -489,6 +543,57 @@ public sealed class ChatSession
                 if (!_reducer.TurnLive) _activity.Clear();
             });
         }
+    }
+
+    /// <summary>
+    /// Puts each attachment where <c>prompt.submit</c> can name it: images and clips go up as bytes and come back as
+    /// gateway paths for <c>attachments</c>; other files go through <c>file.attach</c>, whose <c>@file:</c> ref leads
+    /// the text. Staging needs the session subscribed, which the caller has done.
+    /// </summary>
+    private async Task<(string Text, JsonArray? Media)> StageAsync(string sessionId, string text, IReadOnlyList<ComposerAttachment> attachments)
+    {
+        if (attachments.Count == 0) return (text, null);
+        var refs = new List<string>();
+        var media = new JsonArray();
+        var upload = TimeSpan.FromMinutes(3);
+        foreach (var a in attachments)
+        {
+            try
+            {
+                if (a.IsMedia)
+                {
+                    var bytes = a.Bytes ?? await File.ReadAllBytesAsync(a.LocalPath!).ConfigureAwait(false);
+                    var staged = await _rpc.RequestAsync(a.Kind == AttachmentKind.Image ? "image.attach_bytes" : "media.attach_bytes", Scoped(new JsonObject
+                    {
+                        ["session_id"] = sessionId, ["content_base64"] = Convert.ToBase64String(bytes), ["filename"] = a.Name,
+                    }), upload).ConfigureAwait(false) as JsonObject;
+                    media.Add(new JsonObject { ["path"] = Str(staged, "path"), ["mime"] = Str(staged, "mime") ?? a.Mime });
+                    continue;
+                }
+                JsonNode? attached = null;
+                if (GatewayReadsLocalFiles && a.LocalPath is { } path)
+                {
+                    try
+                    {
+                        attached = await _rpc.RequestAsync("file.attach", Scoped(new JsonObject { ["session_id"] = sessionId, ["path"] = path }), upload).ConfigureAwait(false);
+                    }
+                    // macOS privacy can stop the gateway opening a file this app may read: send its bytes instead,
+                    // as the reference client does.
+                    catch (GatewayRpcException e) when (e.Reason == "permission_denied" || (e.ErrorData?["reason"] as JsonValue)?.ToString() == "permission_denied") { }
+                }
+                attached ??= await _rpc.RequestAsync("file.attach", Scoped(new JsonObject
+                {
+                    ["session_id"] = sessionId, ["name"] = a.Name,
+                    ["data_url"] = Attachments.DataUrl(a.Mime, a.Bytes ?? await File.ReadAllBytesAsync(a.LocalPath!).ConfigureAwait(false)),
+                }), upload).ConfigureAwait(false);
+                refs.Add(Str(attached as JsonObject, "ref_text") ?? throw new AttachmentException($"Couldn't attach {a.Name}: the gateway gave no reference."));
+            }
+            catch (Exception e) when (e is GatewayRpcException or IOException or UnauthorizedAccessException or TimeoutException)
+            {
+                throw new AttachmentException($"Couldn't attach {a.Name}: {e.Message}");
+            }
+        }
+        return (Attachments.ComposeText(text, refs, attachments.Select(a => a.Kind)), media.Count > 0 ? media : null);
     }
 
     /// <summary>Messages waiting behind the running turn, in send order: ours still in flight, then the gateway's queue.</summary>
@@ -549,7 +654,7 @@ public sealed class ChatSession
             }
             else if (status == "started" && !steering && _seenQueued.Contains(row.Id) && !_bubbleFor.ContainsKey(row.Id))
             {
-                StartQueuedLocked(row.Id, row.Text);
+                StartQueuedLocked(row.Id, row.Text, row.Files);
                 changed = true;
             }
         }
@@ -559,10 +664,133 @@ public sealed class ChatSession
         return changed;
     }
 
-    private void StartQueuedLocked(string admission, string text)
+    private void StartQueuedLocked(string admission, string text, IReadOnlyList<MessageAttachment>? files = null)
     {
         if (_bubbleFor.ContainsKey(admission)) return;
-        _bubbleFor[admission] = _reducer.AddStartedPrompt(text);
+        // Sent from here, the files (and their previews) are known; queued elsewhere, the gateway's entry names them.
+        if (!_attachmentsFor.Remove(admission, out var shown)) shown = files;
+        _bubbleFor[admission] = _reducer.AddStartedPrompt(text, shown);
+    }
+
+    /// <summary>The children delegated in this chat, newest last: copies, safe to read while events arrive.</summary>
+    public IReadOnlyList<SubagentState> Subagents
+    {
+        get { lock (_lock) return [.. _subagents.All.Select(s => s.Copy())]; }
+    }
+
+    // A child the parent stream reports. A new one belongs to the delegate_task call running now (spawn events follow
+    // its tool.start); the call's bubble is touched so its card paints the change.
+    private bool ApplySubagentLocked(string type, JsonObject? payload)
+    {
+        var running = LatestDelegateLocked();
+        if (_subagents.Apply(type, payload, running?.Tool.ToolId) is not { } row) return false;
+        if (row.ToolId is { } toolId && FindToolLocked(toolId) is var (owner, tool)) owner.Touch(tool);
+        return true;
+    }
+
+    private (ChatMessage Owner, ToolPart Tool)? LatestDelegateLocked()
+    {
+        for (var i = _messages.Count - 1; i >= 0; i--)
+        {
+            if (_messages[i].Role != ChatRole.Assistant) continue;
+            if (_messages[i].Parts.OfType<ToolPart>().LastOrDefault(t => t.Name == DelegateCard.ToolName) is { } tool) return (_messages[i], tool);
+        }
+        return null;
+    }
+
+    private (ChatMessage Owner, ToolPart Tool)? FindToolLocked(string toolId)
+    {
+        for (var i = _messages.Count - 1; i >= 0; i--)
+            if (_messages[i].Parts.OfType<ToolPart>().FirstOrDefault(t => t.ToolId == toolId) is { } tool) return (_messages[i], tool);
+        return null;
+    }
+
+    // The newest delegate_task call naming this goal: where a child first heard of in subagent.list belongs.
+    private string? DelegateForGoalLocked(string goal)
+    {
+        for (var i = _messages.Count - 1; i >= 0; i--)
+            if (_messages[i].Parts.OfType<ToolPart>().LastOrDefault(t => DelegateCard.GoalsOf(t).Contains(goal)) is { } tool) return tool.ToolId;
+        return null;
+    }
+
+    /// <summary>Re-reads this chat's children from the gateway (<c>subagent.list</c>): after opening, so a reopened
+    /// chat or a restarted window still shows children working in the background.</summary>
+    public async Task RefreshSubagentsAsync()
+    {
+        if (RuntimeId is not { } id) return;
+        JsonNode? answer;
+        try
+        {
+            answer = await _rpc.RequestAsync("subagent.list", Scoped(new JsonObject { ["session_id"] = id }), TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or TimeoutException)
+        {
+            return;
+        }
+        var changed = false;
+        lock (_lock)
+        {
+            if (!_subagents.Reconcile(answer?["subagents"] as JsonArray, DelegateForGoalLocked)) return;
+            changed = true;
+            foreach (var toolId in _subagents.All.Select(s => s.ToolId).OfType<string>().Distinct())
+                if (FindToolLocked(toolId) is var (owner, tool)) owner.Touch(tool);
+        }
+        if (changed) Changed?.Invoke(true);
+    }
+
+    /// <summary>The end of one child's live transcript, or null when the gateway can't give it.</summary>
+    public async Task<SubagentTail?> SubagentTailAsync(string subagentId)
+    {
+        if (RuntimeId is not { } id) return null;
+        try
+        {
+            var answer = await _rpc.RequestAsync("subagent.tail", Scoped(new JsonObject { ["session_id"] = id, ["subagent_id"] = subagentId }),
+                TimeSpan.FromSeconds(10)).ConfigureAwait(false) as JsonObject;
+            return new SubagentTail(answer?["available"]?.GetValueKind() == JsonValueKind.True, Str(answer, "text") ?? "",
+                answer?["truncated"]?.GetValueKind() == JsonValueKind.True);
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or TimeoutException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Sends instructions to one running child (<c>subagent.steer</c>, keyed by this parent session); the line
+    /// the panel shows after.</summary>
+    public async Task<string> SteerSubagentAsync(string subagentId, string text)
+    {
+        if (RuntimeId is not { } id || text.Trim().Length == 0) return "Nothing to send.";
+        try
+        {
+            var answer = await _rpc.RequestAsync("subagent.steer", Scoped(new JsonObject
+            {
+                ["session_id"] = id, ["subagent_id"] = subagentId, ["text"] = text.Trim(),
+            })).ConfigureAwait(false);
+            // Queued is not delivered: the child takes it at its next checkpoint, if it reaches one.
+            return Str(answer as JsonObject, "status") == "queued" ? "Queued for the next checkpoint" : "The subagent did not accept the request";
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
+        {
+            return e.Message;
+        }
+    }
+
+    /// <summary>Stops one child (<c>subagent.interrupt</c>); the parent turn and the other children carry on.</summary>
+    public async Task<string> StopSubagentAsync(string subagentId)
+    {
+        if (RuntimeId is not { } id) return "Not connected to this chat.";
+        try
+        {
+            var answer = await _rpc.RequestAsync("subagent.interrupt", Scoped(new JsonObject
+            {
+                ["session_id"] = id, ["subagent_id"] = subagentId,
+            })).ConfigureAwait(false);
+            return answer?["found"]?.GetValueKind() == JsonValueKind.True ? "Stop requested" : "The subagent did not accept the request";
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
+        {
+            return e.Message;
+        }
     }
 
     /// <summary>Stops the running turn. The stream's <c>message.complete {status: interrupted}</c> settles the bubble.</summary>
@@ -624,6 +852,7 @@ public sealed class ChatSession
         var routeMoved = e.Type == "session.info" && AdoptRouteLocked(e.Payload as JsonObject);
         if (e.Type == "session.updated" && Long(e.Payload?["revision"]) is { } rev && rev > Revision) Revision = rev;
         var change = _reducer.Apply(e);
+        if (e.Type.StartsWith("subagent.", StringComparison.Ordinal) && ApplySubagentLocked(e.Type, e.Payload as JsonObject)) change = TurnChange.Structure;
         if (routeMoved && change == TurnChange.None) change = TurnChange.Text;
         if (e.Type == "message.complete" && !_reducer.TurnLive) _ = Task.Run(RefreshBusyModeAsync);
         var activityMoved = _activity.Apply(e.Type, e.Payload as JsonObject);
@@ -781,6 +1010,12 @@ public sealed class ChatSession
         if (SlashCommands.Parse(typed) is not var (name, arg))
         {
             await SendAsync(SlashCommands.Unescape(typed)).ConfigureAwait(false);
+            return CommandOutcome.Done;
+        }
+        // The reference client refuses a command with files waiting rather than drop them or send them unasked.
+        if (DraftAttachments.Count > 0)
+        {
+            Set(() => Error = $"/{name} can't take attachments. Remove them first, or send them as a message.");
             return CommandOutcome.Done;
         }
         switch (name)

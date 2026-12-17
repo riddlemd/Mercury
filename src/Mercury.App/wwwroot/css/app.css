@@ -174,6 +174,35 @@ body.resizing iframe, body.resizing .tabhost { pointer-events: none; }
 .route-search { margin: 2px 2px 4px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--background); color: var(--foreground); font: inherit; font-size: 13px; }
 .route-note { padding: 8px; font-size: 12.5px; }
 .composer:focus-within { border-color: var(--ring); }
+/* Attachments: chips above the text, the paperclip at its left (as the reference client's composer). */
+.composer { flex-wrap: wrap; }
+.composer-files { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 4px -4px; }
+.composer-file { position: relative; display: inline-flex; align-items: center; gap: 8px; max-width: 240px; height: 42px; padding: 4px 26px 4px 4px; border: 1px solid var(--border); border-radius: 10px; background: var(--background); font-size: 12.5px; }
+.composer-file img, .composer-file-icon { flex: none; width: 32px; height: 32px; border-radius: 6px; object-fit: cover; }
+.composer-file-icon { display: grid; place-items: center; background: var(--muted); color: var(--muted-foreground); }
+.composer-file-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.composer-file-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.composer-file-text .muted { font-size: 11.5px; }
+.composer-file-remove { position: absolute; top: 3px; right: 3px; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted-foreground); cursor: pointer; opacity: 0; }
+.composer-file:hover .composer-file-remove, .composer-file-remove:focus-visible { opacity: 1; }
+.composer-file-remove:hover { background: color-mix(in srgb, var(--foreground) 12%, transparent); color: var(--foreground); }
+.composer-file-remove svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+.composer-attach { display: grid; place-items: center; flex: none; align-self: flex-end; width: 30px; height: 30px; margin-left: -6px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted-foreground); cursor: pointer; }
+.composer-attach:hover { background: color-mix(in srgb, var(--foreground) 8%, transparent); color: var(--foreground); }
+.composer-attach svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.file-glyph { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+/* Files dragged over a chat: a sheet over the whole pane says where they'll go; it never takes the pointer. */
+.drop-overlay { position: absolute; inset: 8px; z-index: 30; display: none; place-items: center; border: 2px dashed color-mix(in srgb, var(--primary) 70%, transparent); border-radius: 14px; background: color-mix(in srgb, var(--background) 82%, transparent); color: var(--foreground); font-size: 15px; font-weight: 550; pointer-events: none; }
+.chat.drop-active .drop-overlay { display: grid; }
+/* A user message's files, above its text: thumbnails and chips, right-aligned with the bubble. */
+.message-files { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-end; gap: 6px; max-width: 78%; margin-bottom: 6px; }
+.file-thumb { display: block; padding: 0; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--muted); cursor: zoom-in; }
+.file-thumb img { display: block; max-width: 240px; max-height: 180px; object-fit: contain; }
+.file-chip { display: inline-flex; align-items: center; gap: 7px; max-width: 280px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--foreground); font-size: 12.5px; }
+.file-chip .file-glyph { color: var(--muted-foreground); }
+.file-chip-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.lightbox { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 32px; background: rgb(0 0 0 / .78); cursor: zoom-out; }
+.lightbox img { max-width: 100%; max-height: 100%; border-radius: 8px; box-shadow: 0 12px 40px rgb(0 0 0 / .5); }
 .composer-input { display: block; flex: 1; min-width: 0; min-height: 24px; align-self: center; max-height: 40vh; resize: none; border: 0; outline: 0; background: transparent; color: var(--foreground); font: inherit; line-height: 1.5; field-sizing: content; }
 .composer-actions { display: flex; flex: none; }
 .composer-send, .composer-stop { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 8px; cursor: pointer; }
@@ -417,6 +446,48 @@ body.sorting .statusbar { pointer-events: none; }
 
 /* Messages waiting behind the running turn */
 .queue-strip { max-width: var(--chat-max); margin: 0 auto 8px; padding: 6px 10px; border: 1px dashed var(--border); border-radius: 10px; background: var(--card); font-size: 13px; }
+/* Delegated work. The card in the turn: one bordered row per task. */
+.delegate-card { display: flex; flex-direction: column; gap: 6px; margin: 6px 0; }
+.delegate-row { display: flex; align-items: flex-start; gap: 10px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); font-size: 13px; }
+.delegate-glyph { display: grid; place-items: center; flex: none; width: 16px; height: 18px; }
+.delegate-glyph svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.delegate-glyph .tool-status.spin, .subagent-line .tool-status.spin { width: 10px; height: 10px; background: none; border: 1.5px solid var(--warning); border-right-color: transparent; animation: spin .8s linear infinite; }
+.delegate-row.completed .delegate-glyph { color: var(--success); }
+.delegate-row.failed .delegate-glyph, .delegate-row.interrupted .delegate-glyph { color: var(--destructive); }
+.delegate-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted-foreground); opacity: .6; }
+.delegate-main { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.delegate-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.delegate-goal { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 550; }
+.delegate-meta { flex: none; color: var(--muted-foreground); font-size: 12px; }
+.delegate-top .elapsed { margin-left: auto; flex: none; color: var(--muted-foreground); font-size: 12px; font-variant-numeric: tabular-nums; }
+.delegate-line { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted-foreground); font-size: 12.5px; }
+/* The live children above the composer, each steerable or stoppable. */
+.subagent-strip { max-width: var(--chat-max); margin: 0 auto 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); font-size: 13px; }
+.subagent-head { display: flex; align-items: center; gap: 7px; width: 100%; padding: 6px 10px; border: 0; background: transparent; color: var(--muted-foreground); font: inherit; font-size: 12.5px; cursor: pointer; }
+.subagent-head .chevron { margin-left: auto; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; transform: none; transition: transform .15s; }
+.subagent-head[aria-expanded="false"] .chevron { transform: rotate(-90deg); }
+.subagent-icon { width: 15px; height: 15px; fill: none; stroke: var(--primary); stroke-width: 1.7; stroke-linecap: round; }
+.subagent-list { display: flex; flex-direction: column; max-height: 25vh; overflow-y: auto; padding: 0 4px 4px; }
+.subagent-line { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--foreground); font: inherit; text-align: left; cursor: pointer; }
+.subagent-line:hover, .subagent-item.selected .subagent-line { background: var(--accent); }
+.subagent-text { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.3; }
+.subagent-goal, .subagent-activity { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.subagent-activity { color: var(--muted-foreground); font-size: 12px; }
+.subagent-line .elapsed { flex: none; color: var(--muted-foreground); font-size: 12px; font-variant-numeric: tabular-nums; }
+.subagent-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px 8px 28px; }
+.subagent-steer { flex: 1 1 220px; min-width: 0; padding: 5px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--background); color: var(--foreground); font: inherit; font-size: 12.5px; }
+.ghost-button.danger { color: var(--destructive); }
+.ghost-button:disabled { opacity: .5; cursor: default; }
+.subagent-note { flex-basis: 100%; color: var(--muted-foreground); font-size: 12px; }
+.subagent-note.inline { flex: 1 1 220px; flex-basis: auto; }
+/* A nested child sits under its parent. */
+.subagent-item { padding-left: calc(var(--level, 0) * 16px); }
+.delegate-goal.link { padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 550; text-align: left; cursor: pointer; }
+.delegate-goal.link:hover { text-decoration: underline; text-underline-offset: 2px; }
+.subagent-tail { margin: 0 8px 8px 28px; }
+.subagent-tail-head { margin-bottom: 4px; color: var(--muted-foreground); font-size: 11.5px; }
+.subagent-tail-text { max-height: 180px; margin: 0; overflow: auto; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--background); color: var(--muted-foreground); font: 11.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.subagent-tail-empty { font-size: 12px; }
 .queue-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; color: var(--muted-foreground); font-size: 12px; }
 .queue-head svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .queue-head span:first-of-type { color: var(--foreground); font-weight: 600; }
