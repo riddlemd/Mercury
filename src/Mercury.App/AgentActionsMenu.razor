@@ -1,0 +1,322 @@
+@using Mercury.Core.Agents
+@using Mercury.Core.Settings
+@inject TabStore Tabs
+@inject ShellLayoutStore Layout
+@inject AgentsPageState Page
+@inject ChatHub Hub
+@inject IJSRuntime JS
+
+@* The agent actions menu: a right-click (or Shift+F10) on an agent's header in the chats panel. Same look and dismissal as
+   the chat actions menu; rows that can't run now stay listed, greyed, with the reason as their tooltip. Delete asks first in
+   a dialog that names the agent and its machine. *@
+@if (Target is { } target)
+{
+  var items = AgentMenu.Items(Context(target));
+  var agent = target.State.Profile;
+  <div class="chat-actions-menu agent-actions-menu" data-popup-open="" role="menu" aria-label="@(agent.Label) actions"
+       style="left: @(X)px; top: @(Y)px" @ref="_el">
+    <button class="popup-close" data-popup-close hidden @onclick="Cancel"></button>
+    @if (_renaming)
+    {
+      <form class="rename-form" @onsubmit="RenameAsync" @onsubmit:preventDefault>
+        <label>@(agent.IsDefault ? "Rename display name" : "Rename agent")</label>
+        <input @ref="_renameInput" value="@_name" aria-label="@(agent.IsDefault ? "Display name" : "Agent name")" autocomplete="off" spellcheck="false" disabled="@_busy"
+               @oninput="e => _name = agent.IsDefault ? e.Value?.ToString() ?? string.Empty : AgentNames.Slug(e.Value?.ToString() ?? string.Empty)" />
+        <p class="muted">@(agent.IsDefault ? "Only its name in the app changes; its id stays." : AgentNames.Hint)</p>
+        @if (_error is { } error)
+        {
+          <p class="agents-error" role="alert" data-role="rename-error">@error</p>
+        }
+        <div class="rename-actions">
+          <button type="button" class="btn" disabled="@_busy" @onclick="Cancel">Cancel</button>
+          <button type="submit" class="btn primary" data-action="confirm-rename" disabled="@_busy">@(_busy ? "Renaming…" : "Rename")</button>
+        </div>
+      </form>
+    }
+    else
+    {
+      var group = items[0].Group;
+      @foreach (var item in items)
+      {
+        @if (item.Group != group)
+        {
+          group = item.Group;
+          <hr />
+        }
+        var slug = Slug(item.Action);
+        <button role="menuitem" data-action="@slug" class="@(item.Danger ? "danger" : "") @(item.Enabled ? "" : "unavailable")"
+                aria-disabled="@(item.Enabled ? null : "true")" title="@item.Reason"
+                aria-haspopup="@(item.Action == AgentMenuAction.Color ? "true" : null)"
+                aria-expanded="@(item.Action == AgentMenuAction.Color ? (_color ? "true" : "false") : null)"
+                @onclick="() => ActivateAsync(item, target)">
+          <svg viewBox="0 0 24 24"><path d="@Icon(item)"/></svg>
+          @item.Label
+          @if (item.Action == AgentMenuAction.Color)
+          {
+            <svg class="submenu-chevron" viewBox="0 0 24 24"><path d="@(_color ? "m6 9 6 6 6-6" : "m9 6 6 6-6 6")"/></svg>
+          }
+        </button>
+        @if (item.Action == AgentMenuAction.Color && _color && item.Enabled)
+        {
+          var current = _picked ?? agent.Color;
+          <div class="agent-swatches" role="group" aria-label="Agent color">
+            @foreach (var swatch in AgentSummaries.Colors)
+            {
+              <button type="button" class="agent-swatch @(string.Equals(swatch, current, StringComparison.OrdinalIgnoreCase) ? "picked" : "")"
+                      style="background-color: @swatch; color: @swatch" aria-label="Color @swatch" data-color="@swatch"
+                      aria-pressed="@(string.Equals(swatch, current, StringComparison.OrdinalIgnoreCase) ? "true" : "false")"
+                      @onclick="() => SetColorAsync(target, swatch)"></button>
+            }
+          </div>
+        }
+      }
+    }
+  </div>
+}
+@if (_confirm is { } c)
+{
+  <div class="agents-dialog-backdrop" @onclick="CancelDelete"></div>
+  <div class="agents-dialog" role="alertdialog" aria-label="Delete @c.Label?" data-role="delete-agent" @onkeydown="OnDialogKey">
+    <h2>Delete @c.Label?</h2>
+    <p class="muted">@AgentDeletion.Warning(c.Label, c.Machine, c.Host.IsLocal)</p>
+    @if (_error is { } failure)
+    {
+      <p class="agents-error" role="alert" data-role="delete-error">@failure</p>
+    }
+    <div class="agents-dialog-actions">
+      <button class="btn" data-action="cancel-delete" disabled="@_busy" @ref="_cancel" @onclick="CancelDelete">Cancel</button>
+      <button class="btn danger" data-action="confirm-delete" disabled="@_busy" @onclick="DeleteAsync">@(_busy ? "Deleting…" : "Delete agent")</button>
+    </div>
+  </div>
+}
+
+@code {
+    private sealed record Doomed(GatewayHost Host, string Name, string Label, string Machine);
+
+    /// <summary>The agent header the menu is open for; null when closed.</summary>
+    [Parameter] public AgentMenuTarget? Target { get; set; }
+    [Parameter] public double X { get; set; }
+    [Parameter] public double Y { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    /// <summary>What happened, in a word, or why it failed; the panel shows it briefly.</summary>
+    [Parameter] public EventCallback<(string Text, bool Failed)> OnNotice { get; set; }
+
+    private ElementReference _el, _renameInput, _cancel;
+    private AgentMenuTarget? _shownFor;
+    private bool _renaming, _color, _busy, _fit, _focusCancel;
+    private string _name = "";
+    private string? _error, _picked;
+    private Doomed? _confirm;
+
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(Target, _shownFor)) return;
+        _shownFor = Target;
+        (_renaming, _color, _busy, _error, _picked, _fit) = (false, false, false, null, null, Target is not null);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_fit && Target is not null)
+        {
+            _fit = false;
+            await JS.InvokeVoidAsync("mercury.fitPopup", _el);
+        }
+        if (_focusCancel)
+        {
+            _focusCancel = false;
+            await _cancel.FocusAsync();
+        }
+    }
+
+    private static AgentMenuContext Context(AgentMenuTarget t)
+    {
+        var host = t.Host;
+        var online = host.Service?.State == GatewayState.Connected && host.Chats?.Agents is not null;
+        return new AgentMenuContext(t.State.Profile.Label, host.Label, t.State.Profile.IsDefault, host.IsLocal, online, t.State.Profile.Home,
+            t.Expanded, t.OtherOpenKeys.Count, t.Searching);
+    }
+
+    private static string Slug(AgentMenuAction a) => a switch
+    {
+        AgentMenuAction.NewChat => "new-chat",
+        AgentMenuAction.OpenSettings => "settings",
+        AgentMenuAction.EditInstructions => "instructions",
+        AgentMenuAction.ModelAndReasoning => "model",
+        AgentMenuAction.Rename => "rename",
+        AgentMenuAction.Color => "color",
+        AgentMenuAction.Duplicate => "duplicate",
+        AgentMenuAction.ToggleChats => "toggle-chats",
+        AgentMenuAction.CollapseOthers => "collapse-others",
+        AgentMenuAction.CopyPath => "copy-path",
+        _ => "delete",
+    };
+
+    private static string Icon(AgentMenuItem item) => item.Action switch
+    {
+        AgentMenuAction.NewChat => "M12 5v14M5 12h14",
+        AgentMenuAction.OpenSettings => "M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0M14 4v4M6 10v4M16 16v4",
+        AgentMenuAction.EditInstructions => "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h6",
+        AgentMenuAction.ModelAndReasoning => "m12 3 8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12 4 7.5",
+        AgentMenuAction.Rename => "M4 20h4L19 9l-4-4L4 16zM14 6l4 4",
+        AgentMenuAction.Color => "M12 4a8 8 0 1 0 0 16c1.1 0 1.5-.8 1.2-1.6-.4-1 .2-2 1.4-2H17a3 3 0 0 0 3-3A8 8 0 0 0 12 4z",
+        AgentMenuAction.Duplicate => "M8 8h12v12H8zM16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3",
+        AgentMenuAction.ToggleChats => item.Label.StartsWith("Collapse", StringComparison.Ordinal) ? "m6 15 6-6 6 6" : "m6 9 6 6 6-6",
+        AgentMenuAction.CollapseOthers => "m7 8 5-5 5 5M7 16l5 5 5-5M5 12h14",
+        AgentMenuAction.CopyPath => "M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z",
+        _ => "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
+    };
+
+    // Escape, a click outside, or Cancel: the menu goes and focus returns to the header a keyboard opened it from.
+    private async Task Cancel()
+    {
+        await OnClose.InvokeAsync();
+        await JS.InvokeVoidAsync("mercury.refocusOpener");
+    }
+
+    // An action closes the menu at once (focus goes where the action sends it); work and its notice follow.
+    private async Task Run(Func<Task> action)
+    {
+        await OnClose.InvokeAsync();
+        try { await action(); }
+        catch (Exception e) { await OnNotice.InvokeAsync((Why(e), true)); }
+    }
+
+    private static string Why(Exception e) => SettingsPageState.IsRefusal(e) ? SettingsPageState.Reason(e) : e.Message;
+
+    private Task ActivateAsync(AgentMenuItem item, AgentMenuTarget t)
+    {
+        if (!item.Enabled) return Task.CompletedTask;
+        var (host, agent) = (t.Host, t.State.Profile);
+        switch (item.Action)
+        {
+            case AgentMenuAction.NewChat:
+                return Run(() => { Tabs.NewChat(agent.Name, gateway: host.Id); return Task.CompletedTask; });
+            case AgentMenuAction.OpenSettings:
+                return Run(() => OpenPage(t));
+            case AgentMenuAction.EditInstructions:
+                return Run(() => OpenPage(t, "who", "instructions"));
+            case AgentMenuAction.ModelAndReasoning:
+                return Run(() => OpenPage(t, "thinks", "main-model"));
+            case AgentMenuAction.Rename:
+                return StartRename(agent.Label, agent.IsDefault);
+            case AgentMenuAction.Color:
+                _color = !_color;
+                return Task.CompletedTask;
+            case AgentMenuAction.Duplicate:
+                return Run(() =>
+                {
+                    Page.RequestDuplicate(host.Id, agent.Name);
+                    Layout.Update(l => l with { Section = ShellSection.Agents });
+                    return Task.CompletedTask;
+                });
+            case AgentMenuAction.ToggleChats:
+                return Run(() =>
+                {
+                    Layout.Update(l => l with { ProfileExpansion = l.ProfileExpansion.SetItem(t.Key, !t.Expanded) });
+                    return Task.CompletedTask;
+                });
+            case AgentMenuAction.CollapseOthers:
+                return Run(() => { Layout.Update(l => l.WithAgentsCollapsed(t.OtherOpenKeys)); return Task.CompletedTask; });
+            case AgentMenuAction.CopyPath:
+                return Run(async () =>
+                {
+                    await Riftway.Clipboard.WriteTextAsync(agent.Home);
+                    await OnNotice.InvokeAsync(("Agent folder path copied", false));
+                });
+            default:
+                _confirm = new Doomed(host, agent.Name, agent.Label, host.Label);
+                _error = null;
+                _focusCancel = true;
+                return OnClose.InvokeAsync();
+        }
+    }
+
+    // The agent's page, optionally at an area's panel; the chats stay mounted underneath for the way back.
+    private Task OpenPage(AgentMenuTarget t, string? area = null, string? panel = null)
+    {
+        if (Page.OpenAgent(t.Host.Id, t.State.Profile.Name, area, panel))
+            Layout.Update(l => l with { Section = ShellSection.Agents });
+        return Task.CompletedTask;
+    }
+
+    private async Task StartRename(string current, bool isDefault)
+    {
+        _name = current;
+        (_renaming, _error) = (true, null);
+        StateHasChanged();
+        await Task.Yield();
+        await _renameInput.FocusAsync();
+    }
+
+    private async Task RenameAsync()
+    {
+        if (Target is not { } t || _busy) return;
+        var (host, agent) = (t.Host, t.State.Profile);
+        var next = _name.Trim();
+        if (next == (agent.IsDefault ? agent.Label : agent.Name)) { await Cancel(); return; }
+        var existing = host.Chats?.Catalog?.Profiles.Select(p => p.Profile.Name) ?? [];
+        if (AgentMenu.RenameProblem(next, agent.IsDefault, host.Label, existing) is { } problem) { _error = problem; return; }
+        if (host.Chats?.Agents is not { } client) { _error = $"{host.Label} is offline."; return; }
+        (_busy, _error) = (true, null);
+        try
+        {
+            // Its open chats live in the renamed folder: their tabs follow, and reconnect under the new id.
+            foreach (var tab in await AgentRenaming.RunAsync(client, Tabs, Page, host.Id, agent.Name, next, agent.IsDefault))
+                if (Tabs.Find(tab)?.Session is not null) _ = Hub.ReloadAsync(tab);
+            _ = host.Chats.ReloadAgentsAsync();
+            _busy = false;
+            await OnClose.InvokeAsync();
+            await OnNotice.InvokeAsync(($"Renamed to {next}", false));
+        }
+        catch (Exception e)
+        {
+            (_busy, _error) = (false, Why(e));
+        }
+    }
+
+    private async Task SetColorAsync(AgentMenuTarget t, string color)
+    {
+        var (host, agent) = (t.Host, t.State.Profile);
+        if (host.Chats?.Agents is not { } client) return;
+        var before = _picked;
+        _picked = color;
+        try
+        {
+            await client.SetColorAsync(agent.Name, color);
+            await host.Chats.ReloadAgentsAsync();
+        }
+        catch (Exception e)
+        {
+            _picked = before;
+            await OnNotice.InvokeAsync((Why(e), true));
+        }
+    }
+
+    private void CancelDelete()
+    {
+        if (!_busy) (_confirm, _error) = (null, null);
+    }
+
+    private void OnDialogKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") CancelDelete();
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (_confirm is not { } doomed || _busy) return;
+        if (doomed.Host.Chats?.Agents is not { } client) { _error = $"{doomed.Machine} is offline."; return; }
+        (_busy, _error) = (true, null);
+        try
+        {
+            await AgentDeletion.RunAsync(client, Tabs, Page, doomed.Host.Id, doomed.Name, () => doomed.Host.Chats?.ReloadAgentsAsync() ?? Task.CompletedTask);
+            (_busy, _confirm) = (false, null);
+            await OnNotice.InvokeAsync(($"Deleted {doomed.Label}", false));
+        }
+        catch (Exception e)
+        {
+            (_busy, _error) = (false, Why(e));
+        }
+    }
+}

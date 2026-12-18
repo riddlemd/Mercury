@@ -1,5 +1,7 @@
 <section class="profile-card @(Expanded ? "open" : "")" data-profile="@State.Profile.Name" data-sort-item="@State.Profile.Name">
-  <div class="profile-head" role="button" tabindex="0" aria-expanded="@(Expanded ? "true" : "false")" data-sort-handle @onclick="OnToggle">
+  @* A right-click (or Shift+F10 / the context-menu key, which mercury.js turns into the same event) opens the agent's actions. *@
+  <div class="profile-head @(AgentMenuOpen ? "menu-open" : "")" role="button" tabindex="0" aria-expanded="@(Expanded ? "true" : "false")" aria-haspopup="menu" data-sort-handle data-context-menu
+       @onclick="OnToggle" @oncontextmenu="e => OnAgentMenu.InvokeAsync((e.ClientX, e.ClientY))" @oncontextmenu:preventDefault>
     <span class="avatar" style="--avatar: @State.Profile.Color">@Initial</span>
     <span class="profile-label">@State.Profile.Label</span>
     @* The count's slot holds the new-chat +: hovering the count swaps it for the button, as a chat row's time does. *@
@@ -96,6 +98,10 @@
     /// <summary>The row whose actions menu is open, so its ⋯ stays shown.</summary>
     [Parameter] public SessionRef? MenuFor { get; set; }
     [Parameter] public EventCallback OnNewChat { get; set; }
+    /// <summary>The header was right-clicked: where, so the panel can open the agent's actions menu there.</summary>
+    [Parameter] public EventCallback<(double X, double Y)> OnAgentMenu { get; set; }
+    /// <summary>This agent's actions menu is open, so its header stays marked.</summary>
+    [Parameter] public bool AgentMenuOpen { get; set; }
     [Parameter] public EventCallback OnLoadMore { get; set; }
     /// <summary>The hand-picked order of this card's chats, and the list name a drag saves it under.</summary>
     [Parameter] public IReadOnlyList<string> Order { get; set; } = [];
@@ -120,7 +126,7 @@
     /// <summary>A source group's header was clicked: its key, to fold or unfold.</summary>
     [Parameter] public EventCallback<string> OnToggleGroup { get; set; }
 
-    private (ProfileSessions, bool, string, SessionRef?, DateTimeOffset, SessionRef?, IReadOnlyList<string>, object?, object?, object?, object?) _rendered;
+    private (ProfileSessions, bool, string, SessionRef?, DateTimeOffset, SessionRef?, IReadOnlyList<string>, object?, object?, object?, object?, bool) _rendered;
 
     /// <summary>The layout, for the chats' colours; a new layout (any change) repaints the card.</summary>
     [Parameter] public Mercury.Core.Shell.ShellLayout? Colors { get; set; }
@@ -138,7 +144,7 @@
     protected override bool ShouldRender()
     {
         var now = (State, Expanded, Filter, ActiveSession, Minute, MenuFor, Order, (object?)Colors?.SessionColors, (object?)SubagentBusy,
-            (object?)Colors?.OpenSourceGroups, (object?)Colors?.Orders);
+            (object?)Colors?.OpenSourceGroups, (object?)Colors?.Orders, AgentMenuOpen);
         if (now.Equals(_rendered)) return false;
         _rendered = now;
         return true;

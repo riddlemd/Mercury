@@ -5,6 +5,7 @@
 @inject AgentsPageState Nav
 @inject TabStore Tabs
 @inject ShellLayoutStore Layout
+@inject IJSRuntime JS
 
 @* One agent's settings in the Settings page's layout: its areas down the left (the reference client's agent-page
    groups), their panels as cards on the right, a search scoped to this agent. Every control saves at once on the
@@ -56,7 +57,7 @@
   <div class="agents-dialog-backdrop" @onclick="() => _confirmDelete = _deleting"></div>
   <div class="agents-dialog" role="alertdialog" aria-label="Delete @Agent.Label?">
     <h2>Delete @Agent.Label?</h2>
-    <p class="muted">This deletes the agent and its folder, with its chats, memory and skills. This can’t be undone.</p>
+    <p class="muted">@AgentDeletion.Warning(Agent.Label, Host.Label, Host.IsLocal)</p>
     <div class="agents-dialog-actions">
       <button class="btn" disabled="@_deleting" @onclick="() => _confirmDelete = false">Cancel</button>
       <button class="btn danger" data-action="confirm-delete" disabled="@_deleting" @onclick="DeleteAsync">@(_deleting ? "Deleting..." : "Delete agent")</button>
@@ -90,6 +91,15 @@
     private bool _confirmDelete, _deleting;
     private string _rename = "", _skillFilter = "", _pluginFilter = "";
     private int _vaultVersion;
+    private string? _jumpPanel;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_jumpPanel is not { } panel) return;
+        _jumpPanel = null;
+        await Task.Yield();
+        await JS.InvokeVoidAsync("mercury.scrollToPanel", SettingsCatalog.PanelId(panel));
+    }
 
     private AgentsClient? Client => Host.Chats?.Agents;
     private bool Online => Host.Service?.State == GatewayState.Connected && Client is not null;
@@ -100,6 +110,12 @@
         Nav.Changed += OnNav;
         _rows.Changed += OnRows;
         _rename = CurrentName;
+        // Opened from the chats panel's agent menu at an area ("Edit instructions…"): show it, then bring its panel up.
+        if (Nav.TakePendingArea() is { } jump)
+        {
+            _rows.Show(jump.Area);
+            _jumpPanel = jump.Panel;
+        }
         _ = Load("settings", async c => _config = await c.GetConfigAsync(Agent.Name));
         _ = Load("instructions", async c => { var (text, exists) = await c.GetSoulAsync(Agent.Name); (_soul, _soulExists) = (text, exists); Nav.Loaded(text); });
         LoadShownAreas();

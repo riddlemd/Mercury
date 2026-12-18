@@ -26,6 +26,14 @@ public sealed record ShellLayout
     public static bool AutoExpand(DateTimeOffset? newestActivity, DateTimeOffset now) =>
         newestActivity is { } t && now - t < TimeSpan.FromDays(7);
 
+    /// <summary>The cards for these panel keys closed (the agent menu's "Collapse other agents").</summary>
+    public ShellLayout WithAgentsCollapsed(IEnumerable<string> keys)
+    {
+        var expansion = ProfileExpansion;
+        foreach (var key in keys) expansion = expansion.SetItem(key, false);
+        return this with { ProfileExpansion = expansion };
+    }
+
     /// <summary>Source groups (Matrix, Telegram, Automations, …) the person opened under an agent, by
     /// <see cref="SourceGroupKey"/>; every other group stays folded.</summary>
     public System.Collections.Immutable.ImmutableHashSet<string> OpenSourceGroups { get; init; } =

@@ -53,6 +53,7 @@
             var chats = ShellLayout.ChatsList(host.Id, state.Profile.Name);
             <ProfileCard @key="key" State="state" Expanded="IsExpanded(key, state)" Filter="@_filter"
                          ActiveSession="_activeSession" Minute="_minute" MenuFor="@_menuRow?.Ref" OnActions="ShowActions"
+                         AgentMenuOpen="@(_agentMenu?.Key == key)" OnAgentMenu="p => ShowAgentMenu(host, catalog, state, key, p.X, p.Y)"
                          OnToggle="() => Toggle(key, state)" OnOpen="Open" OnNewChat="() => Tabs.NewChat(state.Profile.Name, gateway: host.Id)"
                          OnLoadMore="() => catalog.LoadMoreAsync(state.Profile.Name)"
                          Order="Layout.Layout.OrderOf(chats)" SortList="@chats" Colors="Layout.Layout" SubagentBusy="_subagentBusy"
@@ -64,6 +65,7 @@
       </section>
     }
   </div>
+  <AgentActionsMenu Target="_agentMenu" X="_menuX" Y="_menuY" OnClose="CloseAgentMenu" OnNotice="Notice" />
   <ChatActionsMenu Row="_menuRow" X="_menuX" Y="_menuY" OnClose="CloseActions" OnNotice="Notice" />
   @if (_notice is { } notice)
   {
@@ -142,10 +144,24 @@
     {
         // A second click on the open row's ⋯ closes its menu, as a toggle.
         if (_menuRow?.Ref == at.Row.Ref) { _menuRow = null; return; }
-        (_menuRow, _menuX, _menuY) = (at.Row, at.X, at.Y);
+        (_menuRow, _menuX, _menuY, _agentMenu) = (at.Row, at.X, at.Y, null);
     }
 
     private void CloseActions() => _menuRow = null;
+
+    private AgentMenuTarget? _agentMenu;
+
+    // A right-click on an agent's header: the menu opens at the pointer, with what the card and its neighbours show now.
+    private void ShowAgentMenu(GatewayHost host, SessionCatalog catalog, ProfileSessions state, string key, double x, double y)
+    {
+        var others = catalog.Profiles.Where(p => p.Profile.Name != state.Profile.Name)
+            .Select(p => (Key: ExpansionKey(host, p), Open: IsExpanded(ExpansionKey(host, p), p)))
+            .Where(p => p.Open).Select(p => p.Key).ToList();
+        _menuRow = null;
+        (_agentMenu, _menuX, _menuY) = (new AgentMenuTarget(host, state, key, IsExpanded(key, state), others, _filter.Length > 0), x, y);
+    }
+
+    private void CloseAgentMenu() => _agentMenu = null;
 
     private async Task Notice((string Text, bool Failed) notice)
     {

@@ -19,6 +19,8 @@ window.mercury = (() => {
       if (card) { e.preventDefault(); openReplyFile(card, e.metaKey); }
     });
     document.addEventListener('pointerdown', closePopupsOutside, true);
+    document.addEventListener('pointerdown', () => { menuOpener = null; }, true);
+    document.addEventListener('keydown', onMenuKey);
     document.addEventListener('keydown', e => { if (e.key === 'Escape') closePopups(null); });
     document.addEventListener('pointerdown', onSortDown);
     document.addEventListener('keydown', onSortKey);
@@ -43,6 +45,43 @@ window.mercury = (() => {
     // The open menu's own anchor (the row's ⋯) toggles it in its click; closing here first would reopen it.
     if (e.target.closest?.('[data-popup-anchor]')) return;
     closePopups(e.target.closest?.('[data-popup-open]') ?? null);
+  }
+
+  // Right-click menus from the keyboard. Shift+F10 or the context-menu key on a focused [data-context-menu] element
+  // raises the same contextmenu event a right-click would, at the element; inside an open [role=menu] the arrows,
+  // Home and End move between its rows (swatches also by Left/Right). Closing from the keyboard (Escape) hands
+  // focus back to the element that opened it; a pick sends focus where the action goes instead.
+  let menuOpener = null;
+  function onMenuKey(e) {
+    if (e.defaultPrevented || e.isComposing) return;
+    const opener = e.target.closest?.('[data-context-menu]');
+    if (opener && (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey))) {
+      e.preventDefault();
+      const r = opener.getBoundingClientRect();
+      menuOpener = opener;
+      opener.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: Math.round(r.left + 28), clientY: Math.round(r.bottom - 4) }));
+      return;
+    }
+    const menu = e.target.closest?.('[role="menu"]');
+    if (!menu || e.altKey || e.metaKey || e.ctrlKey || e.target.matches?.('input, textarea, select')) return;
+    const side = e.target.matches?.('.agent-swatch') ? { ArrowLeft: -1, ArrowRight: 1 }[e.key] : undefined;
+    const step = side ?? { ArrowUp: -1, ArrowDown: 1 }[e.key];
+    if (!step && e.key !== 'Home' && e.key !== 'End') return;
+    const rows = [...menu.querySelectorAll('[role="menuitem"], .agent-swatch')].filter(el => !el.hidden && el.offsetParent !== null);
+    if (rows.length === 0) return;
+    e.preventDefault();
+    const at = rows.indexOf(e.target.closest('[role="menuitem"], .agent-swatch'));
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 : (at < 0 ? (step > 0 ? 0 : rows.length - 1) : (at + step + rows.length) % rows.length);
+    rows[next].focus({ preventScroll: true });
+  }
+  function refocusOpener() {
+    const opener = menuOpener;
+    if (!opener) return;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (opener.isConnected && (!active || active === document.body || !active.isConnected || !document.querySelector('[data-popup-open]'))) opener.focus({ preventScroll: true });
+    }));
+    menuOpener = null;
   }
 
   // A fixed popup opened at a click point: kept inside the window, flipped above the point when it would
@@ -1463,5 +1502,5 @@ window.mercury = (() => {
   // A link out of the app (a provider's sign-in page) opens in the default browser through .NET.
   function openExternal(url) { app?.invokeMethodAsync('OpenExternal', url); }
 
-  return { init, revealTab, focusComposer, attachTranscript, openModelPicker, fitPopup, scrollToEnd, scrollToPanel, openExternal };
+  return { init, revealTab, focusComposer, attachTranscript, openModelPicker, fitPopup, refocusOpener, scrollToEnd, scrollToPanel, openExternal };
 })();

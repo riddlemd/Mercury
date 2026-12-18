@@ -190,6 +190,8 @@
         Page.Changed += OnPage;
         Page.Created += OnCreated;
         foreach (var host in Pool.Hosts) _ = LoadAsync(host);
+        // "Duplicate…" in the chats panel's agent menu opens this page with the create dialog on that agent.
+        if (Page.TakePendingDuplicate() is { } dup && Pool.Find(dup.Gateway) is { } source) OpenCreate(source, dup.Agent);
     }
 
     // A machine that connects (or reconnects) after the page opened lists its agents then.

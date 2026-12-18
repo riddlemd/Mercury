@@ -45,6 +45,62 @@ public sealed class AgentsPageState
 
     public event Action? Changed;
 
+    /// <summary>The area (and panel in it) the agent page shows first, left by the chats panel's agent menu ("Edit
+    /// instructions…"); the page takes it once it opens.</summary>
+    public (string Area, string? Panel)? PendingArea { get; private set; }
+
+    /// <summary>A duplicate asked for from the chats panel: the agent page opens its create dialog with it as the source.</summary>
+    public (string Gateway, string Agent)? PendingDuplicate { get; private set; }
+
+    /// <summary>Moves to an agent's page (optionally at an area and panel) for a caller outside the page. False when an unsaved
+    /// draft holds the move.</summary>
+    public bool OpenAgent(string gateway, string agent, string? area = null, string? panel = null)
+    {
+        PendingArea = area is null ? null : (area, panel);
+        return Go(AgentsView.Of(gateway, agent));
+    }
+
+    /// <summary>Opens the directory with the duplicate dialog for <paramref name="agent"/>.</summary>
+    public void RequestDuplicate(string gateway, string agent)
+    {
+        PendingDuplicate = (gateway, agent);
+        Go(AgentsView.Directory);
+    }
+
+    public (string Area, string? Panel)? TakePendingArea()
+    {
+        var area = PendingArea;
+        PendingArea = null;
+        return area;
+    }
+
+    public (string Gateway, string Agent)? TakePendingDuplicate()
+    {
+        var pending = PendingDuplicate;
+        PendingDuplicate = null;
+        return pending;
+    }
+
+    /// <summary>An agent was deleted: a page showing it goes back to the directory.</summary>
+    public void AgentGone(string gateway, string agent)
+    {
+        if (View == AgentsView.Of(gateway, agent)) LeaveGone();
+    }
+
+    /// <summary>An agent was renamed: a page showing it follows it to its new id.</summary>
+    public void AgentRenamed(string gateway, string from, string to)
+    {
+        if (View == AgentsView.Of(gateway, from)) Go(AgentsView.Of(gateway, to));
+    }
+
+    // A gone agent's unsaved draft has nowhere to be saved: drop it and leave.
+    private void LeaveGone()
+    {
+        _draft = null;
+        View = AgentsView.Directory;
+        Changed?.Invoke();
+    }
+
     private readonly List<AgentCreation> _creations = [];
 
     /// <summary>Agents being created (or whose create ended badly and wasn't dismissed), oldest first.</summary>

@@ -216,6 +216,57 @@ public sealed class TabStore
         return true;
     });
 
+    private static bool Belongs(ChatTab t, string gateway, string profile) =>
+        t.Gateway == gateway && t.Profile == profile || t.Session is { } s && s.Gateway == gateway && s.Profile == profile;
+
+    /// <summary>An agent was deleted on <paramref name="gateway"/>: every tab of it closes, new chats and unsent drafts
+    /// included (there is nothing left to send to), and none stays in the reopen history. Returns how many closed.</summary>
+    public int CloseAgent(string gateway, string profile)
+    {
+        var closed = 0;
+        Mutate(() =>
+        {
+            var gone = _tabs.Where(t => Belongs(t, gateway, profile)).Select(t => t.Id).ToHashSet();
+            var kept = _closed.Reverse().Where(e => !Belongs(e.Tab, gateway, profile)).ToList();
+            var historyChanged = kept.Count != _closed.Count;
+            if (historyChanged)
+            {
+                _closed.Clear();
+                foreach (var e in kept) _closed.Push(e);
+            }
+            if (gone.Count == 0) return historyChanged;
+            var activeIndex = IndexOf(_activeId ?? Guid.Empty);
+            closed = _tabs.RemoveAll(t => gone.Contains(t.Id));
+            if (!_tabs.Any(t => t.Id == _activeId))
+                _activeId = _tabs.Count == 0 ? null : _tabs[Math.Min(Math.Max(activeIndex, 0), _tabs.Count - 1)].Id;
+            return true;
+        });
+        return closed;
+    }
+
+    /// <summary>An agent's id changed on its machine: its tabs follow it (their sessions live in the renamed folder).
+    /// Returns the tabs that changed.</summary>
+    public IReadOnlyList<Guid> RenameAgent(string gateway, string from, string to)
+    {
+        List<Guid> changed = [];
+        Mutate(() =>
+        {
+            for (var i = 0; i < _tabs.Count; i++)
+            {
+                var t = _tabs[i];
+                if (!Belongs(t, gateway, from)) continue;
+                _tabs[i] = t with
+                {
+                    Profile = t.Profile == from && t.Gateway == gateway ? to : t.Profile,
+                    Session = t.Session is { } s && s.Gateway == gateway && s.Profile == from ? s with { Profile = to } : t.Session,
+                };
+                changed.Add(t.Id);
+            }
+            return changed.Count > 0;
+        });
+        return changed;
+    }
+
     public TabSnapshot Snapshot() { lock (_lock) return new TabSnapshot([.. _tabs], _activeId); }
 
     /// <summary>Restores saved tabs, dropping duplicate sessions and a stale active id.</summary>

@@ -737,6 +737,16 @@ body.sorting .statusbar { pointer-events: none; }
 .chat-actions-menu > button[disabled] { opacity: .5; cursor: default; }
 .chat-actions-menu > button .hint { margin-left: auto; color: var(--muted-foreground); font-size: 12px; }
 .chat-actions-menu > button.danger, .chat-actions-menu > button.danger svg { color: var(--destructive, #e5484d); }
+.agent-actions-menu { min-width: 232px; }
+.chat-actions-menu > button.unavailable { opacity: .5; cursor: default; }
+.chat-actions-menu > button.unavailable:hover, .chat-actions-menu > button.unavailable:focus-visible { background: transparent; }
+.chat-actions-menu > button.unavailable:focus-visible { outline: 1px solid var(--ring); outline-offset: -1px; }
+.agent-swatches { display: flex; flex-wrap: wrap; gap: 7px; padding: 6px 10px 6px 34px; }
+.agent-swatch { width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; cursor: pointer; transition: transform .1s; }
+.agent-swatch:hover { transform: scale(1.12); }
+.agent-swatch:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.agent-swatch.picked { box-shadow: 0 0 0 2px var(--card), 0 0 0 3.5px currentColor; }
+.profile-head.menu-open { background: var(--accent); }
 .chat-actions-menu hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--border); }
 /* Appearance: 12 swatches in two rows of six, then "No color", as the reference client's picker. */
 .chat-actions-menu .submenu-chevron { width: 13px; height: 13px; margin-left: auto; }
