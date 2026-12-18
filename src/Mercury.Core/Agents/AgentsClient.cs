@@ -28,14 +28,18 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
     }
 
     /// <summary>Creates (or, with <paramref name="cloneFrom"/>, duplicates) an agent. Slow: the gateway seeds skills.</summary>
-    public async Task<string?> CreateAsync(string name, string? cloneFrom, string? soul, CancellationToken ct = default)
+    public async Task<string?> CreateAsync(string name, string? cloneFrom, string? soul, CancellationToken ct = default, Action<string>? step = null)
     {
         var body = new JsonObject { ["name"] = name, ["clone_from"] = cloneFrom };
         if (!string.IsNullOrWhiteSpace(soul)) body["soul"] = soul;
         var result = await http.SendAsync(HttpMethod.Post, "/api/profiles", body, null, ct).ConfigureAwait(false);
         // An older gateway ignores "soul" on create (and doesn't report soul_set); the reference client then writes it separately.
         var soulSet = result?["soul_set"] is JsonValue set && set.GetValueKind() == System.Text.Json.JsonValueKind.True;
-        if (!string.IsNullOrWhiteSpace(soul) && !soulSet) await SaveSoulAsync(name, soul, ct).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(soul) && !soulSet)
+        {
+            step?.Invoke("Saving instructions…");
+            await SaveSoulAsync(name, soul, ct).ConfigureAwait(false);
+        }
         return AgentParse.Str(result as JsonObject, "path");
     }
 
@@ -74,6 +78,25 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
     public Task PatchConfigAsync(string profile, JsonObject patch, CancellationToken ct = default) =>
         http.SendAsync(HttpMethod.Put, $"/api/config?{Q(profile)}", new JsonObject { ["config"] = patch }, Home(profile), ct);
 
+
+    /// <summary>How the agent's subagents are routed and its model routes (<c>GET /api/delegation/routing</c>). Route keys
+    /// arrive as «redacted» previews only.</summary>
+    public async Task<RoutingState> RoutingAsync(string profile, CancellationToken ct = default) =>
+        ModelRoutes.Parse((await http.GetAsync($"/api/delegation/routing?{Q(profile)}", Home(profile), ct: ct).ConfigureAwait(false)).Body);
+
+    /// <summary>Picks the backend that runs subagents: <c>model_map</c> (Model routes) or <c>default</c>
+    /// (<c>PUT /api/delegation/backend</c>; the gateway refuses one that can't run).</summary>
+    public Task SetDelegationBackendAsync(string profile, string backend, CancellationToken ct = default) =>
+        http.SendAsync(HttpMethod.Put, $"/api/delegation/backend?{Q(profile)}", new JsonObject { ["backend"] = backend }, Home(profile), ct);
+
+    /// <summary>Replaces the whole model routes block at once (<c>PUT /api/delegation/backends/model_map</c>: validated, a
+    /// route without a changed key keeps its stored one) and returns what the gateway stored.</summary>
+    public async Task<(IReadOnlyList<ModelRoute> Routes, string? Default)> SaveModelRoutesAsync(string profile, IReadOnlyList<ModelRoute> routes, string? def,
+        CancellationToken ct = default)
+    {
+        var answer = await http.SendAsync(HttpMethod.Put, $"/api/delegation/backends/model_map?{Q(profile)}", ModelRoutes.Body(routes, def), Home(profile), ct).ConfigureAwait(false);
+        return ModelRoutes.ParseBlock(answer?[RoutingState.Mode]);
+    }
 
     /// <summary>The model route one auxiliary task uses (<c>GET /api/model/auxiliary</c>).</summary>
     public async Task<AuxRoute> AuxiliaryModelAsync(string profile, string task, CancellationToken ct = default)

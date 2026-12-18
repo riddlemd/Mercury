@@ -45,6 +45,51 @@ public sealed class AgentsPageState
 
     public event Action? Changed;
 
+    private readonly List<AgentCreation> _creations = [];
+
+    /// <summary>Agents being created (or whose create ended badly and wasn't dismissed), oldest first.</summary>
+    public IReadOnlyList<AgentCreation> Creations
+    {
+        get { lock (_creations) return [.. _creations]; }
+    }
+
+    /// <summary>A create finished and its agent is in the list. The page opens it if its dialog still waits.</summary>
+    public event Action<AgentCreation>? Created;
+
+    /// <summary>Starts a create that runs on without the page: whoever started it may close its dialog, leave the page or
+    /// stop waiting. Null when that machine is already creating an agent of that name.</summary>
+    public AgentCreation? StartCreate(AgentCreation creation, AgentsClient agents, Func<Task> refresh)
+    {
+        lock (_creations)
+        {
+            if (_creations.Any(c => c.Gateway == creation.Gateway && c.Name == creation.Name && c.State == CreationState.Running)) return null;
+            _creations.RemoveAll(c => c.Gateway == creation.Gateway && c.Name == creation.Name);
+            _creations.Add(creation);
+        }
+        creation.Changed += () => Changed?.Invoke();
+        Changed?.Invoke();
+        _ = Run(creation, agents, refresh);
+        return creation;
+    }
+
+    private async Task Run(AgentCreation creation, AgentsClient agents, Func<Task> refresh)
+    {
+        await creation.RunAsync(agents, refresh).ConfigureAwait(false);
+        if (creation.State == CreationState.Done)
+        {
+            lock (_creations) _creations.Remove(creation);
+            Created?.Invoke(creation);
+        }
+        Changed?.Invoke();
+    }
+
+    /// <summary>Drops a failed or stopped create's note.</summary>
+    public void DismissCreation(AgentCreation creation)
+    {
+        lock (_creations) _creations.Remove(creation);
+        Changed?.Invoke();
+    }
+
     public bool Dirty => _draft is not null;
 
     /// <summary>What the editor shows: the draft, else the saved text.</summary>

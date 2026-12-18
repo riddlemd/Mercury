@@ -1023,3 +1023,37 @@ body.sorting .statusbar { pointer-events: none; }
 .machine-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); flex: none; }
 .machine-dot.connecting { background: var(--warning, #d29922); }
 .machine-dot.offline { background: color-mix(in srgb, var(--muted-foreground) 60%, transparent); }
+
+/* Model routes editor on the agent page. */
+.routes-mode { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.routes-mode-label { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 13px; }
+.routes-mode-label > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.routes-note { margin: 0 0 8px; font-size: 12.5px; }
+.routes-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; border: 1px solid color-mix(in srgb, var(--border) 60%, transparent); border-radius: 8px; }
+.routes-list:empty { display: none; }
+.routes-row { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px 12px; }
+.routes-row + .routes-row { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.routes-head { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.routes-order { flex: none; width: 16px; text-align: right; font-size: 12px; }
+.routes-name { flex: 1 1 140px; min-width: 0; max-width: 240px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+.routes-default { display: flex; align-items: center; gap: 4px; flex: none; font-size: 12.5px; color: var(--muted-foreground); cursor: pointer; }
+.routes-key { flex: none; font-size: 11.5px; padding: 1px 6px; border-radius: 9px; background: var(--muted); }
+.routes-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
+.routes-icon { padding: 2px 8px; min-width: 28px; }
+.routes-description { width: 100%; min-width: 0; box-sizing: border-box; }
+.routes-model { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.routes-pick { flex: 1 1 220px; min-width: 0; max-width: 100%; }
+.routes-effort { flex: 0 1 150px; min-width: 0; }
+.routes-add { padding: 10px 12px; border: 1px dashed color-mix(in srgb, var(--border) 80%, transparent); border-radius: 8px; }
+.routes-add .routes-name { max-width: 100%; flex: none; }
+.routes-foot { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.routes-add input[type=text], .routes-row input[type=text] { padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: inherit; }
+
+/* Creating an agent: the dialog's progress and the pending card in the list. */
+.agent-create-spinner { flex: none; width: 16px; height: 16px; border: 2px solid var(--primary); border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+.agent-create-progress { display: flex; align-items: flex-start; gap: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, var(--foreground) 3.5%, transparent); }
+.agent-create-progress .agent-create-spinner { margin-top: 2px; }
+.agent-create-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 13px; }
+.agent-create-text .muted { font-size: 12.5px; overflow-wrap: anywhere; }
+.agent-create-card { cursor: default; }
+.agent-create-card .link { align-self: flex-start; padding: 0; font-size: 12px; }

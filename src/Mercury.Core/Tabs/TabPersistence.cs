@@ -23,8 +23,7 @@ public sealed class TabPersistence : IAsyncDisposable
         _delay = delay ?? TimeSpan.FromMilliseconds(500);
     }
 
-    public static string DefaultPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), AppInfo.Name, "tabs.json");
+    public static string DefaultPath => AppPaths.TabsPath(null);
 
     /// <summary>Loads the saved tabs (none, or unreadable: an empty store), then saves on every change.</summary>
     public void Attach()

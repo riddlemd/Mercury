@@ -49,6 +49,11 @@ internal static class SelfCheck
         // Tab 1: a long transcript scrolled to the middle, and a half-typed draft.
         await page.ExecuteJavaScriptAsync($"document.querySelector('.tab[data-tab=\"{first}\"]').click()").ConfigureAwait(false);
         await Js($"document.querySelector('.tabpane.active')?.dataset.tab", v => v == first.ToString()).ConfigureAwait(false);
+        // The pane swaps "Connecting to Hermes…" for the chat's own body once its session binds, and that swap re-renders
+        // the transcript's children around the filler injected below (the placeholder above it goes, the new body lands
+        // after it), moving the scroll position under the test. Wait for the bound body so the step measures only the
+        // tab switch; a cold start (no cached endpoint) binds seconds later than a warm one.
+        await Js("document.querySelector('.tabpane.active .transcript-content .empty-state.muted') ? '' : 'bound'", v => v == "bound", tries: 300).ConfigureAwait(false);
         await page.ExecuteJavaScriptAsync($$"""
             (() => {
               const pane = document.querySelector('.tabpane[data-tab="{{first}}"]');
@@ -372,19 +377,27 @@ internal static class SelfCheck
                 var resumesBefore = hub.Get(openedTab)?.State;
                 await page.ExecuteJavaScriptAsync($"document.querySelector('.tab[data-tab=\"{first}\"]').click()").ConfigureAwait(false);
                 await Js($"document.querySelector('.tabpane.active')?.dataset.tab", v => v == first.ToString()).ConfigureAwait(false);
+                // Measured on the first frame that shows the opened tab's pane (its click is a round trip to .NET, which can
+                // take two frames in headless runs; the paint time is bounded separately below), so a late switch can't read as a reload.
                 var backAgain = await Js($$"""
                     new Promise(done => {
                       const before = document.querySelectorAll('.tabpane[data-tab="{{openedTab}}"] .message').length;
+                      const t0 = performance.now();
                       document.querySelector('.tab[data-tab="{{openedTab}}"]').click();
-                      requestAnimationFrame(() => {
+                      const wait = () => {
                         const pane = document.querySelector('.tabpane.active');
-                        done(pane.dataset.tab + '|' + before + '|' + pane.querySelectorAll('.message').length + '|' + (pane.querySelector('.transcript-skeleton') ? 'skeleton' : 'none'));
-                      });
+                        if (pane?.dataset.tab === '{{openedTab}}')
+                          return requestAnimationFrame(() => done(pane.dataset.tab + '|' + before + '|' + pane.querySelectorAll('.message').length + '|' + (pane.querySelector('.transcript-skeleton') ? 'skeleton' : 'none') + '|' + Math.round(performance.now() - t0)));
+                        if (performance.now() - t0 > 5000) return done('timeout');
+                        requestAnimationFrame(wait);
+                      };
+                      wait();
                     })
                     """).ConfigureAwait(false);
                 var parts = backAgain.Split('|');
-                Check(parts.Length == 4 && parts[0] == openedTab.ToString() && parts[1] == parts[2] && parts[1] != "0" && parts[3] == "none" && resumesBefore == ChatLoadState.Ready,
-                    $"switching back to an opened chat shows the same bubbles on the next frame, no reload ('{backAgain}')");
+                Check(parts.Length == 5 && parts[0] == openedTab.ToString() && parts[1] == parts[2] && parts[1] != "0" && parts[3] == "none" && resumesBefore == ChatLoadState.Ready,
+                    $"switching back to an opened chat shows the same bubbles once painted, no reload ('{backAgain}')");
+                Check(parts.Length == 5 && int.TryParse(parts[4], out var backMs) && backMs < 150, $"switching back to an opened chat paints quickly ({(parts.Length == 5 ? parts[4] : backAgain)} ms)");
                 var highlighted = await Js($"document.querySelector('.session-row.active')?.dataset.session ?? ''", v => v == sessionId).ConfigureAwait(false);
                 Check(highlighted == sessionId, "the open tab's session is highlighted in the panel");
                 await page.ExecuteJavaScriptAsync(clickRow).ConfigureAwait(false);

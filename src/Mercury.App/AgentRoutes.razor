@@ -1,0 +1,195 @@
+@using Mercury.Core.Agents
+@using Mercury.Core.Settings
+@implements IDisposable
+
+@* The agent's model routes (delegation.backends.model_map): the named models it picks between for each subagent, cheapest
+   first. Every edit is shown at once and the whole list is written to the agent's machine; a refused one is put back with
+   the reason on its row. A key a route holds is never shown (just "key set") and is kept through every rewrite. *@
+@if (Model.State is not { } state)
+{
+  <p class="muted setting-value">Loading…</p>
+}
+else
+{
+  <div class="routes-mode" data-routes="mode">
+    <label class="routes-mode-label">
+      <input @key='Rev("mode")' type="checkbox" class="setting-switch" role="switch" aria-label="Model routes mode" checked="@state.IsOn"
+             disabled="@(!state.IsOn && !state.ModelRoutesAvailable)" @onchange="e => SetMode(e.Value is true)" />
+      <span><strong>@(state.IsOn ? "Routes on" : "Routes off")</strong>
+        <span class="muted">@(state.IsOn ? "Subagents run on the route the agent picks, or the default." : "Subagents run on the Subagent Model above.")</span></span>
+    </label>
+    <ItemStatus Page="Page" Key="model-routes:mode" />
+  </div>
+  @if (state.IsOn && state.BlockedReason is { } blocked)
+  {
+    <p class="setting-error" role="alert">Routes are on but can't run: @blocked</p>
+  }
+  else if (!state.ModelRoutesAvailable)
+  {
+    <p class="muted routes-note">@state.UnavailableReason</p>
+  }
+  @if (state.Routes.Count == 0)
+  {
+    <p class="muted routes-note">No routes yet. Add one below; the first becomes the default.</p>
+  }
+  <ol class="routes-list" data-list="routes">
+    @for (var i = 0; i < state.Routes.Count; i++)
+    {
+      var route = state.Routes[i];
+      var key = $"route:{route.Name}";
+      var index = i;
+      <li @key="route" class="routes-row" data-route="@route.Name">
+        <div class="routes-head">
+          <span class="routes-order muted" title="Cheapest first">@(i + 1)</span>
+          <input @key='Rev(key + ":name")' type="text" class="routes-name" aria-label="Route name" spellcheck="false" autocomplete="off" value="@route.Name"
+                 @onchange="e => Edit(route, r => r with { Name = (e.Value?.ToString() ?? string.Empty).Trim() })" />
+          <label class="routes-default" title="Used when the agent picks no route">
+            <input @key='Rev(key + ":default")' type="radio" name="routes-default" aria-label="@($"Default route {route.Name}")" checked="@(state.Default == route.Name)"
+                   @onchange="() => MakeDefault(route)" /> Default
+          </label>
+          @if (route.KeySet)
+          {
+            <span class="routes-key muted" title="This route has its own API key. It is kept as it is.">key set</span>
+          }
+          <ItemStatus Page="Page" Key="@key" />
+          <span class="routes-actions">
+            <button class="btn routes-icon" data-action="route-up" aria-label="@($"Move {route.Name} up")" title="Move up (cheaper)" disabled="@(i == 0)" @onclick="() => Move(route, -1)">↑</button>
+            <button class="btn routes-icon" data-action="route-down" aria-label="@($"Move {route.Name} down")" title="Move down (stronger)" disabled="@(i == state.Routes.Count - 1)" @onclick="() => Move(route, 1)">↓</button>
+            @if (_confirm == route.Name)
+            {
+              <button class="btn" @onclick="() => _confirm = null">Keep</button>
+              <button class="btn danger" data-action="route-remove-confirm" @onclick="() => Remove(route)">Remove</button>
+            }
+            else
+            {
+              <button class="btn" data-action="route-remove" aria-label="@($"Remove {route.Name}")" @onclick="() => _confirm = route.Name">Remove</button>
+            }
+          </span>
+        </div>
+        <input @key='Rev(key + ":description")' type="text" class="routes-description" aria-label="Route description" spellcheck="true" autocomplete="off" value="@route.Description"
+               placeholder="When should the agent pick this one?" @onchange="e => Edit(route, r => r with { Description = (e.Value?.ToString() ?? string.Empty).Trim() })" />
+        <div class="routes-model">
+          @ModelSelect(key, route.Provider, route.Model, route.BaseUrl, (provider, model) => Edit(route, r => r with { Provider = provider, Model = model }))
+          @EffortSelect(key, route.Effort, effort => Edit(route, r => r with { Effort = effort }))
+        </div>
+      </li>
+    }
+  </ol>
+  @if (_draft is { } draft)
+  {
+    <div class="setting-add routes-add" data-routes="add">
+      <span class="muted">New route</span>
+      <input type="text" class="routes-name" aria-label="New route name" spellcheck="false" autocomplete="off" placeholder="name (no spaces)" value="@draft.Name"
+             @oninput="e => _draft = draft with { Name = (e.Value?.ToString() ?? string.Empty).Replace(' ', '-') }" />
+      <input type="text" class="routes-description" aria-label="New route description" placeholder="When should the agent pick this one?" value="@draft.Description"
+             @oninput="e => _draft = draft with { Description = e.Value?.ToString() ?? string.Empty }" />
+      <div class="routes-model">
+        @ModelSelect("new", draft.Provider, draft.Model, draft.BaseUrl, (provider, model) => _draft = draft with { Provider = provider, Model = model })
+        @EffortSelect("new", draft.Effort, effort => _draft = draft with { Effort = effort })
+      </div>
+      <span class="field-row">
+        <button class="btn" data-action="route-add-cancel" @onclick="() => _draft = null">Cancel</button>
+        <button class="btn primary" data-action="route-add-confirm" @onclick="AddDraft">Add route</button>
+        <ItemStatus Page="Page" Key="route:+" />
+      </span>
+    </div>
+  }
+  else
+  {
+    <div class="routes-foot">
+      <button class="btn" data-action="route-add" @onclick="StartAdd">Add a route</button>
+      <ItemStatus Page="Page" Key="route:+" />
+    </div>
+  }
+}
+
+@code {
+    [Parameter, EditorRequired] public ModelRoutesModel Model { get; set; } = null!;
+    [Parameter, EditorRequired] public SettingsPageState Page { get; set; } = null!;
+    [Parameter] public IReadOnlyList<ModelProvider>? Models { get; set; }
+
+    private readonly Dictionary<string, int> _rev = [];
+    private ModelRoute? _draft;
+    private string? _confirm;
+
+    protected override void OnInitialized() => Model.Changed += OnModel;
+
+    private void OnModel() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Model.Changed -= OnModel;
+
+    private string Rev(string key) => $"{key}:{_rev.GetValueOrDefault(key)}";
+
+    private void Bump(string key) => _rev[key] = _rev.GetValueOrDefault(key) + 1;
+
+    // Puts every text box of a route back (its edit was refused, so what is typed is no longer what is saved).
+    private void BumpRoute(ModelRoute route)
+    {
+        var key = $"route:{route.Name}";
+        foreach (var part in new[] { "name", "description", "default", "model", "effort" }) Bump($"{key}:{part}");
+    }
+
+    private void SetMode(bool on) => _ = Page.SaveAsync("model-routes:mode", () => Model.SetModeAsync(on), () => Bump("mode"));
+
+    private void Edit(ModelRoute route, Func<ModelRoute, ModelRoute> change) =>
+        _ = Page.SaveAsync($"route:{route.Name}", () => Model.EditAsync(s => ModelRoutes.Replace(s, route.Name, change)), () => BumpRoute(route));
+
+    private void MakeDefault(ModelRoute route) =>
+        _ = Page.SaveAsync($"route:{route.Name}", () => Model.EditAsync(s => ModelRoutes.MakeDefault(s, route.Name)), () => BumpRoute(route));
+
+    private void Move(ModelRoute route, int by) =>
+        _ = Page.SaveAsync($"route:{route.Name}", () => Model.EditAsync(s => ModelRoutes.Move(s, route.Name, by)));
+
+    private void Remove(ModelRoute route)
+    {
+        _confirm = null;
+        _ = Page.SaveAsync($"route:{route.Name}", () => Model.EditAsync(s => ModelRoutes.Remove(s, route.Name)));
+    }
+
+    private void StartAdd() => _draft = ModelRoute.Blank(ModelRoutes.NextName(Model.State?.Routes.Select(r => r.Name) ?? []));
+
+    private void AddDraft()
+    {
+        if (_draft is not { } draft) return;
+        _ = Page.SaveAsync("route:+", async () =>
+        {
+            await Model.EditAsync(s => ModelRoutes.Add(s, draft with { Name = draft.Name.Trim(), Description = draft.Description.Trim() }));
+            _draft = null;
+        });
+    }
+
+    private RenderFragment ModelSelect(string key, string provider, string model, string baseUrl, Action<string, string> pick)
+    {
+        var current = SettingValues.RouteValue(provider, model);
+        var listed = model.Length == 0 || Models?.Any(p => p.Slug == provider && p.Models.Contains(model)) == true;
+        var label = model.Length == 0 ? "Pick a model" : provider.Length > 0 ? $"{model} · {provider}" : baseUrl.Length > 0 ? $"{model} · custom endpoint" : model;
+        return @<select @key='Rev(key + ":model")' class="setting-model routes-pick" aria-label="Route model" value="@(model.Length == 0 ? "" : current)" disabled="@(Models is null)"
+                        @onchange="e => { if (SettingValues.ParseRoute(e.Value?.ToString()) is ({ Length: > 0 } p, { Length: > 0 } m)) pick(p, m); }">
+            @if (model.Length == 0)
+            {
+              <option value="">Pick a model</option>
+            }
+            else if (!listed)
+            {
+              <option value="@current">@label</option>
+            }
+            @foreach (var p in Models ?? [])
+            {
+              <optgroup label="@p.Name">
+                @foreach (var m in p.Models)
+                {
+                  <option value="@SettingValues.RouteValue(p.Slug, m)">@m</option>
+                }
+              </optgroup>
+            }
+          </select>;
+    }
+
+    private RenderFragment EffortSelect(string key, string effort, Action<string> pick) =>
+        @<select @key='Rev(key + ":effort")' class="routes-effort" aria-label="Route reasoning effort" value="@effort" @onchange="e => pick(e.Value?.ToString() ?? string.Empty)">
+            @foreach (var option in SettingValues.Efforts.Union([effort]))
+            {
+              <option value="@option">@(option.Length == 0 ? "Effort: inherit" : $"Effort: {SettingValues.EffortLabel(option)}")</option>
+            }
+          </select>;
+}

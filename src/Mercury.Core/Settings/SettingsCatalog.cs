@@ -152,6 +152,8 @@ public static class AgentSettingsCatalog
                 new("delegation-parallel", "Parallel Subagents", "The most subagents that run at once, per batch and in the background.", Keywords: "delegation delegate concurrent children"),
                 new("delegation-timeout", "Subagent Timeout", "Seconds a subagent may go without progress before it is stopped. 0 means no limit; otherwise at least 30.", Keywords: "delegation delegate child"),
                 new("delegation-effort", "Subagent Reasoning Effort", "How hard subagents think. Inherit uses the agent's own effort.", Keywords: "delegation delegate reasoning thinking"),
+                new("model-routes", "Model routes", "Named models the agent picks between for each subagent. List them cheapest first. While routes are on, each subagent runs on the route the agent picks (or the default), and the Subagent Model above isn't used.",
+                    Keywords: "delegation delegate routes model_map options default order cheapest backend", Below: true),
             ]),
             new("memory", "Memory", "brain",
             [

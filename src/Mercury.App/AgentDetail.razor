@@ -85,6 +85,7 @@
     private IReadOnlyList<PluginRow>? _plugins;
     private IReadOnlyList<ModelProvider>? _models;
     private AuxRoute? _aux;
+    private ModelRoutesModel? _routes;
     private (string Provider, string Model)? _pendingModel, _pendingAux;
     private bool _confirmDelete, _deleting;
     private string _rename = "", _skillFilter = "", _pluginFilter = "";
@@ -123,6 +124,7 @@
                 case "thinks":
                     _ = Load("models", async c => _models = await c.ModelOptionsAsync(Agent.Name));
                     _ = Load("compression-model", async c => _aux = await c.AuxiliaryModelAsync(Agent.Name, "compression"));
+                    _ = Load("model-routes", async c => { var routes = new ModelRoutesModel(c, Agent.Name); await routes.LoadAsync(); _routes = routes; });
                     break;
                 case "uses":
                     _ = Load("skills", async c => _skills = await c.SkillsAsync(Agent.Name));
@@ -274,6 +276,7 @@
                   <option value="@effort">@SettingValues.EffortLabel(effort)</option>
                 }
               </select>,
+            "model-routes" => _routes is { } routes ? @<AgentRoutes Model="routes" Models="_models" Page="_rows" /> : Wait("model-routes"),
             "memory-enabled" => Toggle(row.Key, a!.MemoryEnabled, on => SaveConfig(row.Key, "memory.memory_enabled", on, s => s with { MemoryEnabled = on })),
             "user-profile-enabled" => Toggle(row.Key, a!.UserProfileEnabled, on => SaveConfig(row.Key, "memory.user_profile_enabled", on, s => s with { UserProfileEnabled = on })),
             "provider-accounts" => @<AgentAccounts Client="Client!" Agent="@Agent.Name" Page="_rows" />,

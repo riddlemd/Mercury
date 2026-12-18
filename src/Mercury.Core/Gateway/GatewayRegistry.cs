@@ -53,8 +53,7 @@ public sealed partial class GatewayRegistry
         _entries = Load(path);
     }
 
-    public static string DefaultPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), AppInfo.Name, "gateways.json");
+    public static string DefaultPath => AppPaths.GatewaysPath(null);
 
     public event Action? Changed;
 

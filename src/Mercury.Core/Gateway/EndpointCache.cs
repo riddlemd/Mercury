@@ -9,8 +9,7 @@ namespace Mercury.Core.Gateway;
 /// </summary>
 public sealed class EndpointCache(string path)
 {
-    public static string DefaultPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), AppInfo.Name, "gateway-endpoints.json");
+    public static string DefaultPath => AppPaths.EndpointCachePath(null);
 
     public GatewayEndpoint? Load(string? profile)
     {

@@ -8,11 +8,13 @@ namespace Mercury.App;
 /// <c>--headless</c> renders offscreen (no window, no focus taken); with <c>--open profile:session</c> and
 /// <c>--capture file.png</c> it opens that chat, writes a picture of the window once the transcript painted, and quits.
 /// A remote's chat opens as <c>--open gateway/profile:session</c>; <c>--remotes</c> connects the registered remotes in such a run.
+/// <c>--data-dir path</c> overrides where tabs.json, layout.json, gateway-endpoints.json, and gateways.json are stored
+/// (default: ~/Library/Application Support/Mercury); for headless runs, defaults to a fresh temp folder instead.
 /// </summary>
 internal sealed record LaunchOptions(
     GatewayTarget Target, bool SelfCheck, bool ExpectGateway, bool Headless,
-    IReadOnlyList<SessionRef> Open, string? Capture, string? CaptureScript, bool LiveTurn = false, bool LiveApproval = false,
-    bool Remotes = false)
+    IReadOnlyList<SessionRef> Open, string? Capture, string? CaptureScript, string? DataDir = null, 
+    bool LiveTurn = false, bool LiveApproval = false, bool Remotes = false, bool UseRealData = false, bool AutoDataDir = false)
 {
     /// <summary>Runs that must not read or change the user's saved tabs and layout.</summary>
     public bool Ephemeral => SelfCheck || Headless;
@@ -31,8 +33,20 @@ internal sealed record LaunchOptions(
             .Where(p => p.Length == 2 && p[0].Length > 0 && p[1].Length > 0)
             .Select(p => p[0].Split('/', 2) is [var gw, var profile] ? new SessionRef(profile, p[1], gw) : new SessionRef(p[0], p[1]))
             .ToList();
-        return new LaunchOptions(target, args.Contains("--self-check"), args.Contains("--expect-gateway"), args.Contains("--headless"),
-            open, Value("--capture"), Value("--capture-js"), args.Contains("--live-turn"), args.Contains("--live-approval"),
-            args.Contains("--remotes"));
+        var selfCheck = args.Contains("--self-check");
+        var headless = args.Contains("--headless");
+        var useRealData = args.Contains("--use-real-data");
+        string? dataDir = Value("--data-dir");
+        var autoDir = false;
+        // Headless runs without --data-dir default to a temp folder for isolation, unless --use-real-data is passed
+        if ((selfCheck || headless) && dataDir is null && !useRealData)
+        {
+            dataDir = Path.Combine(Path.GetTempPath(), $"mercury-ephemeral-{Environment.ProcessId}");
+            autoDir = true;
+        }
+        return new LaunchOptions(target, selfCheck, args.Contains("--expect-gateway"), headless,
+            open, Value("--capture"), Value("--capture-js"), dataDir, 
+            args.Contains("--live-turn"), args.Contains("--live-approval"),
+            args.Contains("--remotes"), useRealData, autoDir);
     }
 }

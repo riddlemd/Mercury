@@ -148,8 +148,7 @@ public sealed record ShellLayout
 /// <summary>Holds the <see cref="ShellLayout"/> and writes it on change (rare: a drag's end, a toggle).</summary>
 public sealed class ShellLayoutStore(string? path = null)
 {
-    public static string DefaultPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), AppInfo.Name, "layout.json");
+    public static string DefaultPath => AppPaths.LayoutPath(null);
 
     private ShellLayout _layout = Introduce(path, Load(path));
 

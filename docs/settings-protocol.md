@@ -43,6 +43,7 @@ Each area reads what its rows need the first time it shows (picked, or found by 
 | | | Compression model | `POST /api/model/set {scope:"auxiliary", task:"compression", provider, model, base_url?}`; Auto = `provider:"auto", model:""` | immediate |
 | | Subagents | Subagent Model | `delegation.model` + `delegation.provider` together; Inherit clears both; leaving a direct endpoint also clears `delegation.base_url/api_key/api_mode` (`applyDelegationRoute`) | immediate |
 | | | Parallel / Timeout / Effort | `delegation.max_concurrent_children` / `.child_timeout_seconds` / `.reasoning_effort` | on blur / immediate |
+| | | Model routes | the Advanced Delegation plugin's "Model routes" (`delegation.backends.model_map`): `GET /api/delegation/routing?profile=` (`configured` backend, `blocked_reason`, `backends[]` with `available`, `model_map {options[], default}`); mode switch = `PUT /api/delegation/backend {backend:"model_map"\|"default"}` (the machine refuses `model_map` while no enabled plugin provides it); the list = one `PUT /api/delegation/backends/model_map {options[], default}` replacing the whole block (see below) | immediate, whole list |
 | | Memory | Memory / USER.md | `memory.memory_enabled` / `memory.user_profile_enabled` | immediate |
 | | AI providers & keys | Accounts | `GET /api/providers/oauth`; Sign in = `POST …/<id>/start` → open `auth_url`/`verification_url` (+ show `user_code`; `pkce` takes a pasted code via `POST …/submit`) → poll `GET …/poll/<session>` until not `pending`; Cancel = `DELETE …/oauth/sessions/<session>`; Sign out = `DELETE …/oauth/<id>` (only when `disconnectable`) | per action |
 | | | API keys | `GET /api/env` (name → `is_set`, `redacted_value`, category, provider label; never the value); Set/Replace = `PUT /api/env {key, value}`; Remove = `DELETE /api/env {key}` (asks); Add a key = `PUT` with a new name | per action |
@@ -95,6 +96,39 @@ show only `is_set` and the gateway's preview.
 - Version: `GET /api/status` (public liveness probe, `hermes_cli/web_routers/status.py:get_status`) carries `version`
   and `release_date`; no profile needed.
 
+## Model routes (agent page → How it thinks → Subagents)
+
+Source: `hermes_cli/web_routers/delegation.py` (the routes), the plugin's `model_map.py` (what each key means), Hermes
+desktop's `app/settings/delegation/*` (behaviour copied: validation, default rules, the key preview round trip).
+
+- Each option is `{name, description, provider?, model, reasoning_effort?, base_url?, api_key?, …}`. Name, description and model
+  are required, plus a provider or a `base_url`; names unique; effort one of `VALID_REASONING_EFFORTS`. Mercury also refuses a
+  name with spaces (Hermes desktop does). Checked on screen first, then again by the machine (its reason shows on the row).
+- Order is the order the agent is told the routes in; the convention is cheapest first, so the editor moves a route up
+  (cheaper) or down (stronger). `default` is the route a subagent runs on when the agent names none; it always exists while
+  routes do (adding the first route, or removing the default, makes the first route the default).
+- The save replaces the whole block: every edit sends the full list and `default`; the answer is what the machine stored and
+  replaces what is on screen unless a newer edit is already queued behind it. Writes go one after another in the order made.
+  A refused write reads the routing again instead of restoring a snapshot.
+- **Keys are never shown or sent from Mercury.** `GET` returns `api_key` as a `«redacted:…»` preview; Mercury shows only "key
+  set" and sends the route back with that preview, which the machine reads as "keep the stored key" (a renamed route also
+  sends `original_name`). Every key the page doesn't edit (`service_tier`, `fallback_providers`, `daybreak`, …) rides along
+  untouched. Verified live: a route's key preview was identical after rename, reorder and default changes.
+- Mode switch: on = `delegation.backend: model_map`. Disabled while `backends[model_map].available` is false (plugin missing or
+  off for that agent), with the plugin's reason or a pointer to Plugins. While on, `delegation.model`/`provider` aren't used.
+- Not built: drag to reorder (up/down buttons only), the per-route service tier and Daybreak controls (their keys are kept).
+
+## Creating an agent: what takes the time
+
+`POST /api/profiles` answers only when the machine has finished (`profile_provision.provision_profile`): a clone copies the
+source's config, skills and SOUL (about 7 s on a remote, measured); a blank agent also seeds the bundled skills and installs the
+default plugins (`profile_provision.py`, up to `PROFILE_CREATE_ENSURE_TIMEOUT` = 120 s; 20–88 s measured on the same remote). That
+wait is server side and has no phases to report, so Mercury shows what the machine is doing for that kind of create plus the
+elapsed time, and the create runs in `AgentCreation` (Core) independent of the dialog: the dialog can be hidden or the wait
+stopped (the request is abandoned; the machine may still finish, and the list is read again), the pending agent shows as a card
+in its machine's list, and only a person still waiting in the dialog is taken to the new agent. After the answer the machine's agent
+list is read once (the chats panel's reload runs beside it, unawaited); the old 800 ms "Agent created" pause is gone.
+
 ## Behaviour
 
 - Each control saves at once (`SettingsPageState.RunAsync` via `SettingsSaves.SaveAsync`): the row (or list item)
@@ -121,3 +155,10 @@ provider list and the empty archive read; then deleted the agent (its folder gon
 compression and subagent numbers the same way. Not run live: an OAuth sign-in (needs a person in the browser),
 unlocking a password manager (needs its master password), and unarchive/delete of an archived chat (the same
 `session.mutate` calls the chats panel already uses).
+
+Model routes, same way on a throwaway blank agent (this device and a remote): three routes added, one given a throwaway key,
+then rename + move + make default (the key preview unchanged, the key still "set"), removing the default (the first route
+became it), a duplicate name refused on screen, a missing model and an unknown effort refused by the machine with their
+reasons (routes unchanged), `PUT /api/delegation/backend` `default` accepted and `model_map` refused with "not installed: no
+enabled plugin provides it"; then the agent deleted. Not run live: turning routes **on** with the plugin available (only the
+user's own agent has it installed, and no real agent's config may be written here); that path is covered by unit tests only.

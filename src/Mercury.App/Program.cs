@@ -1,4 +1,5 @@
 using Mercury.App;
+using Mercury.Core;
 using Mercury.Core.Chat;
 using Mercury.Core.Gateway;
 using Mercury.Core.Sessions;
@@ -16,13 +17,18 @@ if (options.Ephemeral)
     app.SetPath("userData", Path.Combine(Path.GetTempPath(), $"mercury-ephemeral-{Environment.ProcessId}"));
 
 var tabs = new TabStore();
+// A throwaway data folder starts with this machine's cached gateway endpoint (a read-only copy), so a headless run
+// connects as fast as the app does instead of paying `gateway ensure` and binding chats seconds late.
+if (options is { AutoDataDir: true, DataDir: { } autoDir }) AppPaths.SeedEndpointCache(autoDir);
 // A self-check or headless run starts from no saved state and leaves the user's untouched.
-var persistence = options.Ephemeral ? null : new TabPersistence(tabs, TabPersistence.DefaultPath);
+var tabsPath = options.DataDir is not null ? AppPaths.TabsPath(options.DataDir) : TabPersistence.DefaultPath;
+var persistence = options.Ephemeral && options.DataDir is null ? null : new TabPersistence(tabs, tabsPath);
 persistence?.Attach();
-var layout = new ShellLayoutStore(options.Ephemeral ? null : ShellLayoutStore.DefaultPath);
+var layoutPath = options.DataDir is not null ? AppPaths.LayoutPath(options.DataDir) : ShellLayoutStore.DefaultPath;
+var layout = new ShellLayoutStore(options.Ephemeral && options.DataDir is null ? null : layoutPath);
 // One line per chat create / open / bind / submit / refusal (ids and source only), so a misdirected send can be traced.
 if (!options.Ephemeral)
-    ChatTrace.Sink = ChatTrace.FileSink(Path.Combine(Path.GetDirectoryName(ShellLayoutStore.DefaultPath)!, "chat-trace.log"));
+    ChatTrace.Sink = ChatTrace.FileSink(Path.Combine(Path.GetDirectoryName(layoutPath)!, "chat-trace.log"));
 foreach (var session in options.Open) tabs.OpenSession(session, session.SessionId);
 
 var services = new ServiceCollection();
@@ -32,7 +38,7 @@ services.AddSingleton(new WindowRole(Detached: false));
 services.AddSingleton(new CaptureRun(options.Capture is not null));
 services.AddSingleton(tabs);
 services.AddSingleton(layout);
-services.AddSingleton(new GatewayService(options.Target, new GatewayConnector(new EndpointCache(EndpointCache.DefaultPath))));
+services.AddSingleton(new GatewayService(options.Target, new GatewayConnector(new EndpointCache(options.DataDir is not null ? AppPaths.EndpointCachePath(options.DataDir) : EndpointCache.DefaultPath))));
 services.AddSingleton(sp => new ChatsService(sp.GetRequiredService<GatewayService>(), tabs));
 services.AddSingleton(sp => new ChatHub(sp.GetRequiredService<GatewayService>(), tabs, hiddenSessions: options.SelfCheck));
 // The remotes Hermes desktop's Settings → Gateways registered; a self-check or capture run stays on this device.

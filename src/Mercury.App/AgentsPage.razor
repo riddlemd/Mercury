@@ -58,7 +58,25 @@
             {
               <p class="agents-error">Deleting “@gone.Name” didn't finish. <span class="muted">@gone.Message</span></p>
             }
+            @foreach (var note in Page.Creations.Where(c => c.Gateway == host.Id && c.State != CreationState.Running && c != _create?.Run))
+            {
+              <p @key="note" class="@(note.State == CreationState.Failed ? "agents-error" : "agents-note muted")" data-creation="@note.Name" role="status">
+                @(note.State == CreationState.Failed ? $"Creating “{note.Name}” failed. " : "")<span class="muted">@note.Error</span>
+                <button class="link" data-action="dismiss-creation" @onclick="() => Page.DismissCreation(note)">Dismiss</button>
+              </p>
+            }
             <div class="agents-grid">
+              @foreach (var pending in Page.Creations.Where(c => c.Gateway == host.Id && c.State == CreationState.Running))
+              {
+                <div @key="pending" class="agent-card agent-create-card" data-creating="@pending.Name" role="status">
+                  <span class="agent-create-spinner" aria-hidden="true"></span>
+                  <span class="agent-card-text">
+                    <span class="agent-card-name">@pending.Name</span>
+                    <span class="muted">@pending.Step <Elapsed Since="pending.Started" /></span>
+                    <button class="link" data-action="stop-creating" @onclick="pending.Stop">Stop waiting</button>
+                  </span>
+                </div>
+              }
               @foreach (var agent in directory.Agents)
               {
                 <button @key="agent.Name" class="agent-card" data-agent="@agent.Name" @onclick="() => Page.Go(AgentsView.Of(host.Id, agent.Name))">
@@ -91,32 +109,51 @@
     <div class="agents-dialog-backdrop" @onclick="CloseCreate"></div>
     <form class="agents-dialog" role="dialog" aria-label="@(create.CloneFrom is null ? "New agent" : "Duplicate agent")" @onsubmit="CreateAsync" @onsubmit:preventDefault>
       <h2>@(create.CloneFrom is null ? "New agent" : "Duplicate agent")</h2>
-      <p class="muted">Each agent has its own instructions, settings, skills, and chats.@(Pool.Hosts.Count > 1 ? $" It is created on {create.Host.Label}." : "")</p>
-      <label>Name
-        <input id="new-agent-name" value="@create.Name" placeholder="my-agent" autocomplete="off" @oninput="e => create.Name = AgentNames.Slug(e.Value?.ToString() ?? string.Empty)" />
-      </label>
-      <p class="muted hint">@AgentNames.Hint</p>
-      <label>Clone from
-        <select @bind="create.CloneFromValue">
-          <option value="">None (blank)</option>
-          @foreach (var a in _lists.GetValueOrDefault(create.Host.Id)?.Directory?.Agents ?? [])
-          {
-            <option value="@a.Name">@a.Label</option>
-          }
-        </select>
-      </label>
-      <p class="muted hint">Copies settings, skills, and SOUL.md instructions from the selected agent.</p>
-      <label>SOUL.md (optional)
-        <textarea rows="5" @bind="create.Soul" placeholder="@SoulPlaceholder"></textarea>
-      </label>
-      @if (create.Error is { } err)
+      @if (create.Run is { State: CreationState.Running } run)
       {
-        <p class="agents-error" role="alert">@err</p>
+        <div class="agent-create-progress" data-role="progress" role="status" aria-live="polite">
+          <span class="agent-create-spinner" aria-hidden="true"></span>
+          <div class="agent-create-text">
+            <strong>@run.Step</strong>
+            <span class="muted">@run.Detail</span>
+            <span class="muted">“@run.Name” on @run.Machine · <Elapsed Since="run.Started" /></span>
+          </div>
+        </div>
+        <p class="muted hint">You can hide this and keep working; the new agent appears in the list when it is ready.</p>
+        <div class="agents-dialog-actions">
+          <button type="button" class="btn" data-action="stop-creating" @onclick="() => StopWaiting(run)">Stop waiting</button>
+          <button type="button" class="btn primary" data-action="hide-create" @onclick="CloseCreate">Hide</button>
+        </div>
       }
-      <div class="agents-dialog-actions">
-        <button type="button" class="btn" @onclick="CloseCreate" disabled="@create.Busy">Cancel</button>
-        <button type="submit" class="btn primary" disabled="@create.Busy">@(create.Done ? "Agent created" : create.Busy ? "Creating..." : "Create agent")</button>
-      </div>
+      else
+      {
+        <p class="muted">Each agent has its own instructions, settings, skills, and chats.@(Pool.Hosts.Count > 1 ? $" It is created on {create.Host.Label}." : "")</p>
+        <label>Name
+          <input id="new-agent-name" value="@create.Name" placeholder="my-agent" autocomplete="off" @oninput="e => create.Name = AgentNames.Slug(e.Value?.ToString() ?? string.Empty)" />
+        </label>
+        <p class="muted hint">@AgentNames.Hint</p>
+        <label>Clone from
+          <select @bind="create.CloneFromValue">
+            <option value="">None (blank)</option>
+            @foreach (var a in _lists.GetValueOrDefault(create.Host.Id)?.Directory?.Agents ?? [])
+            {
+              <option value="@a.Name">@a.Label</option>
+            }
+          </select>
+        </label>
+        <p class="muted hint">Copies settings, skills, and SOUL.md instructions from the selected agent. A blank agent installs its own starter skills, which takes longer.</p>
+        <label>SOUL.md (optional)
+          <textarea rows="5" @bind="create.Soul" placeholder="@SoulPlaceholder"></textarea>
+        </label>
+        @if ((create.Error ?? create.Run?.Error) is { } err)
+        {
+          <p class="agents-error" role="alert">@err</p>
+        }
+        <div class="agents-dialog-actions">
+          <button type="button" class="btn" @onclick="CloseCreate">Cancel</button>
+          <button type="submit" class="btn primary">Create agent</button>
+        </div>
+      }
     </form>
   }
 </section>
@@ -136,7 +173,7 @@
         public string CloneFromValue = cloneFrom ?? "default";
         public string Soul = "";
         public string? Error;
-        public bool Busy, Done;
+        public AgentCreation? Run;
     }
 
     private readonly Dictionary<string, MachineList> _lists = [];
@@ -151,6 +188,7 @@
     {
         Pool.Changed += OnPool;
         Page.Changed += OnPage;
+        Page.Created += OnCreated;
         foreach (var host in Pool.Hosts) _ = LoadAsync(host);
     }
 
@@ -162,10 +200,18 @@
         StateHasChanged();
     });
 
-    private void OnPage() => InvokeAsync(StateHasChanged);
-
-    private async Task LoadAsync(GatewayHost host)
+    private void OnPage() => InvokeAsync(() =>
     {
+        // A wait stopped from the list's card closes the dialog that was showing it; the list carries the note.
+        if (_create?.Run is { State: CreationState.Stopped }) _create = null;
+        StateHasChanged();
+    });
+
+    // fresh: a read that began before a change may have missed it, so wait for it and read again.
+    private async Task LoadAsync(GatewayHost host, bool fresh = false)
+    {
+        if (fresh)
+            for (var waited = 0; _loading.Contains(host.Id) && waited < 200; waited++) await Task.Delay(50);
         if (host.Chats?.Agents is not { } agents || !_loading.Add(host.Id)) return;
         var list = _lists.GetValueOrDefault(host.Id) ?? (_lists[host.Id] = new MachineList());
         try
@@ -183,43 +229,50 @@
 
     private void OpenCreate(GatewayHost host, string? cloneFrom) => _create = new CreateForm(host, cloneFrom);
 
-    private void CloseCreate()
-    {
-        if (_create is { Busy: false }) _create = null;
-    }
+    // Hiding the dialog never stops a create that is running: it goes on and its card shows in the list.
+    private void CloseCreate() => _create = null;
 
-    private async Task CreateAsync()
+    private static void StopWaiting(AgentCreation run) => run.Stop();
+
+    private void CreateAsync()
     {
-        if (_create is not { Busy: false } form || form.Host.Chats?.Agents is not { } agents) return;
+        if (_create is not { } form || form.Run is { State: CreationState.Running } || form.Host.Chats?.Agents is not { } agents) return;
         if (AgentNames.Problem(form.Name) is { } problem) { form.Error = problem; return; }
         if (_lists.GetValueOrDefault(form.Host.Id)?.Directory?.Agents.Any(a => a.Name == form.Name) == true)
         {
             form.Error = $"An agent named “{form.Name}” already exists on {form.Host.Label}.";
             return;
         }
-        (form.Busy, form.Error) = (true, null);
-        StateHasChanged();
-        try
-        {
-            await agents.CreateAsync(form.Name, form.CloneFromValue.Length == 0 ? null : form.CloneFromValue, form.Soul);
-            form.Done = true;
-            StateHasChanged();
-            await LoadAsync(form.Host);
-            _ = form.Host.Chats.ReloadAgentsAsync();
-            await Task.Delay(800);
-            _create = null;
-            Page.Go(AgentsView.Of(form.Host.Id, form.Name));
-        }
-        catch (Exception e) when (e is GatewayRpcException or GatewayConnectException or HttpRequestException or TaskCanceledException)
-        {
-            form.Error = e is GatewayRpcException rpc ? rpc.Reason : "Failed to create agent";
-        }
-        finally { form.Busy = false; }
+        var source = form.CloneFromValue.Length == 0 ? null : form.CloneFromValue;
+        var label = _lists.GetValueOrDefault(form.Host.Id)?.Directory?.Agents.FirstOrDefault(a => a.Name == source)?.Label;
+        var host = form.Host;
+        form.Error = null;
+        form.Run = Page.StartCreate(new AgentCreation(host.Id, host.Label, form.Name, source, label, form.Soul), agents, () => RefreshAfterCreate(host));
+        form.Error = form.Run is null ? $"“{form.Name}” is already being created on {host.Label}." : null;
     }
+
+    // The agents list is read at once so the new agent can open; the chats panel catches up beside it, unawaited.
+    private Task RefreshAfterCreate(GatewayHost host)
+    {
+        _ = host.Chats?.ReloadAgentsAsync();
+        return InvokeAsync(() => LoadAsync(host, fresh: true));
+    }
+
+    private void OnCreated(AgentCreation creation) => InvokeAsync(() =>
+    {
+        // Only a person still waiting in the dialog is taken to the new agent; one who hid it keeps their place.
+        if (_create?.Run == creation)
+        {
+            _create = null;
+            Page.Go(AgentsView.Of(creation.Gateway, creation.Name));
+        }
+        StateHasChanged();
+    });
 
     public void Dispose()
     {
         Pool.Changed -= OnPool;
         Page.Changed -= OnPage;
+        Page.Created -= OnCreated;
     }
 }
