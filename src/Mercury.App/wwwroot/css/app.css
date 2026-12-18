@@ -99,6 +99,8 @@ body.sorting .panel-body { pointer-events: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .row-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13.5px; }
 .row-pin { width: 12px; height: 12px; flex: none; color: var(--muted-foreground); }
+.row-compacted { display: inline-flex; flex: none; color: var(--muted-foreground); }
+.row-compacted svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
 .row-meta { flex: none; font-size: 12px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .row-meta.working, .row-meta.waiting { color: var(--warning); }
 .session-placeholder { height: 32px; margin: 1px 0; border-radius: 7px; background: linear-gradient(90deg, var(--muted), transparent); opacity: .6; }
@@ -192,6 +194,26 @@ body.resizing iframe, body.resizing .tabhost { pointer-events: none; }
 .composer-attach { display: grid; place-items: center; flex: none; align-self: flex-end; width: 30px; height: 30px; margin-left: -6px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted-foreground); cursor: pointer; }
 .composer-attach:hover { background: color-mix(in srgb, var(--foreground) 8%, transparent); color: var(--foreground); }
 .composer-attach svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.attach-anchor { position: relative; display: flex; flex: none; align-self: flex-end; }
+.composer-attach[aria-expanded=true] { background: color-mix(in srgb, var(--foreground) 8%, transparent); color: var(--foreground); }
+.attach-menu { left: -6px; right: auto; width: 240px; min-width: 0; }
+.attach-menu-label { padding: 2px 8px; font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted-foreground); }
+.attach-item { display: inline-flex; align-items: center; gap: 8px; }
+.attach-item svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; color: var(--muted-foreground); }
+.attach-menu-tip { margin-top: 4px; padding: 6px 8px 2px; border-top: 1px solid var(--border); font-size: 11px; color: var(--muted-foreground); }
+.attach-menu-tip kbd { padding: 0 4px; border: 1px solid var(--border); border-radius: 4px; font: 11px var(--font-mono, ui-monospace, Menlo, monospace); color: var(--foreground); }
+/* The Attach a URL dialog, centred over the window as the reference client's. */
+.url-dialog-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgb(0 0 0 / .45); }
+.url-dialog { display: grid; gap: 12px; width: min(448px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); box-shadow: 0 16px 48px rgb(0 0 0 / .45); }
+.url-dialog-title { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; color: var(--foreground); }
+.url-dialog-title svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.url-dialog-desc { margin-top: -6px; font-size: 12.5px; color: var(--muted-foreground); }
+.url-input { width: 100%; box-sizing: border-box; padding: 7px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--background); color: var(--foreground); font: inherit; font-size: 13px; outline: none; }
+.url-input:focus { border-color: var(--ring, var(--primary)); }
+.url-hint { margin: -6px 0 0; font-size: 11.5px; color: var(--muted-foreground); }
+.url-hint .mono { font-family: var(--font-mono, ui-monospace, Menlo, monospace); }
+.url-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.url-dialog-actions .btn:disabled { opacity: .5; cursor: default; }
 .file-glyph { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 /* Files dragged over a chat: a sheet over the whole pane says where they'll go; it never takes the pointer. */
 .drop-overlay { position: absolute; inset: 8px; z-index: 30; display: none; place-items: center; border: 2px dashed color-mix(in srgb, var(--primary) 70%, transparent); border-radius: 14px; background: color-mix(in srgb, var(--background) 82%, transparent); color: var(--foreground); font-size: 15px; font-weight: 550; pointer-events: none; }
@@ -312,6 +334,18 @@ body.resizing iframe, body.resizing .tabhost { pointer-events: none; }
 .slash-item.active, .slash-item:hover { background: var(--accent); }
 .slash-name { flex: none; font: 600 13px var(--font-mono, ui-monospace, Menlo, monospace); color: var(--foreground); }
 .slash-desc { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted-foreground); font-size: 12.5px; }
+/* The @ menu: the reference client's 20rem drawer, a row per file, folder or starter, the icon the kind's. */
+.at-menu { right: auto; width: min(320px, 100%); max-height: min(352px, 50vh); }
+.at-item { align-items: center; gap: 8px; padding: 4px 8px; }
+.at-item .slash-name { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 500 13px var(--font-sans, inherit); }
+.at-item .slash-desc { flex: 1 1 0; }
+.at-icon { display: grid; place-items: center; flex: none; width: 16px; height: 16px; color: var(--muted-foreground); }
+.at-item[data-kind=folder] .at-icon { color: var(--primary, var(--foreground)); }
+.at-icon svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.at-scope { padding: 2px 8px 2px; font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted-foreground); }
+.at-empty { padding: 6px 8px; font-size: 12.5px; color: var(--muted-foreground); }
+.at-empty-title { color: var(--foreground); }
+.at-empty code { font-family: var(--font-mono, ui-monospace, Menlo, monospace); color: var(--foreground); }
 .assistant-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .turn-tag { align-self: flex-start; padding: 1px 8px; border-radius: 9px; background: var(--muted); color: var(--muted-foreground); font-size: 11.5px; }
 /* Live activity strip, pinned above the composer while a turn works */
@@ -648,6 +682,10 @@ body.sorting .statusbar { pointer-events: none; }
 .subagent-line:hover, .subagent-item.selected .subagent-line { background: var(--accent); }
 .subagent-text { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.3; }
 .subagent-goal, .subagent-activity { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.subagent-goal-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.subagent-goal-row .subagent-goal { flex: 0 1 auto; min-width: 0; }
+/* The child's model: a small muted chip beside its goal, the full id in its tooltip. */
+.subagent-model { flex: none; max-width: 40%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 0 6px; border-radius: 9px; background: var(--muted); color: var(--muted-foreground); font-size: 11px; line-height: 16px; }
 .subagent-activity { color: var(--muted-foreground); font-size: 12px; }
 .subagent-line .elapsed { flex: none; color: var(--muted-foreground); font-size: 12px; font-variant-numeric: tabular-nums; }
 .subagent-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px 8px 28px; }

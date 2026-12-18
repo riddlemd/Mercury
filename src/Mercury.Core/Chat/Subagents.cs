@@ -18,8 +18,8 @@ public sealed class SubagentState
     public string? DelegationId { get; internal set; }
     public string? ParentId { get; internal set; }
     public int Depth { get; internal set; }
+    /// <summary>The model the child runs on, as the gateway names it (<c>anthropic/claude-…</c>); the last non-empty one heard.</summary>
     public string? Model { get; internal set; }
-    public string? ChildSessionId { get; internal set; }
     public SubagentStatus Status { get; internal set; } = SubagentStatus.Queued;
     public int ToolCount { get; internal set; }
     /// <summary>When this client first heard of it: events carry no time, so elapsed time is counted here.</summary>
@@ -46,7 +46,7 @@ public sealed class SubagentState
         var copy = new SubagentState
         {
             Id = Id, Goal = Goal, TaskIndex = TaskIndex, TaskCount = TaskCount, DelegationId = DelegationId, ParentId = ParentId,
-            Depth = Depth, Model = Model, ChildSessionId = ChildSessionId, Status = Status, ToolCount = ToolCount,
+            Depth = Depth, Model = Model, Status = Status, ToolCount = ToolCount,
             StartedAt = StartedAt, DurationSeconds = DurationSeconds, Summary = Summary, ToolId = ToolId, AcceptingSteer = AcceptingSteer,
         };
         copy.Lines.AddRange(Lines);
@@ -90,7 +90,6 @@ public sealed partial class SubagentTracker(Func<DateTimeOffset>? clock = null)
         row.ParentId = Str(p, "parent_id") ?? row.ParentId;
         row.Depth = Int(p, "depth") ?? row.Depth;
         row.Model = Str(p, "model") ?? row.Model;
-        row.ChildSessionId = Str(p, "child_session_id") ?? row.ChildSessionId;
         row.ToolCount = Int(p, "tool_count") ?? row.ToolCount;
         switch (type)
         {
@@ -147,7 +146,6 @@ public sealed partial class SubagentTracker(Func<DateTimeOffset>? clock = null)
             row.ParentId = Str(p, "parent_id") ?? row.ParentId;
             row.DelegationId = Str(p, "delegation_id") ?? row.DelegationId;
             row.Model = Str(p, "model") ?? row.Model;
-            row.ChildSessionId = Str(p, "child_session_id") ?? row.ChildSessionId;
             row.ToolCount = Int(p, "tool_count") ?? row.ToolCount;
             row.AcceptingSteer = p["accepting_steer"]?.GetValueKind() != JsonValueKind.False;
             row.Status = Str(p, "status")?.ToLowerInvariant() switch
@@ -206,6 +204,13 @@ public sealed partial class SubagentTracker(Func<DateTimeOffset>? clock = null)
         return preview is { Length: > 0 } ? $"{name}(\"{Compact(preview, 96)}\")" : name;
     }
 
+    /// <summary>A model id in short: the name without its provider (<c>anthropic/claude-sonnet-4</c> → <c>claude-sonnet-4</c>).</summary>
+    public static string ShortModel(string model)
+    {
+        var trimmed = model.Trim().TrimEnd('/');
+        return trimmed[(trimmed.LastIndexOf('/') + 1)..];
+    }
+
     public static string Compact(string text, int max)
     {
         var flat = Spaces().Replace(text, " ").Trim();
@@ -224,7 +229,7 @@ public sealed record SubagentTail(bool Available, string Text, bool Truncated);
 
 /// <summary>One row of a <c>delegate_task</c> call's card.</summary>
 public sealed record DelegateRow(string Goal, SubagentStatus Status, string? Model, double? DurationSeconds, string? LastLine,
-    DateTimeOffset? StartedAt, string? ChildSessionId, string? SubagentId);
+    DateTimeOffset? StartedAt, string? SubagentId);
 
 /// <summary>The card a <c>delegate_task</c> call shows in its turn (<c>components/assistant-ui/tool/delegate-model.ts</c>):
 /// one row per task, live state from the children it spawned, else what the call itself says.</summary>
@@ -251,18 +256,18 @@ public static class DelegateCard
             if (live is not null)
             {
                 mine.Remove(live);
-                rows.Add(new DelegateRow(goal, live.Status, live.Model, live.DurationSeconds, live.LastLine, live.StartedAt, live.ChildSessionId, live.Id));
+                rows.Add(new DelegateRow(goal, live.Status, live.Model, live.DurationSeconds, live.LastLine, live.StartedAt, live.Id));
                 continue;
             }
             if (settled?.ElementAtOrDefault(i) is JsonObject done)
             {
                 var ok = Str(done, "status") is "ok" or "completed" or "complete" or "success";
                 rows.Add(new DelegateRow(goal, ok ? SubagentStatus.Completed : SubagentStatus.Failed, Str(done, "model"),
-                    JsonNumber.Read(done["duration_seconds"]), Str(done, "summary") is { } s ? SubagentTracker.Compact(s, 220) : null, null, null, null));
+                    JsonNumber.Read(done["duration_seconds"]), Str(done, "summary") is { } s ? SubagentTracker.Compact(s, 220) : null, null, null));
                 continue;
             }
             // No child heard from: still starting while the call runs; afterwards it ran where nothing watched.
-            rows.Add(new DelegateRow(goal, tool.Status == ToolStatus.Running ? SubagentStatus.Running : SubagentStatus.Dispatched, null, null, null, null, null, null));
+            rows.Add(new DelegateRow(goal, tool.Status == ToolStatus.Running ? SubagentStatus.Running : SubagentStatus.Dispatched, null, null, null, null, null));
         }
         return rows;
     }

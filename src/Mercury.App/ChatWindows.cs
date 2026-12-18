@@ -13,6 +13,9 @@ namespace Mercury.App;
 /// <summary>Which kind of window a page is in: the main one, or a chat opened in a window of its own.</summary>
 public sealed record WindowRole(bool Detached);
 
+/// <summary>A <c>--capture</c> run only looks: a probe pressing Enter in the user's real chat must never send it.</summary>
+public sealed record CaptureRun(bool Active);
+
 /// <summary>
 /// Chats opened in windows of their own ("New window" in the chat actions menu). Each window gets a service
 /// container that shares the app's singletons but holds its own <see cref="TabStore"/> and role, so the same
@@ -65,6 +68,7 @@ public sealed class ChatWindows(IServiceProvider root, TabStore mainTabs, ChatHu
         services.AddRiftwayBlazor();
         services.AddSingleton(tabs);
         services.AddSingleton(new WindowRole(Detached: true));
+        services.AddSingleton(root.GetRequiredService<CaptureRun>());
         services.AddSingleton(this);
         services.AddSingleton(root.GetRequiredService<ShellLayoutStore>());
         services.AddSingleton(root.GetRequiredService<GatewayService>());

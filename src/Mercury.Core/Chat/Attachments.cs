@@ -22,6 +22,9 @@ public sealed record ComposerAttachment
     public string? LocalPath { get; init; }
     public string? PreviewUrl { get; init; }
 
+    /// <summary>A link or other context reference that leads the text as written (<c>@url:…</c>), staged nowhere.</summary>
+    public string? RefText { get; init; }
+
     /// <summary>Images and clips ride <c>prompt.submit</c>'s <c>attachments</c>; every other file becomes an
     /// <c>@file:</c> reference in the text.</summary>
     public bool IsMedia => Kind is AttachmentKind.Image or AttachmentKind.Audio or AttachmentKind.Video;
@@ -51,6 +54,20 @@ public static partial class Attachments
 
     private static readonly HashSet<string> AudioExtensions = ["wav", "mp3", "m4a", "aac", "ogg", "oga", "opus", "flac", "weba", "aiff", "aif", "amr"];
     private static readonly HashSet<string> VideoExtensions = ["mp4", "mov", "m4v", "mkv", "avi", "mpeg", "mpg", "3gp", "wmv", "flv", "webm"];
+
+    /// <summary>
+    /// A link from the Add URL dialog as a composer chip (the reference client's <c>addContextRefAttachment</c>): its
+    /// <c>@url:</c> ref leads the text and the gateway fetches the page as context for the turn. Null for anything
+    /// that is not a full http(s) link.
+    /// </summary>
+    public static ComposerAttachment? FromUrl(string url)
+    {
+        url = url.Trim();
+        if (!ComposerRefs.LooksLikeUrl(url)) return null;
+        var refText = $"@url:{ComposerRefs.FormatRefValue(url)}";
+        // The same link twice is one chip, as the reference client keys it on the ref.
+        return new ComposerAttachment { Id = "url:" + refText, Kind = AttachmentKind.Url, Name = url, Mime = "text/uri-list", RefText = refText };
+    }
 
     /// <summary>A composer attachment from a file's bytes; the problem instead when the gateway would refuse it.</summary>
     public static (ComposerAttachment? Attachment, string? Problem) FromBytes(string name, byte[] bytes, string? localPath = null)

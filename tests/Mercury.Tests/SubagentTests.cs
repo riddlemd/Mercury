@@ -26,7 +26,7 @@ public class SubagentTrackerTests
 
         // Then
         Assert.Equal(SubagentStatus.Queued, queued);
-        Assert.Equal((SubagentStatus.Running, "deleg_1", "c1", "opus", T0, "tool-1"), (row.Status, row.DelegationId, row.ChildSessionId, row.Model, row.StartedAt, row.ToolId));
+        Assert.Equal((SubagentStatus.Running, "deleg_1", "opus", T0, "tool-1"), (row.Status, row.DelegationId, row.Model, row.StartedAt, row.ToolId));
         Assert.Single(tracker.All);
     }
 

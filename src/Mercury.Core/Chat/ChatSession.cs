@@ -71,7 +71,7 @@ public sealed class ChatSession
         {
             if (attachment.IsMedia && _draftAttachments.Count(a => a.IsMedia) >= Attachments.MaxMedia)
                 problem = $"A message can carry up to {Attachments.MaxMedia} images and clips.";
-            else _draftAttachments.Add(attachment);
+            else if (_draftAttachments.All(a => a.Id != attachment.Id)) _draftAttachments.Add(attachment);
         });
         return problem;
     }
@@ -122,10 +122,63 @@ public sealed class ChatSession
     /// <summary>What the agent is waiting on the person for (approvals, questions), oldest first.</summary>
     public IReadOnlyList<PendingPrompt> Prompts { get { lock (_lock) return [.. _prompts]; } }
 
-    /// <summary>Context, cache and approval gauges for the footer.</summary>
-    public SessionMeter Meter { get { lock (_lock) return _meter; } }
+    /// <summary>Context, cache and approval gauges for the footer. While no turn runs, the idle context estimate
+    /// (<see cref="RefreshContextEstimateAsync"/>) stands in for the context figures (a turn drops it), unless a
+    /// compaction since made it stale.</summary>
+    public SessionMeter Meter
+    {
+        get
+        {
+            lock (_lock)
+                return _estimate is null || _estimateCompressions != _meter.Compressions ? _meter : _meter.WithEstimate(_estimate);
+        }
+    }
 
     private SessionMeter _meter = new();
+
+    // The idle chat's context breakdown, the compaction count it was measured at, and which refresh is current.
+    private ContextBreakdown? _estimate;
+    private int? _estimateCompressions;
+    private int _estimateRun;
+
+    /// <summary>The reference client's retry ladder for an estimate that failed or came back empty.</summary>
+    internal TimeSpan[] EstimateRetry { get; set; } = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(12)];
+
+    /// <summary>
+    /// Measures an idle chat's context (<c>session.context_breakdown</c>: a read-only estimate of the live prompt,
+    /// tools and transcript; no model call) so the footer shows it before any turn has reported usage, as the reference
+    /// client's <c>use-context-breakdown</c> does. Run when the chat opens, after each turn and after a compaction. A
+    /// failed or empty answer is asked again after 1, 4 and 12 s; after that the estimate is dropped rather than kept
+    /// stale. A turn starting meanwhile wins: its streamed usage carries the gauge.
+    /// </summary>
+    public async Task RefreshContextEstimateAsync()
+    {
+        int run;
+        lock (_lock)
+        {
+            if (RuntimeId is null || _reducer.TurnLive) return;
+            run = ++_estimateRun;
+        }
+        for (var attempt = 0; ; attempt++)
+        {
+            int? compressions;
+            lock (_lock) compressions = _meter.Compressions;
+            var breakdown = await ContextBreakdownAsync().ConfigureAwait(false);
+            lock (_lock)
+                if (run != _estimateRun || _reducer.TurnLive) return;
+            if (breakdown is not null && (breakdown.Max > 0 || breakdown.Categories.Count > 0))
+            {
+                Set(() => (_estimate, _estimateCompressions) = (breakdown, compressions));
+                return;
+            }
+            if (attempt >= EstimateRetry.Length)
+            {
+                Set(() => _estimate = null);
+                return;
+            }
+            await Task.Delay(EstimateRetry[attempt]).ConfigureAwait(false);
+        }
+    }
 
     /// <summary>True while a prompt waits on the person: the tab and the strip say so.</summary>
     public bool NeedsInput { get { lock (_lock) return _prompts.Count > 0; } }
@@ -187,6 +240,7 @@ public sealed class ChatSession
             var snapshot = await resume.ConfigureAwait(false) as JsonObject;
             await AdoptSnapshotAsync(snapshot).ConfigureAwait(false);
             _ = RefreshBusyModeAsync();
+            _ = RefreshContextEstimateAsync();
             _ = RefreshSubagentsAsync();
         }
         catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
@@ -363,7 +417,8 @@ public sealed class ChatSession
     /// at once, unconfirmed.</summary>
     public async Task SendAsync(string text)
     {
-        text = text.Trim();
+        // A folder walked into from the @ menu and never committed is still the reference picked (path-refs.ts).
+        text = ComposerRefs.Pathify(text.Trim());
         var attachments = TakeDraftAttachments();
         if (text.Length == 0 && attachments.Count == 0) return;
         // A redirect or steer carries text only (the reference client: no tool-result image carriage), so a message
@@ -566,6 +621,11 @@ public sealed class ChatSession
         {
             try
             {
+                if (a.RefText is { } refText)
+                {
+                    refs.Add(refText);
+                    continue;
+                }
                 if (a.IsMedia)
                 {
                     var bytes = a.Bytes ?? await File.ReadAllBytesAsync(a.LocalPath!).ConfigureAwait(false);
@@ -943,21 +1003,85 @@ public sealed class ChatSession
 
     private static string? Reason(GatewayRpcException e) => (e.ErrorData?["reason"] as JsonValue)?.ToString() ?? e.Reason;
 
-    // A bubble sent in this window has no row id until the transcript is read again: find its stored row by its place
-    // among the newest user turns, checked against its text.
+    /// <summary>The reference client's warning when a branch is asked for while a turn runs.</summary>
+    public const string BranchStopCurrent = "Stop the current turn before branching this chat.";
+
+    /// <summary>A reply not yet stored can't be branched from; the reference client's wording.</summary>
+    public const string BranchNotSavedYet = "This message is not saved yet; wait for it to settle, then branch from it again";
+
+    /// <summary>Whether a finished reply offers "Branch in new chat": an answer the gateway stored in this chat.</summary>
+    public bool CanBranch(ChatMessage reply)
+    {
+        lock (_lock)
+            return reply is { Role: ChatRole.Assistant, Pending: false, Command: null, Notice: null } && _messages.Contains(reply)
+                && (RuntimeId ?? StoredId) is not null;
+    }
+
+    /// <summary>
+    /// Starts a new chat holding this chat up to and including <paramref name="reply"/> (the reference client's "Branch in
+    /// new chat"): <c>session.mutate {operation:"branch", payload:{through_message_id}}</c> on this chat, the reply's last
+    /// stored row as the boundary (the owner pulls in the tool rows that answer it). This chat is left as it is.
+    /// Returns the new chat's id, or what to tell the person.
+    /// </summary>
+    public async Task<(string? Child, string? Problem)> BranchAsync(ChatMessage reply)
+    {
+        const string failure = "Branch failed";
+        if (!CanBranch(reply)) return (null, failure);
+        if (TurnLive) return (null, BranchStopCurrent);
+        var rowId = reply.RowId ?? await FindRowIdAsync(reply).ConfigureAwait(false);
+        if (rowId is null) return (null, BranchNotSavedYet);
+        var fenceRetried = false;
+        while (true)
+        {
+            long revision, generation;
+            lock (_lock) (revision, generation) = (Revision, ExecutionGeneration);
+            try
+            {
+                var result = await _rpc.RequestAsync("session.mutate", Scoped(new JsonObject
+                {
+                    ["session_id"] = RuntimeId ?? StoredId, ["request_id"] = Guid.NewGuid().ToString(), ["operation"] = "branch",
+                    ["expected_revision"] = revision, ["expected_generation"] = generation,
+                    ["payload"] = new JsonObject { ["through_message_id"] = rowId },
+                }), TimeSpan.FromMinutes(1)).ConfigureAwait(false) as JsonObject;
+                return Str(result, "branched_session_id") is { Length: > 0 } child ? (child, null) : (null, failure);
+            }
+            catch (GatewayRpcException e) when (Reason(e) is "revision_conflict" or "stale_generation" && !fenceRetried)
+            {
+                fenceRetried = true;
+                Set(() =>
+                {
+                    if (Long(e.ErrorData?["revision"]) is { } rev && rev > Revision) Revision = rev;
+                    if (Long(e.ErrorData?["execution_generation"]) is { } gen && gen > ExecutionGeneration) ExecutionGeneration = gen;
+                });
+            }
+            catch (GatewayRpcException e)
+            {
+                var detail = (e.ErrorData?["detail"] as JsonValue)?.ToString() ?? "";
+                return (null, Reason(e) == "session_busy" ? BranchStopCurrent : $"{failure}: {(detail.Length > 0 ? detail : Reason(e))}");
+            }
+            catch (Exception e) when (e is GatewayDisconnectedException or GatewayConnectException)
+            {
+                return (null, $"{failure}: {e.Message}");
+            }
+        }
+    }
+
+    // A bubble sent or answered in this window has no row id until the transcript is read again: find its stored row by
+    // its place among the newest bubbles of its kind, checked against its text.
     private async Task<long?> FindRowIdAsync(ChatMessage prompt)
     {
         int fromEnd;
+        var role = prompt.Role;
         lock (_lock)
         {
             var index = _messages.IndexOf(prompt);
             if (index < 0 || StoredId is null) return null;
-            fromEnd = _messages.Skip(index + 1).Count(m => m is { Role: ChatRole.User, Command: null, Notice: null });
+            fromEnd = _messages.Skip(index + 1).Count(m => m.Role == role && m is { Command: null, Notice: null });
         }
         try
         {
             var (rows, _) = await ReadPageAsync(null).ConfigureAwait(false);
-            var stored = TranscriptBuilder.Build(rows).Where(m => m is { Role: ChatRole.User, RowId: not null }).ToList();
+            var stored = TranscriptBuilder.Build(rows).Where(m => m.Role == role).ToList();
             var text = prompt.PlainText.Trim();
             var byPlace = stored.Count > fromEnd ? stored[^(fromEnd + 1)] : null;
             var found = byPlace?.PlainText.Trim() == text ? byPlace : stored.LastOrDefault(m => m.PlainText.Trim() == text);
@@ -1014,10 +1138,18 @@ public sealed class ChatSession
         var change = _reducer.Apply(e);
         if (e.Type.StartsWith("subagent.", StringComparison.Ordinal) && ApplySubagentLocked(e.Type, e.Payload as JsonObject)) change = TurnChange.Structure;
         if (routeMoved && change == TurnChange.None) change = TurnChange.Text;
-        if (e.Type == "message.complete" && !_reducer.TurnLive) _ = Task.Run(RefreshBusyModeAsync);
+        if (e.Type == "message.complete" && !_reducer.TurnLive)
+        {
+            _ = Task.Run(RefreshBusyModeAsync);
+            _ = Task.Run(RefreshContextEstimateAsync);
+        }
+        // A turn invalidates the idle estimate: its streamed usage carries the gauge, and the next one is measured after it.
+        if (_reducer.TurnLive) _estimate = null;
         var activityMoved = _activity.Apply(e.Type, e.Payload as JsonObject);
         if (ApplyPromptEventLocked(e)) change = TurnChange.Structure;
         var meter = _meter.Apply(e.Type, e.Payload as JsonObject);
+        // A compaction outside a turn (a manual /compress, another window's) shrank the transcript: measure again.
+        if (meter.Compressions != _meter.Compressions && !_reducer.TurnLive) _ = Task.Run(RefreshContextEstimateAsync);
         if (meter != _meter) { _meter = meter; if (change == TurnChange.None) change = TurnChange.Text; }
         if (e.Type == "session.info" && e.Payload?["pending"] is JsonArray pending && ApplyPendingLocked(pending)) change = TurnChange.Structure;
         if (!_reducer.TurnLive && _activity.Current is not null) { _activity.Clear(); activityMoved = true; }
@@ -1159,6 +1291,28 @@ public sealed class ChatSession
         if (RuntimeId is { } id) p["session_id"] = id;
         try { return SlashCommands.ParseCompletions(await _rpc.RequestAsync("complete.slash", Scoped(p), TimeSpan.FromSeconds(5)).ConfigureAwait(false)); }
         catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or TimeoutException) { return []; }
+    }
+
+    /// <summary>
+    /// The composer's <c>@</c> menu for what follows the <c>@</c> (the reference client's <c>use-at-completions</c>): the
+    /// gateway's <c>complete.path</c> listing, rooted by the owner in this chat's own folder. A chat with no session yet,
+    /// or a listing that fails or comes back empty, offers the starters (<c>@file:</c>, <c>@folder:</c>, …).
+    /// </summary>
+    public async Task<IReadOnlyList<AtCompletion>> CompletePathAsync(string query)
+    {
+        if (RuntimeId is not { } id) return ComposerRefs.StarterRows(query);
+        try
+        {
+            var answer = await _rpc.RequestAsync("complete.path", Scoped(new JsonObject
+            {
+                ["session_id"] = id, ["word"] = ComposerRefs.Word(query),
+            }), TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            return ComposerRefs.Rows(query, answer);
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or TimeoutException)
+        {
+            return ComposerRefs.StarterRows(query);
+        }
     }
 
     /// <summary>

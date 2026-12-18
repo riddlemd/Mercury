@@ -112,6 +112,7 @@ window.mercury = (() => {
     if (!input.dataset?.draftTab) return;
     if (input.value.trim() === '' && approvalKey(e, input.closest('.tabpane'))) return;
     if (onSlashKey(e, input)) return;
+    if (onAtKey(e, input)) return;
     // Escape backs out of a recall first; with none, it stops a running reply (the draft stays).
     if (e.key === 'Escape' && !recall.get(input)) { stopTurn(e, input.closest('.tabpane')); return; }
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'Escape') { onRecallKey(e, input); return; }
@@ -241,6 +242,177 @@ window.mercury = (() => {
 
   function openModelPicker(tab) {
     document.querySelector(`.tabpane[data-tab="${tab}"] .route-button[data-route=model]`)?.click();
+  }
+
+  // The @ menu (the reference client's composer trigger popover): while an `@…` token is typed before the caret,
+  // the gateway's complete.path listing for this chat shows above the composer. Arrows move, Enter or a click puts
+  // the reference in (`@file:`…`` as the reference client's chip sends it), Tab on a folder walks into it,
+  // Backspace inside a path climbs out one folder, Escape or leaving the composer closes it. A starter
+  // (`@folder:`) goes in as typed and keeps the menu open. Lookups wait 60 ms of quiet; only the latest paints.
+  const at = new WeakMap();
+  const AT_TRIGGER = /(?:^|\s)(@)([^\s@]*)$/;
+  const AT_SCOPE = /^(file|folder|url|image|tool|git):(.*)$/;
+  const AT_SCOPE_LABEL = { file: 'Files', folder: 'Folders', url: 'Links', image: 'Images', tool: 'Tools', git: 'Git' };
+  const AT_ICONS = {
+    file: '<path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z"/>',
+    folder: '<path d="M5 4h4l3 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2"/>',
+    url: '<circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M11.5 3a17 17 0 0 0 0 18M12.5 3a17 17 0 0 1 0 18"/>',
+    image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>',
+    tool: '<path d="M7 10h3V7L6.5 3.5a6 6 0 0 1 8 8l6 6a2 2 0 0 1-3 3l-6-6a6 6 0 0 1-8-8L7 10"/>',
+    git: '<circle cx="7" cy="6" r="2"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="8" r="2"/><path d="M7 8v8M17 10a5 5 0 0 1-5 5H7"/>',
+    diff: '<path d="M12 5v14M5 12h14"/>', staged: '<path d="M12 5v14M5 12h14"/>',
+    simple: '<circle cx="12" cy="12" r="4"/><path d="M16 12v1.5a2.5 2.5 0 0 0 5 0V12a9 9 0 1 0-3.5 7.1"/>',
+  };
+  function atTrigger(input) {
+    if (input.selectionStart !== input.selectionEnd) return null;
+    const m = AT_TRIGGER.exec(input.value.slice(0, input.selectionStart));
+    if (!m) return null;
+    const query = m[2], scoped = AT_SCOPE.exec(query);
+    return { query, tokenLength: 1 + query.length, scope: scoped ? scoped[1] : '', value: scoped ? scoped[2] : query };
+  }
+  document.addEventListener('input', e => { if (e.target.dataset?.draftTab) refreshAt(e.target); });
+  document.addEventListener('focusout', e => { if (e.target.dataset?.draftTab) hideAt(e.target); });
+  function refreshAt(input) {
+    const trigger = atTrigger(input);
+    if (!trigger || recall.get(input)?.showing === input.value) { hideAt(input); return; }
+    const state = at.get(input) ?? { index: 0, seq: 0, items: [], loading: false };
+    at.set(input, state);
+    if (state.trigger?.query === trigger.query) return;
+    state.trigger = trigger;
+    const seq = ++state.seq;
+    clearTimeout(state.timer);
+    state.timer = setTimeout(() => {
+      if (seq !== state.seq) return;
+      state.loading = true;
+      if (!state.items.length) renderAt(input, state);
+      app?.invokeMethodAsync('CompletePath', input.dataset.draftTab, trigger.query).then(items => {
+        if (seq !== state.seq || at.get(input) !== state) return;
+        state.loading = false;
+        state.items = (items ?? []).slice(0, 30);
+        state.index = 0;
+        renderAt(input, state);
+      });
+    }, 60);
+  }
+  function renderAt(input, state) {
+    if (!state.el) {
+      state.el = document.createElement('div');
+      state.el.className = 'slash-menu at-menu';
+      state.el.setAttribute('role', 'listbox');
+      state.el.addEventListener('pointerdown', e => {
+        const row = e.target.closest('[data-index]');
+        e.preventDefault();
+        if (row) { state.index = +row.dataset.index; acceptAt(input, state, false); }
+      });
+      input.closest('.composer')?.appendChild(state.el);
+    }
+    const children = [];
+    if (state.trigger?.scope) {
+      const header = document.createElement('div');
+      header.className = 'at-scope';
+      header.textContent = AT_SCOPE_LABEL[state.trigger.scope];
+      children.push(header);
+    }
+    if (!state.items.length) {
+      const empty = document.createElement('div');
+      empty.className = 'at-empty';
+      if (state.loading) empty.textContent = 'Looking up…';
+      else empty.innerHTML = '<span class="at-empty-title">No matches.</span> Try <code>@file:</code> or <code>@folder:</code>.';
+      children.push(empty);
+    }
+    state.items.forEach((item, i) => {
+      const row = document.createElement('div');
+      row.className = 'slash-item at-item' + (i === state.index ? ' active' : '');
+      row.dataset.index = i;
+      row.dataset.kind = item.kind;
+      row.setAttribute('role', 'option');
+      const icon = document.createElement('span');
+      icon.className = 'at-icon';
+      icon.innerHTML = `<svg viewBox="0 0 24 24">${AT_ICONS[item.kind] ?? AT_ICONS.file}</svg>`;
+      const name = document.createElement('span');
+      name.className = 'slash-name';
+      name.textContent = item.display;
+      const desc = document.createElement('span');
+      desc.className = 'slash-desc';
+      desc.textContent = item.meta;
+      row.append(icon, name, desc);
+      children.push(row);
+    });
+    state.el.replaceChildren(...children);
+    state.el.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
+  }
+  function hideAt(input) {
+    const state = at.get(input);
+    if (!state) return;
+    state.seq++;
+    clearTimeout(state.timer);
+    state.el?.remove();
+    at.delete(input);
+  }
+  // Puts `text` where the typed token was, the caret `skip` past its end. The input event that follows re-reads the
+  // token: a path or starter still open before the caret lists what follows it, a committed reference closes the menu.
+  function replaceAtToken(input, trigger, text, skip = 0) {
+    const end = input.selectionStart, start = end - trigger.tokenLength;
+    bankUndo(input, true);
+    input.value = input.value.slice(0, start) + text + input.value.slice(end);
+    const caret = start + text.length + skip;
+    input.setSelectionRange(caret, caret);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.focus();
+  }
+  function acceptAt(input, state, descend) {
+    const item = state.items[state.index], trigger = state.trigger;
+    if (!item || !trigger) return;
+    if (descend && item.kind === 'folder' && item.value) {
+      const path = item.value.endsWith('/') ? item.value : item.value + '/';
+      replaceAtToken(input, trigger, `@${trigger.scope ? trigger.scope + ':' : ''}${path}`);
+      return;
+    }
+    // A starter (`@folder:`) goes in as typed, so the menu goes on to list what it scopes.
+    if (item.keepOpen) { replaceAtToken(input, trigger, item.insert); return; }
+    // The trailing space is for typing on; a pick made before a space already there adds none, and steps over it.
+    if (/^\s/.test(input.value.slice(input.selectionStart))) replaceAtToken(input, trigger, item.insert, 1);
+    else replaceAtToken(input, trigger, item.insert + ' ');
+  }
+  // Backspace in a browsed path drops its last folder (`a/b/` → `a/`), then the scope (`@folder:` → `@`).
+  function ascendAt(input, state) {
+    const trigger = state.trigger;
+    const scope = trigger.scope ? trigger.scope + ':' : '';
+    if (!trigger.value.includes('/') && !scope) return false;
+    const trimmed = trigger.value.replace(/\/$/, '');
+    const parent = trimmed.slice(0, trimmed.lastIndexOf('/') + 1);
+    replaceAtToken(input, trigger, '@' + (trigger.value ? scope + parent : ''));
+    return true;
+  }
+  // True when the key was the menu's.
+  function onAtKey(e, input) {
+    const state = at.get(input);
+    if (!state?.trigger || e.isComposing) return false;
+    switch (e.key) {
+      case 'ArrowDown':
+      case 'ArrowUp':
+        if (!state.items.length) return false;
+        e.preventDefault();
+        state.index = (state.index + (e.key === 'ArrowDown' ? 1 : state.items.length - 1)) % state.items.length;
+        renderAt(input, state);
+        return true;
+      case 'Tab':
+      case 'Enter':
+        if (e.shiftKey || !state.items.length) return false;
+        e.preventDefault();
+        acceptAt(input, state, e.key === 'Tab');
+        return true;
+      case 'Escape':
+        e.preventDefault();
+        hideAt(input);
+        return true;
+      case 'Backspace':
+        if (e.metaKey || e.altKey || e.ctrlKey || input.selectionStart !== input.selectionEnd) return false;
+        if (!ascendAt(input, state)) return false;
+        e.preventDefault();
+        return true;
+    }
+    return false;
   }
 
   // An approval card answers to the keyboard as in the reference client: Enter runs the command, Escape rejects it,

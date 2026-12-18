@@ -1,0 +1,56 @@
+@* One child's inline view, shared by the subagents bar and a delegate card's row: steer it, stop it, read its live
+   transcript (subagent.tail). A finished child keeps only its transcript. A child is never opened as a chat tab: the
+   gateway does not stream a running child's work into its own chat, so such a tab would look broken. *@
+<div class="subagent-controls">
+  @if (State is { Live: true } live)
+  {
+    @if (live.AcceptingSteer)
+    {
+      <input class="subagent-steer" placeholder="Instructions for this subagent" aria-label="Instructions for this subagent"
+             @bind="_steer" @bind:event="oninput" @onkeydown="OnKey" disabled="@_busy" />
+      <button class="ghost-button" disabled="@(_busy || _steer.Trim().Length == 0)" @onclick="Steer">Steer</button>
+    }
+    else
+    {
+      <span class="subagent-note inline">It's past its last checkpoint and won't take instructions now.</span>
+    }
+    <button class="ghost-button danger" disabled="@_busy" @onclick="Stop">Stop</button>
+  }
+  @if (_note is { } note)
+  {
+    <span class="subagent-note">@note</span>
+  }
+</div>
+<SubagentTailView @key="SubagentId" Session="Session" SubagentId="@SubagentId" />
+
+@code {
+    [Parameter, EditorRequired] public ChatSession Session { get; set; } = null!;
+    [Parameter, EditorRequired] public string SubagentId { get; set; } = "";
+
+    // The child as the session knows it now (a copy): whether it is still working and takes instructions.
+    private SubagentState? State => Session.Subagents.FirstOrDefault(s => s.Id == SubagentId);
+
+    private string _steer = "";
+    private string? _note;
+    private bool _busy;
+
+    private async Task OnKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && _steer.Trim().Length > 0) await Steer();
+    }
+
+    private async Task Steer()
+    {
+        _busy = true;
+        _note = await Session.SteerSubagentAsync(SubagentId, _steer);
+        if (_note.StartsWith("Queued", StringComparison.Ordinal)) _steer = "";
+        _busy = false;
+    }
+
+    private async Task Stop()
+    {
+        _busy = true;
+        _note = await Session.StopSubagentAsync(SubagentId);
+        _busy = false;
+    }
+}

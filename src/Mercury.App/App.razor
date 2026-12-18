@@ -4,6 +4,7 @@
 @inject ChatHub Hub
 @inject IJSRuntime JS
 @inject WindowRole Role
+@inject CaptureRun Capture
 
 <div class="window">
 @if (Role.Detached)
@@ -91,6 +92,7 @@ else
     public void Send(string tabId, string text)
     {
         if (!Guid.TryParse(tabId, out var id) || Hub.Get(id) is not { } session || Tabs.Find(id) is not { } tab) return;
+        if (Capture.Active) return;
         Tabs.SetDraft(id, "");
         var command = SlashCommands.Parse(text);
         // A new chat's tab takes its first prompt as a title until the gateway names it; a command is no title.
@@ -117,6 +119,11 @@ else
     [JSInvokable]
     public async Task<IReadOnlyList<SlashCompletion>> CompleteCommand(string tabId, string text) =>
         Guid.TryParse(tabId, out var id) && Hub.Get(id) is { } session ? await session.CompleteCommandAsync(text) : [];
+
+    /// <summary>The composer's @ menu while a reference is being typed (what follows the @).</summary>
+    [JSInvokable]
+    public async Task<IReadOnlyList<AtCompletion>> CompletePath(string tabId, string query) =>
+        Guid.TryParse(tabId, out var id) && Hub.Get(id) is { } session ? await session.CompletePathAsync(query) : ComposerRefs.StarterRows(query);
 
     [JSInvokable]
     public IReadOnlyList<string> PromptHistory(string tabId) =>

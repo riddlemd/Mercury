@@ -131,6 +131,18 @@ It is a card, never folded into a run summary. One bordered row per child (`roun
 ```
 - Glyph: running/queued = static refresh icon (aria "Running"); completed = green check (aria "Done"); failed/interrupted = red alert (aria "Error"); `dispatched` = small grey dot (children outlived the turn / reloaded transcript; no spinner, nothing watches it).
 - Goal is a button only if the child has `sessionId` (`child_session_id`) → opens the child session (watch window). Otherwise inert.
+- **Mercury differs (user decision):** a child is never opened as a chat tab. The owner does not stream a running
+  child's work into the child's own session (only the goal is there while it runs), so such a tab looked like a broken
+  chat. A goal this window heard of (card row with a `subagent_id`, or a subagents-bar row) instead opens/closes that
+  row's inline view: the live transcript (`subagent.tail`), and steer/stop while it works (`SubagentControls`).
+  Mercury no longer reads `child_session_id`. A child chat tab saved in an older `tabs.json` still loads as a plain
+  stored chat (no migration).
+- **Model (live-verified):** every `subagent.*` event carries `model` (the owner's `agent/subagents/progress.py` adds
+  `subagent_id/parent_id/depth/model`), e.g. `claude-opus-5-5` on all four events of a trivial child; `subagent.list`
+  rows carry `model` too (`_SUBAGENT_SNAPSHOT_FIELDS`). Mercury keeps the last non-empty value per row (nested children
+  included) and shows it as a small muted chip beside the goal in the subagents bar, the provider prefix dropped
+  (`anthropic/claude-sonnet-4` → `claude-sonnet-4`), the full id in the tooltip. The reference client shows no model in
+  that bar; the card's meta uses the same short form.
 - Meta: `displayModelName(model)` plus formatted `duration_seconds` when not live; live elapsed timer right-aligned.
 - Activity lines = the store `stream[]` texts: tool lines `Tool Name("preview ≤96 chars")` (title-cased snake name), progress text, thinking text, final summary (≤220 chars, `compact`); max 24 kept (`MAX_STREAM`), 6 shown (`TICKER_DEPTH`). Tool failures are `isError`.
 - **No expand/collapse and no steer/stop inside this card.**

@@ -228,6 +228,15 @@ On a canonical session (`D/app/session/hooks/use-prompt-actions/slash-session-co
   the session row's `fork_after_row_id`, else `fork_message_count`, else `started_at`
   (`D/components/assistant-ui/thread/fork-marker.tsx:104-162,228-274`, `D/app/chat/sidebar/portal/portal-branch-copy.ts:23-25`).
   The divider belongs to branching only. Edit and regenerate never produce it.
+- Mercury (live-verified in a hidden chat): the reply's hover bar carries the fork icon ("Branch in new chat") before
+  Copy. `payload.through_message_id` is the reply's last stored assistant row (`TranscriptBuilder` keeps the bubble's
+  last assistant `row_id`; a reply finished in this window takes `persisted_turn.final_assistant_row_id`, else it is
+  found in the latest `session.transcript` page by its place among replies, checked by text, else "This message is
+  not saved yet; wait for it to settle, then branch from it again"). The owner pulls in the tool rows that answer the
+  boundary. Answer: `{branched_session_id, copied_messages}`; the child holds the rows through the reply, titled by the
+  owner (next in the parent's lineage). A running turn refuses with "Stop the current turn before branching this chat."
+  (also for a `session_busy` refusal); a fence refusal is retried once with the fences it names. The child opens in its
+  own tab; the parent stays as it is.
 
 ## 7. Running turn, refusals and error shape
 - **Edit / restore while a turn runs:** allowed. The client interrupts first, then rewinds. If

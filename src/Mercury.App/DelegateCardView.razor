@@ -1,8 +1,6 @@
-@inject TabStore Tabs
-@inject ChatWindows Windows
-
-@* A delegate_task call's card: one row per task, as the reference client's delegate.tsx draws it. A goal opens that
-   child's own chat once the gateway has named it. *@
+@* A delegate_task call's card: one row per task, as the reference client's delegate.tsx draws it. A goal this window
+   heard of opens or closes that child's inline view (transcript, and steer/stop while it works); a child is never
+   opened as a chat tab, since the gateway streams none of its work there. *@
 @if (Rows is { } rows)
 {
   <div class="delegate-card">
@@ -28,9 +26,9 @@
         </span>
         <div class="delegate-main">
           <div class="delegate-top">
-            @if (row.ChildSessionId is { } child && Tab is { } tab)
+            @if (row.SubagentId is { } id && Session is not null)
             {
-              <button class="delegate-goal link" title="Open this subagent's chat: @row.Goal" @onclick="() => SubagentChats.Open(Tabs, Windows, tab, child, row.Goal)">@row.Goal</button>
+              <button class="delegate-goal link" title="@row.Goal" aria-expanded="@(_open == id ? "true" : "false")" @onclick="() => Toggle(id)">@row.Goal</button>
             }
             else
             {
@@ -38,7 +36,7 @@
             }
             @if (Meta(row) is { Length: > 0 } meta)
             {
-              <span class="delegate-meta">@meta</span>
+              <span class="delegate-meta" title="@row.Model">@meta</span>
             }
             @if (row.Status is SubagentStatus.Running or SubagentStatus.Queued && row.StartedAt is { } since)
             {
@@ -48,6 +46,10 @@
           @if (row.LastLine is { } line)
           {
             <div class="delegate-line" title="@line">@line</div>
+          }
+          @if (row.SubagentId is { } shown && shown == _open && Session is not null)
+          {
+            <SubagentControls @key="shown" Session="Session" SubagentId="@shown" />
           }
         </div>
       </div>
@@ -66,10 +68,12 @@ else
     /// <summary>The chat the call ran in: where its children's live state is.</summary>
     [CascadingParameter] public ChatSession? Session { get; set; }
 
-    /// <summary>The chat's tab: a child's own chat opens on its machine and agent.</summary>
-    [CascadingParameter] public ChatTab? Tab { get; set; }
-
     private IReadOnlyList<DelegateRow>? Rows => DelegateCard.Rows(Tool, Session?.Subagents ?? []);
+
+    // The row whose inline view is open.
+    private string? _open;
+
+    private void Toggle(string id) => _open = _open == id ? null : id;
 
     private static string Css(SubagentStatus status) => status.ToString().ToLowerInvariant();
 
@@ -84,6 +88,6 @@ else
 
     private static string Meta(DelegateRow row) => string.Join(" · ", new[]
     {
-        row.Model, row.DurationSeconds is { } d && row.Status is not (SubagentStatus.Running or SubagentStatus.Queued) ? Elapsed.Format(TimeSpan.FromSeconds(d)) : null,
+        row.Model is { } model ? SubagentTracker.ShortModel(model) : null, row.DurationSeconds is { } d && row.Status is not (SubagentStatus.Running or SubagentStatus.Queued) ? Elapsed.Format(TimeSpan.FromSeconds(d)) : null,
     }.Where(s => !string.IsNullOrEmpty(s)));
 }

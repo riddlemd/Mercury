@@ -190,6 +190,11 @@ Older backends 404 this route; Electron then falls back to three `GET /api/profi
 Notes for the panel:
 
 * **Running/working state**: the REST row only has the coarse `is_active` heuristic. Precise live state comes from the WS (see B.4).
+* **Compaction**: `continuation_kind: "compression"` marks a row that is the continuation tip of a chain automatic
+  context compression rotated (not a fresh chat, not a branch; `types/hermes.ts` documents it "so the sidebar can label
+  the lineage"; set in `persistence/sqlite/conversation/_store/session_list.py`). Mercury draws the footer meter's
+  layers glyph on such rows ("Continued after compaction"). The reference client's source declares the field but its
+  row component draws no glyph for it in the checkout read.
 * **Subagent count**: no field on the row. Subagent run rows are listed only when the profile sets `sessions.show_subagents` (`profiles.py:701-702,740`); the live count is `Usage.active_subagents` on `session.usage` / `session.stats` and in `subagent.*` events.
 * **Archived/hidden**: archived and hidden are excluded by this route. Archived are fetched separately (`archived=only|include` on `/api/profiles/sessions`, `apps/desktop/src/store/sidebar-archive.ts`).
 * Title for display: `title || preview || "New chat"`. Rows with `source` in `{acp, kanban, oneshot, subagent, tool}` are not sidebar chats (`apps/desktop/src/store/session-delta-patch.ts:49-52`).

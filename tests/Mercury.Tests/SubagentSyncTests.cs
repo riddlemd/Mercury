@@ -26,8 +26,8 @@ public class SubagentReconcileTests
         // Then
         var row = Assert.Single(tracker.All);
         Assert.True(changed);
-        Assert.Equal((SubagentStatus.Running, "c1", "opus", "tool-7", "Run sleep", "Terminal", true),
-            (row.Status, row.ChildSessionId, row.Model, row.ToolId, asked, row.LastLine, row.AcceptingSteer));
+        Assert.Equal((SubagentStatus.Running, "opus", "tool-7", "Run sleep", "Terminal", true),
+            (row.Status, row.Model, row.ToolId, asked, row.LastLine, row.AcceptingSteer));
         Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(1797531740500), row.StartedAt);
     }
 
@@ -190,7 +190,7 @@ public class SubagentRefreshTests
 
         // Then
         var child = Assert.Single(session.Subagents);
-        Assert.Equal(("d1", SubagentStatus.Running, "c1"), (child.ToolId, child.Status, child.ChildSessionId));
+        Assert.Equal(("d1", SubagentStatus.Running), (child.ToolId, child.Status));
         Assert.Equal("""{"session_id":"s1"}""", rpc.Last("subagent.list").ToJsonString());
         var call = session.Messages.SelectMany(m => m.Parts.OfType<ToolPart>()).Single();
         Assert.Equal("Run sleep:Running", string.Join(",", DelegateCard.Rows(call, session.Subagents)!.Select(r => $"{r.Goal}:{r.Status}")));

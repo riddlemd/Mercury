@@ -26,6 +26,12 @@ public sealed record SessionRow(
     public string Gateway { get; init; } = Mercury.Core.Gateway.GatewayRegistry.LocalId;
 
     public Mercury.Core.Tabs.SessionRef Ref => new(Profile, Id, Gateway);
+
+    /// <summary>
+    /// The chat came out of a compaction: the row is the continuation tip of a chain context compression rotated
+    /// (the listing's <c>continuation_kind: "compression"</c>), not a fresh chat and not a branch.
+    /// </summary>
+    public bool Compacted { get; init; }
 }
 
 /// <summary>One sidebar fetch for a profile: rows newest first, or <see cref="NotModified"/>.</summary>

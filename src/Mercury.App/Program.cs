@@ -26,6 +26,7 @@ var services = new ServiceCollection();
 services.AddRiftwayBlazor();
 services.AddSingleton<MainWindow>();
 services.AddSingleton(new WindowRole(Detached: false));
+services.AddSingleton(new CaptureRun(options.Capture is not null));
 services.AddSingleton(tabs);
 services.AddSingleton(layout);
 services.AddSingleton(new GatewayService(options.Target, new GatewayConnector(new EndpointCache(EndpointCache.DefaultPath))));

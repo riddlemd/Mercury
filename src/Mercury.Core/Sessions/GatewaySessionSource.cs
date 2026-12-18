@@ -68,7 +68,11 @@ public sealed class GatewaySessionSource(GatewayChannel channel, IRestClient htt
                 LastActive: Unix(r["last_active"] ?? r["started_at"]),
                 MessageCount: Int(r["message_count"]) ?? 0,
                 Pinned: r["pinned"]?.GetValueKind() == JsonValueKind.True,
-                Unread: r["unread"]?.GetValueKind() == JsonValueKind.True) { Gateway = gateway });
+                Unread: r["unread"]?.GetValueKind() == JsonValueKind.True)
+            {
+                Gateway = gateway,
+                Compacted = Str(r, "continuation_kind") == "compression",
+            });
         }
         var truncated = recents?["profiles_truncated"]?[profile]?.GetValueKind() == JsonValueKind.True;
         var total = Int(recents?["profiles_usage"]?[profile]?["sessions"]);

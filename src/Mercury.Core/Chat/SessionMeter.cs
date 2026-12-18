@@ -86,6 +86,16 @@ public sealed record SessionMeter
         };
     }
 
+    /// <summary>
+    /// The meter with an idle chat's <c>session.context_breakdown</c> laid over its context figures (the reference
+    /// client's <c>gaugeUsage</c>): the breakdown wins whenever it knows the window, so a chat that has not spoken in
+    /// this gateway process shows its estimate (marked "~") before any turn. An agentless breakdown (no window) leaves
+    /// the chat's own reading.
+    /// </summary>
+    public SessionMeter WithEstimate(ContextBreakdown? breakdown) => breakdown is { Max: > 0 } b
+        ? this with { ContextUsed = b.Used, ContextMax = b.Max, ContextPercent = b.Percent, ContextEstimated = b.Estimated }
+        : this;
+
     /// <summary>"52.1k/1M", as the reference client's status bar shows it (a leading "~" when estimated); null with no max.</summary>
     public string? ContextLabel => ContextMax is { } max && max > 0 ? $"{(ContextEstimated ? "~" : "")}{Tokens(ContextUsed ?? 0)}/{Tokens(max)}" : null;
 

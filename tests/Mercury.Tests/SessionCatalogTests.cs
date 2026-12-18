@@ -373,6 +373,25 @@ public class GatewaySessionSourceTests
     }
 
     [Fact]
+    public void Given_a_compaction_continuation_and_a_branch_When_parsing_Then_only_the_continuation_reads_as_compacted()
+    {
+        // Given
+        var body = JsonNode.Parse("""
+            {"recents":{"sessions":[
+               {"id":"tip","title":"Long chat","continuation_kind":"compression","_lineage_root_id":"root","_lineage_ids":["root","tip"]},
+               {"id":"b1","title":"Long chat #2","_branched_from":"tip","parent_session_id":"tip"},
+               {"id":"other","title":"Odd","continuation_kind":"rotation"}
+             ]}}
+            """);
+
+        // When
+        var page = GatewaySessionSource.ParseSidebar(body, "work");
+
+        // Then
+        Assert.Equal([true, false, false], page.Rows.Select(r => r.Compacted));
+    }
+
+    [Fact]
     public void Given_a_failed_sidebar_slice_When_parsing_Then_it_throws_instead_of_showing_no_sessions()
     {
         // Given

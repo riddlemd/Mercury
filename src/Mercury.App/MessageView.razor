@@ -131,9 +131,15 @@
       }
       @if (!Message.Pending && Session is not null)
       {
-        @* The reference client's reply footer, shown on hover: time, Copy, Refresh. *@
+        @* The reference client's reply footer, shown on hover: time, Branch in new chat, Copy, Refresh. *@
         <div class="message-actions reply-actions">
           <HoverTime At="Message.Timestamp" />
+          @if (Tab is not null && Session.CanBranch(Message))
+          {
+            <button class="icon-action branch-action" type="button" aria-label="Branch in new chat" title="Branch in new chat" @onclick="Branch" disabled="@_busy">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/></svg>
+            </button>
+          }
           @if (CopyText.Length > 0)
           {
             <button class="icon-action @(_copied ? "copied" : "")" type="button" aria-label="@(_copied ? "Copied" : "Copy")" title="@(_copied ? "Copied" : "Copy")" @onclick="Copy">
@@ -219,6 +225,11 @@
     private (ChatMessage?, int) _rendered;
 
     [CascadingParameter] public ChatSession? Session { get; set; }
+
+    /// <summary>The tab showing this chat: a branch opens beside it on the same machine and agent.</summary>
+    [CascadingParameter] public ChatTab? Tab { get; set; }
+
+    [Inject] private TabStore Tabs { get; set; } = null!;
 
     private bool _editing;
     private string _draft = "";
@@ -306,6 +317,22 @@
         _problem = problem;
         if (problem is null && closeEditor) _editing = false;
         Repaint();
+    }
+
+    // The reference client's "Branch in new chat": the copy opens in its own tab and takes focus; this chat stays.
+    private async Task Branch()
+    {
+        var tab = Tab!;
+        _busy = true;
+        _problem = null;
+        Repaint();
+        var (child, problem) = await Session!.BranchAsync(Message);
+        _busy = false;
+        _problem = problem;
+        Repaint();
+        if (child is null) return;
+        var title = Tabs.Find(tab.Id)?.Title ?? tab.Title;
+        Tabs.OpenSession(new SessionRef(tab.Profile, child, tab.Gateway), $"{title} (branch)");
     }
 
     private async Task Copy()
