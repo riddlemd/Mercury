@@ -8,28 +8,29 @@ public enum RowState { Saving, Saved, Failed }
 
 public sealed record RowStatus(RowState State, string? Error = null, int Ticket = 0);
 
-/// <summary>An agent the Hermes-owned areas edit: a profile on one machine.</summary>
-public sealed record SettingsTarget(string Gateway, string Profile);
-
 /// <summary>
-/// The Settings page's state: which area is shown, the search, the agent the Hermes-owned areas edit, and each row's
-/// write status. Every control writes at once (the reference client's behaviour); <see cref="RunAsync"/> marks the row
-/// saving, then saved, or failed with the reason while the caller reverts the control.
+/// A settings page's state (the app's Settings page, or one agent's page): which area is shown, the search, and each
+/// row's write status. Every control writes at once (the reference client's behaviour); <see cref="RunAsync"/> marks
+/// the row saving, then saved, or failed with the reason while the caller reverts the control.
 /// </summary>
-public sealed class SettingsPageState
+public sealed class SettingsPageState(IReadOnlyList<SettingsArea> areas)
 {
     private readonly Dictionary<string, RowStatus> _rows = new(StringComparer.Ordinal);
     private int _tickets;
 
+    /// <summary>The app's Settings page.</summary>
+    public SettingsPageState() : this(SettingsCatalog.Areas) { }
+
     public event Action? Changed;
 
-    public string Area { get; private set; } = SettingsCatalog.Areas[0].Key;
+    /// <summary>The areas this page's rail lists.</summary>
+    public IReadOnlyList<SettingsArea> Areas { get; } = areas;
+
+    public string Area { get; private set; } = areas[0].Key;
 
     public string Query { get; private set; } = "";
 
     public bool Searching => Query.Trim().Length > 0;
-
-    public SettingsTarget? Target { get; private set; }
 
     /// <summary>How long a row says "Saved" before going quiet.</summary>
     public static readonly TimeSpan SavedFor = TimeSpan.FromSeconds(2);
@@ -37,7 +38,7 @@ public sealed class SettingsPageState
     /// <summary>Shows an area; picking one ends a search. An unknown key changes nothing.</summary>
     public void Show(string area)
     {
-        if (SettingsCatalog.Find(area) is null || (area == Area && !Searching)) return;
+        if (Find(area) is null || (area == Area && !Searching)) return;
         (Area, Query) = (area, "");
         Changed?.Invoke();
     }
@@ -49,18 +50,12 @@ public sealed class SettingsPageState
         Changed?.Invoke();
     }
 
-    public void Choose(SettingsTarget target)
-    {
-        if (target == Target) return;
-        Target = target;
-        _rows.Clear();
-        Changed?.Invoke();
-    }
-
     /// <summary>The sections to draw: the shown area whole, or each area's panels and rows that match the search.</summary>
     public IReadOnlyList<SettingsSection> Sections() => Searching
-        ? SettingsSearch.Filter(SettingsCatalog.Areas, Query)
-        : [new SettingsSection(SettingsCatalog.Find(Area)!, SettingsCatalog.Find(Area)!.Panels)];
+        ? SettingsSearch.Filter(Areas, Query)
+        : [new SettingsSection(Find(Area)!, Find(Area)!.Panels)];
+
+    private SettingsArea? Find(string key) => Areas.FirstOrDefault(a => a.Key == key);
 
     public RowStatus? StatusOf(string row) => _rows.GetValueOrDefault(row);
 
@@ -103,16 +98,20 @@ public sealed class SettingsPageState
     }
 
     /// <summary>A refusal the page shows on the row; anything else is a bug and keeps propagating.</summary>
-    internal static bool IsRefusal(Exception e) =>
+    public static bool IsRefusal(Exception e) =>
         e is Gateway.GatewayRpcException or Gateway.GatewayConnectException or Gateway.GatewayDisconnectedException
             or HttpRequestException or TaskCanceledException or SettingInputException;
 
-    internal static string Reason(Exception e) => e switch
+    /// <summary>What a refused write says on its row.</summary>
+    public static string Reason(Exception e) => e is SettingInputException input ? input.Message : $"Couldn't save: {Why(e)}";
+
+    /// <summary>Why a request failed, in a few words (a read's "Couldn't load: …" uses it too).</summary>
+    public static string Why(Exception e) => e switch
     {
-        Gateway.GatewayRpcException rpc => $"Couldn't save: {rpc.Reason}",
+        Gateway.GatewayRpcException rpc => rpc.Reason,
         SettingInputException input => input.Message,
-        TaskCanceledException => "Couldn't save: the machine didn't answer in time.",
-        _ => "Couldn't save: the machine can't be reached.",
+        TaskCanceledException => "the machine didn't answer in time.",
+        _ => "the machine can't be reached.",
     };
 }
 

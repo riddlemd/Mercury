@@ -1,0 +1,186 @@
+@using Mercury.Core.Agents
+@using Mercury.Core.Settings
+
+@* Website logins: the login sources (the agent's own vault, password managers to turn on and unlock) or the saved
+   logins (remove after asking; add a login to the agent's vault). Passwords go to the gateway only. *@
+@if (_error is { } error)
+{
+  <p class="setting-error">Couldn't load: @error <button class="link" @onclick="LoadAsync">Retry</button></p>
+}
+else if (Part == "sources")
+{
+  @if (_sources is null)
+  {
+    <p class="muted setting-value">Loading…</p>
+  }
+  else
+  {
+    <ul class="setting-list" data-list="vault-sources">
+      @foreach (var s in _sources)
+      {
+        var key = $"vault:{s.Name}";
+        <li data-item="@s.Name">
+          <div class="setting-list-row">
+            <span class="setting-list-text"><strong>@s.DisplayName</strong><span class="muted">@SourceState(s)</span></span>
+            <ItemStatus Page="Page" Key="@key" />
+            @if (s.Enabled && s.NeedsUnlock && s.Unlocked)
+            {
+              <button class="btn" data-action="lock" @onclick="() => Lock(s)">Lock</button>
+            }
+            else if (s.Enabled && s.NeedsUnlock)
+            {
+              <button class="btn" data-action="unlock" @onclick="() => { _unlocking = s.Name; _password = string.Empty; }">Unlock…</button>
+            }
+            @if (s.Name != "local")
+            {
+              <input type="checkbox" class="setting-switch" role="switch" aria-label="@s.DisplayName" checked="@s.Enabled" disabled="@(!s.Installed && !s.Enabled)" @onchange="e => Enable(s, e.Value is true)" />
+            }
+          </div>
+          @if (_unlocking == s.Name)
+          {
+            <span class="field-row setting-sub">
+              <input type="password" autocomplete="new-password" placeholder="Master password" aria-label="Master password for @s.DisplayName" value="@_password" @oninput="e => _password = e.Value?.ToString() ?? string.Empty" />
+              <button class="btn" @onclick="() => _unlocking = null">Cancel</button>
+              <button class="btn primary" disabled="@(_password.Length == 0)" @onclick="() => Unlock(s)">Unlock</button>
+            </span>
+          }
+        </li>
+      }
+    </ul>
+  }
+}
+else
+{
+  @if (_items is null)
+  {
+    <p class="muted setting-value">Loading…</p>
+  }
+  else
+  {
+    @if (_items.Count == 0)
+    {
+      <p class="muted setting-value">No saved logins yet.</p>
+    }
+    <ul class="setting-list" data-list="vault-items">
+      @foreach (var i in _items)
+      {
+        var key = $"vault-item:{i.Id}";
+        <li data-item="@i.Id">
+          <div class="setting-list-row">
+            <span class="setting-list-text"><strong>@i.Label</strong><span class="muted">@(string.Join(" · ", new[] { i.Identifier, i.Origin, i.Kind == "login" ? null : i.Kind, i.Backend == "local" ? null : i.Backend }.Where(x => !string.IsNullOrWhiteSpace(x))))</span></span>
+            <ItemStatus Page="Page" Key="@key" />
+            @if (_confirm == i.Id)
+            {
+              <button class="btn" @onclick="() => _confirm = null">Keep</button>
+              <button class="btn danger" data-action="remove-login-confirm" @onclick="() => Remove(i)">Remove</button>
+            }
+            else if (i.Backend == "local")
+            {
+              <button class="btn" data-action="remove-login" @onclick="() => _confirm = i.Id">Remove</button>
+            }
+          </div>
+        </li>
+      }
+    </ul>
+    <div class="setting-add">
+      <span class="muted">Add a login</span>
+      <span class="field-row wrap">
+        <input type="text" autocomplete="off" placeholder="Site (example.com)" aria-label="Site" value="@_site" @oninput="e => _site = e.Value?.ToString() ?? string.Empty" />
+        <input type="text" autocomplete="off" placeholder="Email or username" aria-label="Email or username" value="@_identifier" @oninput="e => _identifier = e.Value?.ToString() ?? string.Empty" />
+        <input type="password" autocomplete="new-password" placeholder="Password" aria-label="Password" value="@_newPassword" @oninput="e => _newPassword = e.Value?.ToString() ?? string.Empty" />
+        <button class="btn" data-action="add-login" disabled="@(_site.Trim().Length == 0 || _identifier.Trim().Length == 0 || _newPassword.Length == 0)" @onclick="Add">Add</button>
+      </span>
+      <ItemStatus Page="Page" Key="vault-item:+" />
+    </div>
+  }
+}
+
+@code {
+    [Parameter, EditorRequired] public AgentsClient Client { get; set; } = null!;
+    [Parameter, EditorRequired] public string Agent { get; set; } = "";
+    [Parameter, EditorRequired] public SettingsPageState Page { get; set; } = null!;
+
+    /// <summary>"sources" or "items".</summary>
+    [Parameter, EditorRequired] public string Part { get; set; } = "";
+    /// <summary>Bumped by the page when a source was unlocked or turned on, so the logins list reads again.</summary>
+    [Parameter] public int Version { get; set; }
+    [Parameter] public EventCallback OnSourcesChanged { get; set; }
+
+    private IReadOnlyList<VaultSource>? _sources;
+    private IReadOnlyList<VaultItem>? _items;
+    private string? _error, _unlocking, _confirm;
+    private string _password = "", _site = "", _identifier = "", _newPassword = "";
+    private int _loaded = -1;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loaded == Version) return;
+        _loaded = Version;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        try
+        {
+            if (Part == "sources") _sources = await Client.VaultSourcesAsync(Agent);
+            else _items = await Client.VaultItemsAsync(Agent);
+        }
+        catch (Exception e) when (SettingsPageState.IsRefusal(e)) { _error = SettingsPageState.Why(e); }
+        StateHasChanged();
+    }
+
+    private static string SourceState(VaultSource s) =>
+        s.Name == "local" ? "Always on" : !s.Installed && !s.Enabled ? "Not installed on the agent's machine" : !s.Enabled ? "Off" : !s.NeedsUnlock || s.Unlocked ? "On, unlocked" : "On, locked";
+
+    private Task SourcesChanged() => OnSourcesChanged.InvokeAsync();
+
+    private void Enable(VaultSource s, bool on) => _ = Page.SaveAsync($"vault:{s.Name}", async () =>
+    {
+        await Client.SetVaultSourceAsync(Agent, s.Name, on);
+        _sources = await Client.VaultSourcesAsync(Agent);
+        await SourcesChanged();
+    }, StateHasChanged);
+
+    private void Unlock(VaultSource s)
+    {
+        var password = _password;
+        (_password, _unlocking) = ("", null);
+        _ = Page.SaveAsync($"vault:{s.Name}", async () =>
+        {
+            await Client.UnlockVaultAsync(Agent, s.Name, password);
+            _sources = await Client.VaultSourcesAsync(Agent);
+            await SourcesChanged();
+        });
+    }
+
+    private void Lock(VaultSource s) => _ = Page.SaveAsync($"vault:{s.Name}", async () =>
+    {
+        await Client.LockVaultAsync(Agent, s.Name);
+        _sources = await Client.VaultSourcesAsync(Agent);
+        await SourcesChanged();
+    });
+
+    private void Remove(VaultItem i)
+    {
+        _confirm = null;
+        _ = Page.SaveAsync($"vault-item:{i.Id}", async () =>
+        {
+            await Client.RemoveVaultItemAsync(Agent, i.Id);
+            _items = await Client.VaultItemsAsync(Agent);
+        });
+    }
+
+    private void Add()
+    {
+        var (site, identifier, password) = (_site, _identifier, _newPassword);
+        _newPassword = "";
+        _ = Page.SaveAsync("vault-item:+", async () =>
+        {
+            await Client.AddVaultLoginAsync(Agent, site, site, identifier, password);
+            (_site, _identifier) = ("", "");
+            _items = await Client.VaultItemsAsync(Agent);
+        });
+    }
+}

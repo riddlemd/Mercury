@@ -1,0 +1,85 @@
+@using Mercury.Core.Agents
+@using Mercury.Core.Settings
+
+@* The agent's chat apps: state, on/off, and each app's setup fields (secrets masked, never shown back; blank keeps the
+   saved value; Clear removes one). Changes apply when the agent's gateway restarts. *@
+@if (Apps is null)
+{
+  <p class="muted setting-value">Loading…</p>
+}
+else
+{
+  <ul class="setting-list" data-list="chat-apps">
+    @foreach (var app in Apps.OrderByDescending(a => a.Configured).ThenBy(a => a.Name))
+    {
+      var key = $"app:{app.Id}";
+      <li data-item="@app.Id">
+        <div class="setting-list-row">
+          <span class="setting-list-text"><strong>@app.Name</strong><span class="muted">@app.Description</span></span>
+          <ItemStatus Page="Page" Key="@key" />
+          <span class="status-chip @(app.Enabled && app.Configured ? "on" : "")">@(app.Error ?? (app.Enabled && app.Configured ? "Connected" : app.Configured ? "Set up, off" : "Not set up"))</span>
+          <button class="btn" data-action="setup-app" @onclick="() => Open(app)">@(_open == app.Id ? "Close" : app.Configured ? "Edit" : "Set up")</button>
+          <input type="checkbox" class="setting-switch" role="switch" aria-label="@app.Name" checked="@app.Enabled" @onchange="e => Toggle(app, e.Value is true)" />
+        </div>
+        @if (_open == app.Id)
+        {
+          <div class="setting-sub" data-setup="@app.Id">
+            @foreach (var f in app.Fields)
+            {
+              <label class="setting-field">@f.Prompt@(f.Required ? " *" : "") <span class="muted mono">@f.Key · @AgentSummaries.KeyState(f.IsSet, f.Redacted)</span>
+                @if (f.Description.Length > 0)
+                {
+                  <span class="muted">@f.Description</span>
+                }
+                <span class="field-row">
+                  <input type="@(f.IsPassword ? "password" : "text")" autocomplete="new-password" spellcheck="false" placeholder="@(f.IsSet ? "Leave blank to keep it" : "Not set")"
+                         value="@_values.GetValueOrDefault(f.Key)" @oninput="e => _values[f.Key] = e.Value?.ToString() ?? string.Empty" />
+                  @if (f.IsSet)
+                  {
+                    <button class="btn" @onclick="() => Clear(app, f.Key)">Clear</button>
+                  }
+                </span>
+              </label>
+            }
+            <span class="field-row">
+              <button class="btn primary" data-action="save-app" disabled="@(!_values.Values.Any(v => v.Trim().Length > 0))" @onclick="() => Save(app)">Save</button>
+            </span>
+          </div>
+        }
+      </li>
+    }
+  </ul>
+}
+
+@code {
+    [Parameter, EditorRequired] public AgentsClient Client { get; set; } = null!;
+    [Parameter, EditorRequired] public string Agent { get; set; } = "";
+    [Parameter, EditorRequired] public SettingsPageState Page { get; set; } = null!;
+
+    [Parameter] public IReadOnlyList<ChatAppRow>? Apps { get; set; }
+    /// <summary>After a write the page reads the apps again (state and which keys are set).</summary>
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private string? _open;
+    private readonly Dictionary<string, string> _values = [];
+
+    private void Open(ChatAppRow app)
+    {
+        _open = _open == app.Id ? null : app.Id;
+        _values.Clear();
+    }
+
+    private void Toggle(ChatAppRow app, bool on) =>
+        _ = Page.SaveAsync($"app:{app.Id}", async () => { await Client.SetChatAppAsync(Agent, app.Id, on); await OnChanged.InvokeAsync(); },
+            () => StateHasChanged());
+
+    private void Save(ChatAppRow app)
+    {
+        var env = _values.Where(kv => kv.Value.Trim().Length > 0).ToDictionary(kv => kv.Key, kv => kv.Value.Trim());
+        _values.Clear();
+        _ = Page.SaveAsync($"app:{app.Id}", async () => { await Client.SetChatAppAsync(Agent, app.Id, null, env); await OnChanged.InvokeAsync(); });
+    }
+
+    private void Clear(ChatAppRow app, string field) =>
+        _ = Page.SaveAsync($"app:{app.Id}", async () => { await Client.SetChatAppAsync(Agent, app.Id, null, clear: [field]); await OnChanged.InvokeAsync(); });
+}

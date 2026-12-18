@@ -1,0 +1,79 @@
+@using Mercury.Core.Agents
+@using Mercury.Core.Settings
+
+@* The agent's archived chats: Unarchive puts one back in the list; Delete removes it for good after asking (the same
+   session.mutate calls the chats panel's menu uses). *@
+@if (_error is { } error)
+{
+  <p class="setting-error">Couldn't load: @error <button class="link" @onclick="LoadAsync">Retry</button></p>
+}
+else if (_chats is null)
+{
+  <p class="muted setting-value">Loading…</p>
+}
+else if (_chats.Count == 0)
+{
+  <p class="muted setting-value">No archived chats.</p>
+}
+else
+{
+  <ul class="setting-list" data-list="archived">
+    @foreach (var c in _chats)
+    {
+      var key = $"archived:{c.Id}";
+      <li data-item="@c.Id">
+        <div class="setting-list-row">
+          <span class="setting-list-text"><strong>@c.Title</strong><span class="muted">@AgentSummaries.ArchivedLine(c, DateTimeOffset.Now)</span></span>
+          <ItemStatus Page="Page" Key="@key" />
+          @if (_confirm == c.Id)
+          {
+            <button class="btn" @onclick="() => _confirm = null">Keep</button>
+            <button class="btn danger" data-action="delete-chat-confirm" @onclick="() => Delete(c)">Delete</button>
+          }
+          else
+          {
+            <button class="btn" data-action="unarchive" @onclick="() => Unarchive(c)">Unarchive</button>
+            <button class="btn" data-action="delete-chat" @onclick="() => _confirm = c.Id">Delete…</button>
+          }
+        </div>
+      </li>
+    }
+  </ul>
+}
+
+@code {
+    [Parameter, EditorRequired] public AgentsClient Client { get; set; } = null!;
+    [Parameter, EditorRequired] public string Agent { get; set; } = "";
+    [Parameter, EditorRequired] public SettingsPageState Page { get; set; } = null!;
+
+    [Parameter, EditorRequired] public Mercury.Core.Sessions.ChatsService Chats { get; set; } = null!;
+
+    private IReadOnlyList<ArchivedChat>? _chats;
+    private string? _error, _confirm;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        try { _chats = await Client.ArchivedChatsAsync(Agent); }
+        catch (Exception e) when (SettingsPageState.IsRefusal(e)) { _error = SettingsPageState.Why(e); }
+        StateHasChanged();
+    }
+
+    private void Unarchive(ArchivedChat c) => _ = Page.SaveAsync($"archived:{c.Id}", async () =>
+    {
+        await Chats.RunActionAsync(Agent, a => a.SetArchivedAsync(Agent, c.Id, false));
+        _chats = [.. _chats!.Where(x => x.Id != c.Id)];
+    });
+
+    private void Delete(ArchivedChat c)
+    {
+        _confirm = null;
+        _ = Page.SaveAsync($"archived:{c.Id}", async () =>
+        {
+            await Chats.RunActionAsync(Agent, a => a.DeleteAsync(Agent, c.Id));
+            _chats = [.. _chats!.Where(x => x.Id != c.Id)];
+        });
+    }
+}

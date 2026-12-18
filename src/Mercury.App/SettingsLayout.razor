@@ -1,0 +1,97 @@
+@using Mercury.Core.Settings
+
+@* The settings layout both settings pages share: areas down the left (the one shown lists its panels as jumps), the
+   area's panels as cards on the right, each row a label, its note, its control and its save status. The page owns
+   the controls (Control) and the writes; the rows read their status from Page. *@
+<div class="settings-shell">
+  <nav class="settings-rail" aria-label="@RailLabel">
+    @foreach (var area in Page.Areas)
+    {
+      var current = !Page.Searching && area.Key == Page.Area;
+      <button type="button" class="settings-area-btn @(Page.Searching && !_sections.Any(s => s.Area.Key == area.Key) ? "no-match" : "")" data-area="@area.Key"
+              aria-current="@(current ? "true" : null)" @onclick="() => Page.Show(area.Key)">
+        <SettingsIcon Name="@area.Icon" /><span class="settings-area-name">@area.Title</span>
+      </button>
+      @if (current && area.Panels.Count > 1)
+      {
+        <div class="settings-jumps">
+          @foreach (var panel in area.Panels)
+          {
+            <button type="button" class="settings-jump" data-jump="@panel.Key" onclick="mercury.scrollToPanel('@SettingsCatalog.PanelId(panel.Key)')">@panel.Title</button>
+          }
+        </div>
+      }
+    }
+  </nav>
+  <div class="settings-pane" id="@PaneId">
+    @Top
+    @if (_sections.Count == 0)
+    {
+      <p class="muted settings-empty">No settings match “@Page.Query.Trim()”.</p>
+    }
+    @foreach (var section in _sections)
+    {
+      <div class="settings-area" data-area="@section.Area.Key" @key="section.Area.Key">
+        <h2 class="settings-area-title">@section.Area.Title</h2>
+        @if (!Page.Searching)
+        {
+          <p class="settings-intro muted">@section.Area.Intro</p>
+        }
+        @foreach (var panel in section.Panels)
+        {
+          <section class="settings-card @(panel.Key == "danger" ? "danger" : "")" id="@SettingsCatalog.PanelId(panel.Key)" data-panel="@panel.Key" @key="panel.Key">
+            <header class="settings-card-head"><SettingsIcon Name="@panel.Icon" /><h3>@panel.Title</h3></header>
+            <div class="settings-card-body">
+              @foreach (var row in panel.Rows)
+              {
+                var status = Page.StatusOf(row.Key);
+                <div class="setting-row @(status?.State == RowState.Failed ? "failed" : "") @(row.Below ? "below" : "")" data-row="@row.Key" @key="row.Key">
+                  <div class="setting-main">
+                    <div class="setting-text">
+                      <span class="setting-label">@row.Label</span>
+                      @if (row.Note is { } note)
+                      {
+                        <span class="setting-note">@note</span>
+                      }
+                      @if (row.Applies is { } applies)
+                      {
+                        <span class="setting-applies">@applies</span>
+                      }
+                    </div>
+                    <ItemStatus Page="Page" Key="@row.Key" ShowError="false" />
+                    @if (!row.Below || Aside is not null)
+                    {
+                      <div class="setting-control">@(row.Below ? Aside!(row) : Control(row))</div>
+                    }
+                  </div>
+                  @if (row.Below)
+                  {
+                    <div class="setting-below">@Control(row)</div>
+                  }
+                  @if (status is { State: RowState.Failed, Error: { } error })
+                  {
+                    <p class="setting-error" role="alert">@error</p>
+                  }
+                </div>
+              }
+            </div>
+          </section>
+        }
+      </div>
+    }
+  </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SettingsPageState Page { get; set; } = null!;
+    [Parameter, EditorRequired] public RenderFragment<SettingDef> Control { get; set; } = null!;
+    /// <summary>What a row whose control sits below its text shows beside the text (a count, an Add button).</summary>
+    [Parameter] public RenderFragment<SettingDef>? Aside { get; set; }
+    [Parameter] public RenderFragment? Top { get; set; }
+    [Parameter] public string RailLabel { get; set; } = "Settings areas";
+    [Parameter] public string PaneId { get; set; } = "settings-pane";
+
+    private IReadOnlyList<SettingsSection> _sections = [];
+
+    protected override void OnParametersSet() => _sections = Page.Sections();
+}

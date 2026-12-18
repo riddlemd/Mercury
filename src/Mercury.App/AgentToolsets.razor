@@ -1,0 +1,122 @@
+@using Mercury.Core.Agents
+@using Mercury.Core.Settings
+
+@* The agent's actions (toolsets): on/off each; one that needs a key says so and opens its setup (which provider runs
+   it, and that provider's keys). *@
+@if (Toolsets is null)
+{
+  <p class="muted setting-value">Loading…</p>
+}
+else
+{
+  <ul class="setting-list" data-list="toolsets">
+    @foreach (var t in Toolsets)
+    {
+      var key = $"toolset:{t.Name}";
+      <li data-item="@t.Name">
+        <div class="setting-list-row @(t.Available ? "" : "locked")">
+          <span class="setting-list-text"><strong>@t.Label</strong><span class="muted">@t.Description@(t.Configured ? "" : " · needs a key")</span></span>
+          <ItemStatus Page="Page" Key="@key" />
+          @if (!t.Configured || _open == t.Name)
+          {
+            <button class="btn" data-action="setup-toolset" @onclick="() => OpenSetup(t)">@(_open == t.Name ? "Close" : "Set up")</button>
+          }
+          <input type="checkbox" class="setting-switch" role="switch" aria-label="@t.Label" checked="@t.Enabled" disabled="@(!t.Available)" @onchange="e => OnToggle.InvokeAsync((t, e.Value is true))" />
+        </div>
+        @if (_open == t.Name)
+        {
+          <div class="setting-sub" data-setup="@t.Name">
+            @if (_setupError is { } error)
+            {
+              <p class="setting-error">Couldn't load: @error</p>
+            }
+            else if (_setup is null)
+            {
+              <p class="muted">Loading…</p>
+            }
+            else if (_setup.Count == 0)
+            {
+              <p class="muted">This action has nothing to set up.</p>
+            }
+            else
+            {
+              @if (_setup.Count > 1)
+              {
+                <label class="setting-field">Runs with
+                  <select value="@(_setup.FirstOrDefault(p => p.Active)?.Name ?? "")" @onchange="e => Pick(t, e.Value?.ToString())" aria-label="Provider for @t.Label">
+                    @if (!_setup.Any(p => p.Active))
+                    {
+                      <option value="">Pick one</option>
+                    }
+                    @foreach (var p in _setup)
+                    {
+                      <option value="@p.Name">@p.Name@(p.Tag.Length > 0 ? $" · {p.Tag}" : "")</option>
+                    }
+                  </select>
+                </label>
+              }
+              @foreach (var field in (_setup.FirstOrDefault(p => p.Active) ?? _setup[0]).Keys)
+              {
+                <label class="setting-field">@field.Prompt <span class="muted mono">@field.Key · @(field.IsSet ? "set" : "not set")</span>
+                  <input type="password" autocomplete="new-password" placeholder="@(field.IsSet ? "Leave blank to keep the saved key" : "Paste the key")" value="@_values.GetValueOrDefault(field.Key)"
+                         @oninput="e => _values[field.Key] = e.Value?.ToString() ?? string.Empty" />
+                </label>
+              }
+              <span class="field-row">
+                <ItemStatus Page="Page" Key="@($"setup:{t.Name}")" />
+                <button class="btn primary" data-action="save-toolset" disabled="@(!_values.Values.Any(v => v.Trim().Length > 0))" @onclick="() => SaveKeys(t)">Save keys</button>
+              </span>
+            }
+          </div>
+        }
+      </li>
+    }
+  </ul>
+}
+
+@code {
+    [Parameter, EditorRequired] public AgentsClient Client { get; set; } = null!;
+    [Parameter, EditorRequired] public string Agent { get; set; } = "";
+    [Parameter, EditorRequired] public SettingsPageState Page { get; set; } = null!;
+
+    [Parameter] public IReadOnlyList<ToolsetRow>? Toolsets { get; set; }
+    [Parameter] public EventCallback<(ToolsetRow Toolset, bool On)> OnToggle { get; set; }
+    /// <summary>A setup change may make the toolset ready: the page reads the list again.</summary>
+    [Parameter] public EventCallback OnSetUp { get; set; }
+
+    private string? _open, _setupError;
+    private IReadOnlyList<ToolProviderSetup>? _setup;
+    private readonly Dictionary<string, string> _values = [];
+
+    private async Task OpenSetup(ToolsetRow t)
+    {
+        if (_open == t.Name) { _open = null; return; }
+        (_open, _setup, _setupError) = (t.Name, null, null);
+        _values.Clear();
+        try { _setup = await Client.ToolsetSetupAsync(Agent, t.Name); }
+        catch (Exception e) when (SettingsPageState.IsRefusal(e)) { _setupError = SettingsPageState.Why(e); }
+    }
+
+    private void Pick(ToolsetRow t, string? provider)
+    {
+        if (string.IsNullOrEmpty(provider)) return;
+        _ = Page.SaveAsync($"setup:{t.Name}", async () =>
+        {
+            await Client.SetToolsetProviderAsync(Agent, t.Name, provider);
+            _setup = await Client.ToolsetSetupAsync(Agent, t.Name);
+            await OnSetUp.InvokeAsync();
+        });
+    }
+
+    private void SaveKeys(ToolsetRow t)
+    {
+        var env = _values.Where(kv => kv.Value.Trim().Length > 0).ToDictionary(kv => kv.Key, kv => kv.Value.Trim());
+        _values.Clear();
+        _ = Page.SaveAsync($"setup:{t.Name}", async () =>
+        {
+            await Client.SetToolsetEnvAsync(Agent, t.Name, env);
+            _setup = await Client.ToolsetSetupAsync(Agent, t.Name);
+            await OnSetUp.InvokeAsync();
+        });
+    }
+}

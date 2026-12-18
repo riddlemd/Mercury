@@ -13,7 +13,7 @@
     <header class="agents-header">
       <div>
         <h1>Agents</h1>
-        <p class="muted">Every agent on this device and the machines you connect. Open one to see and change its settings.</p>
+        <p class="muted">Every agent on this device and the machines you connect. Open one to see and change its settings: its model, long chats, subagents, chat history, keys and the rest.</p>
       </div>
     </header>
     <div class="agents-body" id="agents-directory">
@@ -77,7 +77,7 @@
   }
   else if (Pool.Find(Page.View.Gateway!) is { } host && _lists.GetValueOrDefault(host.Id)?.Directory?.Agents.FirstOrDefault(a => a.Name == Page.View.Agent) is { } agent)
   {
-    <AgentDetail @key="(host.Id + '/' + agent.Name)" Host="host" Agent="agent" Siblings="_lists[host.Id].Directory!.Agents"
+    <AgentDetail @key="(host.Id + '/' + agent.Name)" Host="host" Agent="agent"
                  OnChanged="() => LoadAsync(host)" OnDuplicate="() => OpenCreate(host, agent.Name)" />
   }
   else

@@ -57,8 +57,13 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
     public Task SaveSoulAsync(string name, string content, CancellationToken ct = default) =>
         http.SendAsync(HttpMethod.Put, $"/api/profiles/{P(name)}/soul", new JsonObject { ["content"] = content }, Home(name), ct);
 
-    public async Task<AgentSettings> GetSettingsAsync(string profile, CancellationToken ct = default) =>
-        AgentParse.Settings((await http.GetAsync($"/api/config?{Q(profile)}", Home(profile), ct: ct).ConfigureAwait(false)).Body);
+    /// <summary>The agent page's fields from one read of the agent's config (the record itself, which holds secrets, is
+    /// dropped after parsing).</summary>
+    public async Task<AgentConfig> GetConfigAsync(string profile, CancellationToken ct = default)
+    {
+        var body = (await http.GetAsync($"/api/config?{Q(profile)}", Home(profile), ct: ct).ConfigureAwait(false)).Body;
+        return new AgentConfig(AgentParse.Settings(body), Settings.HermesSettings.Parse(body));
+    }
 
     /// <summary>Saves config fields. The gateway deep-merges the body over the file, so only the changed keys are sent
     /// (dotted <paramref name="path"/>, e.g. <c>approvals.mode</c>).</summary>
@@ -69,20 +74,156 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
     public Task PatchConfigAsync(string profile, JsonObject patch, CancellationToken ct = default) =>
         http.SendAsync(HttpMethod.Put, $"/api/config?{Q(profile)}", new JsonObject { ["config"] = patch }, Home(profile), ct);
 
-    /// <summary>The Settings page's Hermes-owned fields of one agent (the record itself is dropped after parsing).</summary>
-    public async Task<Settings.HermesSettings> GetHermesSettingsAsync(string profile, CancellationToken ct = default) =>
-        Settings.HermesSettings.Parse((await http.GetAsync($"/api/config?{Q(profile)}", Home(profile), ct: ct).ConfigureAwait(false)).Body);
 
-    /// <summary>The auxiliary model one task uses (<c>GET /api/model/auxiliary</c>): "Auto" while it follows the main
-    /// route, else the model and provider.</summary>
-    public async Task<string> AuxiliaryModelAsync(string profile, string task, CancellationToken ct = default)
+    /// <summary>The model route one auxiliary task uses (<c>GET /api/model/auxiliary</c>).</summary>
+    public async Task<AuxRoute> AuxiliaryModelAsync(string profile, string task, CancellationToken ct = default)
     {
         var body = (await http.GetAsync($"/api/model/auxiliary?{Q(profile)}", Home(profile), ct: ct).ConfigureAwait(false)).Body;
         var row = (body?["tasks"] as JsonArray ?? []).OfType<JsonObject>().FirstOrDefault(t => AgentParse.Str(t, "task") == task);
-        var provider = AgentParse.Str(row, "provider")?.Trim() ?? "";
-        var model = AgentParse.Str(row, "model")?.Trim() ?? "";
-        return provider is "" or "auto" or "main" || model.Length == 0 ? "Auto" : $"{model} · {provider}";
+        return new AuxRoute(AgentParse.Str(row, "provider")?.Trim() ?? "", AgentParse.Str(row, "model")?.Trim() ?? "");
     }
+
+    /// <summary>Pins one auxiliary task to a provider and model, or back to Auto (<c>provider:"auto"</c>, no model), as
+    /// the reference client's Change / Set to main do (<c>POST /api/model/set {scope:"auxiliary", task}</c>). A provider
+    /// with its own endpoint sends it as <c>base_url</c>, or the route would bind to the main model's endpoint.</summary>
+    public async Task<ModelChange> SetAuxiliaryModelAsync(string profile, string task, string provider, string model, string? baseUrl,
+        bool confirmed = false, CancellationToken ct = default)
+    {
+        var body = new JsonObject { ["scope"] = "auxiliary", ["task"] = task, ["provider"] = provider, ["model"] = model };
+        if (!string.IsNullOrWhiteSpace(baseUrl)) body["base_url"] = baseUrl;
+        if (confirmed) body["confirm_expensive_model"] = true;
+        var result = await http.SendAsync(HttpMethod.Post, $"/api/model/set?{Q(profile)}", body, Home(profile), ct).ConfigureAwait(false) as JsonObject;
+        var confirm = result?["confirm_required"] is JsonValue c && c.GetValueKind() == System.Text.Json.JsonValueKind.True;
+        return new ModelChange(!confirm, confirm, AgentParse.Str(result, "confirm_message"));
+    }
+
+    /// <summary>The agent's archived chats, newest first, read a page at a time (at most <paramref name="max"/>).</summary>
+    public async Task<IReadOnlyList<ArchivedChat>> ArchivedChatsAsync(string profile, int max = 500, CancellationToken ct = default)
+    {
+        const int page = 100;
+        var all = new List<ArchivedChat>();
+        for (var offset = 0; offset < max; offset += page)
+        {
+            var body = (await http.GetAsync($"/api/sessions?limit={page}&offset={offset}&archived=only&order=recent&{Q(profile)}", Home(profile), ct: ct).ConfigureAwait(false)).Body;
+            var rows = AgentParse.Archived(body);
+            all.AddRange(rows.Where(r => all.All(a => a.Id != r.Id)));
+            if (rows.Count < page) break;
+        }
+        return all;
+    }
+
+    public async Task<IReadOnlyList<EnvKey>> EnvKeysAsync(string profile, CancellationToken ct = default) =>
+        AgentParse.EnvKeys((await http.GetAsync($"/api/env?{Q(profile)}", Home(profile), ct: ct).ConfigureAwait(false)).Body);
+
+    /// <summary>Saves one key to the agent's <c>.env</c> (<c>PUT /api/env</c>); the gateway also updates any config copy
+    /// of the old value.</summary>
+    public Task SetEnvAsync(string profile, string key, string value, CancellationToken ct = default) =>
+        http.SendAsync(HttpMethod.Put, $"/api/env?{Q(profile)}", new JsonObject { ["key"] = key, ["value"] = value, ["profile"] = profile }, Home(profile), ct);
+
+    public Task RemoveEnvAsync(string profile, string key, CancellationToken ct = default) =>
+        http.SendAsync(HttpMethod.Delete, $"/api/env?{Q(profile)}", new JsonObject { ["key"] = key, ["profile"] = profile }, Home(profile), ct);
+
+    public async Task<IReadOnlyList<OAuthProvider>> OAuthProvidersAsync(string profile, CancellationToken ct = default) =>
+        AgentParse.OAuthProviders((await http.GetAsync($"/api/providers/oauth?{Q(profile)}", Home(profile), ct: ct).ConfigureAwait(false)).Body);
+
+    public async Task<OAuthStart> StartOAuthAsync(string profile, string provider, CancellationToken ct = default) =>
+        AgentParse.OAuthStarted(await http.SendAsync(HttpMethod.Post, $"/api/providers/oauth/{P(provider)}/start?{Q(profile)}", new JsonObject(), Home(profile), ct).ConfigureAwait(false));
+
+    /// <summary>A pasted code (or callback address) for a sign-in that asks for one (<c>pkce</c>).</summary>
+    public Task SubmitOAuthAsync(string profile, string provider, string session, string code, CancellationToken ct = default) =>
+        http.SendAsync(HttpMethod.Post, $"/api/providers/oauth/{P(provider)}/submit?{Q(profile)}", new JsonObject { ["session_id"] = session, ["code"] = code.Trim() }, Home(profile), ct);
+
+    public async Task<OAuthPoll> PollOAuthAsync(string profile, string provider, string session, CancellationToken ct = default) =>
+        AgentParse.OAuthPolled((await http.GetAsync($"/api/providers/oauth/{P(provider)}/poll/{P(session)}?{Q(profile)}", Home(profile), ct: ct).ConfigureAwait(false)).Body);
+
+    public Task CancelOAuthAsync(string profile, string session, CancellationToken ct = default) =>
+        http.SendAsync(HttpMethod.Delete, $"/api/providers/oauth/sessions/{P(session)}?{Q(profile)}", null, Home(profile), ct);
+
+    public Task SignOutAsync(string profile, string provider, CancellationToken ct = default) =>
+        http.SendAsync(HttpMethod.Delete, $"/api/providers/oauth/{P(provider)}?{Q(profile)}", null, Home(profile), ct);
+
+    public async Task<IReadOnlyList<McpServer>> McpServersAsync(string profile, CancellationToken ct = default) =>
+        AgentParse.McpServers((await http.GetAsync($"/api/mcp/servers?{Q(profile)}", Home(profile), ct: ct).ConfigureAwait(false)).Body);
+
+    public Task SetMcpEnabledAsync(string profile, string name, bool enabled, CancellationToken ct = default) =>
+        http.SendAsync(HttpMethod.Put, $"/api/mcp/servers/{P(name)}/enabled?{Q(profile)}", new JsonObject { ["enabled"] = enabled, ["profile"] = profile }, Home(profile), ct);
+
+    public Task RemoveMcpAsync(string profile, string name, CancellationToken ct = default) =>
+        http.SendAsync(HttpMethod.Delete, $"/api/mcp/servers/{P(name)}?{Q(profile)}", null, Home(profile), ct);
+
+    /// <summary>Adds an MCP server: an address (http) or a command line (stdio, split on spaces into command + args).</summary>
+    public Task AddMcpAsync(string profile, string name, string target, CancellationToken ct = default)
+    {
+        var body = new JsonObject { ["name"] = name.Trim(), ["profile"] = profile };
+        var text = target.Trim();
+        if (Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https") body["url"] = text;
+        else
+        {
+            var parts = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 0) throw new Settings.SettingInputException("Enter an address (https://…) or a command.");
+            body["command"] = parts[0];
+            body["args"] = new JsonArray([.. parts.Skip(1).Select(a => (JsonNode)JsonValue.Create(a)!)]);
+        }
+        return http.SendAsync(HttpMethod.Post, $"/api/mcp/servers?{Q(profile)}", body, Home(profile), ct);
+    }
+
+    public async Task<IReadOnlyList<ToolProviderSetup>> ToolsetSetupAsync(string profile, string toolset, CancellationToken ct = default) =>
+        AgentParse.ToolsetSetup((await http.GetAsync($"/api/tools/toolsets/{P(toolset)}/config?{Q(profile)}", Home(profile), ct: ct).ConfigureAwait(false)).Body);
+
+    public Task SetToolsetProviderAsync(string profile, string toolset, string provider, CancellationToken ct = default) =>
+        http.SendAsync(HttpMethod.Put, $"/api/tools/toolsets/{P(toolset)}/provider?{Q(profile)}", new JsonObject { ["provider"] = provider, ["profile"] = profile }, Home(profile), ct);
+
+    /// <summary>Saves a toolset's keys; a blank value leaves that key as it was (the route's own rule).</summary>
+    public Task SetToolsetEnvAsync(string profile, string toolset, IReadOnlyDictionary<string, string> env, CancellationToken ct = default) =>
+        http.SendAsync(HttpMethod.Put, $"/api/tools/toolsets/{P(toolset)}/env?{Q(profile)}",
+            new JsonObject { ["env"] = new JsonObject([.. env.Select(kv => new KeyValuePair<string, JsonNode?>(kv.Key, kv.Value))]), ["profile"] = profile }, Home(profile), ct);
+
+    /// <summary>Turns a chat app on or off and/or saves or clears its keys (<c>PUT /api/messaging/platforms/&lt;id&gt;</c>).</summary>
+    public Task SetChatAppAsync(string profile, string app, bool? enabled, IReadOnlyDictionary<string, string>? env = null, IReadOnlyList<string>? clear = null, CancellationToken ct = default)
+    {
+        var body = new JsonObject { ["profile"] = profile };
+        if (enabled is { } on) body["enabled"] = on;
+        if (env is { Count: > 0 }) body["env"] = new JsonObject([.. env.Select(kv => new KeyValuePair<string, JsonNode?>(kv.Key, kv.Value))]);
+        if (clear is { Count: > 0 }) body["clear_env"] = new JsonArray([.. clear.Select(k => (JsonNode)JsonValue.Create(k)!)]);
+        return http.SendAsync(HttpMethod.Put, $"/api/messaging/platforms/{P(app)}?{Q(profile)}", body, Home(profile), ct);
+    }
+
+    private Task<JsonNode?> Vault(string method, string profile, JsonObject? extra = null, CancellationToken ct = default)
+    {
+        var p = extra ?? [];
+        p["profile"] = profile;
+        return rpc.RequestAsync(method, p, TimeSpan.FromSeconds(30), ct);
+    }
+
+    public async Task<IReadOnlyList<VaultSource>> VaultSourcesAsync(string profile, CancellationToken ct = default) =>
+        AgentParse.VaultSources(await Vault("vault.sources", profile, ct: ct).ConfigureAwait(false));
+
+    public async Task<IReadOnlyList<VaultItem>> VaultItemsAsync(string profile, CancellationToken ct = default) =>
+        AgentParse.VaultItems(await Vault("vault.list", profile, ct: ct).ConfigureAwait(false));
+
+    public Task SetVaultSourceAsync(string profile, string name, bool enabled, CancellationToken ct = default) =>
+        Vault("vault.source.set", profile, new JsonObject { ["name"] = name, ["enabled"] = enabled }, ct);
+
+    /// <summary>Unlocks a password manager with its master password; the password goes to the gateway only, never kept.</summary>
+    public Task UnlockVaultAsync(string profile, string name, string password, CancellationToken ct = default) =>
+        Vault("vault.unlock", profile, new JsonObject { ["name"] = name, ["password"] = password }, ct);
+
+    public Task LockVaultAsync(string profile, string name, CancellationToken ct = default) =>
+        Vault("vault.lock", profile, new JsonObject { ["name"] = name }, ct);
+
+    /// <summary>Saves a login to the agent's own vault; the password rides only in <c>secret</c>.</summary>
+    public Task AddVaultLoginAsync(string profile, string label, string site, string identifier, string password, CancellationToken ct = default) =>
+        Vault("vault.add", profile, new JsonObject
+        {
+            ["kind"] = "login", ["label"] = label.Trim(), ["origin"] = VaultLogins.Origin(site),
+            ["secret"] = new JsonObject
+            {
+                ["identifier_type"] = identifier.Contains('@') ? "email" : "username", ["identifier"] = identifier.Trim(), ["password"] = password,
+            },
+        }, ct);
+
+    public Task RemoveVaultItemAsync(string profile, string id, CancellationToken ct = default) =>
+        Vault("vault.remove", profile, new JsonObject { ["id"] = id }, ct);
 
     /// <summary>The Hermes version the machine runs (<c>GET /api/status</c>, its public liveness probe).</summary>
     public async Task<string?> VersionAsync(CancellationToken ct = default) =>

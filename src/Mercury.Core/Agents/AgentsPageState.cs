@@ -1,13 +1,13 @@
 namespace Mercury.Core.Agents;
 
-/// <summary>Where the Agents page is: the directory, or one agent (on one machine) and the panel open over it.</summary>
-public sealed record AgentsView(string? Gateway, string? Agent, string? Panel)
+/// <summary>Where the Agents page is: the directory, or one agent on one machine.</summary>
+public sealed record AgentsView(string? Gateway, string? Agent)
 {
-    public static readonly AgentsView Directory = new(null, null, null);
+    public static readonly AgentsView Directory = new(null, null);
 
     public bool IsDirectory => Agent is null;
 
-    public static AgentsView Of(string gateway, string agent, string? panel = null) => new(gateway, agent, panel);
+    public static AgentsView Of(string gateway, string agent) => new(gateway, agent);
 }
 
 /// <summary>
@@ -71,6 +71,8 @@ public sealed class AgentsPageState
         Changed?.Invoke();
     }
 
+    /// <summary>Drops the draft and makes the held move, if any (the leave dialog); with nothing held it is the
+    /// Instructions card's own Discard.</summary>
     public void Discard()
     {
         _draft = null;
@@ -126,38 +128,19 @@ public static class AgentSummaries
 
     public static string OnOf(int on, int total) => total == 0 ? "None" : $"{on} of {total} on";
 
-    public static string Routines(IReadOnlyList<RoutineRow> routines)
-    {
-        if (routines.Count == 0) return "None";
-        var failing = routines.Count(r => r.Failing);
-        var text = routines.Count == 1 ? "1 routine" : $"{routines.Count} routines";
-        return failing > 0 ? $"{text} · {failing} failing" : text;
-    }
-
-    public static string ChatApps(IReadOnlyList<ChatAppRow> apps)
-    {
-        var on = apps.Where(a => a.Enabled && a.Configured).Select(a => a.Name).ToList();
-        return on.Count == 0 ? "Not set up" : string.Join(", ", on);
-    }
-
     public static string Plugins(IReadOnlyList<PluginRow> plugins) =>
         plugins.Count(p => p.Enabled) is var on and > 0 ? (on == 1 ? "1 on" : $"{on} on") : "None";
 
-    public static string Approval(string mode) => ApprovalModes.FirstOrDefault(m => m.Mode == mode).Label ?? mode;
-
-    public static string Memory(AgentSettings s) => (s.MemoryEnabled, s.UserProfileEnabled) switch
+    /// <summary>The archive list's line under a chat: when it was last used and how long it is.</summary>
+    public static string ArchivedLine(ArchivedChat chat, DateTimeOffset now)
     {
-        (true, true) => "Memory and user profile on",
-        (true, false) => "Memory on",
-        (false, true) => "User profile on",
-        _ => "Off",
-    };
+        var count = chat.Messages == 1 ? "1 message" : $"{chat.Messages} messages";
+        if (chat.LastActive is not { } at) return count;
+        var days = (int)Math.Floor((now - at).TotalDays);
+        var when = days <= 0 ? "today" : days == 1 ? "yesterday" : days < 30 ? $"{days} days ago" : at.ToLocalTime().ToString("d MMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
+        return $"{when} · {count}";
+    }
 
-    /// <summary>"1.3M tokens", "45.2k tokens", "812 tokens".</summary>
-    public static string Tokens(long tokens) => tokens switch
-    {
-        >= 1_000_000 => $"{tokens / 1_000_000.0:0.#}M tokens",
-        >= 1_000 => $"{tokens / 1_000.0:0.#}k tokens",
-        _ => $"{tokens} tokens",
-    };
+    /// <summary>What a key row says beside its name: its last characters when set, else that it isn't.</summary>
+    public static string KeyState(bool isSet, string? redacted) => !isSet ? "Not set" : string.IsNullOrWhiteSpace(redacted) ? "Set" : redacted.Trim();
 }

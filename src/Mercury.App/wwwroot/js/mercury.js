@@ -145,25 +145,27 @@ window.mercury = (() => {
   // The Settings page's keys. Escape backs out one step: a typed value goes back to the saved one, a search is
   // cleared, else the page closes (never while a menu is open: Escape closes that). ⌘F jumps to the search.
   function onSettingsKey(e) {
-    const page = document.querySelector('.settings-page');
+    // The app's Settings page, or one agent's page (same layout and keys; the last Escape closes only Settings,
+    // since CloseSettings acts only while Settings is the shown section).
+    const page = document.querySelector('.settings-page') || document.querySelector('.agents-page .settings-shell')?.closest('.agents-page');
     if (!page || e.defaultPrevented || e.isComposing) return;
     if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
       e.preventDefault();
-      const box = page.querySelector('#settings-search');
+      const box = page.querySelector('.settings-search input');
       box?.focus();
       box?.select();
       return;
     }
     if (e.key !== 'Escape' || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey || document.querySelector('[data-popup-open]')) return;
     const target = e.target;
-    if (target?.id === 'settings-search') {
+    if (target?.matches?.('.settings-search input')) {
       if (!target.value) return;
       e.preventDefault();
       target.value = '';
       target.dispatchEvent(new Event('input', { bubbles: true }));
       return;
     }
-    if (target?.matches?.('.settings-page input[data-committed]')) {
+    if (target?.matches?.('input[data-committed]') && page.contains(target)) {
       e.preventDefault();
       target.value = target.dataset.committed;
       target.blur();
@@ -1458,5 +1460,8 @@ window.mercury = (() => {
   // A box that keeps to its end as lines arrive (a subagent's transcript tail).
   function scrollToEnd(el) { if (el) el.scrollTop = el.scrollHeight; }
 
-  return { init, revealTab, focusComposer, attachTranscript, openModelPicker, fitPopup, scrollToEnd, scrollToPanel };
+  // A link out of the app (a provider's sign-in page) opens in the default browser through .NET.
+  function openExternal(url) { app?.invokeMethodAsync('OpenExternal', url); }
+
+  return { init, revealTab, focusComposer, attachTranscript, openModelPicker, fitPopup, scrollToEnd, scrollToPanel, openExternal };
 })();

@@ -1,12 +1,13 @@
 namespace Mercury.Core.Settings;
 
-/// <summary>Whose a settings area is: Mercury's own (kept on this Mac), the agent picked at the top of the page
-/// (its <c>config.yaml</c>, on its own machine), or facts to read.</summary>
+/// <summary>Whose a settings area is: Mercury's own (kept on this Mac), one agent's (its <c>config.yaml</c> and
+/// home, on its own machine), or facts to read.</summary>
 public enum SettingsScope { App, Agent, Info }
 
-/// <summary>One setting row: its label, the note under it, an optional hint of when it applies, and extra words the
-/// search also matches ("compaction" finds the compression rows).</summary>
-public sealed record SettingDef(string Key, string Label, string? Note = null, string? Applies = null, string? Keywords = null);
+/// <summary>One setting row: its label, the note under it, an optional hint of when it applies, extra words the
+/// search also matches ("compaction" finds the compression rows), and whether its control is a block drawn under
+/// the text (a list, an editor) rather than beside it.</summary>
+public sealed record SettingDef(string Key, string Label, string? Note = null, string? Applies = null, string? Keywords = null, bool Below = false);
 
 /// <summary>A card of rows under one heading.</summary>
 public sealed record SettingsPanel(string Key, string Title, string Icon, IReadOnlyList<SettingDef> Rows);
@@ -16,13 +17,11 @@ public sealed record SettingsArea(string Key, string Title, string Icon, Setting
 
 /// <summary>
 /// Every row the Settings page shows, in order. The page renders controls per <see cref="SettingDef.Key"/>; the
-/// catalog holds the words, so search and the rail work from one list. Hermes-owned wording follows the reference
-/// client (<c>app/settings/constants.ts</c> field labels and descriptions, <c>i18n/en.ts</c> sessions copy).
+/// catalog holds the words, so search and the rail work from one list. Agent-scoped settings are not here: they live
+/// on each agent's own page (<see cref="AgentSettingsCatalog"/>).
 /// </summary>
 public static class SettingsCatalog
 {
-    public const string SetUpInHermes = "Set up in Hermes desktop";
-
     public static readonly IReadOnlyList<SettingsArea> Areas =
     [
         new("interface", "Interface", "layout", SettingsScope.App,
@@ -52,47 +51,22 @@ public static class SettingsCatalog
                 new("chat-colors", "Coloured chats", "Give a chat a colour from its menu › Appearance. Clearing takes every chat's colour off.", Keywords: "color colour appearance"),
             ]),
         ]),
-        new("sessions", "Sessions", "archive", SettingsScope.Agent,
-            "Chat history for the agent picked above. Saved in its config.yaml, so Hermes desktop and the CLI follow it too.",
+        new("agents", "Agents", "bot", SettingsScope.Info,
+            "Each agent keeps its own settings, on its own machine.",
         [
-            new("archive", "Archive", "archive",
+            new("agent-settings", "Agent settings", "bot",
             [
-                new("auto-archive", "Auto-archive stale chats",
-                    "Automatically archive chats you haven't touched in a while. Pinned chats are never archived, and nothing is deleted — archived chats just leave the list.",
-                    "the gateway checks at most once a day", "sessions retention hide"),
-                new("archived-chats", "Archived chats", "Unarchive chats or delete them permanently.", Keywords: "archive restore"),
-            ]),
-        ]),
-        new("model", "Model", "cube", SettingsScope.Agent,
-            "The model and limits of the agent picked above. Saved in its config.yaml.",
-        [
-            new("main-model", "Main model", "cube",
-            [
-                new("default-model", "Default Model", "Used for new chats unless you pick a different model in the composer.", "applies to new chats", "llm provider"),
-            ]),
-            new("long-chats", "Long chats", "layers",
-            [
-                new("compression-enabled", "Auto-Compression", "Summarize older context when conversations get large.", Keywords: "compaction compress context"),
-                new("compression-threshold", "Compression Threshold",
-                    "Compress once the context passes this share of the model's window. Windows under 512K never compress below 75% unless this is set above it.",
-                    Keywords: "compaction compress context percent"),
-                new("compression-protect", "Protected Recent Messages", "The fewest recent messages kept word for word when older ones are summarized.", Keywords: "compaction compress tail"),
-                new("compression-model", "Compression model", "The auxiliary model that writes the summaries.", Keywords: "compaction auxiliary"),
-            ]),
-            new("subagents", "Subagents", "branch",
-            [
-                new("delegation-model", "Subagent Model", "The model delegated subagents use. Empty inherits the main model.", Keywords: "delegation delegate"),
-                new("delegation-parallel", "Parallel Subagents", "The most subagents that run at once, per batch and in the background.", Keywords: "delegation delegate concurrent children"),
-                new("delegation-timeout", "Subagent Timeout", "Seconds a subagent may go without progress before it is stopped. 0 means no limit; otherwise at least 30.", Keywords: "delegation delegate child"),
-                new("delegation-effort", "Subagent Reasoning Effort", "How hard subagents think. Inherit uses the agent's own effort.", Keywords: "delegation delegate reasoning thinking"),
+                new("agent-settings", "Agent settings live on each agent's page",
+                    "Model, long chats, subagents, chat history and archive, keys, skills, actions and the rest are set per agent. Open Agents and pick one.",
+                    Keywords: "model compression compaction archive auto-archive subagent delegation keys providers skills tools memory instructions"),
             ]),
         ]),
         new("machines", "Machines", "server", SettingsScope.Info,
-            "Where your agents run, and the machines Hermes can reach. Remotes come from Hermes desktop's Settings › Gateways.",
+            "Where your agents run: this Mac and the remote machines in this Mac's shared gateway list.",
         [
             new("connections", "Connections", "server",
             [
-                new("machine-list", "Saved connections", "Every machine running Hermes that this app can reach.", Keywords: "gateway remote device machine"),
+                new("machine-list", "Saved connections", "Every machine running Hermes that this app can reach.", Keywords: "gateway remote device machine", Below: true),
             ]),
         ]),
         new("about", "About", "info", SettingsScope.Info,
@@ -103,7 +77,7 @@ public static class SettingsCatalog
                 new("version-mercury", "Mercury", "This app.", Keywords: "version build"),
                 new("version-riftway", "Riftway", "The desktop framework Mercury runs on.", Keywords: "version framework"),
                 new("version-dotnet", ".NET", "The runtime Mercury runs on.", Keywords: "version runtime dotnet"),
-                new("version-hermes", "Hermes", "The version each connected machine runs.", Keywords: "version gateway machine"),
+                new("version-hermes", "Hermes", "The version each connected machine runs.", Keywords: "version gateway machine", Below: true),
             ]),
         ]),
     ];
@@ -119,10 +93,147 @@ public static class SettingsCatalog
 
     public static SettingsArea? Find(string key) => Areas.FirstOrDefault(a => a.Key == key);
 
-    /// <summary>A row's label by key (a control's accessible name), or the key itself for an unknown one.</summary>
+    /// <summary>A row's label by key (a control's accessible name) in either catalog, or the key itself for an unknown one.</summary>
     public static string Label(string row) =>
-        Areas.SelectMany(a => a.Panels).SelectMany(p => p.Rows).FirstOrDefault(r => r.Key == row)?.Label ?? row;
+        Areas.Concat(AgentSettingsCatalog.Areas).SelectMany(a => a.Panels).SelectMany(p => p.Rows).FirstOrDefault(r => r.Key == row)?.Label ?? row;
 
     /// <summary>The DOM id of a panel, for the rail's jump links.</summary>
     public static string PanelId(string panelKey) => $"settings-panel-{panelKey}";
+}
+
+/// <summary>
+/// The rows of one agent's page, in the reference client's agent-page groups (who it is, how it thinks, what it can
+/// use, how it works on its own, advanced). Hermes-owned wording follows the reference client
+/// (<c>app/agent-settings/overview-copy.ts</c>, <c>app/settings/constants.ts</c>, <c>i18n/en.ts</c>).
+/// </summary>
+public static class AgentSettingsCatalog
+{
+    public static readonly IReadOnlyList<SettingsArea> Areas =
+    [
+        new("who", "Who it is", "user", SettingsScope.Agent,
+            "How this agent looks, what it is called, and the persona every chat starts from.",
+        [
+            new("identity", "Name & color", "swatch",
+            [
+                new("agent-name", "Name", "Renaming updates the agent's folder and any wrapper scripts.", Keywords: "rename id display"),
+                new("agent-color", "Color", "The colour of its orb across the app.", Keywords: "colour appearance orb"),
+            ]),
+            new("instructions", "Instructions", "doc",
+            [
+                new("instructions", "SOUL.md", "The system prompt and persona for this agent. Every new chat starts from it. Saved with Save; leaving with unsaved changes asks first.",
+                    Keywords: "system prompt persona soul", Below: true),
+            ]),
+            new("style", "Conversation style", "chat",
+            [
+                new("personality", "Personality", "The personality new chats start in. Empty keeps the default.", Keywords: "style tone"),
+                new("voice", "Voice", "The text-to-speech service used when the agent speaks.", Keywords: "tts speech audio"),
+            ]),
+        ]),
+        new("thinks", "How it thinks", "cube", SettingsScope.Agent,
+            "The models this agent thinks with and what it keeps between chats. Saved in its config.yaml.",
+        [
+            new("main-model", "AI model", "cube",
+            [
+                new("default-model", "Default Model", "Used for new chats unless you pick a different model in the composer.", "applies to new chats", "llm provider ai model"),
+            ]),
+            new("long-chats", "Long chats", "layers",
+            [
+                new("compression-enabled", "Auto-Compression", "Summarize older context when conversations get large.", Keywords: "compaction compress context"),
+                new("compression-threshold", "Compression Threshold",
+                    "Compress once the context passes this share of the model's window. Windows under 512K never compress below 75% unless this is set above it.",
+                    Keywords: "compaction compress context percent"),
+                new("compression-protect", "Protected Recent Messages", "The fewest recent messages kept word for word when older ones are summarized.", Keywords: "compaction compress tail"),
+                new("compression-model", "Compression model", "The auxiliary model that writes the summaries. Auto uses the main model.", Keywords: "compaction auxiliary"),
+            ]),
+            new("subagents", "Subagents", "branch",
+            [
+                new("delegation-model", "Subagent Model", "The model delegated subagents use. Inherit uses the main model.", Keywords: "delegation delegate provider"),
+                new("delegation-parallel", "Parallel Subagents", "The most subagents that run at once, per batch and in the background.", Keywords: "delegation delegate concurrent children"),
+                new("delegation-timeout", "Subagent Timeout", "Seconds a subagent may go without progress before it is stopped. 0 means no limit; otherwise at least 30.", Keywords: "delegation delegate child"),
+                new("delegation-effort", "Subagent Reasoning Effort", "How hard subagents think. Inherit uses the agent's own effort.", Keywords: "delegation delegate reasoning thinking"),
+            ]),
+            new("memory", "Memory", "brain",
+            [
+                new("memory-enabled", "Memory", "Notes the agent keeps across chats (MEMORY.md).", Keywords: "remember notes"),
+                new("user-profile-enabled", "USER.md", "What it knows about you.", Keywords: "memory user profile"),
+            ]),
+            new("providers", "AI providers & keys", "key",
+            [
+                new("provider-accounts", "Accounts", "Sign-ins this agent uses to reach models (OAuth). Signing in opens the provider's page in your browser.", Keywords: "oauth login sign in provider", Below: true),
+                new("provider-keys", "API keys", "Keys saved in this agent's .env. A saved key shows only its last characters.", Keywords: "env api key secret token provider", Below: true),
+            ]),
+            new("usage", "Usage", "gauge",
+            [
+                new("usage-chats", "Chats", "How many chats this agent has on its machine.", Keywords: "count history"),
+            ]),
+        ]),
+        new("uses", "What it can use", "tool", SettingsScope.Agent,
+            "Apps, know-how, actions and logins this agent may use.",
+        [
+            new("connected-apps", "Connected apps", "plug",
+            [
+                new("mcp-servers", "MCP servers", "Apps it can read and act in. A server added here is saved in this agent's config.yaml.", Keywords: "mcp connectors apps integrations", Below: true),
+            ]),
+            new("skills", "Skills", "book",
+            [
+                new("skills", "Skills", "Know-how it follows for a kind of task.", Keywords: "skill", Below: true),
+            ]),
+            new("actions", "Actions", "tool",
+            [
+                new("toolsets", "Actions", "Things it can do, like search the web or run code. One that needs a key opens its setup.", Keywords: "tools toolsets setup keys", Below: true),
+            ]),
+            new("plugins", "Plugins", "puzzle",
+            [
+                new("plugins", "Plugins", "Extra features from Hermes Market.", Keywords: "plugin market", Below: true),
+            ]),
+            new("website-logins", "Website logins", "globe",
+            [
+                new("real-profile", "Use my browser's sign-ins", "Lets the agent's browser start from a copy of your default browser's cookies and logins. Off deletes the copy on next use.", Keywords: "browser cookies real profile"),
+                new("vault-sources", "Login sources", "Where the agent finds saved logins: its own vault and any password manager you unlock.", Keywords: "vault password manager bitwarden 1password", Below: true),
+                new("vault-items", "Saved logins", "Logins the agent can use to sign in to sites. Passwords are never shown again after saving.", Keywords: "vault password login site", Below: true),
+            ]),
+        ]),
+        new("own", "How it works on its own", "clock", SettingsScope.Agent,
+            "Where people reach this agent, what it runs on a schedule, and when it checks with you.",
+        [
+            new("chat-apps", "Chat apps", "chat",
+            [
+                new("chat-apps", "Chat apps", "Talk to it from Telegram, Discord or Slack. Keys are saved in this agent's .env; changes apply when its gateway restarts.", Keywords: "messaging telegram discord slack platform", Below: true),
+            ]),
+            new("routines", "Routines", "clock",
+            [
+                new("routines", "Routines", "Tasks it runs on a schedule. Ask the agent in a chat to schedule one.", Keywords: "cron schedule jobs", Below: true),
+            ]),
+            new("approvals", "Ask before acting", "shield",
+            [
+                new("approval-mode", "Ask before acting", "How the agent's risky commands get approved, in every chat of this agent.", Keywords: "approval safety manual smart"),
+            ]),
+            new("archive", "Chat history", "archive",
+            [
+                new("auto-archive", "Auto-archive stale chats",
+                    "Automatically archive chats you haven't touched in a while. Pinned chats are never archived, and nothing is deleted — archived chats just leave the list.",
+                    "the gateway checks at most once a day", "sessions retention hide"),
+                new("archived-chats", "Archived chats", "Unarchive chats or delete them permanently.", Keywords: "archive restore unarchive delete", Below: true),
+            ]),
+        ]),
+        new("advanced", "Advanced", "sliders", SettingsScope.Agent,
+            "Where this agent works, its folder, and removing it.",
+        [
+            new("workspace", "Workspace", "folder",
+            [
+                new("workspace", "Working folder", "Where its commands start (terminal.cwd). Empty uses the folder the gateway starts in.", Keywords: "cwd directory folder terminal"),
+            ]),
+            new("agent-folder", "Agent", "bot",
+            [
+                new("agent-path", "Agent folder", "Its settings, skills, memory and chats.", Keywords: "path home directory copy"),
+                new("agent-duplicate", "Duplicate", "A new agent with this one's settings, skills and instructions.", Keywords: "clone copy"),
+            ]),
+            new("danger", "Danger", "alert",
+            [
+                new("agent-delete", "Delete agent", "Deletes the agent and its folder, with its chats, memory and skills. This can't be undone.", Keywords: "remove"),
+            ]),
+        ]),
+    ];
+
+    public static SettingsArea? Find(string key) => Areas.FirstOrDefault(a => a.Key == key);
 }

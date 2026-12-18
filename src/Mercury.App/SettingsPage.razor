@@ -2,145 +2,21 @@
 @using System.Reflection
 @using Mercury.Core.Agents
 @using Mercury.Core.Settings
-@using System.Text.Json.Nodes
 @inject GatewayPool Pool
 @inject ShellLayoutStore Layout
 @inject SettingsPageState Page
 
-@* Settings: a full-window page over the chats panel and the chat, as the Agents page. Areas down the left (the one
-   shown lists its panels as jumps), the area's panels as cards on the right. Every control saves at once. Mercury's
-   own areas are kept on this Mac; Sessions and Model edit the agent picked at the top, on its own machine. *@
+@* Settings: a full-window page over the chats panel and the chat, as the Agents page. Mercury's own settings, kept on
+   this Mac, plus the machines and versions; each agent's settings live on its own page (Agents). Every control saves
+   at once. *@
 <section class="settings-page" aria-label="Settings">
   <div class="titlebar-drag"></div>
   <header class="settings-header">
     <h1>Settings</h1>
-    <div class="settings-search">
-      <SettingsIcon Name="search" />
-      <input id="settings-search" type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off" spellcheck="false"
-             value="@Page.Query" @oninput="e => Page.Search(e.Value?.ToString() ?? string.Empty)" />
-      @if (Page.Searching)
-      {
-        <span class="settings-count muted" aria-live="polite">@(Found == 0 ? "No settings match" : Found == 1 ? "1 setting" : $"{Found} settings")</span>
-      }
-    </div>
+    <SettingsSearchBox Page="Page" />
     <button id="settings-close" class="icon-button settings-close" title="Close settings (Esc)" aria-label="Close settings" @onclick="Close"><SettingsIcon Name="close" /></button>
   </header>
-  <div class="settings-shell">
-    <nav class="settings-rail" aria-label="Settings areas">
-      @foreach (var area in SettingsCatalog.Areas)
-      {
-        var current = !Page.Searching && area.Key == Page.Area;
-        <button type="button" class="settings-area-btn @(Page.Searching && !_sections.Any(s => s.Area.Key == area.Key) ? "no-match" : "")" data-area="@area.Key"
-                aria-current="@(current ? "true" : null)" @onclick="() => Page.Show(area.Key)">
-          <SettingsIcon Name="@area.Icon" /><span class="settings-area-name">@area.Title</span>
-        </button>
-        @if (current && area.Panels.Count > 1)
-        {
-          <div class="settings-jumps">
-            @foreach (var panel in area.Panels)
-            {
-              <button type="button" class="settings-jump" data-jump="@panel.Key" onclick="mercury.scrollToPanel('@SettingsCatalog.PanelId(panel.Key)')">@panel.Title</button>
-            }
-          </div>
-        }
-      }
-    </nav>
-    <div class="settings-pane" id="settings-pane">
-      @if (_sections.Count == 0)
-      {
-        <p class="muted settings-empty">No settings match “@Page.Query.Trim()”.</p>
-      }
-      @if (_sections.Any(s => s.Area.Scope == SettingsScope.Agent))
-      {
-        <div class="settings-target">
-          <label for="settings-agent">Settings for</label>
-          <select id="settings-agent" value="@TargetValue" @onchange="e => ChooseTarget(e.Value?.ToString())">
-            @if (Page.Target is null)
-            {
-              <option value="">Loading agents…</option>
-            }
-            @foreach (var host in ManualOrder.Apply(Pool.Hosts, h => h.Id, Layout.Layout.OrderOf(ShellLayout.DevicesList)))
-            {
-              @if (_directories.GetValueOrDefault(host.Id) is { } directory)
-              {
-                <optgroup label="@host.Label">
-                  @foreach (var agent in directory.Agents)
-                  {
-                    <option value="@($"{host.Id}|{agent.Name}")">@agent.Label@(agent.IsDefault ? " (default)" : "")</option>
-                  }
-                </optgroup>
-              }
-            }
-          </select>
-          <span class="muted">@TargetNote</span>
-        </div>
-      }
-      @foreach (var section in _sections)
-      {
-        <div class="settings-area" data-area="@section.Area.Key" @key="section.Area.Key">
-          <h2 class="settings-area-title">@section.Area.Title</h2>
-          @if (!Page.Searching)
-          {
-            <p class="settings-intro muted">@section.Area.Intro</p>
-          }
-          @foreach (var panel in section.Panels)
-          {
-            <section class="settings-card" id="@SettingsCatalog.PanelId(panel.Key)" data-panel="@panel.Key" @key="panel.Key">
-              <header class="settings-card-head"><SettingsIcon Name="@panel.Icon" /><h3>@panel.Title</h3></header>
-              <div class="settings-card-body">
-                @foreach (var row in panel.Rows)
-                {
-                  var status = Page.StatusOf(row.Key);
-                  <div class="setting-row @(status?.State == RowState.Failed ? "failed" : "")" data-row="@row.Key" @key="row.Key">
-                    <div class="setting-main">
-                      <div class="setting-text">
-                        <span class="setting-label">@row.Label</span>
-                        @if (row.Note is { } note)
-                        {
-                          <span class="setting-note">@note</span>
-                        }
-                        @if (row.Applies is { } applies)
-                        {
-                          <span class="setting-applies">@applies</span>
-                        }
-                      </div>
-                      @if (status is { State: RowState.Saving })
-                      {
-                        <span class="setting-status muted" role="status">Saving…</span>
-                      }
-                      else if (status is { State: RowState.Saved })
-                      {
-                        <span class="setting-status saved" role="status">Saved</span>
-                      }
-                      @if (row.Key is not ("machine-list" or "version-hermes"))
-                      {
-                        <div class="setting-control">@Control(section.Area, row)</div>
-                      }
-                    </div>
-                    @if (row.Key is "machine-list" or "version-hermes")
-                    {
-                      <div class="setting-below">@Control(section.Area, row)</div>
-                    }
-                    @if (status is { State: RowState.Failed, Error: { } error })
-                    {
-                      <p class="setting-error" role="alert">@error</p>
-                    }
-                    @if (row.Key == "default-model" && _pendingModel is { } pending)
-                    {
-                      <div class="setting-confirm">
-                        <button class="btn" @onclick="() => { _pendingModel = null; Page.Dismiss(row.Key); }">Cancel</button>
-                        <button class="btn primary" data-action="confirm-model" @onclick="() => SetModel(pending.Provider, pending.Model, confirmed: true)">Confirm</button>
-                      </div>
-                    }
-                  </div>
-                }
-              </div>
-            </section>
-          }
-        </div>
-      }
-    </div>
-  </div>
+  <SettingsLayout Page="Page" Control="Control" />
 </section>
 
 @code {
@@ -148,43 +24,19 @@
     private readonly HashSet<string> _listing = [];
     private readonly Dictionary<string, string> _versions = [];
     private readonly Dictionary<string, int> _rev = [];
-    private IReadOnlyList<SettingsSection> _sections = [];
-    private HermesSettings? _hermes;
-    private string? _hermesError;
-    private IReadOnlyList<ModelProvider>? _models;
-    private string? _compressionModel;
-    private (string Provider, string Model)? _pendingModel;
     private bool _confirmClearColors;
-    private int _load;
-
-    private int Found => SettingsSearch.Count(_sections);
 
     private static readonly string s_riftway = MachineStatus.CleanVersion(typeof(Riftway.RiftwayApp).Assembly
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion);
-
-    private string TargetValue => Page.Target is { } t ? $"{t.Gateway}|{t.Profile}" : "";
-
-    private GatewayHost? TargetHost => Page.Target is { } t ? Pool.Find(t.Gateway) : null;
-
-    private AgentsClient? Agents => TargetHost?.Chats?.Agents;
-
-    private string TargetNote => TargetHost is not { } host ? ""
-        : MachineStatus.Of(host.Problem, host.Service?.State, host.Service?.AuthRejected == true) is (var text, false) ? $"{host.Label}: {text}. Its settings show again once it reconnects."
-        : "Saved in this agent's config.yaml.";
 
     protected override void OnInitialized()
     {
         Page.Changed += OnChanged;
         Pool.Changed += OnPool;
-        _sections = Page.Sections();
         foreach (var host in Pool.Hosts) _ = ListAsync(host);
     }
 
-    private void OnChanged() => InvokeAsync(() =>
-    {
-        _sections = Page.Sections();
-        StateHasChanged();
-    });
+    private void OnChanged() => InvokeAsync(StateHasChanged);
 
     // A machine that connects (or reconnects) after the page opened lists its agents and version then.
     private void OnPool() => InvokeAsync(() =>
@@ -199,14 +51,7 @@
         if (host.Chats?.Agents is not { } agents || !_listing.Add(host.Id)) return;
         try
         {
-            // Listing first also tells the client each agent's home, which this device's tickets are minted for.
             _directories[host.Id] = await agents.ListAsync();
-            if (Page.Target is null && host.IsLocal && _directories[host.Id].Agents.FirstOrDefault(a => a.IsDefault) is { } fallback)
-            {
-                Page.Choose(new SettingsTarget(host.Id, fallback.Name));
-                _ = LoadTargetAsync();
-            }
-            else if (Page.Target?.Gateway == host.Id && _hermes is null) _ = LoadTargetAsync();
             try { _versions[host.Id] = await agents.VersionAsync() ?? "unknown"; }
             catch (Exception e) when (IsOffline(e)) { _versions[host.Id] = "unknown"; }
         }
@@ -218,99 +63,19 @@
     private static bool IsOffline(Exception e) =>
         e is GatewayRpcException or GatewayConnectException or GatewayDisconnectedException or HttpRequestException or TaskCanceledException;
 
-    private void ChooseTarget(string? value)
-    {
-        if (value?.Split('|') is not [var gateway, var profile]) return;
-        Page.Choose(new SettingsTarget(gateway, profile));
-        _ = LoadTargetAsync();
-    }
-
-    protected override void OnParametersSet()
-    {
-        if (Page.Target is not null && _hermes is null && _hermesError is null) _ = LoadTargetAsync();
-    }
-
-    // Reads the picked agent's fields; an answer for an agent picked away from meanwhile is dropped.
-    private async Task LoadTargetAsync()
-    {
-        var load = ++_load;
-        (_hermes, _hermesError, _models, _compressionModel, _pendingModel) = (null, null, null, null, null);
-        StateHasChanged();
-        if (Page.Target is not { } target || Agents is not { } agents)
-        {
-            _hermesError = TargetHost is null ? "Pick an agent." : "Not connected.";
-            return;
-        }
-        if (!_directories.ContainsKey(target.Gateway)) return; // ListAsync loads it once the machine's agents are known.
-        try
-        {
-            var settings = await agents.GetHermesSettingsAsync(target.Profile);
-            if (load != _load) return;
-            _hermes = settings;
-            StateHasChanged();
-            var models = await agents.ModelOptionsAsync(target.Profile);
-            if (load == _load) _models = models;
-            var compression = await agents.AuxiliaryModelAsync(target.Profile, "compression");
-            if (load == _load) _compressionModel = compression;
-        }
-        catch (Exception e) when (IsOffline(e))
-        {
-            if (load == _load && _hermes is null) _hermesError = e is GatewayRpcException rpc ? $"Couldn't load: {rpc.Reason}" : "Couldn't load: the machine can't be reached.";
-            if (load == _load) _compressionModel ??= "Unknown";
-        }
-        StateHasChanged();
-    }
-
     private void Close() => Layout.Update(l => l with { Section = ShellSection.Chats });
+
+    private void OpenAgents() => Layout.Update(l => l with { Section = ShellSection.Agents });
 
     private void Bump(string row) => _rev[row] = _rev.GetValueOrDefault(row) + 1;
 
     private string Rev(string row) => $"{row}:{_rev.GetValueOrDefault(row)}";
 
-    // One row's write: saved shows briefly; a refusal reverts the control (re-keyed so the DOM shows the old value).
-    private async Task Save(string row, Func<Task> write, Action? revert = null)
-    {
-        var ok = await Page.RunAsync(row, write, () => { revert?.Invoke(); Bump(row); });
-        if (!ok || Page.StatusOf(row) is not { State: RowState.Saved } saved) return;
-        await Task.Delay(SettingsPageState.SavedFor);
-        Page.Expire(row, saved.Ticket);
-    }
-
-    // A Hermes field: applied on screen at once, written as a sparse patch, put back if the write is refused.
-    private Task SaveHermes(string row, Func<HermesSettings, (HermesSettings Next, JsonObject Patch)> change)
-    {
-        if (_hermes is not { } before || Page.Target is not { } target || Agents is not { } agents) return Task.CompletedTask;
-        return Save(row, async () =>
-        {
-            var (next, patch) = change(before);
-            _hermes = next;
-            await agents.PatchConfigAsync(target.Profile, patch);
-        }, () => _hermes = before);
-    }
-
-    private void SetModel(string provider, string model, bool confirmed)
-    {
-        if (Page.Target is not { } target || Agents is not { } agents || TargetHost is not { } host) return;
-        _ = Save("default-model", async () =>
-        {
-            var change = await agents.SetModelAsync(target.Profile, provider, model, confirmed);
-            if (change.ConfirmRequired)
-            {
-                _pendingModel = (provider, model);
-                throw new SettingInputException($"{change.ConfirmMessage ?? "This model has a trade-off."} Confirm only if you accept it.");
-            }
-            _pendingModel = null;
-            _hermes = _hermes is null ? null : _hermes with { Model = model };
-            _models = _models is null ? null : [.. _models.Select(p => p with { IsCurrent = p.Slug == provider })];
-            _ = host.Chats?.ReloadAgentsAsync();
-        });
-    }
-
     private void SaveApp(string row, Func<ShellLayout, ShellLayout> change) =>
-        _ = Save(row, () => { Layout.Update(change); return Task.CompletedTask; });
+        _ = Page.SaveAsync(row, () => { Layout.Update(change); return Task.CompletedTask; }, () => Bump(row));
 
     private void SaveAppText(string row, string text, Func<string, Func<ShellLayout, ShellLayout>> change) =>
-        _ = Save(row, () => { Layout.Update(change(text)); return Task.CompletedTask; });
+        _ = Page.SaveAsync(row, () => { Layout.Update(change(text)); return Task.CompletedTask; }, () => Bump(row));
 
     private static string? Text(ChangeEventArgs e) => e.Value?.ToString();
 
@@ -318,31 +83,12 @@
 
     private static bool On(ChangeEventArgs e) => e.Value is true || (e.Value is string s && bool.TryParse(s, out var b) && b);
 
-    // A Hermes row that has nothing to edit yet says why instead of showing a control.
-    private RenderFragment? Waiting(SettingsArea area) => area.Scope != SettingsScope.Agent || _hermes is not null ? null
-        : @<span class="muted setting-value">@(_hermesError ?? (Page.Target is null ? "Pick an agent above." : "Loading…"))</span>;
-
-    private RenderFragment ReadOnly(string value) =>
-        @<span class="setting-readonly"><span class="setting-value">@value</span><span class="setting-elsewhere">@SettingsCatalog.SetUpInHermes</span></span>;
-
     private RenderFragment Toggle(string row, bool on, Action<bool> set) =>
         @<input @key="Rev(row)" type="checkbox" class="setting-switch" role="switch" aria-label="@(SettingsCatalog.Label(row))" checked="@on" @onchange="e => set(On(e))" />;
 
-    private RenderFragment Number(string row, string value, Action<string> commit, string? unit = null) =>
-        @<span class="setting-number">
-          <input @key="Rev(row)" type="text" inputmode="numeric" value="@value" data-committed="@value" aria-label="@(SettingsCatalog.Label(row))"
-                 @onchange="e => commit(Text(e) ?? string.Empty)" />
-          @if (unit is not null)
-          {
-            <span class="muted">@unit</span>
-          }
-        </span>;
-
-    private RenderFragment Control(SettingsArea area, SettingDef row)
+    private RenderFragment Control(SettingDef row)
     {
-        if (Waiting(area) is { } waiting) return waiting;
         var layout = Layout.Layout;
-        var h = _hermes!;
         if (row.Key.StartsWith("footer-", StringComparison.Ordinal) && row.Key != "footer-reset")
         {
             var id = row.Key["footer-".Length..];
@@ -352,51 +98,16 @@
         return row.Key switch
         {
             "chats-panel-shown" => Toggle(row.Key, !layout.ChatsCollapsed, on => SaveApp(row.Key, l => l with { ChatsCollapsed = !on })),
-            "chats-panel-width" => Number(row.Key, Invariant(layout.ChatsWidth),
-                text => SaveAppText(row.Key, text, t => l => l.WithChatsWidth(SettingValues.Whole(t, ShellLayout.MinChatsWidth, ShellLayout.MaxChatsWidth))), "px"),
+            "chats-panel-width" => @<span class="setting-number">
+                <input @key="Rev(row.Key)" type="text" inputmode="numeric" value="@Invariant(layout.ChatsWidth)" data-committed="@Invariant(layout.ChatsWidth)" aria-label="@row.Label"
+                       @onchange="e => SaveAppText(row.Key, Text(e) ?? string.Empty, t => l => l.WithChatsWidth(SettingValues.Whole(t, ShellLayout.MinChatsWidth, ShellLayout.MaxChatsWidth)))" />
+                <span class="muted">px</span>
+              </span>,
             "panel-order" => @<button class="btn" data-action="reset-order" disabled="@(layout.Orders.IsEmpty)" @onclick='() => SaveApp("panel-order", l => l with { Orders = l.Orders.Clear() })'>Reset</button>,
             "footer-reset" => @<button class="btn" data-action="reset-footer" disabled="@(layout.Footer is null)" @onclick='() => SaveApp("footer-reset", l => l with { Footer = null })'>Reset</button>,
             "theme-mode" => @<span class="setting-value">Follows macOS</span>,
             "chat-colors" => ChatColors(layout),
-            "auto-archive" => @<select @key="Rev(row.Key)" aria-label="@row.Label" value="@SettingValues.ArchiveValue(h)" @onchange="e => SetArchive(Text(e))">
-                <option value="@SettingValues.Never">Never</option>
-                @foreach (var days in SettingValues.ArchiveChoices(h.AutoArchiveDays))
-                {
-                  <option value="@days">@SettingValues.ArchiveLabel(days)</option>
-                }
-              </select>,
-            "archived-chats" => ReadOnly("View the archive"),
-            "default-model" => ModelSelect(row, h),
-            "compression-enabled" => Toggle(row.Key, h.CompressionEnabled, on =>
-                _ = SaveHermes(row.Key, s => (s with { CompressionEnabled = on }, ConfigPatch.Of(("compression.enabled", on))))),
-            "compression-threshold" => Number(row.Key, Invariant(SettingValues.Percent(h.CompressionThreshold)), text => _ = SaveHermes(row.Key, s =>
-                {
-                    var t = SettingValues.Threshold(text);
-                    return (s with { CompressionThreshold = t }, ConfigPatch.Of(("compression.threshold", t)));
-                }), "%"),
-            "compression-protect" => Number(row.Key, Invariant(h.ProtectLastN), text => _ = SaveHermes(row.Key, s =>
-                {
-                    var n = SettingValues.Whole(text, 1, 500);
-                    return (s with { ProtectLastN = n }, ConfigPatch.Of(("compression.protect_last_n", n)));
-                }), "messages"),
-            "compression-model" => ReadOnly(_compressionModel ?? "…"),
-            "delegation-model" => ReadOnly(SettingValues.Inherited(h.DelegationModel, h.DelegationProvider)),
-            "delegation-parallel" => Number(row.Key, Invariant(h.MaxConcurrentChildren), text => _ = SaveHermes(row.Key, s =>
-                {
-                    var n = SettingValues.Whole(text, 1, 100);
-                    return (s with { MaxConcurrentChildren = n }, ConfigPatch.Of(("delegation.max_concurrent_children", n)));
-                })),
-            "delegation-timeout" => Number(row.Key, Invariant(h.ChildTimeoutSeconds), text => _ = SaveHermes(row.Key, s =>
-                {
-                    var n = SettingValues.ChildTimeout(text);
-                    return (s with { ChildTimeoutSeconds = n }, ConfigPatch.Of(("delegation.child_timeout_seconds", n)));
-                }), "seconds"),
-            "delegation-effort" => @<select @key="Rev(row.Key)" aria-label="@row.Label" value="@h.DelegationEffort" @onchange='e => { var v = Text(e) ?? ""; _ = SaveHermes("delegation-effort", s => (s with { DelegationEffort = v }, ConfigPatch.Of(("delegation.reasoning_effort", v)))); }'>
-                @foreach (var effort in SettingValues.Efforts.Union([h.DelegationEffort]))
-                {
-                  <option value="@effort">@SettingValues.EffortLabel(effort)</option>
-                }
-              </select>,
+            "agent-settings" => @<button class="btn" data-action="open-agents" @onclick="OpenAgents">Open Agents</button>,
             "machine-list" => Machines(),
             "version-mercury" => @<span class="setting-value">@AppInfo.Version</span>,
             "version-riftway" => @<span class="setting-value">@s_riftway</span>,
@@ -404,43 +115,6 @@
             "version-hermes" => HermesVersions(),
             _ => @<span class="muted">—</span>,
         };
-    }
-
-    private void SetArchive(string? choice)
-    {
-        if (_hermes is not { } h || choice is null || SettingValues.ArchivePatch(choice, h.AutoArchiveDays) is not { } patch) return;
-        var on = choice != SettingValues.Never;
-        var days = on ? int.Parse(choice, System.Globalization.CultureInfo.InvariantCulture) : h.AutoArchiveDays;
-        _ = SaveHermes("auto-archive", s => (s with { AutoArchive = on, AutoArchiveDays = days }, patch));
-    }
-
-    private RenderFragment ModelSelect(SettingDef row, HermesSettings h)
-    {
-        if (_models is null) return @<span class="muted setting-value">Loading models…</span>;
-        var provider = _models.FirstOrDefault(p => p.IsCurrent)?.Slug ?? "";
-        var current = $"{provider}|{h.Model}";
-        var listed = _models.Any(p => p.Slug == provider && p.Models.Contains(h.Model ?? ""));
-        return @<select @key="Rev(row.Key)" class="setting-model" aria-label="@row.Label" value="@current" @onchange="e => PickModel(Text(e))">
-            @if (!listed)
-            {
-              <option value="@current">@(h.Model ?? "Not set")</option>
-            }
-            @foreach (var p in _models)
-            {
-              <optgroup label="@p.Name">
-                @foreach (var m in p.Models)
-                {
-                  <option value="@($"{p.Slug}|{m}")">@m</option>
-                }
-              </optgroup>
-            }
-          </select>;
-    }
-
-    private void PickModel(string? value)
-    {
-        if (value?.Split('|', 2) is not [var provider, var model] || provider.Length == 0 || model.Length == 0) return;
-        SetModel(provider, model, confirmed: false);
     }
 
     private RenderFragment ChatColors(ShellLayout layout)

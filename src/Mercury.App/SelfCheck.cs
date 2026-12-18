@@ -215,29 +215,46 @@ internal static class SelfCheck
             Check(footer == "5|true|false" && !layout.Layout.FooterShown.Contains(FooterItems.Cache),
                 $"right-clicking the footer lists its 5 gauges inside the window; unticking hides one and Escape closes ('{footer}')");
             layout.Update(l => l with { Footer = null });
-            // The Agents page lists this device's agents and fills the default agent's rows (read-only), then gives the chats back.
+            // The Agents page lists this device's agents; the default agent opens in the Settings layout (its areas in the
+            // rail, the shown area's panels as jumps), fills its rows from its own config (read only: the check never
+            // writes an agent's settings), searches its own rows, and gives the chats back.
             var agentsPage = await Js("""
                 (async () => {
                   const wait = (f, ms) => new Promise(res => { const s = performance.now(); const t = () => { const v = f(); if (v || performance.now() - s > ms) res(v); else setTimeout(t, 50); }; t(); });
+                  const key = (el, k) => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
                   const t0 = performance.now();
                   document.querySelector('#rail-agents').click();
                   if (!await wait(() => document.querySelector('.agents-machine[data-machine=local] .agent-card[data-agent=default]'), 15000)) return 'no directory';
                   const listed = Math.round(performance.now() - t0);
                   const cards = document.querySelectorAll('.agents-machine[data-machine=local] .agent-card[data-agent]').length;
                   document.querySelector('.agent-card[data-agent=default]').click();
-                  const filled = await wait(() => { const v = [...document.querySelectorAll('.agent-row-value')]; return v.length >= 10 && !v.some(x => x.textContent === '…'); }, 15000);
-                  const failed = [...document.querySelectorAll('.agent-row-value.failed')].map(v => v.closest('.agent-row').dataset.row).join(',');
+                  const areas = (await wait(() => document.querySelectorAll('.agents-page .settings-area-btn').length, 5000)) || 0;
+                  const soul = !!await wait(() => document.querySelector('#soul-text'), 15000);
+                  document.querySelector('.agents-page .settings-area-btn[data-area="thinks"]').click();
+                  const threshold = await wait(() => { const v = document.querySelector('[data-row="compression-threshold"] input')?.value; return v && /^\d+$/.test(v) ? v : null; }, 15000);
+                  const models = !!await wait(() => document.querySelector('[data-row="default-model"] select optgroup') && document.querySelector('[data-row="compression-model"] select') && document.querySelector('[data-row="delegation-model"] select'), 15000);
+                  const jumps = document.querySelectorAll('.agents-page .settings-jump').length;
+                  const failed = [...document.querySelectorAll('.agents-page .setting-value.failed, .agents-page .setting-error')].map(v => v.closest('[data-row]')?.dataset.row).join(',');
+                  const search = document.querySelector('#agent-search');
+                  search.focus();
+                  search.value = 'compaction';
+                  search.dispatchEvent(new Event('input', { bubbles: true }));
+                  const found = await wait(() => { const n = document.querySelectorAll('.agents-page .setting-row').length; return n === 4 ? n : 0; }, 3000);
+                  key(search, 'Escape');
+                  const cleared = !!await wait(() => !search.value && document.querySelectorAll('.agents-page .settings-area').length === 1, 3000);
+                  search.blur();
                   document.querySelector('#rail-chats').click();
                   await new Promise(z => setTimeout(z, 150));
-                  return cards + '|' + listed + '|' + !!filled + '|' + (failed || 'none') + '|' + !document.querySelector('.agents-page');
+                  return [cards, listed, areas, soul, threshold, models, jumps, failed || 'none', found, cleared, !document.querySelector('.agents-page')].join('|');
                 })()
                 """).ConfigureAwait(false);
             var ap = agentsPage.Split('|');
-            Check(ap.Length == 5 && int.TryParse(ap[0], out var agentCards) && agentCards > 0 && ap[2] == "true" && ap[3] == "none" && ap[4] == "true",
-                $"the Agents page lists this device's agents, fills the default agent's rows and gives the chats back ('{agentsPage}')");
-            // Settings: the gear opens the page over the chats; a footer switch saves to the layout at once; the Model area
-            // reads the default agent's config (read only: the check never writes an agent's settings); the search finds
-            // rows by their keywords; Escape clears the search, then closes the page.
+            Check(ap.Length == 11 && int.TryParse(ap[0], out var agentCards) && agentCards > 0 && ap[2] == "5" && ap[3] == "true" && ap[4].Length > 0 && ap[5] == "true"
+                && ap[6] == "6" && ap[7] == "none" && ap[8] == "4" && ap[9] == "true" && ap[10] == "true",
+                $"the Agents page lists this device's agents; an agent opens in the Settings layout, reads its rows, searches them and gives the chats back ('{agentsPage}')");
+            // Settings: the gear opens the page over the chats; a footer switch saves to the layout at once; agent settings
+            // are not here, only a pointer to the Agents page (a search for one finds it); Escape clears the search, then
+            // closes the page.
             var settingsPage = await Js("""
                 (async () => {
                   const wait = (f, ms) => new Promise(res => { const s = performance.now(); const t = () => { const v = f(); if (v || performance.now() - s > ms) res(v); else setTimeout(t, 50); }; t(); });
@@ -249,28 +266,27 @@ internal static class SelfCheck
                   const sw = document.querySelector('[data-row="footer-cache"] input');
                   sw.click();
                   const saved = !!await wait(() => document.querySelector('[data-row="footer-cache"] .setting-status.saved'), 3000);
-                  document.querySelector('.settings-area-btn[data-area="model"]').click();
-                  const model = await wait(() => { const v = document.querySelector('[data-row="compression-threshold"] input')?.value; return v && /^\d+$/.test(v) ? v : null; }, 15000);
                   const jumps = document.querySelectorAll('.settings-jump').length;
+                  const areas = [...document.querySelectorAll('.settings-area-btn')].map(b => b.dataset.area).join(',');
                   const search = document.querySelector('#settings-search');
                   search.focus();
                   search.value = 'compaction';
                   search.dispatchEvent(new Event('input', { bubbles: true }));
-                  const found = await wait(() => { const n = document.querySelectorAll('.setting-row').length; return n === 4 ? n : 0; }, 3000);
+                  const found = await wait(() => { const r = [...document.querySelectorAll('.setting-row')]; return r.length === 1 && r[0].dataset.row === 'agent-settings' && r[0].querySelector('[data-action="open-agents"]') ? 1 : 0; }, 3000);
                   key(search, 'Escape');
-                  const cleared = !!await wait(() => !search.value && document.querySelector('.settings-area[data-area="model"]') && document.querySelectorAll('.settings-area').length === 1, 3000);
+                  const cleared = !!await wait(() => !search.value && document.querySelector('.settings-area[data-area="interface"]') && document.querySelectorAll('.settings-area').length === 1, 3000);
                   search.blur();
                   key(document.body, 'Escape');
                   const closed = !!await wait(() => !document.querySelector('.settings-page'), 3000);
-                  return [covers, saved, model, jumps, found, cleared, closed].join('|');
+                  return [covers, saved, jumps, areas, found, cleared, closed].join('|');
                 })()
                 """).ConfigureAwait(false);
             var sp = settingsPage.Split('|');
             var footerOff = !layout.Layout.FooterShown.Contains(FooterItems.Cache);
             layout.Update(l => l with { Footer = null });
-            Check(sp.Length == 7 && sp[0] == "true" && sp[1] == "true" && sp[2].Length > 0 && sp[3] == "3" && sp[4] == "4" && sp[5] == "true" && sp[6] == "true" && footerOff
+            Check(sp.Length == 7 && sp[0] == "true" && sp[1] == "true" && sp[2] == "2" && sp[3] == "interface,appearance,agents,machines,about" && sp[4] == "1" && sp[5] == "true" && sp[6] == "true" && footerOff
                 && layout.Layout.Section == ShellSection.Chats,
-                $"Settings opens over the chats, saves a footer switch, reads the agent's Model rows, searches by keyword, and Escape clears then closes ('{settingsPage}', footer saved {footerOff})");
+                $"Settings opens over the chats, saves a footer switch, keeps agent settings on the agents' pages, searches by keyword, and Escape clears then closes ('{settingsPage}', footer saved {footerOff})");
             // A pasted image becomes a chip with its thumbnail (held by the session, not the page); × takes it off.
             var paste = await Js("""
                 (async () => {

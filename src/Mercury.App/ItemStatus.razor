@@ -1,0 +1,21 @@
+@using Mercury.Core.Settings
+
+@* One write's status beside what it saved: Saving…, then Saved briefly, or (with ShowError) the reason it failed. *@
+@switch (Page.StatusOf(Key))
+{
+  case { State: RowState.Saving }:
+    <span class="setting-status muted" role="status">Saving…</span>
+    break;
+  case { State: RowState.Saved }:
+    <span class="setting-status saved" role="status">Saved</span>
+    break;
+  case { State: RowState.Failed, Error: { } error } when ShowError:
+    <span class="setting-status failed" role="alert">@error</span>
+    break;
+}
+
+@code {
+    [Parameter, EditorRequired] public SettingsPageState Page { get; set; } = null!;
+    [Parameter, EditorRequired] public string Key { get; set; } = "";
+    [Parameter] public bool ShowError { get; set; } = true;
+}

@@ -1,0 +1,134 @@
+@using Mercury.Core.Agents
+@using Mercury.Core.Settings
+
+@* The agent's .env keys: model providers' keys by default, every key (tools, custom) on request. A saved key shows only
+   its last characters; Set/Replace takes a new value (never shown back), Remove takes it out after asking. *@
+@if (_error is { } error)
+{
+  <p class="setting-error">Couldn't load: @error <button class="link" @onclick="LoadAsync">Retry</button></p>
+}
+else if (_keys is null)
+{
+  <p class="muted setting-value">Loading…</p>
+}
+else
+{
+  <div class="setting-list-tools">
+    <input class="setting-filter" type="search" placeholder="Filter keys" value="@_filter" @oninput="e => _filter = e.Value?.ToString() ?? string.Empty" aria-label="Filter keys" />
+    <label class="setting-check"><input type="checkbox" checked="@_all" @onchange="e => _all = e.Value is true" /> Show every key</label>
+  </div>
+  <ul class="setting-list" data-list="keys">
+    @foreach (var group in Shown().GroupBy(k => k.ProviderLabel.Length > 0 ? k.ProviderLabel : Category(k.Category)))
+    {
+      <li class="setting-list-group">@group.Key</li>
+      @foreach (var k in group)
+      {
+        var key = $"env:{k.Key}";
+        <li data-item="@k.Key">
+          <div class="setting-list-row">
+            <span class="setting-list-text"><strong class="mono">@k.Key</strong>@if (k.Description.Length > 0) { <span class="muted">@k.Description</span> }</span>
+            <ItemStatus Page="Page" Key="@key" />
+            <span class="setting-value @(k.IsSet ? "" : "muted")">@AgentSummaries.KeyState(k.IsSet, k.Redacted)</span>
+            @if (_confirm == k.Key)
+            {
+              <button class="btn" @onclick="() => _confirm = null">Keep</button>
+              <button class="btn danger" data-action="remove-key-confirm" @onclick="() => Remove(k)">Remove</button>
+            }
+            else if (_editing != k.Key)
+            {
+              <button class="btn" data-action="set-key" @onclick="() => { _editing = k.Key; _value = string.Empty; }">@(k.IsSet ? "Replace" : "Set")</button>
+              @if (k.IsSet)
+              {
+                <button class="btn" data-action="remove-key" @onclick="() => _confirm = k.Key">Remove</button>
+              }
+            }
+          </div>
+          @if (_editing == k.Key)
+          {
+            <span class="field-row setting-sub">
+              <input type="@(k.IsPassword ? "password" : "text")" autocomplete="new-password" spellcheck="false" placeholder="New value" aria-label="New value for @k.Key"
+                     value="@_value" @oninput="e => _value = e.Value?.ToString() ?? string.Empty" />
+              <button class="btn" @onclick="() => _editing = null">Cancel</button>
+              <button class="btn primary" data-action="save-key" disabled="@(_value.Trim().Length == 0)" @onclick="() => Save(k.Key)">Save</button>
+            </span>
+          }
+        </li>
+      }
+    }
+  </ul>
+  <div class="setting-add">
+    <span class="muted">Add a key</span>
+    <span class="field-row">
+      <input type="text" autocomplete="off" spellcheck="false" placeholder="NAME_OF_KEY" aria-label="New key name" value="@_newName" @oninput="e => _newName = (e.Value?.ToString() ?? string.Empty).Trim().ToUpperInvariant()" />
+      <input type="password" autocomplete="new-password" placeholder="Value" aria-label="New key value" value="@_newValue" @oninput="e => _newValue = e.Value?.ToString() ?? string.Empty" />
+      <button class="btn" data-action="add-key" disabled="@(!EnvNames.Valid(_newName) || _newValue.Trim().Length == 0)" @onclick="Add">Add</button>
+    </span>
+    <ItemStatus Page="Page" Key="env:+" />
+  </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public AgentsClient Client { get; set; } = null!;
+    [Parameter, EditorRequired] public string Agent { get; set; } = "";
+    [Parameter, EditorRequired] public SettingsPageState Page { get; set; } = null!;
+
+    private IReadOnlyList<EnvKey>? _keys;
+    private string? _error, _editing, _confirm;
+    private string _filter = "", _value = "", _newName = "", _newValue = "";
+    private bool _all;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        try { _keys = await Client.EnvKeysAsync(Agent); }
+        catch (Exception e) when (SettingsPageState.IsRefusal(e)) { _error = SettingsPageState.Why(e); }
+        StateHasChanged();
+    }
+
+    private IEnumerable<EnvKey> Shown() => EnvNames.Shown(_keys ?? [], _all, _filter);
+
+    private static string Category(string category) => category switch
+    {
+        "provider" => "Model providers",
+        "tool" => "Tools",
+        "messaging" => "Chat apps",
+        "custom" => "Your keys",
+        "" => "Other",
+        _ => char.ToUpperInvariant(category[0]) + category[1..],
+    };
+
+    private void Save(string name)
+    {
+        var value = _value;
+        (_editing, _value) = (null, "");
+        _ = Page.SaveAsync($"env:{name}", async () =>
+        {
+            await Client.SetEnvAsync(Agent, name, value.Trim());
+            _keys = await Client.EnvKeysAsync(Agent);
+        });
+    }
+
+    private void Remove(EnvKey k)
+    {
+        _confirm = null;
+        _ = Page.SaveAsync($"env:{k.Key}", async () =>
+        {
+            await Client.RemoveEnvAsync(Agent, k.Key);
+            _keys = await Client.EnvKeysAsync(Agent);
+        });
+    }
+
+    private void Add()
+    {
+        var (name, value) = (_newName, _newValue);
+        (_newName, _newValue) = ("", "");
+        _ = Page.SaveAsync("env:+", async () =>
+        {
+            await Client.SetEnvAsync(Agent, name, value.Trim());
+            _keys = await Client.EnvKeysAsync(Agent);
+            _all = true;
+        });
+    }
+}

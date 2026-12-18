@@ -11,7 +11,7 @@ public class SettingsCatalogTests
     public void Given_the_catalog_When_every_row_is_listed_Then_no_key_repeats()
     {
         // Given
-        var rows = SettingsCatalog.Areas.SelectMany(a => a.Panels).SelectMany(p => p.Rows).Select(r => r.Key).ToList();
+        var rows = SettingsCatalog.Areas.Concat(AgentSettingsCatalog.Areas).SelectMany(a => a.Panels).SelectMany(p => p.Rows).Select(r => r.Key).ToList();
 
         // When
         var repeated = rows.GroupBy(k => k).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
@@ -19,6 +19,28 @@ public class SettingsCatalogTests
         // Then
         Assert.Empty(repeated);
         Assert.Contains("auto-archive", rows);
+    }
+
+    [Fact]
+    public void Given_the_app_settings_When_listed_Then_no_agent_setting_is_there_and_each_agent_page_has_them()
+    {
+        // Given
+        static List<string> Keys(IReadOnlyList<SettingsArea> areas) => [.. areas.SelectMany(a => a.Panels).SelectMany(p => p.Rows).Select(r => r.Key)];
+
+        // When
+        var app = Keys(SettingsCatalog.Areas);
+        var agent = Keys(AgentSettingsCatalog.Areas);
+
+        // Then
+        Assert.DoesNotContain(SettingsCatalog.Areas, a => a.Scope == SettingsScope.Agent);
+        Assert.All(AgentSettingsCatalog.Areas, a => Assert.Equal(SettingsScope.Agent, a.Scope));
+        Assert.Contains("agent-settings", app);
+        foreach (var key in new[] { "auto-archive", "archived-chats", "default-model", "compression-model", "delegation-model", "provider-keys" })
+        {
+            Assert.DoesNotContain(key, app);
+            Assert.Contains(key, agent);
+        }
+        Assert.Equal(["Who it is", "How it thinks", "What it can use", "How it works on its own", "Advanced"], AgentSettingsCatalog.Areas.Select(a => a.Title));
     }
 
     [Theory]
@@ -34,16 +56,18 @@ public class SettingsCatalogTests
     public void Given_an_area_key_When_found_Then_the_area_comes_back_and_an_unknown_one_is_null()
     {
         // Given / When / Then
-        Assert.Equal("Sessions", SettingsCatalog.Find("sessions")?.Title);
-        Assert.Null(SettingsCatalog.Find("nope"));
+        Assert.Equal("Machines", SettingsCatalog.Find("machines")?.Title);
+        Assert.Null(SettingsCatalog.Find("sessions"));
+        Assert.Equal("Advanced", AgentSettingsCatalog.Find("advanced")?.Title);
+        Assert.Null(AgentSettingsCatalog.Find("interface"));
         Assert.Equal("settings-panel-footer", SettingsCatalog.PanelId("footer"));
     }
 }
 
 public class SettingsSearchTests
 {
-    private static List<string> Rows(string query) =>
-        [.. SettingsSearch.Filter(SettingsCatalog.Areas, query).SelectMany(s => s.Panels).SelectMany(p => p.Rows).Select(r => r.Key)];
+    private static List<string> Rows(string query, IReadOnlyList<SettingsArea>? areas = null) =>
+        [.. SettingsSearch.Filter(areas ?? AgentSettingsCatalog.Areas, query).SelectMany(s => s.Panels).SelectMany(p => p.Rows).Select(r => r.Key)];
 
     [Fact]
     public void Given_a_word_only_in_keywords_When_searched_Then_its_rows_show()
@@ -59,7 +83,7 @@ public class SettingsSearchTests
     public void Given_two_words_When_searched_Then_only_rows_holding_both_show()
     {
         // Given / When
-        var rows = Rows("FOOTER cache");
+        var rows = Rows("FOOTER cache", SettingsCatalog.Areas);
 
         // Then
         Assert.Equal(["footer-cache"], rows);
@@ -73,6 +97,16 @@ public class SettingsSearchTests
 
         // Then
         Assert.Equal(["auto-archive"], rows);
+    }
+
+    [Fact]
+    public void Given_an_agent_setting_When_searched_in_the_app_settings_Then_the_pointer_to_the_agent_pages_shows()
+    {
+        // Given / When
+        var rows = Rows("compression", SettingsCatalog.Areas);
+
+        // Then
+        Assert.Equal(["agent-settings"], rows);
     }
 
     [Fact]
@@ -126,6 +160,29 @@ public class SettingsPageStateTests
     }
 
     [Fact]
+    public void Given_an_agent_page_When_shown_and_searched_Then_only_its_own_areas_count()
+    {
+        // Given
+        var page = new SettingsPageState(AgentSettingsCatalog.Areas);
+        var changes = 0;
+        page.Changed += () => changes++;
+
+        // When
+        var first = (page.Area, Assert.Single(page.Sections()).Area.Key);
+        page.Show("interface");
+        page.Show("advanced");
+        page.Search("footer");
+        var found = page.Sections();
+
+        // Then
+        Assert.Equal(("who", "who"), first);
+        Assert.Equal("advanced", page.Area);
+        Assert.Same(AgentSettingsCatalog.Areas, page.Areas);
+        Assert.Empty(found);
+        Assert.Equal(2, changes);
+    }
+
+    [Fact]
     public void Given_a_search_When_an_area_is_picked_Then_the_search_ends_and_that_area_shows()
     {
         // Given
@@ -161,7 +218,7 @@ public class SettingsPageStateTests
     public void Given_text_in_the_search_When_the_sections_are_drawn_Then_only_matches_show_and_blank_text_is_no_search()
     {
         // Given
-        var page = new SettingsPageState();
+        var page = new SettingsPageState(AgentSettingsCatalog.Areas);
         var changes = 0;
         page.Changed += () => changes++;
 
@@ -175,28 +232,6 @@ public class SettingsPageStateTests
         Assert.Equal("delegation-parallel", Assert.Single(Assert.Single(Assert.Single(found).Panels).Rows).Key);
         Assert.False(page.Searching);
         Assert.Equal(2, changes);
-    }
-
-    [Fact]
-    public async Task Given_a_saved_row_When_another_agent_is_chosen_Then_row_statuses_clear_and_the_same_agent_changes_nothing()
-    {
-        // Given
-        var page = new SettingsPageState();
-        page.Choose(new SettingsTarget("local", "default"));
-        await page.RunAsync("auto-archive", () => Task.CompletedTask);
-        var changes = 0;
-        page.Changed += () => changes++;
-
-        // When
-        page.Choose(new SettingsTarget("local", "default"));
-        var kept = page.StatusOf("auto-archive");
-        page.Choose(new SettingsTarget("local", "coder"));
-
-        // Then
-        Assert.Equal(RowState.Saved, kept?.State);
-        Assert.Null(page.StatusOf("auto-archive"));
-        Assert.Equal(new SettingsTarget("local", "coder"), page.Target);
-        Assert.Equal(1, changes);
     }
 
     [Fact]
@@ -373,7 +408,7 @@ public class HermesSettingsTests
         var config = JsonNode.Parse("""
             {"model":"gpt-x","sessions":{"auto_archive":true,"auto_archive_days":7},
              "compression":{"enabled":false,"threshold":0.85,"protect_last_n":30},
-             "delegation":{"model":"small","provider":"openrouter","max_concurrent_children":4,"child_timeout_seconds":120,"reasoning_effort":" high "},
+             "delegation":{"model":"small","provider":"openrouter","max_concurrent_children":4,"child_timeout_seconds":120,"reasoning_effort":" high ","base_url":" http://h/v1 "},
              "api_key":"never-read"}
             """);
 
@@ -381,7 +416,7 @@ public class HermesSettingsTests
         var s = HermesSettings.Parse(config);
 
         // Then
-        Assert.Equal(new HermesSettings(true, 7, "gpt-x", false, 0.85, 30, "small", "openrouter", 4, 120, "high"), s);
+        Assert.Equal(new HermesSettings(true, 7, "gpt-x", false, 0.85, 30, "small", "openrouter", 4, 120, "high", "http://h/v1"), s);
     }
 
     [Theory]
@@ -570,16 +605,46 @@ public class SettingValuesTests
     }
 
     [Theory]
-    [InlineData(null, null, "Inherits main")]
-    [InlineData(null, "openrouter", "Inherits main")]
-    [InlineData("small", null, "small")]
-    [InlineData("small", "auto", "small")]
-    [InlineData("small", "main", "small")]
-    [InlineData("small", "openrouter", "small · openrouter")]
-    public void Given_a_subagent_route_When_shown_Then_an_empty_model_inherits(string? model, string? provider, string text)
+    [InlineData("openrouter", "small", "openrouter|small")]
+    [InlineData(" openrouter ", " small ", "openrouter|small")]
+    [InlineData(null, "small", "|small")]
+    [InlineData("openrouter", " ", "")]
+    [InlineData(null, null, "")]
+    public void Given_a_route_When_made_an_option_Then_provider_and_model_ride_together_and_no_model_is_inherit(string? provider, string? model, string value)
     {
         // Given / When / Then
-        Assert.Equal(text, SettingValues.Inherited(model, provider));
+        Assert.Equal(value, SettingValues.RouteValue(provider, model));
+    }
+
+    [Theory]
+    [InlineData("", "", "")]
+    [InlineData("openrouter|small", "openrouter", "small")]
+    [InlineData("|small", "", "small")]
+    [InlineData("a|b|c", "a", "b|c")]
+    [InlineData(" p | m ", "p", "m")]
+    public void Given_a_picked_option_When_read_Then_the_route_comes_back(string value, string provider, string model)
+    {
+        // Given / When / Then
+        Assert.Equal((provider, model), SettingValues.ParseRoute(value));
+    }
+
+    [Theory]
+    [InlineData("openrouter|")]
+    [InlineData("nobar")]
+    [InlineData(null)]
+    public void Given_an_option_no_select_sends_When_read_Then_nothing_is_picked(string? value)
+    {
+        // Given / When / Then
+        Assert.Null(SettingValues.ParseRoute(value));
+    }
+
+    [Theory]
+    [InlineData(false, """{"delegation":{"model":"small","provider":"openrouter"}}""")]
+    [InlineData(true, """{"delegation":{"model":"small","provider":"openrouter","base_url":"","api_key":"","api_mode":""}}""")]
+    public void Given_a_subagent_route_When_patched_Then_model_and_provider_go_together_and_a_direct_endpoint_is_cleared(bool hadEndpoint, string patch)
+    {
+        // Given / When / Then
+        Assert.Equal(patch, SettingValues.DelegationPatch("openrouter", "small", hadEndpoint).ToJsonString());
     }
 }
 
@@ -683,7 +748,7 @@ public class SettingsClientTests
         var (client, rest) = await MakeAsync(p => p.StartsWith("/api/config", StringComparison.Ordinal) ? JsonNode.Parse("""{"sessions":{"auto_archive":true}}""") : null);
 
         // When
-        var s = await client.GetHermesSettingsAsync("coder");
+        var s = (await client.GetConfigAsync("coder")).Hermes;
 
         // Then
         Assert.True(s.AutoArchive);
@@ -707,7 +772,7 @@ public class SettingsClientTests
         var model = await client.AuxiliaryModelAsync("coder", "compression");
 
         // Then
-        Assert.Equal(text, model);
+        Assert.Equal(text, model.Text);
         Assert.Equal(("/api/model/auxiliary?profile=coder", "/h/profiles/coder"), (rest.Calls[^1].Path, rest.Calls[^1].Home));
     }
 

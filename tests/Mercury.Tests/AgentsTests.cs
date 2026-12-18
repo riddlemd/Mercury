@@ -242,7 +242,7 @@ public class AgentsClientTests
         await client.ListAsync();
 
         // When
-        await client.GetSettingsAsync("coder");
+        await client.GetConfigAsync("coder");
 
         // Then
         Assert.Equal(("GET", "/api/config?profile=coder", "/h/profiles/coder"), (rest.Calls[^1].Method, rest.Calls[^1].Path, rest.Calls[^1].Home));
@@ -458,7 +458,7 @@ public class AgentsPageStateTests
     {
         // Given
         var page = new AgentsPageState();
-        page.Go(AgentsView.Of("local", "coder", "instructions"));
+        page.Go(AgentsView.Of("local", "coder"));
         page.Loaded("old");
         page.Edit("new");
 
@@ -469,7 +469,7 @@ public class AgentsPageStateTests
 
         // Then
         Assert.False(moved);
-        Assert.Equal(AgentsView.Of("local", "coder", "instructions"), heldView);
+        Assert.Equal(AgentsView.Of("local", "coder"), heldView);
         Assert.Equal((AgentsView.Directory, false, "old"), (page.View, page.Dirty, page.Text));
     }
 
@@ -478,7 +478,7 @@ public class AgentsPageStateTests
     {
         // Given
         var page = new AgentsPageState();
-        page.Go(AgentsView.Of("local", "coder", "instructions"));
+        page.Go(AgentsView.Of("local", "coder"));
         page.Loaded("old");
         page.Edit("new");
         page.Go(AgentsView.Directory);
@@ -487,7 +487,7 @@ public class AgentsPageStateTests
         page.KeepEditing();
 
         // Then
-        Assert.Equal((AgentsView.Of("local", "coder", "instructions"), (AgentsView?)null, "new", true), (page.View, page.Held, page.Text, page.Dirty));
+        Assert.Equal((AgentsView.Of("local", "coder"), (AgentsView?)null, "new", true), (page.View, page.Held, page.Text, page.Dirty));
     }
 
     [Fact]
@@ -509,7 +509,7 @@ public class AgentsPageStateTests
     {
         // Given
         var page = new AgentsPageState();
-        page.Go(AgentsView.Of("local", "coder", "instructions"));
+        page.Go(AgentsView.Of("local", "coder"));
         page.Loaded("old");
         page.Edit("new");
         var left = 0;
@@ -529,7 +529,7 @@ public class AgentsPageStateTests
     {
         // Given
         var page = new AgentsPageState();
-        page.Go(AgentsView.Of("local", "coder", "instructions"));
+        page.Go(AgentsView.Of("local", "coder"));
         page.Loaded("old");
         page.Edit("new");
         var left = 0;
@@ -602,32 +602,36 @@ public class AgentSummariesTests
     [Fact]
     public void Given_counts_When_summarized_Then_rows_read_as_the_reference_client()
     {
-        // Given
-        RoutineRow R(string id, string? status) => new(id, id, "", true, "scheduled", status, null, null, null, "");
-
-        // When / Then
+        // Given / When / Then
         Assert.Equal(("None", "3 of 5 on"), (AgentSummaries.OnOf(0, 0), AgentSummaries.OnOf(3, 5)));
-        Assert.Equal(("None", "1 routine", "2 routines · 1 failing"),
-            (AgentSummaries.Routines([]), AgentSummaries.Routines([R("a", null)]), AgentSummaries.Routines([R("a", null), R("b", "error")])));
-        Assert.Equal("Matrix", AgentSummaries.ChatApps([new("m", "Matrix", "", true, true, "", null), new("t", "Telegram", "", true, false, "", null), new("d", "Discord", "", false, true, "", null)]));
-        Assert.Equal("Not set up", AgentSummaries.ChatApps([]));
         Assert.Equal(("None", "1 on", "2 on"), (AgentSummaries.Plugins([]), AgentSummaries.Plugins([new("a", "A", "", "enabled", "", null)]),
             AgentSummaries.Plugins([new("a", "A", "", "enabled", "", null), new("b", "B", "", "enabled", "", null), new("c", "C", "", "disabled", "", null)])));
-        Assert.Equal(("Manual", "Smart", "Off", "weird"), (AgentSummaries.Approval("manual"), AgentSummaries.Approval("smart"), AgentSummaries.Approval("off"), AgentSummaries.Approval("weird")));
-        Assert.Equal(("1.3M tokens", "1M tokens", "45.2k tokens", "812 tokens"), (AgentSummaries.Tokens(1_300_000), AgentSummaries.Tokens(1_000_000), AgentSummaries.Tokens(45_200), AgentSummaries.Tokens(812)));
     }
 
     [Theory]
-    [InlineData(true, true, "Memory and user profile on")]
-    [InlineData(true, false, "Memory on")]
-    [InlineData(false, true, "User profile on")]
-    [InlineData(false, false, "Off")]
-    public void Given_memory_switches_When_summarized_Then_the_row_says_which_are_on(bool memory, bool user, string text)
+    [InlineData(0, 1, "today · 1 message")]
+    [InlineData(1, 2, "yesterday · 2 messages")]
+    [InlineData(29, 5, "29 days ago · 5 messages")]
+    [InlineData(30, 5, "1 Jan 2026 · 5 messages")]
+    public void Given_an_archived_chat_When_its_line_is_made_Then_it_says_when_and_how_long(int daysAgo, int messages, string line)
     {
         // Given
-        var s = new AgentSettings(null, null, null, "smart", memory, user, null, [], []);
+        var now = new DateTimeOffset(2026, 1, 31, 12, 0, 0, TimeZoneInfo.Local.GetUtcOffset(new DateTime(2026, 1, 31)));
+        var chat = new ArchivedChat("s", "T", now.AddDays(-daysAgo), messages);
 
         // When / Then
-        Assert.Equal(text, AgentSummaries.Memory(s));
+        Assert.Equal(line, AgentSummaries.ArchivedLine(chat, now));
+        Assert.Equal("3 messages", AgentSummaries.ArchivedLine(chat with { LastActive = null, Messages = 3 }, now));
+    }
+
+    [Theory]
+    [InlineData(false, "…abcd", "Not set")]
+    [InlineData(true, " ", "Set")]
+    [InlineData(true, null, "Set")]
+    [InlineData(true, " …abcd ", "…abcd")]
+    public void Given_a_key_When_its_state_is_shown_Then_only_its_last_characters_or_whether_it_is_set_show(bool isSet, string? redacted, string text)
+    {
+        // Given / When / Then
+        Assert.Equal(text, AgentSummaries.KeyState(isSet, redacted));
     }
 }

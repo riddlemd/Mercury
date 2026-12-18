@@ -1,0 +1,19 @@
+@using Mercury.Core.Settings
+
+@* A settings page's search box and the count of rows it found (the app's Settings page, or one agent's page). *@
+<div class="settings-search">
+  <SettingsIcon Name="search" />
+  <input id="@Id" type="search" placeholder="@Placeholder" aria-label="@Placeholder" autocomplete="off" spellcheck="false"
+         value="@Page.Query" @oninput="e => Page.Search(e.Value?.ToString() ?? string.Empty)" />
+  @if (Page.Searching)
+  {
+    var found = SettingsSearch.Count(Page.Sections());
+    <span class="settings-count muted" aria-live="polite">@(found == 0 ? "No settings match" : found == 1 ? "1 setting" : $"{found} settings")</span>
+  }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SettingsPageState Page { get; set; } = null!;
+    [Parameter] public string Id { get; set; } = "settings-search";
+    [Parameter] public string Placeholder { get; set; } = "Search settings";
+}

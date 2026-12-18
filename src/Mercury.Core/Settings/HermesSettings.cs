@@ -13,7 +13,8 @@ public sealed record HermesSettings(
     bool AutoArchive, int AutoArchiveDays,
     string? Model,
     bool CompressionEnabled, double CompressionThreshold, int ProtectLastN,
-    string? DelegationModel, string? DelegationProvider, int MaxConcurrentChildren, int ChildTimeoutSeconds, string DelegationEffort)
+    string? DelegationModel, string? DelegationProvider, int MaxConcurrentChildren, int ChildTimeoutSeconds, string DelegationEffort,
+    string? DelegationBaseUrl = null)
 {
     public const int DefaultArchiveDays = 3;
     public const double DefaultThreshold = 0.50;
@@ -42,7 +43,8 @@ public sealed record HermesSettings(
             Blank(Str(delegation, "model")), Blank(Str(delegation, "provider")),
             Whole(delegation?["max_concurrent_children"]) ?? DefaultConcurrentChildren,
             Whole(delegation?["child_timeout_seconds"]) ?? 0,
-            Str(delegation, "reasoning_effort")?.Trim() ?? "");
+            Str(delegation, "reasoning_effort")?.Trim() ?? "",
+            Blank(Str(delegation, "base_url")));
     }
 
     private static string? Str(JsonObject? o, string key) =>
@@ -110,9 +112,27 @@ public static class SettingValues
         return n == 0 || n >= 30 ? n : throw new SettingInputException("Enter 0 for no limit, or at least 30 seconds.");
     }
 
-    /// <summary>What the read-only model rows say: the model, or that it follows the main one.</summary>
-    public static string Inherited(string? model, string? provider) =>
-        model is null ? "Inherits main" : provider is null or "auto" or "main" ? model : $"{model} · {provider}";
+    /// <summary>The value of a model select's option: <c>provider|model</c>; <see cref="Inherit"/> for none.</summary>
+    public static string RouteValue(string? provider, string? model) =>
+        string.IsNullOrWhiteSpace(model) ? Inherit : $"{provider?.Trim()}|{model.Trim()}";
+
+    public const string Inherit = "";
+
+    /// <summary>A picked option back as its provider and model; null for an option the select can't have sent.</summary>
+    public static (string Provider, string Model)? ParseRoute(string? value) =>
+        value == Inherit ? ("", "")
+        : value?.Split('|', 2) is [var provider, var model] && model.Trim().Length > 0 ? (provider.Trim(), model.Trim())
+        : null;
+
+    /// <summary>The subagent route a pick writes, as the reference client's <c>applyDelegationRoute</c>: model and
+    /// provider together (Inherit clears both), and leaving a direct endpoint clears its address, key and protocol so
+    /// the next route never inherits them.</summary>
+    public static JsonObject DelegationPatch(string provider, string model, bool hadEndpoint)
+    {
+        var fields = new List<(string, JsonNode?)> { ("delegation.model", model), ("delegation.provider", provider) };
+        if (hadEndpoint) fields.AddRange([("delegation.base_url", ""), ("delegation.api_key", ""), ("delegation.api_mode", "")]);
+        return ConfigPatch.Of([.. fields]);
+    }
 }
 
 /// <summary>A sparse config write: <c>PUT /api/config</c> deep-merges the body over the file, so only the changed keys go

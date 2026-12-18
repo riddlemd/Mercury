@@ -1,0 +1,165 @@
+@using Mercury.Core.Agents
+@using Mercury.Core.Settings
+@implements IDisposable
+
+@* The agent's provider sign-ins (OAuth): each provider, whether this agent is signed in, Sign in / Sign out. Signing
+   in opens the provider's page in the browser (or shows the code to type there), then waits for it to finish. *@
+@if (_error is { } error)
+{
+  <p class="setting-error">Couldn't load: @error <button class="link" @onclick="LoadAsync">Retry</button></p>
+}
+else if (_providers is null)
+{
+  <p class="muted setting-value">Loading…</p>
+}
+else if (_providers.Count == 0)
+{
+  <p class="muted setting-value">No provider here signs in with an account.</p>
+}
+else
+{
+  <ul class="setting-list" data-list="accounts">
+    @foreach (var p in _providers)
+    {
+      var key = $"oauth:{p.Id}";
+      <li data-item="@p.Id">
+        <div class="setting-list-row">
+          <span class="setting-list-text"><strong>@p.Name</strong><span class="muted">@(p.LoggedIn ? $"Signed in{(p.Source is { } s ? $" · {s}" : "")}" : "Not signed in")</span></span>
+          <ItemStatus Page="Page" Key="@key" />
+          @if (_flow is { } f && f.Provider == p.Id)
+          {
+            <button class="btn" @onclick="CancelAsync">Cancel</button>
+          }
+          else if (p.LoggedIn && p.Disconnectable)
+          {
+            <button class="btn" data-action="sign-out" disabled="@(_flow is not null)" @onclick="() => SignOut(p)">Sign out</button>
+          }
+          else if (p.LoggedIn)
+          {
+            <span class="muted setting-value" title="@p.DisconnectHint">@(p.DisconnectHint ?? "Signed in elsewhere")</span>
+          }
+          else
+          {
+            <button class="btn" data-action="sign-in" disabled="@(_flow is not null)" @onclick="() => SignIn(p)">Sign in</button>
+          }
+        </div>
+        @if (_flow is { } flow && flow.Provider == p.Id)
+        {
+          <div class="setting-sub">
+            @if (flow.Start.UserCode is { } userCode)
+            {
+              <p>Enter this code on the page that opened: <code class="user-code">@userCode</code></p>
+            }
+            else
+            {
+              <p class="muted">@(flow.Url is null ? "Starting the sign-in…" : "Finish signing in on the page that opened in your browser.")</p>
+            }
+            @if (flow.Url is { } url)
+            {
+              <p class="muted"><button class="link" @onclick="() => Open(url)">Open the sign-in page again</button></p>
+            }
+            @if (flow.Start.Flow == "pkce")
+            {
+              <span class="field-row">
+                <input type="text" autocomplete="off" spellcheck="false" placeholder="Paste the code or address the page shows" value="@_code" @oninput="e => _code = e.Value?.ToString() ?? string.Empty" />
+                <button class="btn primary" disabled="@(_code.Trim().Length == 0)" @onclick="SubmitAsync">Submit</button>
+              </span>
+            }
+          </div>
+        }
+      </li>
+    }
+  </ul>
+}
+
+@code {
+    [Parameter, EditorRequired] public AgentsClient Client { get; set; } = null!;
+    [Parameter, EditorRequired] public string Agent { get; set; } = "";
+    [Parameter, EditorRequired] public SettingsPageState Page { get; set; } = null!;
+
+    [Inject] private IJSRuntime JS { get; set; } = null!;
+
+    private sealed record Flow(string Provider, OAuthStart Start, CancellationTokenSource Stop)
+    {
+        public string? Url { get; set; } = Start.Url;
+    }
+
+    private IReadOnlyList<OAuthProvider>? _providers;
+    private string? _error;
+    private Flow? _flow;
+    private string _code = "";
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        try { _providers = await Client.OAuthProvidersAsync(Agent); }
+        catch (Exception e) when (SettingsPageState.IsRefusal(e)) { _error = SettingsPageState.Why(e); }
+        StateHasChanged();
+    }
+
+    private Task Open(string url) => JS.InvokeVoidAsync("mercury.openExternal", url).AsTask();
+
+    private void SignOut(OAuthProvider p) => _ = Page.SaveAsync($"oauth:{p.Id}", async () =>
+    {
+        await Client.SignOutAsync(Agent, p.Id);
+        _providers = await Client.OAuthProvidersAsync(Agent);
+    });
+
+    private void SignIn(OAuthProvider p) => _ = Page.SaveAsync($"oauth:{p.Id}", async () =>
+    {
+        var start = await Client.StartOAuthAsync(Agent, p.Id);
+        var flow = _flow = new Flow(p.Id, start, new CancellationTokenSource(TimeSpan.FromSeconds(start.ExpiresSeconds)));
+        _code = "";
+        if (flow.Url is { } url) await Open(url);
+        StateHasChanged();
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(start.PollSeconds), flow.Stop.Token);
+                var poll = await Client.PollOAuthAsync(Agent, p.Id, start.SessionId, flow.Stop.Token);
+                if (flow.Url is null && poll.Url is { } printed)
+                {
+                    flow.Url = printed;
+                    await Open(printed);
+                    StateHasChanged();
+                }
+                if (OAuthFlow.Finished(poll) is { } outcome)
+                {
+                    if (outcome.Length > 0) throw new SettingInputException(outcome);
+                    break;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (flow.Stop.IsCancellationRequested)
+        {
+            throw new SettingInputException("The sign-in was cancelled or timed out.");
+        }
+        finally
+        {
+            if (_flow == flow) _flow = null;
+            flow.Stop.Dispose();
+        }
+        _providers = await Client.OAuthProvidersAsync(Agent);
+    });
+
+    private async Task SubmitAsync()
+    {
+        if (_flow is not { } flow) return;
+        var code = _code;
+        _code = "";
+        await Page.SaveAsync($"oauth:{flow.Provider}", () => Client.SubmitOAuthAsync(Agent, flow.Provider, flow.Start.SessionId, code));
+    }
+
+    private async Task CancelAsync()
+    {
+        if (_flow is not { } flow) return;
+        try { await Client.CancelOAuthAsync(Agent, flow.Start.SessionId); }
+        catch (Exception e) when (SettingsPageState.IsRefusal(e)) { }
+        await flow.Stop.CancelAsync();
+    }
+
+    public void Dispose() => _flow?.Stop.Cancel();
+}

@@ -1,0 +1,98 @@
+@using Mercury.Core.Agents
+@using Mercury.Core.Settings
+
+@* The agent's MCP servers (connected apps): on/off, remove (after asking), and add one by address or command. *@
+@if (_error is { } error)
+{
+  <p class="setting-error">Couldn't load: @error <button class="link" @onclick="LoadAsync">Retry</button></p>
+}
+else if (_servers is null)
+{
+  <p class="muted setting-value">Loading…</p>
+}
+else
+{
+  @if (_servers.Count == 0)
+  {
+    <p class="muted setting-value">No apps connected yet.</p>
+  }
+  <ul class="setting-list" data-list="mcp">
+    @foreach (var s in _servers)
+    {
+      var key = $"mcp:{s.Name}";
+      <li data-item="@s.Name">
+        <div class="setting-list-row">
+          <span class="setting-list-text"><strong>@s.Name</strong><span class="muted">@(s.Description ?? s.Url ?? s.Command ?? s.Transport)@(s.FromPlugin ? " · from a plugin" : "")</span></span>
+          <ItemStatus Page="Page" Key="@key" />
+          @if (_confirm == s.Name)
+          {
+            <button class="btn" @onclick="() => _confirm = null">Keep</button>
+            <button class="btn danger" data-action="remove-mcp-confirm" @onclick="() => Remove(s)">Remove</button>
+          }
+          else if (!s.FromPlugin)
+          {
+            <button class="btn" data-action="remove-mcp" @onclick="() => _confirm = s.Name">Remove</button>
+          }
+          <input type="checkbox" class="setting-switch" role="switch" aria-label="@s.Name" checked="@s.Enabled" @onchange="e => Toggle(s, e.Value is true)" />
+        </div>
+      </li>
+    }
+  </ul>
+  <div class="setting-add">
+    <span class="muted">Connect an app</span>
+    <span class="field-row">
+      <input type="text" autocomplete="off" spellcheck="false" placeholder="name" aria-label="Server name" value="@_name" @oninput="e => _name = AgentNames.Slug(e.Value?.ToString() ?? string.Empty)" />
+      <input type="text" autocomplete="off" spellcheck="false" placeholder="https://… or a command (npx -y …)" aria-label="Address or command" value="@_target" @oninput="e => _target = e.Value?.ToString() ?? string.Empty" />
+      <button class="btn" data-action="add-mcp" disabled="@(_name.Length == 0 || _target.Trim().Length == 0)" @onclick="Add">Add</button>
+    </span>
+    <ItemStatus Page="Page" Key="mcp:+" />
+  </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public AgentsClient Client { get; set; } = null!;
+    [Parameter, EditorRequired] public string Agent { get; set; } = "";
+    [Parameter, EditorRequired] public SettingsPageState Page { get; set; } = null!;
+
+    private IReadOnlyList<McpServer>? _servers;
+    private string? _error, _confirm;
+    private string _name = "", _target = "";
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        try { _servers = await Client.McpServersAsync(Agent); }
+        catch (Exception e) when (SettingsPageState.IsRefusal(e)) { _error = SettingsPageState.Why(e); }
+        StateHasChanged();
+    }
+
+    private void Toggle(McpServer s, bool on)
+    {
+        var before = _servers;
+        _servers = [.. _servers!.Select(x => x.Name == s.Name ? x with { Enabled = on } : x)];
+        _ = Page.SaveAsync($"mcp:{s.Name}", () => Client.SetMcpEnabledAsync(Agent, s.Name, on), () => _servers = before);
+    }
+
+    private void Remove(McpServer s)
+    {
+        _confirm = null;
+        _ = Page.SaveAsync($"mcp:{s.Name}", async () =>
+        {
+            await Client.RemoveMcpAsync(Agent, s.Name);
+            _servers = await Client.McpServersAsync(Agent);
+        });
+    }
+
+    private void Add()
+    {
+        var (name, target) = (_name, _target);
+        _ = Page.SaveAsync("mcp:+", async () =>
+        {
+            await Client.AddMcpAsync(Agent, name, target);
+            (_name, _target) = ("", "");
+            _servers = await Client.McpServersAsync(Agent);
+        });
+    }
+}
