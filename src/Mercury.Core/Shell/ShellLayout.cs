@@ -26,6 +26,22 @@ public sealed record ShellLayout
     public static bool AutoExpand(DateTimeOffset? newestActivity, DateTimeOffset now) =>
         newestActivity is { } t && now - t < TimeSpan.FromDays(7);
 
+    /// <summary>Source groups (Matrix, Telegram, Automations, …) the person opened under an agent, by
+    /// <see cref="SourceGroupKey"/>; every other group stays folded.</summary>
+    public System.Collections.Immutable.ImmutableHashSet<string> OpenSourceGroups { get; init; } =
+        System.Collections.Immutable.ImmutableHashSet<string>.Empty;
+
+    /// <summary>A source group's key: the agent's panel key (bare on this device, <c>gateway/profile</c> on a remote,
+    /// as <see cref="ProfileExpansion"/>) and the group.</summary>
+    public static string SourceGroupKey(string profileKey, string group) => $"{profileKey}#{group}";
+
+    public bool IsSourceGroupOpen(string key) => OpenSourceGroups.Contains(key);
+
+    public ShellLayout ToggleSourceGroup(string key) => this with
+    {
+        OpenSourceGroups = OpenSourceGroups.Contains(key) ? OpenSourceGroups.Remove(key) : OpenSourceGroups.Add(key),
+    };
+
     /// <summary>The key of this device's group in the chats panel; each remote gateway gets a key of its own.</summary>
     public const string LocalDevice = "local";
 
@@ -54,6 +70,9 @@ public sealed record ShellLayout
 
     public static string ChatsList(string device, string profile) => $"chats:{device}/{profile}";
 
+    /// <summary>A source group's own drag list: its chats reorder among themselves only.</summary>
+    public static string SourceList(string device, string profile, string group) => $"{ChatsList(device, profile)}#{group}";
+
     public IReadOnlyList<string> OrderOf(string list) => Orders.TryGetValue(list, out var order) ? order : [];
 
     public ShellLayout WithOrder(string list, IEnumerable<string> ids) => this with
@@ -68,6 +87,23 @@ public sealed record ShellLayout
 
     public IReadOnlyList<string> FooterShown =>
         Footer is null ? FooterItems.Default : [.. Footer.Where(FooterItems.Known).Distinct(StringComparer.Ordinal)];
+
+    /// <summary>The introduced items (<see cref="FooterItems.Introduced"/>) this layout has already been offered.</summary>
+    public System.Collections.Immutable.ImmutableHashSet<string> FooterSeen { get; init; } =
+        System.Collections.Immutable.ImmutableHashSet<string>.Empty;
+
+    /// <summary>
+    /// Offers a saved footer the items introduced since it was saved: each goes in at the front, once, and is marked
+    /// seen, so one the person turns off afterwards stays off. A footer still on the defaults already shows them.
+    /// </summary>
+    public ShellLayout WithIntroducedFooterItems()
+    {
+        var unseen = FooterItems.Introduced.Where(i => !FooterSeen.Contains(i)).ToList();
+        if (unseen.Count == 0) return this;
+        var seen = FooterSeen.Union(unseen);
+        return Footer is null ? this with { FooterSeen = seen }
+            : this with { Footer = [.. unseen.Where(i => !Footer.Contains(i)), .. Footer], FooterSeen = seen };
+    }
 
     /// <summary>Shows a hidden item (at the right end) or hides a shown one.</summary>
     public ShellLayout ToggleFooterItem(string id)
@@ -115,7 +151,7 @@ public sealed class ShellLayoutStore(string? path = null)
     public static string DefaultPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), AppInfo.Name, "layout.json");
 
-    private ShellLayout _layout = Load(path);
+    private ShellLayout _layout = Introduce(path, Load(path));
 
     public event Action? Changed;
 
@@ -142,13 +178,23 @@ public sealed class ShellLayoutStore(string? path = null)
         return new ShellLayout();
     }
 
-    private void Save()
+    // Newly introduced footer items join a saved footer once; the offer is written straight away so it is never repeated.
+    private static ShellLayout Introduce(string? path, ShellLayout loaded)
+    {
+        var next = loaded.WithIntroducedFooterItems();
+        if (next != loaded && path is not null && File.Exists(path)) Write(path, next);
+        return next;
+    }
+
+    private void Save() => Write(path, _layout);
+
+    private static void Write(string? path, ShellLayout layout)
     {
         if (path is null) return;
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(_layout));
+            File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(layout));
             File.Move(path + ".tmp", path, overwrite: true);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }

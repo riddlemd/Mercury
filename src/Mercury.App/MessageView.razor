@@ -2,7 +2,42 @@
 
 <div class="message @RoleClass @(Message.Pending ? "pending" : "") @(Message.Unconfirmed ? "unconfirmed" : "") @(Message.Error is not null ? "failed" : "")"
      data-message="@Message.Id">
-  @if (Message.Role == ChatRole.User)
+  @if (Message.Role == ChatRole.User && Attributed is { } att)
+  {
+    @if (att.Kind == AttributionKind.Agent)
+    {
+      @* Hermes desktop's agent relay note: a quiet centred line, the delivered text one click away. *@
+      <div class="agent-note" data-attribution="agent">
+        <span class="agent-note-line"><span class="agent-note-glyph" aria-hidden="true">🤖</span><span>Message from @att.Sender</span></span>
+        @if (att.Body.Length > 0)
+        {
+          <details class="agent-note-body">
+            <summary>show message</summary>
+            <div class="agent-note-text">@att.Body</div>
+          </details>
+        }
+      </div>
+    }
+    else
+    {
+      @* Another participant of the messaging room: their name and platform, left-aligned, never the person's bubble. *@
+      <div class="sender-message" data-attribution="sender">
+        <div class="sender-head">
+          <span class="sender-avatar" aria-hidden="true">@SenderInitial(att.Sender)</span>
+          <span class="sender-name">@att.Sender</span>
+          <span class="sender-via">· @ChatSources.Label(Session?.MessagingPlatform)</span>
+          <HoverTime At="Message.Timestamp" />
+        </div>
+        @if (Message.Attachments.Count > 0)
+        {
+          <MessageAttachments Items="Message.Attachments" />
+        }
+        @* Room members (often other agents) write markdown; it renders as a reply would. *@
+        <div class="bubble other-bubble markdown">@((MarkupString)MarkdownRenderer.ToHtml(att.Body))</div>
+      </div>
+    }
+  }
+  else if (Message.Role == ChatRole.User)
   {
     @if (Message.Attachments.Count > 0)
     {
@@ -179,7 +214,20 @@
     /// <summary>The message's version at the parent's render; an unchanged bubble skips its render entirely.</summary>
     [Parameter] public int Version { get; set; }
 
-    private string RoleClass => Message.Role switch { ChatRole.User => "from-user", ChatRole.System => "from-system", _ => "from-assistant" };
+    private string RoleClass => Message.Role switch
+    {
+        ChatRole.User when Attributed is { Kind: AttributionKind.Agent } => "from-agent",
+        ChatRole.User when Attributed is not null => "from-other",
+        ChatRole.User => "from-user",
+        ChatRole.System => "from-system",
+        _ => "from-assistant",
+    };
+
+    // A user row someone else wrote: another room member (messaging chats only) or an agent relay (any chat).
+    private Attribution? Attributed => Message.Role == ChatRole.User && Message.Notice is null && Message.Command is null
+        ? MessageAttribution.Of(Message.PlainText, Session?.MessagingPlatform is not null) : null;
+
+    private static string SenderInitial(string name) => name.Length > 0 ? char.ToUpperInvariant(name[0]).ToString() : "?";
 
     private sealed record Segment(string Key, TextPart? Text, IReadOnlyList<ChatPart> Steps, int Version, bool Last, ReasoningPart? Reasoning = null,
         ToolPart? Delegate = null);
@@ -222,7 +270,7 @@
         return segments;
     }
 
-    private (ChatMessage?, int) _rendered;
+    private (ChatMessage?, int, string?) _rendered;
 
     [CascadingParameter] public ChatSession? Session { get; set; }
 
@@ -356,7 +404,8 @@
 
     protected override bool ShouldRender()
     {
-        var now = (Message, Version + _ui * 1_000_003);
+        // The chat's platform arrives with the panel's listing, after the first paint: attribution depends on it.
+        var now = (Message, Version + _ui * 1_000_003, Session?.MessagingPlatform);
         if (now == _rendered) return false;
         _rendered = now;
         return true;

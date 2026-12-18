@@ -11,7 +11,11 @@ namespace Mercury.App;
 /// <summary>--self-check: drives the real window, prints PASS/FAIL per behaviour and returns the exit code.</summary>
 internal static class SelfCheck
 {
-    public static async Task<int> RunAsync(BrowserWindow window, GatewayService gateway, TabStore tabs, ShellLayoutStore layout, ChatHub hub, bool expectGateway, bool liveTurn = false, bool liveApproval = false, ChatWindows? windows = null)
+    // This device's agent cards only: a --remotes run lists each remote's cards too.
+    private const string LocalCards = "'.device-group:has(> .device-header[data-device=local]) .profile-card'";
+
+    public static async Task<int> RunAsync(BrowserWindow window, GatewayService gateway, TabStore tabs, ShellLayoutStore layout, ChatHub hub, bool expectGateway, bool liveTurn = false, bool liveApproval = false, ChatWindows? windows = null,
+        GatewayPool? pool = null)
     {
         var page = window.WebContents;
         var failures = 0;
@@ -147,14 +151,14 @@ internal static class SelfCheck
                 Check(pong?["ok"]?.GetValue<bool>() == true, $"a request round-trips over the app's connection (ping = {pong?.ToJsonString()})");
             }
 
-            var cards = await Js("String(document.querySelectorAll('.profile-card').length)", v => v != "0", 150).ConfigureAwait(false);
+            var cards = await Js("String(document.querySelectorAll(" + LocalCards + ").length)", v => v != "0", 150).ConfigureAwait(false);
             Check(cards != "0", $"the panel lists this device's profiles ({cards} cards)");
             // This device's header minimizes its group and brings it back.
             await page.ExecuteJavaScriptAsync("document.querySelector('.device-header[data-device=local]').click()").ConfigureAwait(false);
-            var minimized = await Js("String(document.querySelectorAll('.profile-card').length)", v => v == "0", 30).ConfigureAwait(false);
+            var minimized = await Js("String(document.querySelectorAll(" + LocalCards + ").length)", v => v == "0", 30).ConfigureAwait(false);
             var stored = layout.Layout.IsDeviceCollapsed(ShellLayout.LocalDevice);
             await page.ExecuteJavaScriptAsync("document.querySelector('.device-header[data-device=local]').click()").ConfigureAwait(false);
-            var reopened = await Js("String(document.querySelectorAll('.profile-card').length)", v => v == cards, 30).ConfigureAwait(false);
+            var reopened = await Js("String(document.querySelectorAll(" + LocalCards + ").length)", v => v == cards, 30).ConfigureAwait(false);
             Check(minimized == "0" && stored && reopened == cards && !layout.Layout.IsDeviceCollapsed(ShellLayout.LocalDevice),
                 $"This device's header minimizes its profiles and expands them again ({cards} → {minimized} → {reopened})");
             // A card's count sits beside the chevron; the new-chat + takes its place on hover (shown here by focus).
@@ -212,9 +216,19 @@ internal static class SelfCheck
                   return items + '|' + inside + '|' + !!document.querySelector('.footer-menu');
                 })()
                 """).ConfigureAwait(false);
-            Check(footer == "5|true|false" && !layout.Layout.FooterShown.Contains(FooterItems.Cache),
-                $"right-clicking the footer lists its 5 gauges inside the window; unticking hides one and Escape closes ('{footer}')");
+            Check(footer == $"{FooterItems.All.Count}|true|false" && !layout.Layout.FooterShown.Contains(FooterItems.Cache),
+                $"right-clicking the footer lists its {FooterItems.All.Count} items inside the window; unticking hides one and Escape closes ('{footer}')");
             layout.Update(l => l with { Footer = null });
+            // The machine item names the active chat's machine as the panel's header does, at the footer's far left.
+            var machine = await Js("""
+                (() => {
+                  const bar = document.querySelector('.statusbar'), m = bar?.querySelector('.footer-item.machine');
+                  if (!m) return 'none';
+                  return m.textContent.trim() + '|' + (m.getBoundingClientRect().left - bar.getBoundingClientRect().left < 40) + '|' + m.title;
+                })()
+                """, v => v.StartsWith("This device|", StringComparison.Ordinal)).ConfigureAwait(false);
+            Check(machine.StartsWith("This device|true|This device · ", StringComparison.Ordinal),
+                $"the footer's far left names the chat's machine as the panel does, agent in the tooltip ('{machine}')");
             // The Agents page lists this device's agents; the default agent opens in the Settings layout (its areas in the
             // rail, the shown area's panels as jumps), fills its rows from its own config (read only: the check never
             // writes an agent's settings), searches its own rows, and gives the chats back.
@@ -387,6 +401,8 @@ internal static class SelfCheck
                 var restored = await Js("String(document.querySelectorAll('.session-row').length)", v => v != "0").ConfigureAwait(false);
                 Check(filtered == "0" && restored != "0", $"search filters the rows and clearing it brings them back ({filtered} -> {restored})");
             }
+
+            await SourceGroupsAsync(page, tabs, layout, hub, pool, Check).ConfigureAwait(false);
 
             if (liveTurn)
             {
@@ -614,6 +630,89 @@ internal static class SelfCheck
 
         Console.WriteLine(failures == 0 ? "SELF-CHECK PASS" : $"SELF-CHECK FAIL ({failures})");
         return failures == 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Chat sources: an agent's messaging and automation chats fold into one group per source under its own chats,
+    /// closed by default, counted from the catalog; a header opens and folds its group and the choice is saved; a
+    /// messaging chat opens behind its notice with the platform on its tab, and "Send anyway" (no Enter) shows its composer.
+    /// </summary>
+    private static async Task SourceGroupsAsync(WebContents page, TabStore tabs, ShellLayoutStore layout, ChatHub hub,
+        GatewayPool? pool, Action<bool, string> check)
+    {
+        Task<string> Js(string expression, Func<string, bool>? done = null, int tries = 100) => Poll(page, expression, done ?? (_ => true), tries);
+        // This device first; with --remotes a remote's list counts too (it may connect a few seconds later).
+        (GatewayHost Host, Mercury.Core.Sessions.ProfileSessions State)? Find() => pool?.Hosts
+            .SelectMany(h => (h.Chats?.Catalog?.Profiles ?? []).Where(p => p.Sourced.Length > 0).Select(p => (h, p)))
+            .Select(x => ((GatewayHost, Mercury.Core.Sessions.ProfileSessions)?)x).FirstOrDefault();
+        var found = Find();
+        for (var i = 0; i < 40 && found is null && pool?.Hosts.Count > 1; i++)
+        {
+            await Task.Delay(500).ConfigureAwait(false);
+            found = Find();
+        }
+        if (found is not var (host, state))
+        {
+            Console.WriteLine("SKIP source groups: no machine lists messaging or automation chats (add --remotes to use a remote's)");
+            return;
+        }
+        var name = state.Profile.Name;
+        var expansion = host.IsLocal ? name : $"{host.Id}/{name}";
+        var card = $"document.querySelector('.device-group:has(> .device-header[data-device={System.Text.Json.JsonSerializer.Serialize(host.Id)}]) .profile-card[data-profile={System.Text.Json.JsonSerializer.Serialize(name)}]')";
+        layout.Update(l => l with { ProfileExpansion = l.ProfileExpansion.SetItem(expansion, true) });
+        var groups = Mercury.Core.Sessions.ChatSources.Groups(state.Sourced);
+        var expected = string.Join(",", groups.Select(g => $"{g.Id}:{state.GroupCount(g)}")) + "|0";
+        var heads = await Js($$"""
+            (() => {
+              const c = {{card}};
+              if (!c) return '';
+              const gs = [...c.querySelectorAll('.source-group')];
+              return gs.map(g => g.dataset.sourceGroup + ':' + g.querySelector('[data-source-meta]').textContent.split(' · ')[0]).join(',') + '|' + c.querySelectorAll('.source-rows').length;
+            })()
+            """, v => v == expected).ConfigureAwait(false);
+        check(heads == expected, $"an agent's messaging and automation chats fold into one closed group per source, counted ('{heads}', expected '{expected}')");
+
+        var group = groups[0];
+        var key = ShellLayout.SourceGroupKey(expansion, group.Id);
+        var people = group.Rows.Count(r => Mercury.Core.Sessions.ChatSources.PeopleLine(r) is not null);
+        var head = $"{card}?.querySelector('.source-group[data-source-group=\"{group.Id}\"] .source-head')";
+        await page.ExecuteJavaScriptAsync($"{head}.click()").ConfigureAwait(false);
+        var opened = await Js($$"""
+            (() => { const g = {{head}}?.parentElement; return g ? g.querySelectorAll('.session-row').length + '|' + g.querySelectorAll('[data-people]').length : ''; })()
+            """, v => v == $"{group.Rows.Length}|{people}").ConfigureAwait(false);
+        check(opened == $"{group.Rows.Length}|{people}" && layout.Layout.IsSourceGroupOpen(key),
+            $"clicking a source group's header shows its chats, with the sender line where known, and saves it open ('{opened}')");
+
+        if (Mercury.Core.Sessions.ChatSources.MessagingPlatform(group.Id) is { } platform)
+        {
+            var row = group.Rows[0];
+            var tabsBefore = tabs.Tabs.Count;
+            await page.ExecuteJavaScriptAsync($"{head}.parentElement.querySelector('.session-row[data-session=\"{row.Id}\"]').click()").ConfigureAwait(false);
+            var guarded = await Js("""
+                (() => {
+                  const pane = document.querySelector('.tabpane.active');
+                  const guard = pane?.querySelector('[data-messaging-guard]');
+                  const composer = pane?.querySelector('.composer');
+                  return (document.querySelector('.tab.active [data-tab-source]')?.dataset.tabSource ?? '') + '|' + (guard?.dataset.messagingGuard ?? '') + '|'
+                    + (composer && getComputedStyle(composer).display === 'none' ? 'hidden' : 'shown');
+                })()
+                """, v => v == $"{platform}|{platform}|hidden").ConfigureAwait(false);
+            check(guarded == $"{platform}|{platform}|hidden", $"a {platform} chat opens with the platform on its tab and its composer behind the notice ('{guarded}')");
+            var opened2 = tabs.Active;
+            await page.ExecuteJavaScriptAsync("document.querySelector('.tabpane.active [data-guard=\"send-anyway\"]').click()").ConfigureAwait(false);
+            var revealed = await Js("""
+                (() => { const pane = document.querySelector('.tabpane.active'); const c = pane?.querySelector('.composer');
+                  return (pane?.querySelector('[data-messaging-guard]') ? 'notice' : 'none') + '|' + (c && getComputedStyle(c).display !== 'none' ? 'shown' : 'hidden'); })()
+                """, v => v == "none|shown").ConfigureAwait(false);
+            check(revealed == "none|shown" && opened2 is not null && hub.Get(opened2.Id)?.SendAnyway == true,
+                $"'Send anyway' shows that chat's composer (nothing is sent) ('{revealed}')");
+            if (opened2 is not null && tabs.Tabs.Count > tabsBefore) tabs.Close(opened2.Id);
+        }
+
+        await page.ExecuteJavaScriptAsync($"{head}.click()").ConfigureAwait(false);
+        var folded = await Js($"String({head}?.parentElement.querySelectorAll('.session-row').length)", v => v == "0").ConfigureAwait(false);
+        check(folded == "0" && !layout.Layout.IsSourceGroupOpen(key), $"clicking the header again folds the group and saves it closed ({folded} rows)");
+        layout.Update(l => l with { ProfileExpansion = l.ProfileExpansion.Remove(expansion) });
     }
 
     private static async Task<bool> PollStore(Func<bool> done)

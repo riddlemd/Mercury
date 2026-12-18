@@ -13,7 +13,7 @@ public enum ChatLoadState { NotLoaded, Loading, Ready, Failed }
 /// Events are applied in <c>seq</c> order once the snapshot says where the history ends, so nothing paints twice.
 /// All state changes happen under one lock; <see cref="Changed"/> is raised outside it.
 /// </summary>
-public sealed class ChatSession
+public sealed partial class ChatSession
 {
     public const int PageSize = 80;
 
@@ -43,6 +43,7 @@ public sealed class ChatSession
         StoredId = storedId;
         IsDefaultProfile = isDefaultProfile;
         Hidden = hidden;
+        _startedNew = storedId is null;
         _reducer = new TurnReducer(_messages);
         State = storedId is null ? ChatLoadState.Ready : ChatLoadState.NotLoaded;
     }
@@ -242,6 +243,8 @@ public sealed class ChatSession
             _ = RefreshBusyModeAsync();
             _ = RefreshContextEstimateAsync();
             _ = RefreshSubagentsAsync();
+            // A chat whose agent isn't loaded reports no effort until a turn runs: show the agent's default meanwhile.
+            if (Effort is null) _ = LoadDefaultEffortAsync();
         }
         catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
         {
@@ -304,6 +307,7 @@ public sealed class ChatSession
             foreach (var ev in _early.OrderBy(e => e.Seq ?? long.MaxValue)) ApplyLocked(ev);
             _early.Clear();
         }
+        Trace("open", RuntimeId);
         Changed?.Invoke(true);
     }
 
@@ -421,6 +425,8 @@ public sealed class ChatSession
         text = ComposerRefs.Pathify(text.Trim());
         var attachments = TakeDraftAttachments();
         if (text.Length == 0 && attachments.Count == 0) return;
+        // Nothing goes into a messaging room's session unless the person chose to (before any correction or upload).
+        if (RefuseMessagingSend(text, attachments)) return;
         // A redirect or steer carries text only (the reference client: no tool-result image carriage), so a message
         // with attachments always waits for the next turn, whatever the busy setting says.
         if (attachments.Count == 0 && CorrectionMode() is { } mode && await CorrectAsync(text, mode).ConfigureAwait(false)) return;
@@ -544,6 +550,8 @@ public sealed class ChatSession
                     _attached = true;
                     _meter = _meter.Apply("session.info", snapshot?["info"] as JsonObject);
                 }
+                lock (_lock) _ownSession = RuntimeId;
+                Trace("create", RuntimeId);
                 if (StoredId is { } id) Created?.Invoke(id);
                 await ApplyPendingRouteAsync().ConfigureAwait(false);
                 _ = RefreshBusyModeAsync();
@@ -553,6 +561,19 @@ public sealed class ChatSession
                 await OpenAsync().ConfigureAwait(false);
             }
             var sessionId = RuntimeId ?? StoredId;
+            // A new chat sends only to what its own session.create returned; and opening a stored chat may have just
+            // revealed it belongs to a messaging room. Either way nothing reaches the gateway.
+            if (_startedNew && (sessionId is null || sessionId != _ownSession))
+            {
+                Refuse(prompt, local, attachments, NoOwnSession, sessionId);
+                return;
+            }
+            if (MessagingRefusal() is { } why)
+            {
+                Refuse(prompt, local, attachments, why, sessionId);
+                return;
+            }
+            Trace("submit", sessionId);
             var (wireText, media) = await StageAsync(sessionId!, text, attachments, kept).ConfigureAwait(false);
             var submit = new JsonObject
             {
@@ -1025,11 +1046,18 @@ public sealed class ChatSession
     /// </summary>
     public async Task<(string? Child, string? Problem)> BranchAsync(ChatMessage reply)
     {
+        var (child, problem, _) = await BranchCoreAsync(reply).ConfigureAwait(false);
+        return (child, problem);
+    }
+
+    // The branch, with the gateway's refusal reason when it refused (Continue privately reads it).
+    private async Task<(string? Child, string? Problem, string? Reason)> BranchCoreAsync(ChatMessage reply)
+    {
         const string failure = "Branch failed";
-        if (!CanBranch(reply)) return (null, failure);
-        if (TurnLive) return (null, BranchStopCurrent);
+        if (!CanBranch(reply)) return (null, failure, null);
+        if (TurnLive) return (null, BranchStopCurrent, null);
         var rowId = reply.RowId ?? await FindRowIdAsync(reply).ConfigureAwait(false);
-        if (rowId is null) return (null, BranchNotSavedYet);
+        if (rowId is null) return (null, BranchNotSavedYet, null);
         var fenceRetried = false;
         while (true)
         {
@@ -1043,7 +1071,7 @@ public sealed class ChatSession
                     ["expected_revision"] = revision, ["expected_generation"] = generation,
                     ["payload"] = new JsonObject { ["through_message_id"] = rowId },
                 }), TimeSpan.FromMinutes(1)).ConfigureAwait(false) as JsonObject;
-                return Str(result, "branched_session_id") is { Length: > 0 } child ? (child, null) : (null, failure);
+                return Str(result, "branched_session_id") is { Length: > 0 } child ? (child, null, null) : (null, failure, null);
             }
             catch (GatewayRpcException e) when (Reason(e) is "revision_conflict" or "stale_generation" && !fenceRetried)
             {
@@ -1057,11 +1085,11 @@ public sealed class ChatSession
             catch (GatewayRpcException e)
             {
                 var detail = (e.ErrorData?["detail"] as JsonValue)?.ToString() ?? "";
-                return (null, Reason(e) == "session_busy" ? BranchStopCurrent : $"{failure}: {(detail.Length > 0 ? detail : Reason(e))}");
+                return (null, Reason(e) == "session_busy" ? BranchStopCurrent : $"{failure}: {(detail.Length > 0 ? detail : Reason(e))}", Reason(e));
             }
             catch (Exception e) when (e is GatewayDisconnectedException or GatewayConnectException)
             {
-                return (null, $"{failure}: {e.Message}");
+                return (null, $"{failure}: {e.Message}", null);
             }
         }
     }
@@ -1161,7 +1189,11 @@ public sealed class ChatSession
     {
         if (info is null) return false;
         var before = (Model, Provider, Effort, EffortWire);
+        // The chat's own report always wins over the listing's last-known model.
+        if (Str(info, "model") is not null) _modelFromListing = false;
         Model = Str(info, "model") ?? Model;
+        // A local chat's info names its source (desktop, gui …); a platform lane's may name its platform.
+        _infoSource = Str(info, "source") ?? _infoSource;
         Provider = Str(info, "provider") ?? Provider;
         Effort = Str(info, "reasoning_effort") ?? Effort;
         if (Long(info["revision"]) is { } revision && revision > Revision) Revision = revision;
@@ -1187,7 +1219,7 @@ public sealed class ChatSession
     public Task SwitchModelAsync(ModelChoice model)
     {
         var before = (Model, Provider);
-        Set(() => { Model = model.Id; Provider = model.Provider; });
+        Set(() => { Model = model.Id; Provider = model.Provider; _modelFromListing = false; });
         if (RuntimeId is null) { _pendingModel = model; return Task.CompletedTask; }
         var payload = new JsonObject { ["model"] = model.Id, ["provider"] = model.Provider };
         // Picking a model the gateway asked to confirm (cost, data policy, large context) again is the confirmation.

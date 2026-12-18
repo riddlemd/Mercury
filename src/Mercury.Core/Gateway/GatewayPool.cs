@@ -29,6 +29,9 @@ public sealed class GatewayPool : IAsyncDisposable
     {
         _delay = delay ?? Task.Delay;
         _hosts = [new GatewayHost(GatewayRegistry.LocalId, "This device", local, localChats, null)];
+        // Open chats learn their row (source, origin, last model) from their own machine's listing.
+        hub.Listing = session => ChatsFor(session.Gateway)?.Catalog?.FindRow(session.Profile, session.SessionId);
+        localChats.Changed += () => hub.ListingChanged(GatewayRegistry.LocalId);
         foreach (var remote in remotes)
         {
             if (_hosts.Any(h => h.Id == remote.Id)) continue;
@@ -42,6 +45,8 @@ public sealed class GatewayPool : IAsyncDisposable
             hub.AddGateway(remote.Id, service);
             service.Changed += () => Changed?.Invoke();
             chats.Changed += () => Changed?.Invoke();
+            var id = remote.Id;
+            chats.Changed += () => hub.ListingChanged(id);
             _hosts.Add(new GatewayHost(remote.Id, remote.Label, service, chats, null));
         }
     }

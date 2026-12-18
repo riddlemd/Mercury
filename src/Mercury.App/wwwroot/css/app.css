@@ -534,7 +534,7 @@ body.resizing iframe, body.resizing .tabhost { pointer-events: none; }
 .meter.limit.high .meter-bar > span { background: var(--destructive, #e5484d); }
 .meter.limit.high .meter-value { color: var(--destructive, #e5484d); }
 /* The footer's gauges, in the person's order; each drags left/right by its own body. */
-.footer-items { display: inline-flex; align-items: center; gap: 14px; }
+.footer-items { display: inline-flex; align-items: center; gap: 14px; flex: 1; min-width: 0; justify-content: flex-end; }
 .footer-item { display: inline-flex; align-items: center; cursor: default; }
 .footer-items .sort-dragging { border-radius: 6px; padding: 0 4px; margin: 0 -4px; box-shadow: 0 2px 10px rgb(0 0 0 / .3), 0 0 0 1px var(--border); background: var(--background); }
 body.sorting .statusbar { pointer-events: none; }
@@ -960,3 +960,66 @@ body.sorting .statusbar { pointer-events: none; }
   .setting-text { flex: 1 1 260px; }
   .setting-control { max-width: 100%; margin-left: auto; }
 }
+
+/* Chat sources (the user's pick, concept 2): the agent's own chats first, then one folded group per messaging
+   platform and one for automations. A badge is the platform's letter (or a glyph) on its brand colour. */
+.source-badge { display: inline-grid; place-items: center; flex: none; width: 16px; height: 16px; border-radius: 4px;
+  background: var(--badge, var(--muted-foreground)); color: #fff; font-size: 9.5px; font-weight: 700; line-height: 1; }
+.source-badge.plain { background: var(--border); color: var(--foreground); }
+.source-badge svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.source-group { margin: 2px 0 0; }
+.source-head { display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 8px 0 4px; border-radius: 7px;
+  color: var(--muted-foreground); font-size: 12px; font-weight: 600; cursor: pointer; user-select: none; }
+.source-head:hover { background: var(--muted); color: var(--foreground); }
+.source-head:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.source-group > .source-head .chevron { width: 13px; height: 13px; flex: none; transform: rotate(-90deg); }
+.source-group.open > .source-head .chevron { transform: none; }
+.source-label { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.source-meta { margin-left: auto; flex: none; font-weight: 400; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.source-head .row-state { width: 9px; height: 9px; }
+.source-rows { padding: 1px 0 2px 12px; }
+/* Concept 7's people-first line under a messaging chat's title. */
+.session-row.two-line { height: 42px; }
+.row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.row-text .row-title { flex: none; }
+.row-people { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11.5px; color: var(--muted-foreground); }
+.tab-source { display: inline-flex; flex: none; }
+.tab-source .source-badge { width: 14px; height: 14px; font-size: 8.5px; }
+
+/* A messaging-origin chat: the composer waits behind this notice (sending goes out to the room as someone else). */
+.messaging-guard { display: flex; align-items: flex-start; gap: 10px; max-width: var(--chat-max); margin: 0 auto; padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border)); border-radius: 14px; background: var(--card); }
+.messaging-guard > .source-badge { width: 20px; height: 20px; font-size: 11px; margin-top: 1px; }
+.guard-body { flex: 1; min-width: 0; }
+.guard-text { margin: 0 0 10px; font-size: 13px; line-height: 1.5; }
+.guard-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.guard-actions .btn.primary { font-size: 12.5px; }
+.guard-problem { margin: 8px 0 0; font-size: 12.5px; color: var(--destructive); }
+.composer.guarded { display: none; }
+
+/* Someone else's message in a messaging chat: left-aligned and neutral, with who wrote it. */
+.from-other { display: flex; flex-direction: column; align-items: flex-start; }
+.sender-message { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; max-width: 78%; }
+.sender-head { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted-foreground); }
+.sender-avatar { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--border); color: var(--foreground); font-size: 10px; font-weight: 700; }
+.sender-name { color: var(--foreground); font-weight: 600; }
+.other-bubble { padding: 9px 14px; border: 1px solid var(--border); border-radius: 16px 16px 16px 4px; background: var(--muted); overflow-wrap: anywhere; }
+.other-bubble.markdown > :first-child { margin-top: 0; }
+.other-bubble.markdown > :last-child { margin-bottom: 0; }
+/* An agent relay (Hermes desktop's agent message note): a quiet centred line, its text one click away. */
+.from-agent { display: flex; justify-content: center; }
+.agent-note { display: flex; flex-direction: column; align-items: center; gap: 2px; max-width: min(86%, 44rem); padding: 2px 8px; font-size: 11.5px; color: var(--muted-foreground); }
+.agent-note-line { display: inline-flex; align-items: center; gap: 6px; }
+.agent-note-glyph { font-size: 13px; line-height: 1; }
+.agent-note-body > summary { cursor: pointer; text-align: center; list-style: none; opacity: .75; }
+.agent-note-body > summary:hover { opacity: 1; }
+.agent-note-text { margin-top: 4px; max-width: 36rem; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; color: var(--foreground); font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; }
+/* The agent's default effort, shown until the chat reports its own (Hermes desktop's pending effort). */
+.route-button.provisional span { font-style: italic; opacity: .8; }
+
+/* The footer's machine item: first in the order, it holds the far left (the others stay right). */
+.footer-item.machine { gap: 6px; }
+.footer-item.machine:first-child { margin-right: auto; }
+.machine-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); flex: none; }
+.machine-dot.connecting { background: var(--warning, #d29922); }
+.machine-dot.offline { background: color-mix(in srgb, var(--muted-foreground) 60%, transparent); }

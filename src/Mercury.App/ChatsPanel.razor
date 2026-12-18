@@ -55,7 +55,8 @@
                          ActiveSession="_activeSession" Minute="_minute" MenuFor="@_menuRow?.Ref" OnActions="ShowActions"
                          OnToggle="() => Toggle(key, state)" OnOpen="Open" OnNewChat="() => Tabs.NewChat(state.Profile.Name, gateway: host.Id)"
                          OnLoadMore="() => catalog.LoadMoreAsync(state.Profile.Name)"
-                         Order="Layout.Layout.OrderOf(chats)" SortList="@chats" Colors="Layout.Layout" SubagentBusy="_subagentBusy" />
+                         Order="Layout.Layout.OrderOf(chats)" SortList="@chats" Colors="Layout.Layout" SubagentBusy="_subagentBusy"
+                         ExpansionKey="@key" OnToggleGroup="g => Layout.Update(l => l.ToggleSourceGroup(g))" />
           }
           </div>
         }
@@ -113,8 +114,12 @@
 
     // While searching every card opens; a card with a working session opens unless the user closed it.
     private bool IsExpanded(string key, ProfileSessions state) =>
-        _filter.Length > 0 || Layout.Layout.IsExpanded(key, state.Rows.FirstOrDefault()?.LastActive, _minute)
+        _filter.Length > 0 || Layout.Layout.IsExpanded(key, Newest(state), _minute)
         || state.WorkingCount > 0 && !Layout.Layout.ProfileExpansion.ContainsKey(key);
+
+    // The agent's latest activity in any of its chats, messaging and automations included.
+    private static DateTimeOffset? Newest(ProfileSessions state) =>
+        state.Rows.Concat(state.Sourced).Select(r => (DateTimeOffset?)r.LastActive).DefaultIfEmpty(null).Max();
 
     private void Toggle(string key, ProfileSessions state)
     {

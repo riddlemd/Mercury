@@ -16,6 +16,26 @@ public sealed record ProfileSessions(
 {
     public SessionStatus StatusOf(string sessionId) => Status.GetValueOrDefault(sessionId);
 
+    /// <summary>The profile's messaging and automation chats (the sidebar's cron and messaging slices), shown in
+    /// source groups under its own chats; never counted in <see cref="Count"/>, as the reference's header counts recents.</summary>
+    public ImmutableArray<SessionRow> Sourced { get; init; } = [];
+
+    /// <summary>The messaging / cron slice was full when last read (a group's count then reads "100+").</summary>
+    public bool MessagingCapped { get; init; }
+    public bool CronCapped { get; init; }
+
+    /// <summary>The count a source group's header shows: its rows, with "+" when its slice came back full.</summary>
+    public string GroupCount(SourceGroup group)
+    {
+        // Cron rows come from the cron slice; webhooks ride the messaging slice with the platforms.
+        var capped = group.Id == ChatSources.Automations ? CronCapped : MessagingCapped;
+        return capped ? $"{group.Rows.Length}+" : $"{group.Rows.Length}";
+    }
+
+    /// <summary>The row with this id in either list.</summary>
+    public SessionRow? FindRow(string sessionId) =>
+        Rows.FirstOrDefault(r => r.Id == sessionId) ?? Sourced.FirstOrDefault(r => r.Id == sessionId);
+
     /// <summary>
     /// The size the card shows. A complete list counts itself; the gateway's total also counts hidden chats the
     /// list never returns (a card read "16" over an empty list), so it stands in only while the list is paged.
@@ -56,7 +76,7 @@ public sealed class SessionCatalog : IAsyncDisposable
 
     public ProfileSessions? Find(string profile) => Profiles.FirstOrDefault(p => p.Profile.Name == profile);
 
-    public SessionRow? FindRow(string profile, string sessionId) => Find(profile)?.Rows.FirstOrDefault(r => r.Id == sessionId);
+    public SessionRow? FindRow(string profile, string sessionId) => Find(profile)?.FindRow(sessionId);
 
     /// <summary>Lists the profiles, then loads every profile's first page in parallel.</summary>
     public async Task LoadAsync(CancellationToken ct = default)
@@ -171,7 +191,7 @@ public sealed class SessionCatalog : IAsyncDisposable
             Update(profile, s =>
             {
                 var next = page.NotModified ? s with { Loaded = true, Error = null }
-                    : s with { Rows = Merge(s.Rows, page.Rows), Truncated = page.Truncated, Total = page.Total, Loaded = true, Error = null };
+                    : s with { Rows = Merge(s.Rows, page.Rows), Sourced = Merge(s.Sourced, page.Sourced), MessagingCapped = page.MessagingCapped, CronCapped = page.CronCapped, Truncated = page.Truncated, Total = page.Total, Loaded = true, Error = null };
                 if (status is not null && !SameStatus(next.Status, status)) next = next with { Status = status.ToImmutableDictionary() };
                 return next;
             });

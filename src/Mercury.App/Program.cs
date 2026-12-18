@@ -20,6 +20,9 @@ var tabs = new TabStore();
 var persistence = options.Ephemeral ? null : new TabPersistence(tabs, TabPersistence.DefaultPath);
 persistence?.Attach();
 var layout = new ShellLayoutStore(options.Ephemeral ? null : ShellLayoutStore.DefaultPath);
+// One line per chat create / open / bind / submit / refusal (ids and source only), so a misdirected send can be traced.
+if (!options.Ephemeral)
+    ChatTrace.Sink = ChatTrace.FileSink(Path.Combine(Path.GetDirectoryName(ShellLayoutStore.DefaultPath)!, "chat-trace.log"));
 foreach (var session in options.Open) tabs.OpenSession(session, session.SessionId);
 
 var services = new ServiceCollection();
@@ -69,7 +72,7 @@ app.Ready += (_, _) =>
     {
         try
         {
-            Environment.ExitCode = await SelfCheck.RunAsync(window, gateway, tabs, layout, hub, options.ExpectGateway, options.LiveTurn, options.LiveApproval, provider.GetRequiredService<ChatWindows>()).ConfigureAwait(false);
+            Environment.ExitCode = await SelfCheck.RunAsync(window, gateway, tabs, layout, hub, options.ExpectGateway, options.LiveTurn, options.LiveApproval, provider.GetRequiredService<ChatWindows>(), pool).ConfigureAwait(false);
         }
         finally
         {

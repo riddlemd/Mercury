@@ -84,6 +84,7 @@ public static class SettingsCatalog
 
     private static string FooterNote(string id) => id switch
     {
+        Shell.FooterItems.Machine => "Which machine the shown chat is on, at the footer's far left.",
         Shell.FooterItems.AnthropicWeek => "Your plan's 7-day usage, when the chat's provider reports it.",
         Shell.FooterItems.AnthropicSession => "Your plan's 5-hour usage, when the chat's provider reports it.",
         Shell.FooterItems.Context => "How full the shown chat's context window is; click it for the breakdown.",

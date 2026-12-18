@@ -22,6 +22,7 @@
   @if (Expanded)
   {
     var rows = Visible();
+    var groups = Groups();
     <div class="session-list" data-sort="@SortList" data-sort-body>
       @foreach (var row in rows)
       {
@@ -34,7 +35,7 @@
       {
         <div class="session-placeholder"></div><div class="session-placeholder"></div>
       }
-      else if (rows.Count == 0)
+      else if (rows.Count == 0 && groups.Count == 0)
       {
         <p class="muted session-empty">@(Filter.Length > 0 ? "No matches" : "No chats yet")</p>
       }
@@ -47,6 +48,39 @@
         <button class="load-more" @onclick="OnLoadMore">Load more</button>
       }
     </div>
+    @* Messaging platforms and automations, each folded under the person's own chats (the user's pick, concept 2). *@
+    @foreach (var group in groups)
+    {
+      var key = ShellLayout.SourceGroupKey(ExpansionKey, group.Id);
+      var open = Filter.Length > 0 || Colors?.IsSourceGroupOpen(key) == true;
+      var working = group.Rows.Any(r => RowStatus(r) != SessionStatus.Idle);
+      var list = $"{SortList}#{group.Id}";
+      <div @key="group.Id" class="source-group @(open ? "open" : "")" data-source-group="@group.Id" data-sort-body>
+        <div class="source-head" role="button" tabindex="0" aria-expanded="@(open ? "true" : "false")"
+             title="@(open ? "Fold" : "Show") @group.Label chats" @onclick="() => OnToggleGroup.InvokeAsync(key)">
+          <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          <SourceBadge Source="@group.Id" />
+          <span class="source-label">@group.Label</span>
+          @if (working)
+          {
+            <span class="row-state spinner" aria-label="Working"></span>
+          }
+          <span class="source-meta" data-source-meta>@State.GroupCount(group) · @RelativeTime.Format(group.LastActive, Minute)</span>
+        </div>
+        @if (open)
+        {
+          <div class="session-list source-rows" data-sort="@list">
+            @foreach (var row in ManualOrder.Apply(group.Rows, r => r.Id, Colors?.OrderOf(list) ?? []).OrderByDescending(r => r.Pinned))
+            {
+              <SessionRowView @key="row.Id" Row="row" Status="RowStatus(row)"
+                              Active="ActiveSession == row.Ref" ShowSource="@(group.Id == ChatSources.Automations)"
+                              TimeLabel="@RelativeTime.Format(row.LastActive, Minute)" OnOpen="OnOpen"
+                              MenuOpen="MenuFor == row.Ref" OnActions="OnActions" Color="@Colors?.ColorOf(row.Ref)" />
+            }
+          </div>
+        }
+      </div>
+    }
   }
 </section>
 
@@ -70,12 +104,23 @@
     private string Initial => State.Profile.Label.Length > 0 ? char.ToUpperInvariant(State.Profile.Label[0]).ToString() : "?";
 
     // Pinned first, then the hand-picked order over the server's recency order; a filter matches title or preview.
-    private List<SessionRow> Visible() => [.. ManualOrder.Apply(State.Rows, r => r.Id, Order)
-        .Where(r => Filter.Length == 0 || r.DisplayTitle.Contains(Filter, StringComparison.CurrentCultureIgnoreCase)
-            || (r.Preview?.Contains(Filter, StringComparison.CurrentCultureIgnoreCase) ?? false))
-        .OrderByDescending(r => r.Pinned)];
+    private List<SessionRow> Visible() => [.. ManualOrder.Apply(State.Rows, r => r.Id, Order).Where(Matches).OrderByDescending(r => r.Pinned)];
 
-    private (ProfileSessions, bool, string, SessionRef?, DateTimeOffset, SessionRef?, IReadOnlyList<string>, object?, object?) _rendered;
+    // The source groups holding a match (all of them with no filter); a search also matches the sender and room.
+    private List<SourceGroup> Groups() => [.. ChatSources.Groups(State.Sourced.Where(Matches))];
+
+    private bool Matches(SessionRow r) => Filter.Length == 0
+        || r.DisplayTitle.Contains(Filter, StringComparison.CurrentCultureIgnoreCase)
+        || (r.Preview?.Contains(Filter, StringComparison.CurrentCultureIgnoreCase) ?? false)
+        || (ChatSources.PeopleLine(r)?.Contains(Filter, StringComparison.CurrentCultureIgnoreCase) ?? false);
+
+    /// <summary>This agent's key in the panel's saved state (bare on this device, <c>gateway/profile</c> on a remote).</summary>
+    [Parameter] public string ExpansionKey { get; set; } = "";
+
+    /// <summary>A source group's header was clicked: its key, to fold or unfold.</summary>
+    [Parameter] public EventCallback<string> OnToggleGroup { get; set; }
+
+    private (ProfileSessions, bool, string, SessionRef?, DateTimeOffset, SessionRef?, IReadOnlyList<string>, object?, object?, object?, object?) _rendered;
 
     /// <summary>The layout, for the chats' colours; a new layout (any change) repaints the card.</summary>
     [Parameter] public Mercury.Core.Shell.ShellLayout? Colors { get; set; }
@@ -92,7 +137,8 @@
     // A card re-renders only when what it shows moved: a profile whose state is unchanged costs nothing.
     protected override bool ShouldRender()
     {
-        var now = (State, Expanded, Filter, ActiveSession, Minute, MenuFor, Order, (object?)Colors?.SessionColors, (object?)SubagentBusy);
+        var now = (State, Expanded, Filter, ActiveSession, Minute, MenuFor, Order, (object?)Colors?.SessionColors, (object?)SubagentBusy,
+            (object?)Colors?.OpenSourceGroups, (object?)Colors?.Orders);
         if (now.Equals(_rendered)) return false;
         _rendered = now;
         return true;

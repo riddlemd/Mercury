@@ -95,17 +95,32 @@ public sealed class ChatHub : IDisposable
         var session = new ChatSession(channel, tab.Profile, tab.Session?.SessionId, tab.Profile == LaunchProfile, _hiddenSessions)
         {
             GatewayReadsLocalFiles = tab.Gateway == GatewayRegistry.LocalId,
+            TraceTag = $"{tabId}@{tab.Gateway}",
         };
         if (!_byTab.TryAdd(tabId, (session, tab.Gateway))) return _byTab[tabId].Session;
+        if (tab.Session is { } listed && Listing?.Invoke(listed) is { } row) session.ApplyListing(row);
         session.Changed += _ => NoteSubagents(tabId, session);
         session.Created += storedId =>
         {
             var created = new SessionRef(tab.Profile, storedId, tab.Gateway);
             if (_hiddenSessions) _hiddenCreated.Enqueue(created);
+            ChatTrace.Write("bind", session.TraceTag, tab.Profile, storedId, session.RuntimeId, null);
             store.BindSession(tabId, created);
         };
         SessionReady?.Invoke(tabId);
         return session;
+    }
+
+    /// <summary>Finds a chat's row in its machine's chats panel listing (source, origin, last model); set by the app.</summary>
+    public Func<SessionRef, Mercury.Core.Sessions.SessionRow?>? Listing { get; set; }
+
+    /// <summary><paramref name="gateway"/>'s listing changed: every open chat of that machine takes its fresh row.</summary>
+    public void ListingChanged(string gateway)
+    {
+        if (Listing is not { } find) return;
+        foreach (var (tabId, entry) in _byTab)
+            if (entry.Gateway == gateway && FindTab(tabId) is var (_, tab) && tab.Session is { } s && find(s) is { } row)
+                entry.Session.ApplyListing(row);
     }
 
     /// <summary>The tab was shown: make sure its transcript is loaded and it is attached.</summary>

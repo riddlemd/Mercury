@@ -97,7 +97,7 @@ public class FooterLayoutTests
     public void Given_no_choice_yet_When_the_footer_renders_Then_the_defaults_show()
     {
         // Given / When / Then
-        Assert.Equal(["anthropic-week", "context", "cache", "approvals"], new ShellLayout().FooterShown);
+        Assert.Equal(["machine", "anthropic-week", "context", "cache", "approvals"], new ShellLayout().FooterShown);
     }
 
     [Fact]
@@ -110,7 +110,7 @@ public class FooterLayoutTests
         var next = layout.ToggleFooterItem(FooterItems.Cache).ToggleFooterItem(FooterItems.AnthropicSession).ToggleFooterItem("nonsense");
 
         // Then
-        Assert.Equal(["anthropic-week", "context", "approvals", "anthropic-session"], next.FooterShown);
+        Assert.Equal(["machine", "anthropic-week", "context", "approvals", "anthropic-session"], next.FooterShown);
     }
 
     [Fact]
@@ -162,7 +162,7 @@ public class FooterLayoutTests
             var reloaded = new ShellLayoutStore(path);
 
             // Then
-            Assert.Equal(["context", "anthropic-week", "approvals"], reloaded.Layout.FooterShown);
+            Assert.Equal(["machine", "context", "anthropic-week", "approvals"], reloaded.Layout.FooterShown);
         }
         finally
         {
@@ -318,5 +318,184 @@ public class UsageMonitorTests
         // Then
         Assert.Equal(2, rpc.Calls);
         Assert.Equal(9, monitor.Get("local")![0].Windows[0].UsedPercent);
+    }
+}
+
+/// <summary>The footer's machine item, and how an item introduced later reaches footers people had already saved.</summary>
+public class FooterMachineTests
+{
+    private static string TempLayout(ShellLayout saved)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"mercury-layout-{Guid.NewGuid():N}.json");
+        File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(saved));
+        return path;
+    }
+
+    [Fact]
+    public void Given_a_footer_saved_before_the_machine_item_existed_When_the_app_starts_Then_it_joins_at_the_front_once_and_that_is_saved()
+    {
+        // Given
+        var path = TempLayout(new ShellLayout { Footer = ["context", "cache"] });
+
+        try
+        {
+            // When
+            var store = new ShellLayoutStore(path);
+            var onDisk = System.Text.Json.JsonSerializer.Deserialize<ShellLayout>(File.ReadAllText(path))!;
+
+            // Then
+            Assert.Equal(["machine", "context", "cache"], store.Layout.FooterShown);
+            Assert.Contains(FooterItems.Machine, onDisk.FooterSeen);
+            Assert.Equal(["machine", "context", "cache"], onDisk.FooterShown);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void Given_the_machine_item_was_offered_When_the_person_turns_it_off_and_restarts_Then_it_stays_off()
+    {
+        // Given
+        var path = TempLayout(new ShellLayout { Footer = ["context", "cache"] });
+
+        try
+        {
+            new ShellLayoutStore(path).Update(l => l.ToggleFooterItem(FooterItems.Machine));
+
+            // When
+            var reloaded = new ShellLayoutStore(path);
+
+            // Then
+            Assert.Equal(["context", "cache"], reloaded.Layout.FooterShown);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void Given_a_saved_footer_that_already_shows_the_machine_When_offered_Then_it_is_not_added_twice()
+    {
+        // Given
+        var layout = new ShellLayout { Footer = ["context", "machine"] };
+
+        // When
+        var next = layout.WithIntroducedFooterItems();
+
+        // Then
+        Assert.Equal(["context", "machine"], next.Footer!);
+        Assert.Contains(FooterItems.Machine, next.FooterSeen);
+        Assert.Same(next, next.WithIntroducedFooterItems());
+    }
+
+    [Fact]
+    public void Given_a_footer_still_on_the_defaults_When_offered_Then_only_the_offer_is_remembered()
+    {
+        // Given
+        var layout = new ShellLayout();
+
+        // When
+        var next = layout.WithIntroducedFooterItems();
+
+        // Then
+        Assert.Null(next.Footer);
+        Assert.Contains(FooterItems.Machine, next.FooterSeen);
+        Assert.Equal(FooterItems.Machine, next.FooterShown[0]);
+        Assert.Contains((FooterItems.Machine, "Machine"), FooterItems.All);
+    }
+
+    [Fact]
+    public void Given_no_layout_file_When_the_store_starts_Then_none_is_written_until_something_changes()
+    {
+        // Given
+        var path = Path.Combine(Path.GetTempPath(), $"mercury-layout-{Guid.NewGuid():N}.json");
+
+        // When
+        var store = new ShellLayoutStore(path);
+
+        // Then
+        Assert.False(File.Exists(path));
+        Assert.Contains(FooterItems.Machine, store.Layout.FooterSeen);
+    }
+
+    [Fact]
+    public void Given_no_chat_When_the_machine_badge_is_asked_for_Then_there_is_none()
+    {
+        // Given / When
+        var badge = MachineBadge.For(null, "default");
+
+        // Then
+        Assert.Null(badge);
+    }
+
+    [Fact]
+    public void Given_this_device_When_the_badge_is_built_Then_it_reads_this_device_and_names_the_agent_in_the_tooltip()
+    {
+        // Given
+        var host = new GatewayHost(GatewayRegistry.LocalId, "This device", null, null, null);
+
+        // When
+        var badge = MachineBadge.For(host, "coder");
+
+        // Then
+        Assert.Equal(new MachineBadge("This device", MachineBadge.Online, "This device · coder"), badge);
+    }
+
+    [Fact]
+    public async Task Given_remotes_in_each_state_When_badges_are_built_Then_the_dot_follows_the_chats_panel_header()
+    {
+        // Given
+        var refused = new GatewayHost("studio", "Studio", null, null, "token refused");
+        // A dial in flight reads Connecting from its first moment; it is cancelled after the read.
+        using var stop = new CancellationTokenSource();
+        var dialingService = new GatewayService(new GatewayTarget.Remote(new Uri("http://10.255.255.1:9"), "t"));
+        var dialTask = dialingService.ConnectAsync(stop.Token);
+        var dialing = new GatewayHost("studio", "Studio", dialingService, null, null);
+        // Nothing listens on port 1: the dial is refused at once and the service reads Failed.
+        var failed = new GatewayService(new GatewayTarget.Remote(new Uri("http://127.0.0.1:1"), "t"));
+        await failed.ConnectAsync();
+        var down = new GatewayHost("studio", "Studio", failed, null, null);
+
+        // When
+        var states = new[] { refused, dialing, down }.Select(h => MachineBadge.For(h, "default")!.State).ToList();
+
+        await stop.CancelAsync();
+        try { await dialTask; } catch (OperationCanceledException) { }
+
+        // Then
+        Assert.Equal([MachineBadge.Offline, MachineBadge.Connecting, MachineBadge.Offline], states);
+        Assert.Equal(GatewayState.Failed, failed.State);
+    }
+
+    [Fact]
+    public async Task Given_a_connected_machine_listing_the_agent_When_the_badge_is_built_Then_it_is_online_and_uses_the_agents_label()
+    {
+        // Given
+        var transport = new FakeTransport();
+        transport.AutoAnswer(f => f["method"]?.GetValue<string>() == "profiles.list"
+            ? System.Text.Json.Nodes.JsonNode.Parse("""{"profiles":[{"name":"default","path":"/h","is_default":true,"ui_meta":{"hermes-bots":{"title":"Helper"}}}]}""")
+            : new System.Text.Json.Nodes.JsonObject());
+        transport.PushReady();
+        var connector = new GatewayConnector(null,
+            ensure: (_, _) => Task.FromResult(new GatewayEnsureResult
+            {
+                State = "ready",
+                Endpoint = new GatewayEndpoint { ApiOrigin = "http://127.0.0.1:1", InstanceId = "i", ProfileId = "/p", RuntimeProtocol = 1, Capabilities = ["session-authority-v1"] },
+            }),
+            dialLocal: (_, _) => Task.FromResult<IMessageTransport>(transport));
+        var service = new GatewayService(new GatewayTarget.Local(), connector);
+        await using var chats = new Mercury.Core.Sessions.ChatsService(service, new Mercury.Core.Tabs.TabStore(), gatewayId: "studio");
+        await service.ConnectAsync();
+        for (var i = 0; i < 200 && chats.Catalog?.Find("default") is null; i++) await Task.Delay(10);
+        var host = new GatewayHost("studio", "Studio", service, chats, null);
+
+        // When
+        var badge = MachineBadge.For(host, "default");
+
+        // Then
+        Assert.Equal(new MachineBadge("Studio", MachineBadge.Online, "Studio · Helper"), badge);
     }
 }

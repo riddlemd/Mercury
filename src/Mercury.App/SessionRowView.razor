@@ -1,4 +1,4 @@
-<div class="session-row @(Active ? "active" : "") @(Row.Unread ? "unread" : "") @(MenuOpen ? "menu-open" : "")" role="button" tabindex="0"
+<div class="session-row @(ChatSources.PeopleLine(Row) is null ? "" : "two-line") @(Active ? "active" : "") @(Row.Unread ? "unread" : "") @(MenuOpen ? "menu-open" : "")" role="button" tabindex="0"
      data-session="@Row.Id" title="@Row.DisplayTitle" data-sort-item="@Row.Id" data-sort-handle data-sort-band="@(Row.Pinned ? "pinned" : "")" @onclick="() => OnOpen.InvokeAsync(Row)"
      @oncontextmenu="e => OnActions.InvokeAsync((Row, e.ClientX, e.ClientY))" @oncontextmenu:preventDefault>
   @switch (Status)
@@ -15,7 +15,19 @@
       <span class="row-state @(Color is null ? "" : "colored")" style="@(Color is null ? null : $"background-color: {Color}")"></span>
       break;
   }
-  <span class="row-title">@Row.DisplayTitle</span>
+  @if (ShowSource && Row.Source is { } source)
+  {
+    <SourceBadge Source="@source" />
+  }
+  @if (ChatSources.PeopleLine(Row) is { } people)
+  {
+    @* Concept 7's people-first line: who started the conversation, the platform and the room. *@
+    <span class="row-text"><span class="row-title">@Row.DisplayTitle</span><span class="row-people" data-people>@people</span></span>
+  }
+  else
+  {
+    <span class="row-title">@Row.DisplayTitle</span>
+  }
   @if (Row.Compacted)
   {
     @* Came out of a compaction: the footer meter's layers glyph (the listing's continuation_kind "compression"). *@
@@ -47,6 +59,9 @@
     [Parameter] public bool MenuOpen { get; set; }
     [Parameter] public string? Color { get; set; }
 
+    /// <summary>Leads the row with its source's badge (inside Automations).</summary>
+    [Parameter] public bool ShowSource { get; set; }
+
     private string Meta => Status switch
     {
         SessionStatus.Working or SessionStatus.Starting => "Working",
@@ -61,11 +76,11 @@
         _ => "",
     };
 
-    private (SessionRow, SessionStatus, bool, string, bool, string?) _rendered;
+    private (SessionRow, SessionStatus, bool, string, bool, string?, bool) _rendered;
 
     protected override bool ShouldRender()
     {
-        var now = (Row, Status, Active, TimeLabel, MenuOpen, Color);
+        var now = (Row, Status, Active, TimeLabel, MenuOpen, Color, ShowSource);
         if (now.Equals(_rendered)) return false;
         _rendered = now;
         return true;

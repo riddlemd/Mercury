@@ -32,10 +32,27 @@ public sealed record SessionRow(
     /// (the listing's <c>continuation_kind: "compression"</c>), not a fresh chat and not a branch.
     /// </summary>
     public bool Compacted { get; init; }
+
+    /// <summary>The model the chat last ran on (the listing's <c>model</c>); a chat whose agent isn't loaded reports no
+    /// route until a turn runs, so this is what its model picker shows meanwhile (Hermes desktop's <c>session.model</c>).</summary>
+    public string? Model { get; init; }
+
+    /// <summary>The conversation a messaging chat belongs to (the listing's <c>origin_json</c>); null for app chats.</summary>
+    public ChatOrigin? Origin { get; init; }
 }
 
-/// <summary>One sidebar fetch for a profile: rows newest first, or <see cref="NotModified"/>.</summary>
-public sealed record SidebarPage(IReadOnlyList<SessionRow> Rows, string? ETag, bool NotModified, bool Truncated, int? Total);
+/// <summary>One sidebar fetch for a profile: the person's own chats newest first (<paramref name="Rows"/>), the
+/// messaging and automation chats (<paramref name="Sourced"/>), or <see cref="NotModified"/>.</summary>
+public sealed record SidebarPage(IReadOnlyList<SessionRow> Rows, string? ETag, bool NotModified, bool Truncated, int? Total)
+{
+    public IReadOnlyList<SessionRow> Sourced { get; init; } = [];
+
+    /// <summary>The messaging slice came back full: some platform may hold more chats than are listed.</summary>
+    public bool MessagingCapped { get; init; }
+
+    /// <summary>The cron slice came back full: older runs exist beyond the ones listed.</summary>
+    public bool CronCapped { get; init; }
+}
 
 /// <summary>Where the catalog reads from; the gateway in the app, a fake in tests.</summary>
 public interface ISessionSource

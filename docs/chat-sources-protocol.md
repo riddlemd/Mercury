@@ -1,0 +1,75 @@
+# Chat sources, messaging-origin chats and old-chat metadata
+
+How Mercury shows every chat source Hermes desktop shows, what happens inside a chat that belongs to a messaging
+room, and what an old chat shows before its agent reports. Sources are Hermes's `apps/desktop/src` (Electron),
+`gateway/`, `hermes_cli/web_routers/profiles.py` and `persistence/`.
+
+## 1. Which chats the sidebar read returns
+
+One batched `GET /api/profiles/sessions/sidebar` per profile returns three slices (`profiles.py`
+`_sidebar_sessions_payload`). Mercury asks exactly what Electron asks (`app/session/hooks/use-session-list-actions.ts`):
+
+| slice | Electron's parameters | holds |
+|---|---|---|
+| recents | `recents_exclude = acp,cron,kanban,oneshot,subagent,tool` + every messaging id (`sidebarExcludedSources()`) | the person's own chats (desktop, gui, cli, tui, local, custom sources) |
+| cron | `cron_limit=50` (`CRON_SECTION_LIMIT`); the server's implicit `source=cron` | cron runs |
+| messaging | `messaging_limit=100` (`MESSAGING_SECTION_LIMIT`), `messaging_exclude = cron` + `LOCAL_SESSION_SOURCE_IDS` | messaging platforms; Electron keeps only `isMessagingSource` rows |
+
+`acp`, `kanban`, `oneshot`, `subagent` and `tool` rows appear in no slice, so no chat list in Electron shows them
+(kanban workers live on the board, subagents in their parent). Mercury excludes exactly those.
+
+`MESSAGING_SESSION_SOURCE_IDS` and the labels/colours are in `lib/session-source.ts` and
+`app/messaging/platform-icon.tsx`; Mercury's copy is `Mercury.Core.Sessions.ChatSources`. `profiles_usage[p].sessions`
+counts with the recents exclusions, so an agent card's count is its own chats only.
+
+Each row carries the stored session columns (`persistence/conversation/sessions.py` `SESSION_ROW_COLUMNS`) minus
+`system_prompt`/`model_config`: among them `source`, `model` (the model it last ran on), `chat_type`, `user_id`,
+`display_name` and `origin_json`, the gateway's `SessionSource.to_dict()` (`gateway/session.py`):
+`{platform, chat_id, chat_name, chat_type, user_id, user_name, thread_id, chat_topic, …}`. `user_name` is who started
+the conversation; ids (room, user, thread) are never shown.
+
+## 2. How the panel shows them (the user's pick: concept 2)
+
+Under each agent: its own chats as before, then one folded group per messaging platform (label + badge as Electron,
+newest platform first) and a "Webhooks" group (webhook-started chats, its own section as in the reference), then "Automations" (cron runs) last. A header shows the count
+(`100+` when that slice came back full) and the newest activity. Groups start folded; open groups are saved in
+`ShellLayout.OpenSourceGroups` by `profileKey#group` (`gateway/profile` for remotes). Rows keep every row behaviour
+(open as tab, menus); dragging reorders within the group only (`chats:<device>/<profile>#<group>`). A messaging row
+shows a second line `user_name · Platform #room` (concept 7) built from `origin_json` only. A messaging chat's tab shows
+its platform badge.
+
+## 3. Inside a messaging-origin chat
+
+* `gateway/session_ingress.py` builds every inbound turn with `source=live.source`, the stored origin. A
+  `prompt.submit` from Mercury into such a chat runs as the original sender (`[name] …` in the agent's context) and the
+  reply is posted to the room/thread.
+* In a shared room every message is stored as a user row labelled `[Name] text` (`gateway/session.py`
+  `label_shared_sender`; Slack: `[Name | Slack user <@id>] text`). Mercury draws such rows, in messaging chats only, as
+  that sender's message (left, neutral, `name · Platform`), never as the person's bubble.
+* Agent relays (`Message from 🤖 name (@handle): …`, legacy `[Message from agent 'name'] …`) become a quiet
+  "Message from name" note in any chat (Electron `AGENT_MESSAGE_RE`, `thread/user-message.tsx`).
+* The composer is replaced by a notice: "This chat belongs to the <Platform> conversation <room> (thread). Messages sent
+  here go out as <sender> and replies are posted there." with **Continue privately** and **Send anyway** (reveals the
+  composer for that chat until the tab closes).
+* Continue privately tries `session.mutate {operation:"branch"}` through the latest reply. Hermes branches only chats
+  with a local copy policy (`persistence/sqlite/authority/_mutation_publish.py` `branch_in_transaction` reads
+  `gateway.local_policy.v1:<id>`, which only local chats have), so for a messaging chat it refuses with
+  `runtime_coordination_required`; Mercury then opens a new chat with the same agent whose composer names the
+  conversation it continues.
+* `ChatSession` refuses any send into a messaging chat (listing source or snapshot `info.source`) unless the person chose
+  Send anyway: the prompt bubble shows why and nothing reaches the gateway. A chat that began as a new chat submits only
+  to the session its own `session.create` returned.
+* Every create, open, bind, submit and refusal writes one line (tab, profile, stored id, runtime id, source; no text) to
+  `chat-trace.log` in Mercury's app-support folder (`ChatTrace`, not in headless runs).
+
+## 4. Old chats: model, effort, cache before the agent reports
+
+`session.resume` on a chat whose agent isn't loaded returns the transcript, and for a platform lane an `info` holding
+only `desktop_protocol` (`gateway/session_controls.py` `_resume_local_info`), so no model, effort or usage.
+
+* Model: the listing row's `model` until a `session.info` names one (Electron `session-row.tsx` uses `session.model`).
+* Effort: `config.get {key:"reasoning"}` with no session (the profile's `agent.reasoning_effort`), shown italic with the
+  tooltip "Agent default until this chat reports its own" (Electron shows a spinner while `reasoningEffortPending`).
+* Cache: Electron hides the item while `cache_warm_until` is unknown (`app/shell/prompt-cache-statusbar.tsx`). Mercury
+  shows Electron's "Cache cold" (and its cold tooltip) when nothing is reported and the chat has been idle longer than
+  the longest cache tier Hermes knows (12 h, `agent/prompt_caching.py` `TTL_SECONDS`), when cold is certain.

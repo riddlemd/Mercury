@@ -17,6 +17,7 @@
            @ondragstart="() => _dragging = tab.Id" @ondragend="() => _dragging = null"
            @ondragover="() => DragOver(index)" @ondrop="() => Drop(index)">
         <TabStatus TabId="tab.Id" Color="@Layout.Layout.ColorOf(tab.Session)" />
+        <TabSourceBadge TabId="tab.Id" />
         <span class="tab-title">@tab.Title</span>
         <button class="tab-close" title="Close (⌘W)" aria-label="Close tab" @onclick:stopPropagation @onclick="() => Tabs.Close(tab.Id)">
           <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg>

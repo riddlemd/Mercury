@@ -3,16 +3,23 @@
 @inject ChatHub Hub
 @inject ShellLayoutStore Layout
 @inject UsageMonitor Usage
+@inject GatewayPool Pool
 @inject IJSRuntime JS
 
 @* Spans the whole window, under the panel and the chat. The gauges are the active chat's (the plan limits its
    machine's); right-click picks which show, and they drag left/right to reorder (mercury.js). *@
 <footer class="statusbar" @oncontextmenu="OpenItemsMenu" @oncontextmenu:preventDefault>
-  <span class="spacer"></span>
   <span class="footer-items" data-sort="@ShellLayout.FooterList" data-sort-axis="x">
     @foreach (var id in Layout.Layout.FooterShown)
     {
-      @if (id == FooterItems.Context && _meter?.ContextPercent is { } pct)
+      @if (id == FooterItems.Machine && _session is not null && MachineBadge.For(Pool.Find(_gateway), _profile) is { } machine)
+      {
+        @* Which machine this chat is on, named as the chats panel's group header; first, it sits at the far left. *@
+        <span @key="id" class="footer-item machine" data-sort-item="@id" data-sort-handle data-machine="@_gateway" title="@machine.Tooltip">
+          <span class="machine-dot @machine.State"></span>@machine.Name
+        </span>
+      }
+      else if (id == FooterItems.Context && _meter?.ContextPercent is { } pct)
       {
         <span @key="id" class="footer-item context-picker" data-sort-item="@id" data-sort-handle data-popup-open="@(_contextPanel ? "" : null)">
           <button class="popup-close" data-popup-close hidden @onclick="() => _contextPanel = false"></button>
@@ -44,6 +51,16 @@
           <span class="meter cache @(left > 0 ? "warm" : "cold")" title="@CacheTitle(_meter, left)">
             <span class="cache-dot"></span>
             @(left > 0 ? $"Cache warm · {Clock(left)}" : "Cache cold")
+          </span>
+        </span>
+      }
+      else if (id == FooterItems.Cache && _coldByAge)
+      {
+        @* No cache window reported (the chat's agent isn't loaded) and idle longer than any cache lives: certainly cold. *@
+        <span @key="id" class="footer-item" data-sort-item="@id" data-sort-handle>
+          <span class="meter cache cold" data-cache="idle" title="@IdleColdTitle">
+            <span class="cache-dot"></span>
+            Cache cold
           </span>
         </span>
       }
@@ -128,7 +145,12 @@
     private bool _menu;
     private bool _contextPanel;
     private bool _turnLive;
+    private bool _coldByAge;
     private (double X, double Y)? _itemsMenu;
+
+    // Hermes desktop's promptCacheColdTitle, and why Mercury knows it is cold without a reported window.
+    private const string IdleColdTitle = "Prompt cache is cold — your next message re-processes the whole prompt at full price. "
+        + "This chat has been idle longer than any prompt cache lasts.";
     private ElementReference _itemsMenuEl;
     private bool _fitMenu;
     private Timer? _clock;
@@ -140,6 +162,7 @@
         Hub.SessionReady += OnReady;
         Layout.Changed += OnLayout;
         Usage.Changed += OnUsage;
+        Pool.Changed += OnPool;
         Bind();
         // Only the cache countdown moves by the second; a tick re-renders the footer alone, and only while it is warm.
         _clock = new Timer(_ => { if (_meter?.CacheSecondsLeft(DateTimeOffset.Now) > 0) InvokeAsync(StateHasChanged); }, null, 1000, 1000);
@@ -156,6 +179,9 @@
     }
 
     private void OnLayout() => InvokeAsync(StateHasChanged);
+
+    // A remote connecting or dropping moves the machine item's dot.
+    private void OnPool() => InvokeAsync(StateHasChanged);
 
     private void OnUsage(string gateway)
     {
@@ -176,6 +202,7 @@
         _contextPanel = false;
         _profile = next?.Profile ?? "";
         _meter = next?.Meter;
+        _coldByAge = next?.CacheColdByAge(DateTimeOffset.Now) ?? false;
         _turnLive = next?.TurnLive ?? false;
         if (next is not null) next.Changed += OnSession;
         return true;
@@ -191,8 +218,9 @@
         var liveMoved = _turnLive != live && _contextPanel;
         _turnLive = live;
         var meter = _session?.Meter;
-        if (meter == _meter && !liveMoved) return;
-        _meter = meter;
+        var cold = _session?.CacheColdByAge(DateTimeOffset.Now) ?? false;
+        if (meter == _meter && cold == _coldByAge && !liveMoved) return;
+        (_meter, _coldByAge) = (meter, cold);
         InvokeAsync(StateHasChanged);
     }
 
@@ -208,7 +236,7 @@
     {
         FooterItems.AnthropicWeek or FooterItems.AnthropicSession when LimitFor(id) is null =>
             Usage.Get(_gateway) is null ? "not read yet" : "not reported for this machine",
-        FooterItems.Context or FooterItems.Cache or FooterItems.Approvals when _session is null => "shows with a chat open",
+        FooterItems.Machine or FooterItems.Context or FooterItems.Cache or FooterItems.Approvals when _session is null => "shows with a chat open",
         _ => null,
     };
 
@@ -265,6 +293,7 @@
         Hub.SessionReady -= OnReady;
         Layout.Changed -= OnLayout;
         Usage.Changed -= OnUsage;
+        Pool.Changed -= OnPool;
         if (_session is not null) _session.Changed -= OnSession;
         _clock?.Dispose();
         _minute?.Dispose();

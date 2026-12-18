@@ -1,0 +1,27 @@
+namespace Mercury.Core.Gateway;
+
+/// <summary>The footer's machine item for the active chat: the machine's name as the chats panel's group header shows
+/// it, its connection state (the header's dot), and a tooltip naming machine and agent.</summary>
+public sealed record MachineBadge(string Name, string State, string Tooltip)
+{
+    public const string Online = "online";
+    public const string Connecting = "connecting";
+    public const string Offline = "offline";
+
+    /// <summary>The badge for a chat on <paramref name="host"/> with <paramref name="profile"/>; null when the chat's
+    /// machine isn't known (no chat open).</summary>
+    public static MachineBadge? For(GatewayHost? host, string profile)
+    {
+        if (host is null) return null;
+        var state = host switch
+        {
+            { Problem: not null } => Offline,
+            { Chats.Catalog: not null } => Online,
+            { Service.State: GatewayState.Failed or GatewayState.Disconnected } when !host.IsLocal => Offline,
+            { IsLocal: false } => Connecting,
+            _ => Online,
+        };
+        var agent = host.Chats?.Catalog?.Find(profile)?.Profile.Label ?? profile;
+        return new MachineBadge(host.Label, state, $"{host.Label} · {agent}");
+    }
+}

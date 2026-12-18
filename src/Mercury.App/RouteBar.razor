@@ -39,7 +39,7 @@
 
   <span class="route-picker" data-popup-open="@(_open == Menu.Effort ? "" : null)">
     <button class="popup-close" data-popup-close hidden @onclick="Close"></button>
-    <button class="route-button" data-route="effort" title="@EffortTitle" @onclick="ToggleEffort" disabled="@(Session is null || !Reasons)">
+    <button class="route-button @(Provisional ? "provisional" : "")" data-route="effort" title="@EffortTitle" @onclick="ToggleEffort" disabled="@(Session is null || !Reasons)">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.4 1 1.1 1 1.8V16h5v-.3c0-.7.4-1.4 1-1.8A6 6 0 0 0 12 3z"/></svg>
       <span>@EffortText</span>
       <svg class="caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
@@ -49,7 +49,7 @@
       <span class="route-menu effort" role="menu">
         @foreach (var level in ModelCatalog.Efforts)
         {
-          var current = level == (Session?.Effort ?? "medium");
+          var current = level == ShownEffort;
           <button role="menuitemradio" aria-checked="@current" class="@(current ? "current" : "")" data-effort="@level" @onclick="() => PickEffort(level)">
             <span>@ModelCatalog.EffortLabel(level)</span>
           </button>
@@ -77,10 +77,23 @@
     // The pick, with the level the route really sends when it differs (the reference client's "XHigh→Max").
     private string EffortText =>
         !Reasons ? "No reasoning"
-        : Session?.EffortWire is { } wire && wire != Session.Effort ? $"{ModelCatalog.EffortLabel(Session.Effort)}→{ModelCatalog.EffortLabel(wire)}"
-        : ModelCatalog.EffortLabel(Session?.Effort ?? "medium");
+        : Session?.EffortWire is { } wire && Session.Effort is { } effort && wire != effort ? $"{ModelCatalog.EffortLabel(effort)}→{ModelCatalog.EffortLabel(wire)}"
+        : ShownEffort is { } shown ? ModelCatalog.EffortLabel(shown) : "Effort";
 
-    private string EffortTitle => Reasons ? "Reasoning effort for this chat" : "This model has no reasoning effort";
+    // The chat's own level; until it reports one, the agent's default (Hermes desktop's reasoningEffortPending), never a
+    // guessed "Medium".
+    private string? ShownEffort => Session?.Effort ?? Session?.DefaultEffort;
+
+    private bool Provisional => Reasons && Session is { EffortPending: true };
+
+    private string EffortTitle => !Reasons ? "This model has no reasoning effort"
+        : Provisional ? "Agent default until this chat reports its own" : "Reasoning effort for this chat";
+
+    // A chat that hasn't reported its effort (a new chat, an old one whose agent isn't loaded) shows the agent's default.
+    protected override void OnParametersSet()
+    {
+        if (Session is { EffortPending: true, DefaultEffort: null }) _ = Session.LoadDefaultEffortAsync();
+    }
 
     private async Task ToggleModels()
     {

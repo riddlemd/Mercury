@@ -151,6 +151,7 @@ Response (`SidebarSessionsResponse`, `sessions.ts:216-267`; built at `profiles.p
 ```
 
 A total failure replaces the slices with "failed load" slices: no `sessions` key plus `failed:true, retry:true`. Do not render that as "No sessions yet" (`profiles.py:778-790`, `sessions.ts:224-228`).
+Which sources go in which slice, what Mercury asks for, and how the panel groups them: `docs/chat-sources-protocol.md`.
 Older backends 404 this route; Electron then falls back to three `GET /api/profiles/sessions?limit&offset&min_messages&archived&order&profile&source&exclude_sources` calls (`sessions.ts:180-209,296-342`, remembered per connection `:288`).
 
 ### B.2 Row shape: `SessionInfo` (`apps/desktop/src/types/hermes.ts:657-780`; stamped by `_tag_rows`, `profiles.py:187-198`)

@@ -9,6 +9,8 @@ internal sealed class FakeSessionSource : ISessionSource
 {
     public List<ProfileInfo> Profiles { get; } = [];
     public ConcurrentDictionary<string, List<SessionRow>> Rows { get; } = new();
+    public ConcurrentDictionary<string, List<SessionRow>> Sourced { get; } = new();
+    public bool MessagingCapped { get; set; }
     public ConcurrentDictionary<string, Dictionary<string, SessionStatus>> Status { get; } = new();
     public ConcurrentDictionary<string, int> Fetches { get; } = new();
     public ConcurrentDictionary<string, int> LastLimit { get; } = new();
@@ -40,7 +42,11 @@ internal sealed class FakeSessionSource : ISessionSource
         if (Failing.Contains(profile.Name)) throw new InvalidOperationException("boom");
         var tag = string.Join(",", rows.Select(r => r.Id + r.Title));
         if (etag == tag && !NeverNotModified) return new SidebarPage([], tag, true, false, null);
-        return new SidebarPage([.. rows.Take(limit)], tag, false, rows.Count > limit, rows.Count);
+        return new SidebarPage([.. rows.Take(limit)], tag, false, rows.Count > limit, rows.Count)
+        {
+            Sourced = Sourced.TryGetValue(profile.Name, out var sourced) ? [.. sourced] : [],
+            MessagingCapped = MessagingCapped,
+        };
     }
 
     /// <summary>Answers in full even when the ETag still holds, as a server without ETags does.</summary>

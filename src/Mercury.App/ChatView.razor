@@ -90,7 +90,28 @@
     {
       <div class="composer-notice">@problem</div>
     }
-    <div class="composer @(_turnLive ? "busy" : "")">
+    @if (_session?.ComposerGuarded == true && _session.MessagingPlatform is { } platform)
+    {
+      @* A messaging-origin chat: anything sent here goes out to the room as its original sender (the gateway runs every
+         turn under the chat's stored origin), so the composer waits behind this notice. *@
+      <div class="messaging-guard" role="note" data-messaging-guard="@platform">
+        <SourceBadge Source="@platform" />
+        <div class="guard-body">
+          <p class="guard-text">@_session.GuardText</p>
+          <div class="guard-actions">
+            <button type="button" class="btn primary" data-guard="private" @onclick="ContinuePrivately" disabled="@_guardBusy">
+              @(_guardBusy ? "Opening…" : "Continue privately")
+            </button>
+            <button type="button" class="ghost-button" data-guard="send-anyway" @onclick="SendAnyway" disabled="@_guardBusy">Send anyway</button>
+          </div>
+          @if (_guardProblem is { } guardProblem)
+          {
+            <p class="guard-problem" role="alert">@guardProblem</p>
+          }
+        </div>
+      </div>
+    }
+    <div class="composer @(_turnLive ? "busy" : "") @(_session?.ComposerGuarded == true ? "guarded" : "")">
       @if (_restored)
       {
         @* The message a chat that went away was holding, now in this new chat (the reference client's notice). *@
@@ -331,6 +352,43 @@
     }
 
     private void Retry() => _ = _session?.OpenAsync();
+
+    private bool _guardBusy;
+    private string? _guardProblem;
+
+    // "Send anyway": this chat's composer shows until the tab closes.
+    private void SendAnyway()
+    {
+        _session?.AllowSendAnyway();
+        _refocus = true;
+        _dirty = true;
+    }
+
+    // "Continue privately": a branch of this chat as a normal app chat in a new tab; when Hermes can't copy a messaging
+    // chat, a new chat with the same agent, its composer naming the conversation it continues.
+    private async Task ContinuePrivately()
+    {
+        if (_session is null || _tab is null) return;
+        (_guardBusy, _guardProblem, _dirty) = (true, null, true);
+        StateHasChanged();
+        var result = await _session.ContinuePrivatelyAsync();
+        (_guardBusy, _dirty) = (false, true);
+        if (result.Branch is { } child)
+        {
+            var title = Tabs.Find(TabId)?.Title ?? _tab.Title;
+            Tabs.OpenSession(new SessionRef(_tab.Profile, child, _tab.Gateway), $"{title} (private)");
+        }
+        else if (result.NewChatDraft is { } draft)
+        {
+            var created = Tabs.NewChat(_tab.Profile, gateway: _tab.Gateway);
+            Tabs.SetDraft(created.Id, draft);
+        }
+        else
+        {
+            _guardProblem = result.Problem;
+        }
+        StateHasChanged();
+    }
 
     private void Stop() => _ = _session?.InterruptAsync();
 

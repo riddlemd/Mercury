@@ -11,8 +11,12 @@ namespace Mercury.Core.Sessions;
 /// </summary>
 public sealed class GatewaySessionSource(GatewayChannel channel, IRestClient http, string gateway = GatewayRegistry.LocalId) : ISessionSource
 {
-    /// <summary>Not conversations: tool integrations, one-shot runs and sub-agents (the reference client hides the same).</summary>
-    internal const string ExcludedSources = "acp,kanban,oneshot,subagent,tool";
+    /// <summary>The batched sidebar read the reference client makes: recents without cron and messaging (they arrive in
+    /// their own slices), the cron slice and the messaging slice. acp, kanban, oneshot, subagent and tool rows are in none.</summary>
+    internal static string SidebarQuery(string profile, int limit) =>
+        $"/api/profiles/sessions/sidebar?recents_profile={Uri.EscapeDataString(profile)}&recents_limit={limit}"
+        + $"&recents_exclude={ChatSources.RecentsExclude}&cron_limit={ChatSources.CronLimit}"
+        + $"&messaging_limit={ChatSources.MessagingLimit}&messaging_exclude={ChatSources.MessagingExclude}";
 
     public async Task<IReadOnlyList<ProfileInfo>> ListProfilesAsync(CancellationToken ct)
     {
@@ -22,9 +26,7 @@ public sealed class GatewaySessionSource(GatewayChannel channel, IRestClient htt
 
     public async Task<SidebarPage> ListSessionsAsync(ProfileInfo profile, int limit, string? etag, CancellationToken ct)
     {
-        var name = Uri.EscapeDataString(profile.Name);
-        var path = $"/api/profiles/sessions/sidebar?recents_profile={name}&recents_limit={limit}&recents_exclude={ExcludedSources}&cron_limit=1&messaging_limit=1";
-        var response = await http.GetAsync(path, profile.Home, etag, ct).ConfigureAwait(false);
+        var response = await http.GetAsync(SidebarQuery(profile.Name, limit), profile.Home, etag, ct).ConfigureAwait(false);
         return response.NotModified
             ? new SidebarPage([], response.ETag, true, false, null)
             : ParseSidebar(response.Body, profile.Name, gateway) with { ETag = response.ETag };
@@ -59,10 +61,29 @@ public sealed class GatewaySessionSource(GatewayChannel channel, IRestClient htt
         if (recents?["failed"]?.GetValueKind() == JsonValueKind.True)
             throw new GatewayRpcException("sessions/sidebar", null, Str(body?["profiles_failed"]?[profile] as JsonObject, "error") ?? "load_failed");
         var rows = new List<SessionRow>();
-        foreach (var row in recents?["sessions"] as JsonArray ?? [])
+        var sourced = new List<SessionRow>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        // The person's own chats; a messaging row the broad exclude missed goes to its group instead (as the reference).
+        foreach (var row in ParseRows(recents?["sessions"], profile, gateway))
+            if (seen.Add(row.Id)) (ChatSources.IsMessaging(row.Source) ? sourced : rows).Add(row);
+        foreach (var row in ParseRows(body?["cron"]?["sessions"], profile, gateway).Concat(ParseRows(body?["messaging"]?["sessions"], profile, gateway)))
+            if (ChatSources.GroupOf(row.Source) is not null && seen.Add(row.Id)) sourced.Add(row);
+        var truncated = recents?["profiles_truncated"]?[profile]?.GetValueKind() == JsonValueKind.True;
+        var total = Int(recents?["profiles_usage"]?[profile]?["sessions"]);
+        return new SidebarPage(rows, null, false, truncated, total)
+        {
+            Sourced = sourced,
+            MessagingCapped = (body?["messaging"]?["sessions"] as JsonArray)?.Count >= ChatSources.MessagingLimit,
+            CronCapped = (body?["cron"]?["sessions"] as JsonArray)?.Count >= ChatSources.CronLimit,
+        };
+    }
+
+    private static IEnumerable<SessionRow> ParseRows(JsonNode? sessions, string profile, string gateway)
+    {
+        foreach (var row in sessions as JsonArray ?? [])
         {
             if (row is not JsonObject r || Str(r, "id") is not { Length: > 0 } id) continue;
-            rows.Add(new SessionRow(
+            yield return new SessionRow(
                 Profile: Str(r, "profile") ?? profile, Id: id,
                 Title: Str(r, "title"), Preview: Str(r, "preview"), Source: Str(r, "source"),
                 LastActive: Unix(r["last_active"] ?? r["started_at"]),
@@ -72,11 +93,10 @@ public sealed class GatewaySessionSource(GatewayChannel channel, IRestClient htt
             {
                 Gateway = gateway,
                 Compacted = Str(r, "continuation_kind") == "compression",
-            });
+                Model = First(Str(r, "model")),
+                Origin = ChatSources.IsMessaging(Str(r, "source")) ? ChatOrigin.Parse(Str(r, "origin_json")) : null,
+            };
         }
-        var truncated = recents?["profiles_truncated"]?[profile]?.GetValueKind() == JsonValueKind.True;
-        var total = Int(recents?["profiles_usage"]?[profile]?["sessions"]);
-        return new SidebarPage(rows, null, false, truncated, total);
     }
 
     internal static IReadOnlyDictionary<string, SessionStatus> ParseActive(JsonNode? result)
