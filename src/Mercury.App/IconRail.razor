@@ -11,7 +11,7 @@
   <button class="rail-button" disabled title="Skills (coming)"><svg viewBox="0 0 24 24"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9z"/></svg></button>
   <button class="rail-button" disabled title="Schedules (coming)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></button>
   <div class="rail-spacer"></div>
-  <button class="rail-button" disabled title="Settings (coming)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg></button>
+  <button id="rail-settings" class="rail-button @(Layout.Layout.Section == ShellSection.Settings ? "active" : "")" title="Settings (⌘,)" aria-label="Settings" @onclick="OpenSettings"><svg viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>
 </nav>
 
 @code {
@@ -19,11 +19,18 @@
 
     private void OpenAgents() => Layout.Update(l => l with { Section = ShellSection.Agents });
 
+    // The gear toggles Settings; leaving the Agents page for it asks first when instructions are unsaved.
+    private void OpenSettings()
+    {
+        if (Layout.Layout.Section == ShellSection.Settings) { Layout.Update(l => l with { Section = ShellSection.Chats }); return; }
+        Agents.TryLeave(() => Layout.Update(l => l with { Section = ShellSection.Settings }));
+    }
+
     // The Chats button doubles as the panel toggle, as in the reference client. Leaving the Agents page with unsaved
     // instructions asks first (the page's own guard holds the move).
     private void ToggleChats()
     {
-        if (Layout.Layout.Section == ShellSection.Agents)
+        if (Layout.Layout.Section is ShellSection.Agents or ShellSection.Settings)
         {
             Agents.TryLeave(() => Layout.Update(l => l with { Section = ShellSection.Chats, ChatsCollapsed = false }));
             return;

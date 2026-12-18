@@ -19,12 +19,17 @@
 }
 else
 {
-<div class="shell @(Layout.Layout.ChatsCollapsed ? "chats-collapsed" : "") @(AgentsOpen ? "agents-open" : "")" style="--chats-width: @(Layout.Layout.ChatsWidth)px">
+<div class="shell @(Layout.Layout.ChatsCollapsed ? "chats-collapsed" : "") @(AgentsOpen ? "agents-open" : "") @(SettingsOpen ? "settings-open" : "")" style="--chats-width: @(Layout.Layout.ChatsWidth)px">
   <IconRail />
   @* The Agents page covers the panel and the chat; they stay mounted (hidden) underneath, so leaving it reloads nothing. *@
   @if (AgentsOpen)
   {
     <AgentsPage />
+  }
+  @* Settings covers them the same way. *@
+  @if (SettingsOpen)
+  {
+    <SettingsPage />
   }
   @if (!Layout.Layout.ChatsCollapsed)
   {
@@ -45,6 +50,8 @@ else
 
     private bool AgentsOpen => Layout.Layout.Section == ShellSection.Agents;
 
+    private bool SettingsOpen => Layout.Layout.Section == ShellSection.Settings;
+
     protected override void OnInitialized() => Layout.Changed += OnChanged;
 
     private void OnChanged() => InvokeAsync(StateHasChanged);
@@ -53,9 +60,10 @@ else
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        // Back from the Agents page the chat is shown again: its composer takes focus, as on a tab switch.
-        if (_agentsWereOpen && !AgentsOpen) await JS.InvokeVoidAsync("mercury.focusComposer", Tabs.ActiveId?.ToString());
-        _agentsWereOpen = AgentsOpen;
+        // Back from the Agents or Settings page the chat is shown again: its composer takes focus, as on a tab switch.
+        var covered = AgentsOpen || SettingsOpen;
+        if (_agentsWereOpen && !covered) await JS.InvokeVoidAsync("mercury.focusComposer", Tabs.ActiveId?.ToString());
+        _agentsWereOpen = covered;
         if (!firstRender) return;
         _self = DotNetObjectReference.Create(this);
         await JS.InvokeVoidAsync("mercury.init", _self);
@@ -64,6 +72,13 @@ else
     /// <summary>The splitter drag ends: the page moved the panel itself; this only records the width.</summary>
     [JSInvokable]
     public void SetChatsWidth(int width) => Layout.Update(l => l.WithChatsWidth(width));
+
+    /// <summary>Escape on the Settings page (nothing typed in, no menu open) goes back to the chats.</summary>
+    [JSInvokable]
+    public void CloseSettings()
+    {
+        if (Layout.Layout.Section == ShellSection.Settings) Layout.Update(l => l with { Section = ShellSection.Chats });
+    }
 
     [JSInvokable]
     public void ResetChatsWidth() => Layout.Update(l => l with { ChatsWidth = ShellLayout.DefaultChatsWidth });

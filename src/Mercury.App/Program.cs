@@ -38,6 +38,7 @@ services.AddSingleton(sp => new GatewayPool(sp.GetRequiredService<GatewayService
 // Plan limits (the footer's Anthropic meters) per machine, read from that machine's model catalog.
 services.AddSingleton(sp => new UsageMonitor(gw => sp.GetRequiredService<ChatHub>() is var h && h.IsConnected(gw) ? h.GatewayFor(gw)?.Channel : null));
 services.AddSingleton(new Mercury.Core.Agents.AgentsPageState());
+services.AddSingleton(new Mercury.Core.Settings.SettingsPageState());
 services.AddSingleton(sp => new ChatWindows(sp, tabs, sp.GetRequiredService<ChatHub>(), options.Headless));
 var provider = services.BuildServiceProvider();
 var gateway = provider.GetRequiredService<GatewayService>();
@@ -47,7 +48,7 @@ var pool = provider.GetRequiredService<GatewayPool>();
 
 app.Ready += (_, _) =>
 {
-    AppMenu.Install(tabs, layout, hub, provider.GetRequiredService<ChatWindows>());
+    AppMenu.Install(tabs, layout, hub, provider.GetRequiredService<ChatWindows>(), provider.GetRequiredService<Mercury.Core.Agents.AgentsPageState>());
     var window = provider.GetRequiredService<MainWindow>().Open(options.Headless);
     _ = Task.Run(() => gateway.ConnectAsync());
     pool.Start();

@@ -65,6 +65,29 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
     public Task SetConfigAsync(string profile, string path, JsonNode? value, CancellationToken ct = default) =>
         http.SendAsync(HttpMethod.Put, $"/api/config?{Q(profile)}", new JsonObject { ["config"] = Nest(path, value) }, Home(profile), ct);
 
+    /// <summary>Saves several config fields in one write (<see cref="Settings.ConfigPatch"/>), e.g. both auto-archive keys.</summary>
+    public Task PatchConfigAsync(string profile, JsonObject patch, CancellationToken ct = default) =>
+        http.SendAsync(HttpMethod.Put, $"/api/config?{Q(profile)}", new JsonObject { ["config"] = patch }, Home(profile), ct);
+
+    /// <summary>The Settings page's Hermes-owned fields of one agent (the record itself is dropped after parsing).</summary>
+    public async Task<Settings.HermesSettings> GetHermesSettingsAsync(string profile, CancellationToken ct = default) =>
+        Settings.HermesSettings.Parse((await http.GetAsync($"/api/config?{Q(profile)}", Home(profile), ct: ct).ConfigureAwait(false)).Body);
+
+    /// <summary>The auxiliary model one task uses (<c>GET /api/model/auxiliary</c>): "Auto" while it follows the main
+    /// route, else the model and provider.</summary>
+    public async Task<string> AuxiliaryModelAsync(string profile, string task, CancellationToken ct = default)
+    {
+        var body = (await http.GetAsync($"/api/model/auxiliary?{Q(profile)}", Home(profile), ct: ct).ConfigureAwait(false)).Body;
+        var row = (body?["tasks"] as JsonArray ?? []).OfType<JsonObject>().FirstOrDefault(t => AgentParse.Str(t, "task") == task);
+        var provider = AgentParse.Str(row, "provider")?.Trim() ?? "";
+        var model = AgentParse.Str(row, "model")?.Trim() ?? "";
+        return provider is "" or "auto" or "main" || model.Length == 0 ? "Auto" : $"{model} · {provider}";
+    }
+
+    /// <summary>The Hermes version the machine runs (<c>GET /api/status</c>, its public liveness probe).</summary>
+    public async Task<string?> VersionAsync(CancellationToken ct = default) =>
+        AgentParse.Str((await http.GetAsync("/api/status", null, ct: ct).ConfigureAwait(false)).Body as JsonObject, "version");
+
     internal static JsonObject Nest(string path, JsonNode? value)
     {
         var keys = path.Split('.');

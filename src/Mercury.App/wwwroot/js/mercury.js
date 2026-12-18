@@ -11,6 +11,7 @@ window.mercury = (() => {
     document.addEventListener('input', onDraftInput);
     document.addEventListener('keydown', onComposerKey);
     document.addEventListener('keydown', onWindowEscape);
+    document.addEventListener('keydown', onSettingsKey);
     document.addEventListener('click', onClick);
     // A MEDIA card is focusable: Enter opens it, ⌘Enter shows it in Finder.
     document.addEventListener('keydown', e => {
@@ -137,8 +138,50 @@ window.mercury = (() => {
     if (e.key !== 'Escape' || e.target.closest?.('.tabpane')?.querySelector('.composer-input') === e.target) return;
     const active = document.activeElement;
     if (active?.matches?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
-    if (document.querySelector('.shell.agents-open')) return;
+    if (document.querySelector('.shell.agents-open, .shell.settings-open')) return;
     stopTurn(e, document.querySelector('.tabpane.active'));
+  }
+
+  // The Settings page's keys. Escape backs out one step: a typed value goes back to the saved one, a search is
+  // cleared, else the page closes (never while a menu is open: Escape closes that). ⌘F jumps to the search.
+  function onSettingsKey(e) {
+    const page = document.querySelector('.settings-page');
+    if (!page || e.defaultPrevented || e.isComposing) return;
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      const box = page.querySelector('#settings-search');
+      box?.focus();
+      box?.select();
+      return;
+    }
+    if (e.key !== 'Escape' || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey || document.querySelector('[data-popup-open]')) return;
+    const target = e.target;
+    if (target?.id === 'settings-search') {
+      if (!target.value) return;
+      e.preventDefault();
+      target.value = '';
+      target.dispatchEvent(new Event('input', { bubbles: true }));
+      return;
+    }
+    if (target?.matches?.('.settings-page input[data-committed]')) {
+      e.preventDefault();
+      target.value = target.dataset.committed;
+      target.blur();
+      return;
+    }
+    if (target?.matches?.('input, textarea, select') && page.contains(target)) { target.blur(); return; }
+    e.preventDefault();
+    app?.invokeMethodAsync('CloseSettings');
+  }
+
+  // A jump under the Settings rail's shown area: that panel scrolls to the top of the pane.
+  function scrollToPanel(id) {
+    const panel = document.getElementById(id);
+    if (!panel) return;
+    panel.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    panel.classList.remove('flash');
+    void panel.offsetWidth;
+    panel.classList.add('flash');
   }
 
   // The slash menu: while a command's name is being typed ("/co"), the gateway's completions list above the
@@ -1415,5 +1458,5 @@ window.mercury = (() => {
   // A box that keeps to its end as lines arrive (a subagent's transcript tail).
   function scrollToEnd(el) { if (el) el.scrollTop = el.scrollHeight; }
 
-  return { init, revealTab, focusComposer, attachTranscript, openModelPicker, fitPopup, scrollToEnd };
+  return { init, revealTab, focusComposer, attachTranscript, openModelPicker, fitPopup, scrollToEnd, scrollToPanel };
 })();

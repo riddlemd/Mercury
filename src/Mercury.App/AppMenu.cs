@@ -11,7 +11,7 @@ namespace Mercury.App;
 /// </summary>
 internal static class AppMenu
 {
-    public static void Install(TabStore tabs, ShellLayoutStore layout, ChatHub hub, ChatWindows windows)
+    public static void Install(TabStore tabs, ShellLayoutStore layout, ChatHub hub, ChatWindows windows, Mercury.Core.Agents.AgentsPageState agents)
     {
         MenuItem Item(string label, string accelerator, Action action) =>
             new() { Label = label, Accelerator = accelerator, Click = (_, _, _) => action() };
@@ -42,7 +42,25 @@ internal static class AppMenu
 
         Menu.SetApplicationMenu(new Menu
         {
-            new MenuItem { Role = MenuItemRole.AppMenu },
+            // The app menu spelled out (the reference client's order) so it can hold Settings… ⌘, like every Mac app.
+            new MenuItem
+            {
+                Label = Mercury.Core.AppInfo.Name,
+                Submenu = new Menu
+                {
+                    new MenuItem { Role = MenuItemRole.About },
+                    new MenuItem { Type = MenuItemType.Separator },
+                    Item("Settings…", "CmdOrCtrl+,", () => agents.TryLeave(() => layout.Update(l => l with { Section = ShellSection.Settings }))),
+                    new MenuItem { Type = MenuItemType.Separator },
+                    new MenuItem { Role = MenuItemRole.Services },
+                    new MenuItem { Type = MenuItemType.Separator },
+                    new MenuItem { Role = MenuItemRole.Hide },
+                    new MenuItem { Role = MenuItemRole.HideOthers },
+                    new MenuItem { Role = MenuItemRole.Unhide },
+                    new MenuItem { Type = MenuItemType.Separator },
+                    new MenuItem { Role = MenuItemRole.Quit },
+                },
+            },
             new MenuItem
             {
                 Label = "File",
