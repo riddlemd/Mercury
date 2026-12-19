@@ -9,6 +9,24 @@ public sealed record ModelChoice(string Provider, string Id, bool Reasoning)
     public string Label => ActivityWording.ModelName(Id);
 }
 
+/// <summary>A model switch the gateway wants confirmed before it applies (cost, data policy, a larger context).</summary>
+public sealed record ModelConfirmation(ModelChoice Model, string Title, string Message)
+{
+    /// <summary>Built from a <c>confirmation_required</c> refusal: the owner's own <c>confirm_message</c> first (what
+    /// every Hermes client shows), else the warnings' messages.</summary>
+    public static ModelConfirmation From(ModelChoice model, JsonObject refusal)
+    {
+        var warnings = (refusal["warnings"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
+        var warned = string.Join("\n", warnings.Select(w => Text(w, "message") ?? Text(w, "kind")).OfType<string>());
+        var message = Text(refusal, "confirm_message")
+            ?? (warned.Length > 0 ? warned : "This switch needs confirmation before it applies.");
+        return new ModelConfirmation(model, $"Switch to {model.Label}?", message);
+    }
+
+    private static string? Text(JsonObject? o, string key) =>
+        o?[key] is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s.Trim() : null;
+}
+
 /// <summary>A provider's models, as <c>model.options</c> lists them.</summary>
 public sealed record ProviderModels(string Slug, string Name, IReadOnlyList<ModelChoice> Models);
 
@@ -25,10 +43,6 @@ public sealed record ModelCatalog(IReadOnlyList<ProviderModels> Providers, strin
         "xhigh" => "XHigh",
         _ => char.ToUpperInvariant(effort[0]) + effort[1..],
     };
-
-    /// <summary>What the chat says when the gateway wants a switch confirmed (cost, data policy, a larger context).</summary>
-    public static string ConfirmText(ModelChoice model, string? why) =>
-        $"Switching to {model.Label} needs confirmation{(string.IsNullOrWhiteSpace(why) ? "" : $": {why}")}. Pick it again to switch.";
 
     /// <summary>The <c>model.options</c> result; providers with no models (and unsigned-in ones) are left out.</summary>
     public static ModelCatalog Parse(JsonObject? options)

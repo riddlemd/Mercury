@@ -84,6 +84,22 @@
     {
       <PromptCard @key="_prompts[0].Id" Prompt="_prompts[0]" Session="_session!" Position="1" Total="_prompts.Count" />
     }
+    @if (_session?.ModelConfirm is { } switching)
+    {
+      @* A guarded model switch waits here, drawn like a permission prompt, so it reads as a question to answer rather
+         than a notice about the context; one click answers it, no second trip through the picker. *@
+      <article class="prompt-card approval model-confirm" role="alertdialog" aria-label="@switching.Title" data-model-confirm>
+        <div class="pc-head">
+          <svg class="pc-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h11l-3-3M17 17H6l3 3"/></svg>
+          <span>@switching.Title</span>
+        </div>
+        <p class="pc-confirm-text">@switching.Message</p>
+        <div class="pc-actions">
+          <button class="pc-btn text" data-choice="keep-model" @onclick="() => _session!.CancelModelSwitch()">Cancel</button>
+          <button class="pc-btn primary" data-choice="switch-model" @onclick="() => _session!.ConfirmModelSwitchAsync()">Switch</button>
+        </div>
+      </article>
+    }
     @if (_queued.Count > 0)
     {
       <QueueStrip Items="_queued" Session="_session!" />

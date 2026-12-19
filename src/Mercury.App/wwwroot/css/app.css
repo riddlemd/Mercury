@@ -635,6 +635,9 @@ body.sorting .statusbar { pointer-events: none; }
 .pc-confirm-title { margin: 8px 0 2px; font-weight: 600; }
 .pc-confirm-text { margin: 0 0 4px; color: var(--muted-foreground); font-size: 12px; line-height: 1.5; }
 .pc-confirm .pc-actions { padding: 6px 0 8px; }
+/* The model-switch question: the heading reads as the question, the gateway's reason under it. */
+.model-confirm .pc-head { color: var(--foreground); font-size: 12.5px; font-weight: 500; }
+.model-confirm .pc-confirm-text { padding: 6px 10px 2px; margin: 0; white-space: pre-line; }
 .pc-question { display: grid; gap: 4px; }
 .pc-question-head { display: flex; align-items: flex-start; gap: 8px; }
 .pc-question-text { flex: 1; font-weight: 500; white-space: pre-wrap; line-height: 1.5; }

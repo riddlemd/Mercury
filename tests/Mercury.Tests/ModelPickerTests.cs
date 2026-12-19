@@ -151,7 +151,7 @@ public class ModelPickerTests
     }
 
     [Fact]
-    public async Task Given_a_switch_needing_confirmation_When_picked_again_Then_the_second_pick_carries_the_token()
+    public async Task Given_a_switch_needing_confirmation_When_switch_is_chosen_Then_it_is_resent_with_the_token()
     {
         // Given
         var (rpc, session) = await OpenAsync();
@@ -159,21 +159,70 @@ public class ModelPickerTests
         rpc.Answers["session.mutate"] = p => p["payload"]?["confirm"] is null
             ? J("""{"status":"confirmation_required","confirm":"tok-1","warnings":[{"kind":"cost","message":"costs 5x more"}]}""")
             : J("""{"revision":7}""");
+        await session.SwitchModelAsync(big);
+        var asked = (session.Model, session.ModelConfirm, session.Error);
 
         // When
-        await session.SwitchModelAsync(big);
-        var asked = (session.Model, session.Error);
-        await session.SwitchModelAsync(big);
+        await session.ConfirmModelSwitchAsync();
 
         // Then
         Assert.Equal("claude-opus-5-5", asked.Model);
-        Assert.Contains("costs 5x more", asked.Error);
+        Assert.Equal(big, asked.ModelConfirm!.Model);
+        Assert.Equal("costs 5x more", asked.ModelConfirm.Message);
+        Assert.Null(asked.Error);
         Assert.Equal("tok-1", rpc.Last("session.mutate")["payload"]!["confirm"]!.GetValue<string>());
         Assert.Equal("claude-opus-5-5-1m", session.Model);
+        Assert.Null(session.ModelConfirm);
     }
 
     [Fact]
-    public async Task Given_a_confirmation_for_one_model_When_another_is_picked_Then_no_token_rides_along()
+    public async Task Given_a_switch_needing_confirmation_When_cancelled_Then_the_model_stays_and_nothing_is_sent()
+    {
+        // Given
+        var (rpc, session) = await OpenAsync();
+        rpc.Answers["session.mutate"] = _ => J("""{"status":"confirmation_required","confirm":"tok-1"}""");
+        await session.SwitchModelAsync(new ModelChoice("anthropic", "big", true));
+        var sent = rpc.Calls.Count(c => c.Method == "session.mutate");
+
+        // When
+        session.CancelModelSwitch();
+        await session.ConfirmModelSwitchAsync();
+
+        // Then
+        Assert.Null(session.ModelConfirm);
+        Assert.Equal("claude-opus-5-5", session.Model);
+        Assert.Equal(sent, rpc.Calls.Count(c => c.Method == "session.mutate"));
+    }
+
+    [Fact]
+    public void Given_a_refusal_with_the_owners_confirm_message_When_read_Then_that_message_is_shown_under_the_question()
+    {
+        // Given
+        var model = new ModelChoice("anthropic", "claude-opus-5-5", true);
+        var refusal = J("""{"confirm_message":" Opus costs more per message. ","warnings":[{"message":"other"}]}""");
+
+        // When
+        var ask = ModelConfirmation.From(model, refusal);
+
+        // Then
+        Assert.Equal(("Switch to Claude Opus 5.5?", "Opus costs more per message."), (ask.Title, ask.Message));
+    }
+
+    [Fact]
+    public void Given_a_refusal_without_any_reason_When_read_Then_a_plain_confirmation_line_is_shown()
+    {
+        // Given
+        var model = new ModelChoice("anthropic", "big", true);
+
+        // When
+        var ask = ModelConfirmation.From(model, J("""{"warnings":[]}"""));
+
+        // Then
+        Assert.Equal("This switch needs confirmation before it applies.", ask.Message);
+    }
+
+    [Fact]
+    public async Task Given_a_confirmation_for_one_model_When_another_is_picked_Then_no_token_rides_along_and_the_question_goes()
     {
         // Given
         var (rpc, session) = await OpenAsync();
@@ -186,6 +235,7 @@ public class ModelPickerTests
 
         // Then
         Assert.Null(rpc.Last("session.mutate")["payload"]!["confirm"]);
+        Assert.Null(session.ModelConfirm);
     }
 
     [Fact]

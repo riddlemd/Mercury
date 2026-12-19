@@ -1273,10 +1273,32 @@ public sealed partial class ChatSession
         Set(() => { Model = model.Id; Provider = model.Provider; _modelFromListing = false; });
         if (RuntimeId is null) { _pendingModel = model; return Task.CompletedTask; }
         var payload = new JsonObject { ["model"] = model.Id, ["provider"] = model.Provider };
-        // Picking a model the gateway asked to confirm (cost, data policy, large context) again is the confirmation.
-        if (_confirm is { } c && c.Model == model) payload["confirm"] = c.Token;
+        // A new pick replaces any switch still waiting for an answer.
+        Set(() => ModelConfirm = null);
         _confirm = null;
         return MutateAsync("model", payload, "switch model", () => (Model, Provider) = before, model);
+    }
+
+    /// <summary>A switch the gateway wants confirmed first (cost, data policy, large context); the composer asks
+    /// with Cancel / Switch. Null when nothing is waiting.</summary>
+    public ModelConfirmation? ModelConfirm { get; private set; }
+
+    /// <summary>Sends the waiting switch again with the gateway's token, so it goes through.</summary>
+    public Task ConfirmModelSwitchAsync()
+    {
+        if (_confirm is not { } c) return Task.CompletedTask;
+        var before = (Model, Provider);
+        Set(() => { ModelConfirm = null; Model = c.Model.Id; Provider = c.Model.Provider; _modelFromListing = false; });
+        _confirm = null;
+        var payload = new JsonObject { ["model"] = c.Model.Id, ["provider"] = c.Model.Provider, ["confirm"] = c.Token };
+        return MutateAsync("model", payload, "switch model", () => (Model, Provider) = before, c.Model);
+    }
+
+    /// <summary>Drops the waiting switch; the chat keeps its current model.</summary>
+    public void CancelModelSwitch()
+    {
+        _confirm = null;
+        Set(() => ModelConfirm = null);
     }
 
     private (ModelChoice Model, string Token)? _confirm;
@@ -1304,8 +1326,7 @@ public sealed partial class ChatSession
                 {
                     restore();
                     _confirm = (model, token);
-                    var why = (result!["warnings"] as JsonArray)?.OfType<JsonObject>().Select(w => Str(w, "message") ?? Str(w, "kind")).OfType<string>().FirstOrDefault();
-                    Error = $"{ModelCatalog.ConfirmText(model, why)}";
+                    ModelConfirm = ModelConfirmation.From(model, result!);
                 }
             });
         }
@@ -1456,7 +1477,8 @@ public sealed partial class ChatSession
                         break;
                     }
                     await SwitchModelAsync(model).ConfigureAwait(false);
-                    FinishNote(note, Error is { } err && Model != model.Id ? err : $"Switched to {model.Label}.", failed: Model != model.Id);
+                    if (ModelConfirm is not null) FinishNote(note, $"Switching to {model.Label} needs your confirmation above the message box.");
+                    else FinishNote(note, Error is { } err && Model != model.Id ? err : $"Switched to {model.Label}.", failed: Model != model.Id);
                     break;
                 default:
                     var answer = await _rpc.RequestAsync("slash.exec", Scoped(new JsonObject
