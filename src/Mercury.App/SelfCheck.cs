@@ -46,6 +46,30 @@ internal static class SelfCheck
         var activeShown = await Js($"document.querySelector('.tab.active')?.dataset.tab + '|' + document.querySelector('.tabpane.active')?.dataset.tab", v => v == $"{second}|{second}").ConfigureAwait(false);
         Check(activeShown == $"{second}|{second}", "the newest tab is active and its pane is the one shown");
 
+        // The command palette (⌘K): opens focused on recent chats and actions, filters as typed, Escape gives focus back, and
+        // Enter on "New chat" opens a tab. Local data only here: the content search is covered by Core tests and the capture proof.
+        await page.ExecuteJavaScriptAsync("document.querySelector('.tabpane.active .composer-input')?.focus()").ConfigureAwait(false);
+        await page.ExecuteJavaScriptAsync("mercuryPalette.toggle()").ConfigureAwait(false);
+        var opened = await Js("document.querySelector('.palette .palette-row') ? document.activeElement.id + '|' + [...document.querySelectorAll('.palette-heading')].map(h => h.textContent).join(',') : ''", v => v.Length > 0).ConfigureAwait(false);
+        Check(opened.StartsWith("palette-input|", StringComparison.Ordinal) && opened.Contains("Actions", StringComparison.Ordinal), $"the command palette opens with its box focused and the actions listed ('{opened}')");
+        await page.ExecuteJavaScriptAsync("(() => { const i = document.querySelector('#palette-input'); i.value = 'settings'; i.dispatchEvent(new Event('input', { bubbles: true })); })()").ConfigureAwait(false);
+        var paletteFiltered = await Js("document.querySelector('.palette-row.active .palette-title')?.textContent ?? ''", v => v == "Settings").ConfigureAwait(false);
+        Check(paletteFiltered == "Settings", $"typing filters it and highlights the best match ('{paletteFiltered}')");
+        await page.ExecuteJavaScriptAsync("document.querySelector('#palette-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))").ConfigureAwait(false);
+        var escaped = await Js("document.querySelector('.palette') ? '' : document.activeElement.className", v => v.Length > 0).ConfigureAwait(false);
+        Check(escaped.Contains("composer-input", StringComparison.Ordinal), $"Escape closes it and returns focus to the composer ('{escaped}')");
+        var paletteTabsBefore = tabs.Tabs.Count;
+        await page.ExecuteJavaScriptAsync("mercuryPalette.toggle()").ConfigureAwait(false);
+        await Js("document.querySelector('#palette-input') ? 'on' : ''", v => v == "on").ConfigureAwait(false);
+        await page.ExecuteJavaScriptAsync("(() => { const i = document.querySelector('#palette-input'); i.value = 'new chat'; i.dispatchEvent(new Event('input', { bubbles: true })); })()").ConfigureAwait(false);
+        await Js("document.querySelector('.palette-row.active .palette-title')?.textContent ?? ''", v => v == "New chat").ConfigureAwait(false);
+        await page.ExecuteJavaScriptAsync("document.querySelector('#palette-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))").ConfigureAwait(false);
+        var madeTab = await PollStore(() => tabs.Tabs.Count == paletteTabsBefore + 1).ConfigureAwait(false);
+        var gone = await Js("document.querySelector('.palette') ? '' : 'gone'", v => v == "gone").ConfigureAwait(false);
+        Check(madeTab && gone == "gone", "Enter on New chat opens a tab and closes the palette");
+        if (madeTab) tabs.Close(tabs.Active!.Id);
+        tabs.Activate(second);
+
         // Tab 1: a long transcript scrolled to the middle, and a half-typed draft.
         await page.ExecuteJavaScriptAsync($"document.querySelector('.tab[data-tab=\"{first}\"]').click()").ConfigureAwait(false);
         await Js($"document.querySelector('.tabpane.active')?.dataset.tab", v => v == first.ToString()).ConfigureAwait(false);

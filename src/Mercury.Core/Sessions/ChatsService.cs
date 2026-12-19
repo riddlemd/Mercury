@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Mercury.Core.Chat;
 using Mercury.Core.Gateway;
 using Mercury.Core.Tabs;
 
@@ -41,6 +42,9 @@ public sealed class ChatsService : IAsyncDisposable
     /// <summary>The chat actions menu's gateway calls; null until connected.</summary>
     public SessionActions? Actions { get; private set; }
 
+    /// <summary>The command palette's full-text chat search on this machine; null until connected.</summary>
+    public Mercury.Core.CommandCenter.SessionSearch? Search { get; private set; }
+
     /// <summary>This machine's agent management (the Agents page); null until connected.</summary>
     public Mercury.Core.Agents.AgentsClient? Agents { get; private set; }
 
@@ -61,6 +65,22 @@ public sealed class ChatsService : IAsyncDisposable
         {
             return null;
         }
+    }
+
+    private LinkPreviews? _previews;
+
+    /// <summary>The state of a pull request or Linear issue a reply links to, read through this gateway (it holds the GitHub
+    /// and Linear credentials, as for Hermes desktop); null when it can't say.</summary>
+    public async Task<LinkPreview?> LinkPreviewAsync(string profile, LinkChip chip, CancellationToken ct = default)
+    {
+        if (_http is null) return null;
+        _previews ??= new LinkPreviews(async (path, forProfile, token) =>
+        {
+            var http = _http ?? throw new GatewayDisconnectedException("Not connected to Hermes");
+            var scoped = string.IsNullOrEmpty(forProfile) || forProfile == SessionActions.LaunchProfile ? path : $"{path}&profile={Uri.EscapeDataString(forProfile)}";
+            return (await http.GetAsync(scoped, Catalog?.Find(forProfile ?? "")?.Profile.Home, ct: token).ConfigureAwait(false)).Body;
+        });
+        return await _previews.GetAsync(chip, profile, ct).ConfigureAwait(false);
     }
 
     /// <summary>Runs a chat action, then re-reads that profile's list so the panel shows the result at once.</summary>
@@ -111,6 +131,7 @@ public sealed class ChatsService : IAsyncDisposable
             (await http.GetAsync(path + (profile == SessionActions.LaunchProfile ? "" : $"?profile={Uri.EscapeDataString(profile)}"),
                 catalog.Find(profile)?.Profile.Home, ct: ct).ConfigureAwait(false)).Body);
         Catalog = catalog;
+        Search = new Mercury.Core.CommandCenter.SessionSearch(http, GatewayId);
         Changed?.Invoke();
         _ = Task.Run(async () =>
         {

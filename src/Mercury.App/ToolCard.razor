@@ -1,5 +1,5 @@
-<div class="tool-card @StatusClass @(_open ? "open" : "")">
-  <button class="tool-head" @onclick="() => _open = !_open" aria-expanded="@(_open ? "true" : "false")" title="@View.Target">
+<div class="tool-card @StatusClass @(IsOpen ? "open" : "")">
+  <button class="tool-head" @onclick="() => _open = !_open" aria-expanded="@(IsOpen ? "true" : "false")" title="@View.Target">
     <span class="tool-status" aria-label="@Part.Status"></span>
     <span class="tool-title">@View.Title</span>
     @if (View.Target is { Length: > 0 } target)
@@ -17,7 +17,7 @@
     }
     <svg class="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
   </button>
-  @if (_open)
+  @if (IsOpen)
   {
     <div class="tool-detail">
       @if (View.Command is { } command)
@@ -113,7 +113,11 @@
     [Parameter, EditorRequired] public ToolPart Part { get; set; } = null!;
     [Parameter] public int Version { get; set; }
 
+    /// <summary>The open search, when a match sits in this step's folded detail the card opens.</summary>
+    [Parameter] public FindPlan? Find { get; set; }
+
     private bool _open;
+    private bool IsOpen => _open || Find?.Details.Contains(Part) == true;
     private bool _diffShown;
     private ToolView View = null!;
     private (ToolPart?, int, bool) _rendered = (null, -1, false);
@@ -157,7 +161,7 @@
 
     protected override bool ShouldRender()
     {
-        var now = (Part, Version, _open);
+        var now = (Part, Version, IsOpen);
         if (now == _rendered) return false;
         _rendered = now;
         return true;

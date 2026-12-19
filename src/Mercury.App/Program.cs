@@ -48,6 +48,15 @@ services.AddSingleton(sp => new GatewayPool(sp.GetRequiredService<GatewayService
 services.AddSingleton(sp => new UsageMonitor(gw => sp.GetRequiredService<ChatHub>() is var h && h.IsConnected(gw) ? h.GatewayFor(gw)?.Channel : null));
 services.AddSingleton(new Mercury.Core.Agents.AgentsPageState());
 services.AddSingleton(new Mercury.Core.Settings.SettingsPageState());
+// The command palette (⌘K): full-text search over every machine's chats, and the window actions it can run.
+services.AddSingleton(sp => new Mercury.Core.CommandCenter.ContentSearch(
+    () => [.. sp.GetRequiredService<GatewayPool>().Hosts.Select(h => (Mercury.Core.CommandCenter.ISearchMachine)new Mercury.Core.CommandCenter.GatewaySearchMachine(h))]));
+services.AddSingleton(sp => new AppPaletteHost(tabs, layout, sp.GetRequiredService<ChatHub>(), sp.GetRequiredService<ChatWindows>(),
+    sp.GetRequiredService<GatewayPool>(), sp.GetRequiredService<Mercury.Core.Agents.AgentsPageState>()));
+services.AddSingleton(sp => new Mercury.Core.CommandCenter.CommandPaletteState(
+    () => Mercury.Core.CommandCenter.PaletteSnapshot.Capture(sp.GetRequiredService<GatewayPool>(), tabs, sp.GetRequiredService<ChatHub>(),
+        !layout.Layout.ChatsCollapsed && layout.Layout.Section == ShellSection.Chats),
+    sp.GetRequiredService<Mercury.Core.CommandCenter.ContentSearch>(), sp.GetRequiredService<AppPaletteHost>()));
 services.AddSingleton(sp => new ChatWindows(sp, tabs, sp.GetRequiredService<ChatHub>(), options.Headless));
 var provider = services.BuildServiceProvider();
 var gateway = provider.GetRequiredService<GatewayService>();
@@ -57,7 +66,7 @@ var pool = provider.GetRequiredService<GatewayPool>();
 
 app.Ready += (_, _) =>
 {
-    AppMenu.Install(tabs, layout, hub, provider.GetRequiredService<ChatWindows>(), provider.GetRequiredService<Mercury.Core.Agents.AgentsPageState>());
+    AppMenu.Install(tabs, layout, hub, provider.GetRequiredService<ChatWindows>(), provider.GetRequiredService<Mercury.Core.Agents.AgentsPageState>(), provider.GetRequiredService<Mercury.Core.CommandCenter.CommandPaletteState>());
     var window = provider.GetRequiredService<MainWindow>().Open(options.Headless);
     gateway.KeepConnected();
     pool.Start();

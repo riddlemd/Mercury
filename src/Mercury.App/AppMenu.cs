@@ -11,7 +11,7 @@ namespace Mercury.App;
 /// </summary>
 internal static class AppMenu
 {
-    public static void Install(TabStore tabs, ShellLayoutStore layout, ChatHub hub, ChatWindows windows, Mercury.Core.Agents.AgentsPageState agents)
+    public static void Install(TabStore tabs, ShellLayoutStore layout, ChatHub hub, ChatWindows windows, Mercury.Core.Agents.AgentsPageState agents, Mercury.Core.CommandCenter.CommandPaletteState palette)
     {
         MenuItem Item(string label, string accelerator, Action action) =>
             new() { Label = label, Accelerator = accelerator, Click = (_, _, _) => action() };
@@ -23,6 +23,9 @@ internal static class AppMenu
 
         var view = new Menu
         {
+            // The command palette: jump to any chat, agent or action, or search every chat's contents.
+            Item("Command Center…", "CmdOrCtrl+K", palette.Toggle),
+            new MenuItem { Type = MenuItemType.Separator },
             Item("Toggle Chats Panel", "CmdOrCtrl+B", () => layout.Update(l => l with { ChatsCollapsed = !l.ChatsCollapsed })),
             new MenuItem { Type = MenuItemType.Separator },
             Item("Next Tab", "Ctrl+Tab", () => tabs.ActivateRelative(1)),

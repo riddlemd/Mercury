@@ -135,7 +135,7 @@
     // A chat in a window of its own comes forward there instead of opening a second copy in a tab.
     private void Open(SessionRow row)
     {
-        if (!Windows.TryFocus(row.Ref)) Tabs.OpenSession(row.Ref, row.DisplayTitle);
+        Mercury.Core.CommandCenter.ChatOpening.Open(Tabs, Windows.TryFocus, row.Ref, row.DisplayTitle);
     }
 
     private SessionRow? _menuRow;

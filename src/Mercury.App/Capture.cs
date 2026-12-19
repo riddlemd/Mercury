@@ -36,6 +36,16 @@ internal static class Capture
         {
             var step = steps[n];
             if (n > 0 && services is not null) await DropGatewayAsync(services).ConfigureAwait(false);
+            // A step's first line "@@size W H@@" resizes the window first (a narrow-width picture).
+            if (step.TrimStart().StartsWith("@@size ", StringComparison.Ordinal))
+            {
+                var line = step.TrimStart();
+                var end = line.IndexOf("@@", 2, StringComparison.Ordinal);
+                var dims = line[7..end].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                window.SetSize(int.Parse(dims[0]), int.Parse(dims[1]));
+                step = line[(end + 2)..];
+                await Task.Delay(500).ConfigureAwait(false);
+            }
             if (string.IsNullOrWhiteSpace(step)) continue;
             // A script's result is printed, so a headless run can read the page without a picture.
             var answer = await page.ExecuteJavaScriptAsync(step).ConfigureAwait(false);

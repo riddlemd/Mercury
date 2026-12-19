@@ -1,6 +1,6 @@
 @if (Steps.Count == 1 && Steps[0] is ToolPart only)
 {
-  <ToolCard Part="only" Version="only.Version" />
+  <ToolCard Part="only" Version="only.Version" Find="Find" />
 }
 else
 {
@@ -18,7 +18,7 @@ else
         {
           if (step is ToolPart tool)
           {
-            <ToolCard @key="tool.ToolId" Part="tool" Version="tool.Version" />
+            <ToolCard @key="tool.ToolId" Part="tool" Version="tool.Version" Find="Find" />
           }
         }
       </div>
@@ -33,9 +33,14 @@ else
     /// <summary>The turn is still working in this group: it shows open, so progress is visible as it happens.</summary>
     [Parameter] public bool Live { get; set; }
 
+    /// <summary>A search holds a match inside: open whatever the reader chose.</summary>
+    [Parameter] public bool Forced { get; set; }
+
+    [CascadingParameter] public FindPlan? Find { get; set; }
+
     private bool? _chosen;
 
-    private bool IsOpen => _chosen ?? Live;
+    private bool IsOpen => Forced || (_chosen ?? Live);
 
     private int Tools => Steps.Count(s => s is ToolPart);
     private int Running => Steps.OfType<ToolPart>().Count(t => t.Status == ToolStatus.Running);
@@ -48,11 +53,11 @@ else
 
     private void Toggle() => _chosen = !IsOpen;
 
-    private (int, bool, bool?, int) _rendered = (-1, false, null, -1);
+    private (int, bool, bool?, int, bool, int) _rendered = (-1, false, null, -1, false, 0);
 
     protected override bool ShouldRender()
     {
-        var now = (Version, Live, _chosen, Steps.Count);
+        var now = (Version, Live, _chosen, Steps.Count, Forced, Steps.Count(s => Find?.Details.Contains(s) == true));
         if (now == _rendered) return false;
         _rendered = now;
         return true;

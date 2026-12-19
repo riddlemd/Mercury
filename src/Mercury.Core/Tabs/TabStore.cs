@@ -36,6 +36,9 @@ public sealed class TabStore
 
     public ChatTab? Active { get { lock (_lock) return _tabs.Find(t => t.Id == _activeId); } }
 
+    /// <summary>A closed tab is waiting to be reopened (File ▸ Reopen Closed Tab).</summary>
+    public bool CanReopen { get { lock (_lock) return _closed.Count > 0; } }
+
     public ChatTab? Find(Guid id) { lock (_lock) return _tabs.Find(t => t.Id == id); }
 
     public ChatTab? FindBySession(SessionRef session) { lock (_lock) return _tabs.Find(t => t.Session == session); }

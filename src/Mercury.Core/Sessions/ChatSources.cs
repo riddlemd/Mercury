@@ -73,6 +73,10 @@ public static class ChatSources
     /// <summary>What the recents slice leaves out (Electron's <c>sidebarExcludedSources()</c>).</summary>
     public static string RecentsExclude => string.Join(",", ((string[])["acp", "cron", "kanban", "oneshot", "subagent", "tool"]).Concat(MessagingIds));
 
+    /// <summary>What the command palette's content search leaves out: the rows shown in no chat list (child sessions and tool runs),
+    /// but not cron or messaging, which Mercury lists in their own groups.</summary>
+    public const string SearchExclude = "acp,kanban,oneshot,subagent,tool";
+
     /// <summary>What the messaging slice leaves out (Electron's <c>MESSAGING_EXCLUDED_SOURCES</c>).</summary>
     public static string MessagingExclude => string.Join(",", ((string[])["cron"]).Concat(LocalIds));
 

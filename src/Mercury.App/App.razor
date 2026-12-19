@@ -43,6 +43,10 @@ else
 </div>
 }
 <StatusBar />
+@if (!Role.Detached)
+{
+  <CommandPalette />
+}
 </div>
 
 @code {

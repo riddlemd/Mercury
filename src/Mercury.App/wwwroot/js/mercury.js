@@ -12,6 +12,7 @@ window.mercury = (() => {
     document.addEventListener('keydown', onComposerKey);
     document.addEventListener('keydown', onWindowEscape);
     document.addEventListener('keydown', onSettingsKey);
+    document.addEventListener('keydown', onFindKey, true);
     document.addEventListener('click', onClick);
     // A MEDIA card is focusable: Enter opens it, ⌘Enter shows it in Finder.
     document.addEventListener('keydown', e => {
@@ -821,7 +822,7 @@ window.mercury = (() => {
   function queueDiagrams() {
     if (diagramQueued) return;
     diagramQueued = true;
-    requestAnimationFrame(() => { diagramQueued = false; focusOpened(); drawDiagrams(); highlightCode(); checkReplyFiles(); });
+    requestAnimationFrame(() => { diagramQueued = false; focusOpened(); drawDiagrams(); highlightCode(); checkReplyFiles(); drawMath(); drawChips(); });
   }
 
   // Files a reply names (a MEDIA card, a link to a path, a path in the text). The page asks the app once per file
@@ -1503,6 +1504,388 @@ window.mercury = (() => {
 
   // A link out of the app (a provider's sign-in page) opens in the default browser through .NET.
   function openExternal(url) { app?.invokeMethodAsync('OpenExternal', url); }
+
+
+  // ═══ Reading features: math, link chips, find in chat ═══════════════════════════════════════════════════════════
+
+  // Math. The page gets every formula as `<span class="math" data-tex>` holding the source as written; once typeset
+  // the span holds KaTeX's output. Reply text still streaming typesets every block the writer has left behind (the
+  // finished formulas come from a cache within the same frame the markup was replaced, so nothing flickers) and
+  // leaves the block being written as source. TeX KaTeX rejects keeps its source, never an error box.
+  const MATH_CACHE_MAX = 512;
+  const mathCache = new Map();
+  let katexLoading = null;
+  function loadKatex() {
+    if (window.katex) return Promise.resolve(window.katex);
+    katexLoading ??= new Promise((resolve, reject) => {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = 'lib/katex/katex.min.css';
+      document.head.append(link);
+      const script = document.createElement('script');
+      script.src = 'lib/katex/katex.min.js';
+      script.onload = () => resolve(window.katex);
+      script.onerror = () => { katexLoading = null; reject(new Error('math renderer failed to load')); };
+      document.head.append(script);
+    });
+    return katexLoading;
+  }
+  function typeset(katex, tex, display) {
+    const key = (display ? 'd' : 'i') + '\u0001' + tex;
+    if (mathCache.has(key)) {
+      const held = mathCache.get(key);
+      mathCache.delete(key);
+      mathCache.set(key, held);
+      return held;
+    }
+    let html = null;
+    try { html = katex.renderToString(tex, { displayMode: display, throwOnError: true, strict: 'ignore', output: 'html' }); } catch { html = null; }
+    mathCache.set(key, html);
+    if (mathCache.size > MATH_CACHE_MAX) mathCache.delete(mathCache.keys().next().value);
+    return html;
+  }
+  async function drawMath() {
+    const pending = [...document.querySelectorAll('.markdown .math:not([data-typeset])')].filter(el => {
+      const root = el.closest('.markdown');
+      if (!root.classList.contains('streaming')) return true;
+      let block = el;
+      while (block.parentElement && block.parentElement !== root) block = block.parentElement;
+      return block !== root.lastElementChild;
+    });
+    if (pending.length === 0) return;
+    let katex = window.katex;
+    if (!katex) { try { katex = await loadKatex(); } catch { return; } }
+    for (const el of pending) {
+      if (!el.isConnected || el.dataset.typeset) continue;
+      el.dataset.typeset = '1';
+      const html = typeset(katex, el.dataset.tex ?? '', el.classList.contains('math-display'));
+      if (html === null) { el.classList.add('math-bad'); continue; }
+      el.innerHTML = html;
+      el.classList.add('math-done');
+    }
+  }
+
+  // Link chips. A GitHub pull request / issue or Linear issue link is a chip (the markup carries its target); a chip
+  // near the viewport asks the gateway for its state, as the reference client does, and shows it as a coloured glyph
+  // (open, draft, merged, closed; a Linear issue's workflow state) with the title in the tooltip. No answer (an issue,
+  // no credentials, offline) leaves the plain chip. Nothing here calls GitHub or Linear from the page.
+  let chipWatcher = null;
+  function drawChips() {
+    const fresh = document.querySelectorAll('.markdown:not(.streaming) a.link-chip:not([data-chip-seen])');
+    if (fresh.length === 0) return;
+    chipWatcher ??= new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        chipWatcher.unobserve(entry.target);
+        fillChip(entry.target);
+      }
+    }, { rootMargin: '200px' });
+    for (const chip of fresh) {
+      chip.dataset.chipSeen = '1';
+      if (chip.dataset.chip === 'issue') continue;
+      chipWatcher.observe(chip);
+    }
+  }
+  async function fillChip(chip) {
+    const view = chip.closest('.chat')?._view;
+    if (!view) return;
+    const d = chip.dataset;
+    let preview = null;
+    try { preview = await view.invokeMethodAsync('LinkPreview', d.chip, d.owner ?? '', d.repo ?? '', Number(d.number) || 0, d.workspace ?? '', d.identifier ?? ''); }
+    catch { return; }
+    if (!preview || !chip.isConnected) return;
+    chip.dataset.state = preview.state;
+    const head = d.chip === 'pr' ? `#${d.number} ` : '';
+    chip.title = `${head}${preview.title}${preview.detail ? ` · ${preview.detail}` : ''}`;
+  }
+
+  // Find in chat (⌘F). Counting, stepping and painting are the page's; what the page cannot see is the .NET side's:
+  // `FindPrepare` loads the older history, draws back to the oldest message holding a match and opens the folded steps
+  // that hold one, then the page walks the drawn text. Matches are painted with the CSS Custom Highlight API, so
+  // the transcript's DOM is never touched (Blazor owns it) and a streaming reply re-renders freely under them.
+  const FIND_SKIP = '.find-bar, .code-copy, .math-done, .tool-raw, .message-actions, .timeline-rail, .edit-composer, textarea, script, style';
+  const FIND_BLOCK = 'p, li, pre, div, td, th, h1, h2, h3, h4, h5, h6, summary, button, blockquote, tr';
+  const FIND_MAX_HITS = 20000;
+
+  function activeChat() {
+    if (document.querySelector('.settings-page, .agents-page, .shell.agents-open, .shell.settings-open')) return null;
+    return [...document.querySelectorAll('.chat')].find(c => c.offsetParent !== null && c._view) ?? null;
+  }
+  const findBar = chat => chat.querySelector('[data-find]');
+  const findOpen = chat => { const bar = findBar(chat); return !!bar && !bar.hidden; };
+
+  function onFindKey(e) {
+    if (e.isComposing) return;
+    const plain = !e.shiftKey && !e.altKey;
+    if ((e.metaKey || e.ctrlKey) && plain && e.key.toLowerCase() === 'f') {
+      const chat = activeChat();
+      if (!chat) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openFind(chat);
+      return;
+    }
+    const chat = activeChat();
+    if (!chat || !findOpen(chat)) return;
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'g') {
+      e.preventDefault();
+      stepFind(chat, e.shiftKey ? -1 : 1);
+      return;
+    }
+    const inBar = !!e.target.closest?.('[data-find]');
+    if (e.key === 'Escape' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && (inBar || !e.target.matches?.('input, textarea, select'))) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closeFind(chat);
+      return;
+    }
+    if (!inBar) return;
+    if (e.key === 'Enter' || (!e.altKey && !e.metaKey && !e.ctrlKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp'))) {
+      e.preventDefault();
+      e.stopPropagation();
+      stepFind(chat, e.key === 'ArrowUp' || (e.key === 'Enter' && e.shiftKey) ? -1 : 1);
+    }
+  }
+
+  function openFind(chat) {
+    const bar = findBar(chat);
+    if (!bar) return;
+    const input = bar.querySelector('[data-find-input]');
+    chat._find ??= { token: 0, ranges: [], index: -1, query: '', prepared: false, more: false, timer: 0, watcher: null };
+    if (!bar._wired) {
+      bar._wired = true;
+      input.addEventListener('input', () => { clearTimeout(chat._find.timer); chat._find.timer = setTimeout(() => runFind(chat), 140); });
+      bar.querySelector('[data-find-next]').addEventListener('click', () => stepFind(chat, 1));
+      bar.querySelector('[data-find-prev]').addEventListener('click', () => stepFind(chat, -1));
+      bar.querySelector('[data-find-close]').addEventListener('click', () => closeFind(chat));
+    }
+    const picked = window.getSelection()?.toString().trim() ?? '';
+    const wasOpen = !bar.hidden;
+    bar.hidden = false;
+    if (picked && picked.length <= 200 && !picked.includes('\n') && !document.activeElement?.matches?.('.composer-input')) input.value = picked;
+    else if (!wasOpen && document.activeElement?.matches?.('.composer-input')) {
+      const sel = document.activeElement;
+      const text = sel.value.slice(sel.selectionStart, sel.selectionEnd).trim();
+      if (text && text.length <= 200 && !text.includes('\n')) input.value = text;
+    }
+    input.focus();
+    input.select();
+    if (input.value && (!wasOpen || input.value !== chat._find.query)) runFind(chat);
+  }
+
+  function closeFind(chat) {
+    const bar = findBar(chat);
+    const state = chat._find;
+    if (!bar || bar.hidden) return;
+    bar.hidden = true;
+    if (state) {
+      state.token++;
+      clearTimeout(state.timer);
+      state.watcher?.disconnect();
+      state.watcher = null;
+      state.ranges = [];
+      state.index = -1;
+      state.query = '';
+      if (state.prepared) { state.prepared = false; chat._view?.invokeMethodAsync('FindClose').catch(() => {}); }
+    }
+    paintFind([], null);
+    setFindCount(chat, '');
+    focusComposer(chat.closest('[data-tab]')?.dataset.tab);
+  }
+
+  function setFindCount(chat, text) {
+    const el = findBar(chat)?.querySelector('[data-find-count]');
+    if (el) el.textContent = text;
+  }
+  function paintFind(ranges, active) {
+    if (!window.CSS?.highlights) return;
+    if (ranges.length === 0) { CSS.highlights.delete('find-hit'); CSS.highlights.delete('find-active'); return; }
+    CSS.highlights.set('find-hit', new Highlight(...ranges));
+    if (active) CSS.highlights.set('find-active', new Highlight(active)); else CSS.highlights.delete('find-active');
+  }
+  const nextFrames = n => new Promise(resolve => { const tick = k => k <= 0 ? resolve() : requestAnimationFrame(() => tick(k - 1)); tick(n); });
+  async function waitFor(test, ms) {
+    const until = performance.now() + ms;
+    while (!test() && performance.now() < until) await nextFrames(1);
+  }
+
+  // The ranges of every occurrence of `query` in the transcript text that is drawn, in reading order. Text is joined
+  // per block (a paragraph, a list item, a code block), so a match can span inline markup but never two blocks.
+  function collectHits(root, query) {
+    const needle = query.toLowerCase();
+    const ranges = [];
+    const skipped = new Map();
+    const skip = el => {
+      if (!skipped.has(el)) skipped.set(el, !!el.closest(FIND_SKIP));
+      return skipped.get(el);
+    };
+    let block = null, parts = [];
+    const lower = text => {
+      const l = text.toLowerCase();
+      return l.length === text.length ? l : [...text].map(ch => { const c = ch.toLowerCase(); return c.length === ch.length ? c : ch; }).join('');
+    };
+    const flush = () => {
+      if (parts.length === 0) return;
+      const hay = lower(parts.map(p => p.node.data).join(''));
+      let k = 0;
+      for (let hit = hay.indexOf(needle); hit >= 0 && ranges.length < FIND_MAX_HITS; hit = hay.indexOf(needle, hit + needle.length)) {
+        while (k < parts.length - 1 && parts[k].start + parts[k].node.data.length <= hit) k++;
+        const range = document.createRange();
+        range.setStart(parts[k].node, hit - parts[k].start);
+        let j = k;
+        const end = hit + needle.length;
+        while (j < parts.length - 1 && parts[j].start + parts[j].node.data.length < end) j++;
+        range.setEnd(parts[j].node, end - parts[j].start);
+        ranges.push(range);
+      }
+      parts = [];
+    };
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let offset = 0;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const el = node.parentElement;
+      if (!el || node.data.length === 0 || skip(el)) continue;
+      const owner = el.closest(FIND_BLOCK) ?? root;
+      if (owner !== block) { flush(); block = owner; offset = 0; }
+      parts.push({ node, start: offset });
+      offset += node.data.length;
+    }
+    flush();
+    return ranges;
+  }
+
+  async function runFind(chat, keepPlace = false) {
+    const state = chat._find;
+    const bar = findBar(chat);
+    if (!state || !bar || bar.hidden) return;
+    const query = bar.querySelector('[data-find-input]').value;
+    const mine = ++state.token;
+    state.query = query;
+    if (!query) {
+      state.ranges = [];
+      state.index = -1;
+      paintFind([], null);
+      setFindCount(chat, '');
+      if (state.prepared) { state.prepared = false; chat._view?.invokeMethodAsync('FindClose').catch(() => {}); }
+      return;
+    }
+    setFindCount(chat, 'Searching…');
+    let answer = { id: '', more: false };
+    try { answer = await chat._view.invokeMethodAsync('FindPrepare', query); state.prepared = true; } catch { /* the page's own text still counts */ }
+    if (mine !== state.token) return;
+    state.more = answer.more;
+    if (answer.id) await waitFor(() => chat.querySelector(`[data-message="${CSS.escape(answer.id)}"]`), 4000);
+    await nextFrames(2);
+    if (mine !== state.token) return;
+    collectFind(chat, true);
+    // Nothing drawn matches but older messages do: draw further back until one shows (or there is nothing older).
+    while (mine === state.token && state.ranges.length === 0 && state.more) {
+      setFindCount(chat, 'Searching…');
+      let more;
+      try { more = await chat._view.invokeMethodAsync('FindMore'); } catch { break; }
+      state.more = more.more;
+      if (more.id) await waitFor(() => chat.querySelector(`[data-message="${CSS.escape(more.id)}"]`), 4000);
+      await nextFrames(2);
+      if (mine !== state.token) return;
+      collectFind(chat, true);
+    }
+    if (mine === state.token) watchFind(chat);
+  }
+
+  // Re-reads the drawn text for the current query; the first match at or below the top of the view becomes the
+  // current one (or the same ordinal again when the transcript only grew).
+  function collectFind(chat, jump) {
+    const state = chat._find;
+    const content = chat.querySelector('.transcript-content');
+    if (!state || !content) return;
+    state.ranges = state.query ? collectHits(content, state.query) : [];
+    if (state.ranges.length === 0) {
+      state.index = -1;
+      paintFind([], null);
+      setFindCount(chat, 'No matches');
+      return;
+    }
+    if (jump) {
+      const top = chat.querySelector('.transcript').getBoundingClientRect().top;
+      const first = state.ranges.findIndex(r => r.getBoundingClientRect().bottom > top + 1);
+      state.index = first >= 0 ? first : 0;
+      showFind(chat, true);
+    } else {
+      state.index = Math.min(Math.max(state.index, 0), state.ranges.length - 1);
+      showFind(chat, false);
+    }
+  }
+
+  function showFind(chat, scroll) {
+    const state = chat._find;
+    const range = state.ranges[state.index];
+    setFindCount(chat, `${state.index + 1} of ${state.ranges.length}${state.more || state.ranges.length >= FIND_MAX_HITS ? '+' : ''}`);
+    paintFind(state.ranges, range);
+    if (!scroll || !range) return;
+    // A match inside a folded part (the reader's collapsed thought process, a notice) opens it.
+    for (let d = range.startContainer.parentElement?.closest('details:not([open])'); d; d = d.parentElement?.closest('details:not([open])')) d.open = true;
+    const scroller = chat.querySelector('.transcript');
+    scroller?._mercury?.unpin?.();
+    const off = () => {
+      const box = range.getBoundingClientRect();
+      const view = scroller.getBoundingClientRect();
+      return box.top - view.top - (view.height - box.height) / 2;
+    };
+    // Off-screen messages are skipped by the layout (content-visibility), so their size firms up as they come near:
+    // scroll, let a frame or two pass, and correct until the match sits at the middle of the view.
+    range.startContainer.parentElement?.scrollIntoView({ block: 'nearest' });
+    (async () => {
+      for (let pass = 0; pass < 12; pass++) {
+        const delta = off();
+        if (Math.abs(delta) < 6 && pass > 0) break;
+        scroller.scrollTop += delta;
+        await nextFrames(2);
+        if (chat._find.ranges[chat._find.index] !== range || !range.startContainer.isConnected) return;
+      }
+    })();
+  }
+
+  async function stepFind(chat, direction) {
+    const state = chat._find;
+    if (!state) return;
+    if (state.ranges.length === 0) { if (state.query) runFind(chat); return; }
+    // Back past the oldest drawn match while older ones exist: draw further back, then step onto the one before.
+    if (direction < 0 && state.index === 0 && state.more) {
+      if (state.stepping) return;
+      state.stepping = true;
+      const before = state.ranges.length, mine = state.token;
+      try {
+        const answer = await chat._view.invokeMethodAsync('FindMore');
+        state.more = answer.more;
+        if (answer.id) await waitFor(() => chat.querySelector(`[data-message="${CSS.escape(answer.id)}"]`), 4000);
+        await nextFrames(2);
+        if (mine !== state.token) return;
+        collectFind(chat, false);
+        const added = state.ranges.length - before;
+        state.index = added > 0 ? added - 1 : state.ranges.length - 1;
+        showFind(chat, true);
+      } catch { /* stay where we are */ } finally { state.stepping = false; }
+      return;
+    }
+    state.index = (state.index + direction + state.ranges.length) % state.ranges.length;
+    showFind(chat, true);
+  }
+
+  // Text arriving while the bar is open (a streaming reply, a step finishing, an older page) is counted again.
+  function watchFind(chat) {
+    const state = chat._find;
+    const content = chat.querySelector('.transcript-content');
+    if (!state || !content || state.watcher) return;
+    let queued = 0;
+    state.watcher = new MutationObserver(() => {
+      if (queued) return;
+      queued = setTimeout(() => {
+        queued = 0;
+        if (findOpen(chat) && state.query) collectFind(chat, false);
+      }, 300);
+    });
+    state.watcher.observe(content, { childList: true, subtree: true, characterData: true });
+  }
 
   return { init, revealTab, focusComposer, attachTranscript, openModelPicker, fitPopup, refocusOpener, scrollToEnd, scrollToPanel, openExternal };
 })();

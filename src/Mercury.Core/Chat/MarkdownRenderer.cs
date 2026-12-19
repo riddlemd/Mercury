@@ -24,7 +24,9 @@ public static class MarkdownRenderer
 
     public static string ToHtml(string markdown)
     {
-        var document = Markdown.Parse(ReplyFiles.RewriteMedia(markdown), s_pipeline);
+        // Formulas leave the text before markdown runs (it would eat their `_` and `*`) and return as page-typeset elements.
+        var math = MathText.Extract(markdown);
+        var document = Markdown.Parse(ReplyFiles.RewriteMedia(math.Text), s_pipeline);
         foreach (var auto in document.Descendants<AutolinkInline>().ToList())
             if (ReplyFiles.MediaPath(auto.Url) is { } handed) auto.ReplaceBy(new HtmlInline(FileCard(handed)));
         foreach (var link in document.Descendants<LinkInline>().ToList())
@@ -44,6 +46,7 @@ public static class MarkdownRenderer
                   || url.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase)))
                 link.Url = "";
             link.GetAttributes().AddClass("ext-link");
+            if (LinkChips.Classify(url) is { } chip) MarkChip(link, chip);
         }
         LinkBarePaths(document);
         foreach (var image in document.Descendants<LinkInline>().Where(l => l.IsImage))
@@ -56,7 +59,32 @@ public static class MarkdownRenderer
         renderer.ObjectRenderers.Replace<CodeBlockRenderer>(new WrappedCodeBlockRenderer());
         renderer.Render(document);
         writer.Flush();
-        return writer.ToString();
+        return MathText.Restore(writer.ToString(), math);
+    }
+
+    // A GitHub pull request / issue or Linear issue link: the page draws it as a chip and, where the gateway can say,
+    // adds its state. A label that only restates the target becomes the chip's own words; any other label stays.
+    private static void MarkChip(LinkInline link, LinkChip chip)
+    {
+        var attrs = link.GetAttributes();
+        attrs.AddClass("link-chip");
+        attrs.AddProperty("data-chip", chip.KindName);
+        attrs.AddProperty("data-chip-key", chip.Key);
+        if (chip.Kind == ChipKind.Linear)
+        {
+            attrs.AddProperty("data-workspace", chip.Workspace);
+            attrs.AddProperty("data-identifier", chip.Identifier);
+        }
+        else
+        {
+            attrs.AddProperty("data-owner", chip.Owner);
+            attrs.AddProperty("data-repo", chip.Repo);
+            attrs.AddProperty("data-number", chip.Number.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+        if (link.Descendants().Any(d => d is not LiteralInline)) return; // emphasis or code in the label: the author's words
+        if (!LinkChips.IsRestated(string.Concat(link.Descendants<LiteralInline>().Select(l => l.Content.ToString())), chip)) return;
+        link.Clear();
+        link.AppendChild(new LiteralInline(chip.Label));
     }
 
     /// <summary>The copy button every code block carries (the reference client's "Copy code").</summary>

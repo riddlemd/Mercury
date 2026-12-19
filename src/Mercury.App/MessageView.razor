@@ -157,7 +157,7 @@
         }
         else
         {
-          <StepGroup @key="segment.Key" Steps="segment.Steps" Version="segment.Version" Live="Message.Pending && segment.Last" />
+          <StepGroup @key="segment.Key" Steps="segment.Steps" Version="segment.Version" Live="Message.Pending && segment.Last" Forced="Find?.Groups.Overlaps(segment.Steps) == true" />
         }
       }
       @if (Message.Interrupted)
@@ -270,7 +270,10 @@
         return segments;
     }
 
-    private (ChatMessage?, int, string?) _rendered;
+    private (ChatMessage?, int, string?, int) _rendered;
+
+    /// <summary>The open search: which folded steps it forces open.</summary>
+    [CascadingParameter] public FindPlan? Find { get; set; }
 
     [CascadingParameter] public ChatSession? Session { get; set; }
 
@@ -405,7 +408,7 @@
     protected override bool ShouldRender()
     {
         // The chat's platform arrives with the panel's listing, after the first paint: attribution depends on it.
-        var now = (Message, Version + _ui * 1_000_003, Session?.MessagingPlatform);
+        var now = (Message, Version + _ui * 1_000_003, Session?.MessagingPlatform, Find?.Signature(Message) ?? 0);
         if (now == _rendered) return false;
         _rendered = now;
         return true;

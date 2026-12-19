@@ -2,6 +2,7 @@
 @inject ChatHub Hub
 @inject TabStore Tabs
 @inject IJSRuntime JS
+@inject GatewayPool Pool
 
 <div class="chat @(_turnLive ? "working" : "")" data-tab="@TabId">
   <div class="transcript" data-scroll @ref="_scroller">
@@ -40,6 +41,7 @@
         }
         <CascadingValue Value="_tab" IsFixed="true">
         <CascadingValue Value="_session">
+        <CascadingValue Value="_find">
         @foreach (var message in _messages.Skip(_hiddenCount))
         {
           @* Keyed on the message itself: ids fall back to row timestamps, and rows the gateway rewrote together (a
@@ -53,8 +55,17 @@
         }
         </CascadingValue>
         </CascadingValue>
+        </CascadingValue>
       }
     </div>
+  </div>
+  @* Find in chat (⌘F): static markup the page shows, fills and reads; Blazor never changes it. *@
+  <div class="find-bar" data-find hidden role="search">
+    <input type="text" class="find-input" data-find-input placeholder="Find in chat" aria-label="Find in chat" spellcheck="false" autocomplete="off" />
+    <span class="find-count" data-find-count aria-live="polite"></span>
+    <button type="button" class="icon-action" data-find-prev aria-label="Previous match" title="Previous match (⇧↵)"><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button>
+    <button type="button" class="icon-action" data-find-next aria-label="Next match" title="Next match (↵)"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+    <button type="button" class="icon-action" data-find-close aria-label="Close find" title="Close (Esc)"><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
   </div>
   @* Shown by the page while files are dragged over this chat. *@
   <div class="drop-overlay" aria-hidden="true"><span>Drop files to attach</span></div>
@@ -356,6 +367,95 @@
     }
 
     private void Retry() => _ = _session?.OpenAsync();
+
+    /// <summary>A pull request / issue chip near the viewport asks for its state; the gateway answers (null: show it plain).</summary>
+    [JSInvokable]
+    public async Task<LinkPreview?> LinkPreview(string kind, string owner, string repo, int number, string workspace, string identifier)
+    {
+        if (_tab is not { } tab || Pool.ChatsFor(tab.Gateway) is not { } chats) return null;
+        var chip = kind switch
+        {
+            "linear" => LinkChips.Classify($"https://linear.app/{workspace}/issue/{identifier}"),
+            "pr" => LinkChips.Classify($"https://github.com/{owner}/{repo}/pull/{number}"),
+            _ => null,
+        };
+        return chip is null ? null : await chats.LinkPreviewAsync(tab.Profile, chip);
+    }
+
+    // ── Find in chat ──────────────────────────────────────────────────────────────────────────────────────────────
+    private FindPlan _find = FindPlan.None;
+    private readonly SemaphoreSlim _findGate = new(1, 1);
+    private const int MaxFindPages = 200;
+    /// <summary>How many more bubbles a search draws at a time: a match in a very old message is reached in steps, so one
+    /// search never renders a thousand bubbles at once.</summary>
+    private const int FindWindowStep = 300;
+
+    /// <summary>What a search tells the page: the oldest drawn message holding a match (to wait for), and whether older
+    /// matches remain undrawn.</summary>
+    public sealed record FindAnswer(string Id, bool More);
+
+    private FindAnswer Answer()
+    {
+        var firstDrawn = _messages.Count - _window;
+        var drawn = _find.Hits.FirstOrDefault(i => i >= firstDrawn, -1);
+        return new FindAnswer(drawn >= 0 ? _messages[drawn].Id : "", _find.OldestMessage >= 0 && _find.OldestMessage < firstDrawn);
+    }
+
+    /// <summary>The page is searching for <paramref name="query"/>: load the whole history once, draw back toward the
+    /// oldest message holding a match and open the folded steps that hold one.</summary>
+    [JSInvokable]
+    public async Task<FindAnswer> FindPrepare(string query)
+    {
+        if (_session is null) return new FindAnswer("", false);
+        await _findGate.WaitAsync();
+        try
+        {
+            var plan = TranscriptFind.Plan(_messages, query);
+            if (query.Length > 0 && _session.HasOlder)
+            {
+                // Older pages stay on the gateway until asked for; a search is the one thing that needs them all.
+                for (var page = 0; page < MaxFindPages && _session.HasOlder; page++)
+                    if (await _session.LoadOlderAsync() == 0) break;
+                _messages = _session.Messages;
+                plan = TranscriptFind.Plan(_messages, query);
+            }
+            if (plan.OldestMessage >= 0)
+                _window = Math.Max(_window, Math.Min(_messages.Count - plan.OldestMessage, Math.Max(_window, FindWindowStep)));
+            _find = plan;
+            Snapshot();
+            _dirty = true;
+            StateHasChanged();
+            return Answer();
+        }
+        finally { _findGate.Release(); }
+    }
+
+    /// <summary>The reader stepped back past the oldest drawn match: draw further back.</summary>
+    [JSInvokable]
+    public async Task<FindAnswer> FindMore()
+    {
+        await _findGate.WaitAsync();
+        try
+        {
+            if (_find.OldestMessage < 0) return new FindAnswer("", false);
+            _window = Math.Min(_messages.Count, Math.Min(_window + FindWindowStep, Math.Max(_window, _messages.Count - _find.OldestMessage)));
+            Snapshot();
+            _dirty = true;
+            StateHasChanged();
+            return Answer();
+        }
+        finally { _findGate.Release(); }
+    }
+
+    /// <summary>The find bar closed: folded steps go back to how the reader left them.</summary>
+    [JSInvokable]
+    public void FindClose()
+    {
+        if (ReferenceEquals(_find, FindPlan.None)) return;
+        _find = FindPlan.None;
+        _dirty = true;
+        StateHasChanged();
+    }
 
     private bool _guardBusy;
     private string? _guardProblem;
