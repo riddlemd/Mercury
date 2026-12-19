@@ -9,4 +9,7 @@ public interface IGatewayRpc
 
     /// <summary>Answers a request the gateway sent this client (an approval or clarify frame) with its result.</summary>
     Task AnswerServerRequestAsync(JsonNode id, JsonObject result) => Task.CompletedTask;
+
+    /// <summary>Declines a request the gateway sent this client (a window that doesn't show the chat answers 4404).</summary>
+    Task DeclineServerRequestAsync(JsonNode id, int code, string message) => Task.CompletedTask;
 }

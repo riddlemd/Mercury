@@ -168,12 +168,53 @@ internal static class SelfCheck
                 """).ConfigureAwait(false);
             var widened = await PollStore(() => preview.Width == widthBefore + 40).ConfigureAwait(false);
             Check(widened, $"dragging the pane's grip widens it and records the width ({widthBefore} -> {preview.Width})");
+            // ---- Preview drive: the agent acts on a page in the pane through the same driver the gateway's preview.act frames reach ----
+            var drivePath = Path.Combine(previewDir, "drive.html");
+            File.WriteAllText(drivePath, "<!doctype html><title>Drive</title><body><label for=name>Your name</label><input id=name type=text>"
+                + "<input id=pw type=password aria-label=Secret><button id=go onclick=\"document.querySelector('#out').textContent='hi '+document.querySelector('#name').value\">Say hi</button><p id=out></p></body>");
+            var driveTab = preview.Open(new Mercury.Core.Preview.PreviewTarget(Mercury.Core.Preview.PreviewKind.Html, drivePath, "drive.html", drivePath), first);
+            var driver = new Mercury.Core.Preview.PreviewDriver(preview, new PageSurface(page), _ => true);
+            async Task<System.Text.Json.Nodes.JsonObject> Drive(string method, string json)
+            {
+                var frame = new Mercury.Core.Gateway.GatewayServerRequest(JsonValue.Create("srq-check"), method, (JsonObject)JsonNode.Parse(json)!);
+                var answer = await driver.AnswerAsync(first, frame, CancellationToken.None).ConfigureAwait(false);
+                var value = answer?["value"]?.GetValue<string>() ?? "";
+                return value.Length == 0 ? new JsonObject() : (JsonObject)JsonNode.Parse(value)!;
+            }
+            await Js("document.querySelector('iframe[data-pv-frame]') ? 'ok' : ''", v => v == "ok").ConfigureAwait(false);
+            var inventory = await Drive("preview.act", """{"action":"elements"}""").ConfigureAwait(false);
+            var refs = string.Join(",", inventory["elements"]?.AsArray().Select(e => e?["ref"]?.GetValue<string>()) ?? []);
+            Check(refs.Contains("btn-say-hi", StringComparison.Ordinal) && refs.Contains("inp-your-name", StringComparison.Ordinal), $"drive: elements lists the page's controls by legible ref ('{refs}')");
+            var typed = await Drive("preview.act", """{"action":"type","ref":"inp-your-name","text":"Ada"}""").ConfigureAwait(false);
+            var clicked = await Drive("preview.act", """{"action":"click","ref":"btn-say-hi"}""").ConfigureAwait(false);
+            var read = await Drive("preview.read", "{}").ConfigureAwait(false);
+            Check(typed["success"]?.GetValue<bool>() == true && clicked["success"]?.GetValue<bool>() == true && (read["text"]?.GetValue<string>() ?? "").Contains("hi Ada", StringComparison.Ordinal),
+                $"drive: typing and a click act on the page and a read sees the result ('{typed["acted"]}' / '{clicked["acted"]}' / '{read["text"]?.GetValue<string>()?.Replace("\n", " ")}')");
+            await Drive("preview.act", """{"action":"type","selector":"#pw","text":"hunter2-secret"}""").ConfigureAwait(false);
+            var after = await Drive("preview.act", """{"action":"elements","full":true}""").ConfigureAwait(false);
+            var readAfter = await Drive("preview.read", "{}").ConfigureAwait(false);
+            Check(!after.ToJsonString().Contains("hunter2", StringComparison.Ordinal) && !readAfter.ToJsonString().Contains("hunter2", StringComparison.Ordinal) && after.ToJsonString().Contains("filled", StringComparison.Ordinal),
+                "drive: a password typed into the page is never reported back (it reads 'filled')");
+            var stillWalled = await Js("(() => { const f = document.querySelector('iframe[data-pv-frame]'); try { f.contentWindow.document; return 'reachable'; } catch (e) { return 'blocked:' + e.name; } })()", v => v.Length > 0).ConfigureAwait(false);
+            var wallSandbox = await Js("document.querySelector('iframe[data-pv-frame]').getAttribute('sandbox')", v => v.Length > 0).ConfigureAwait(false);
+            Check(stillWalled == "blocked:SecurityError" && wallSandbox == "allow-scripts", $"drive: a driven page is still walled off from the app (app reaching in: {stillWalled}, sandbox '{wallSandbox}')");
+            preview.Close(driveTab.Id);
             preview.SetCollapsed(true);
             var folded = await Js("document.querySelector('.preview-pane') ? 'shown' : 'gone'", v => v == "gone").ConfigureAwait(false);
             Check(folded == "gone", "folding the pane removes it and gives the chat its width back");
             preview.Close(preview.Tabs.First().Id);
             try { Directory.Delete(previewDir, recursive: true); } catch (IOException) { }
         }
+
+        // The chat items panel: the tab bar's button opens it beside the chat with Hermes desktop's tabs and, for a chat
+        // that made nothing, its empty-state wording; the button folds it again.
+        await Js("(document.querySelector('.tab-items')?.click(), 'clicked')", _ => true).ConfigureAwait(false);
+        var itemsPane = await Js("[...document.querySelectorAll('#chat-items-pane .ci-tab')].map(t => t.firstChild.textContent).join('|') + '/' + (document.querySelector('#chat-items-pane .ci-empty-title')?.textContent ?? '')",
+            v => v.StartsWith("All|Library|Files|Web/", StringComparison.Ordinal)).ConfigureAwait(false);
+        Check(itemsPane == "All|Library|Files|Web/Nothing here yet", $"the items button opens the panel with its tabs and the empty state for a chat that made nothing ('{itemsPane}')");
+        await Js("(document.querySelector('.tab-items')?.click(), 'clicked')", _ => true).ConfigureAwait(false);
+        var itemsGone = await Js("document.querySelector('#chat-items-pane') ? 'shown' : 'gone'", v => v == "gone").ConfigureAwait(false);
+        Check(itemsGone == "gone", "the items button folds the panel again");
 
         // A right click in the composer gets the edit menu, with a misspelled word's fixes first.
         var menuLabels = await ComposerMenuAsync(window).ConfigureAwait(false);
@@ -879,6 +920,17 @@ internal static class SelfCheck
             await page.ExecuteJavaScriptAsync($$"""
                 (() => { const i = document.querySelector('.tabpane.active .composer-input'); i.value = {{System.Text.Json.JsonSerializer.Serialize(saved)}}; i.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()
                 """).ConfigureAwait(false);
+        }
+    }
+
+    // Runs a driver command in the pane's frame through the page, as the pane component does for the gateway's frames.
+    private sealed class PageSurface(WebContents page) : Mercury.Core.Preview.IPreviewSurface
+    {
+        public async Task<Mercury.Core.Preview.FrameAnswer> RunAsync(Guid previewTabId, JsonObject command, CancellationToken ct)
+        {
+            var call = $"mercuryPreviewDrive.run('{previewTabId}', {System.Text.Json.JsonSerializer.Serialize(command.ToJsonString())}, 6000)";
+            var result = await page.ExecuteJavaScriptAsync(call).ConfigureAwait(false);
+            return Mercury.Core.Preview.FrameAnswer.FromJson(result is JsonValue v && v.TryGetValue<string>(out var s) ? s : null);
         }
     }
 

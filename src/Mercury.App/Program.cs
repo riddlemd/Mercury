@@ -43,6 +43,7 @@ services.AddSingleton(layout);
 var previewPane = new PreviewPaneState(layout.Layout.PreviewWidth, layout.Layout.PreviewCollapsed);
 previewPane.Changed += () => layout.Update(l => l with { PreviewWidth = previewPane.Width, PreviewCollapsed = previewPane.Collapsed });
 services.AddSingleton(previewPane);
+services.AddSingleton(new Mercury.Core.ChatItems.ChatItemsPaneState());
 services.AddSingleton(sp => new PreviewLoader(sp.GetRequiredService<GatewayPool>()));
 services.AddSingleton(sp => new PreviewHost(previewPane, tabs, sp.GetRequiredService<ChatHub>()));
 services.AddSingleton(new GatewayService(options.Target, new GatewayConnector(new EndpointCache(options.DataDir is not null ? AppPaths.EndpointCachePath(options.DataDir) : EndpointCache.DefaultPath))));

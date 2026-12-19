@@ -1,0 +1,364 @@
+@implements IDisposable
+@using Mercury.Core.ChatItems
+@inject ChatItemsPaneState State
+@inject TabStore Tabs
+@inject ChatHub Hub
+@inject PreviewHost PreviewHost
+
+@* The chat items panel: the pages, files and links the agent made or found in the chat in front, after Hermes desktop's
+   items pane. It reads the loaded transcript only while it is open, off the render path, and follows the chat in front. *@
+@if (_open)
+{
+  <aside class="chat-items-pane" id="chat-items-pane" aria-label="@ChatItemsCopy.Pane">
+    @if (_viewing is { } art)
+    {
+      var version = Math.Min(_version ?? art.Versions.Count - 1, art.Versions.Count - 1);
+      <button type="button" class="ci-back" @onclick="() => _viewing = null">
+        <svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>@ChatItemsCopy.AllItems
+      </button>
+      <div class="ci-viewer-head">
+        <span class="ci-viewer-title" title="@art.Title">@art.Title</span>
+        <span class="ci-meta">@ChatItemsCopy.Kind(art.Kind)</span>
+        @if (art.Versions.Count > 1)
+        {
+          <span class="ci-versions" role="group" aria-label="Versions">
+            @for (var v = 0; v < art.Versions.Count; v++)
+            {
+              var index = v;
+              <button type="button" class="ci-version @(index == version ? "on" : "")" @onclick="() => _version = index">@ChatItemsCopy.Version(index + 1)</button>
+            }
+          </span>
+        }
+      </div>
+      <div class="ci-viewer">
+        @switch (art.Kind)
+        {
+          case ChatArtifactKind.Html:
+            <iframe class="ci-frame" title="@art.Title" sandbox="@(IsLocal ? "allow-scripts" : "")" referrerpolicy="no-referrer"
+                    srcdoc="@(IsLocal ? art.Versions[version] : Mercury.Core.Preview.PreviewFrame.WithRemoteCsp(art.Versions[version]))"></iframe>
+            break;
+          case ChatArtifactKind.Svg:
+            <img class="ci-svg" alt="@art.Title" src="data:image/svg+xml;base64,@Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(art.Versions[version]))" />
+            break;
+          default:
+            <pre class="ci-code"><code>@art.Versions[version]</code></pre>
+            break;
+        }
+      </div>
+    }
+    else
+    {
+      <header class="ci-head">
+        <h2 class="ci-heading" title="@Title">@(Title.Length > 0 ? Title : ChatItemsCopy.Pane)</h2>
+        <button type="button" class="icon-action ci-close" title="Hide items" aria-label="Hide items" @onclick="() => State.SetOpen(false)">
+          <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg>
+        </button>
+      </header>
+      <div class="ci-tabs" role="tablist" aria-label="@ChatItemsCopy.TabsLabel">
+        @foreach (var tab in s_tabs)
+        {
+          var t = tab;
+          <button type="button" role="tab" class="ci-tab @(t == _tab ? "active" : "")" aria-selected="@(t == _tab ? "true" : "false")" @onclick="() => _tab = t">
+            @ChatItemsCopy.Tab(t)<span class="ci-count">@_snapshot.Count(t)</span>
+          </button>
+        }
+      </div>
+      <div class="ci-body">
+        @if (_snapshot.Count(_tab) == 0)
+        {
+          <div class="ci-empty">
+            <svg class="ci-empty-icon" viewBox="0 0 24 24"><path d="m21 12-8.5 8.5a5 5 0 0 1-7-7L14 5a3.3 3.3 0 0 1 4.7 4.7L10 18.4a1.7 1.7 0 0 1-2.4-2.4L15 8.6"/></svg>
+            <p class="ci-empty-title">@ChatItemsCopy.EmptyTitle</p>
+            <p class="ci-empty-text">@(_chat is null ? ChatItemsCopy.NoChat : _loadingOlder ? "Reading the chat…" : ChatItemsCopy.EmptyDescription)</p>
+          </div>
+        }
+        else
+        {
+          @if (_tab == ChatItemsTab.Artifacts)
+          {
+            <p class="ci-intro">@ChatItemsCopy.ArtifactsIntro</p>
+          }
+          @foreach (var section in ChatItemsPlan.Sections(_snapshot, _tab))
+          {
+            <section class="ci-section" data-section="@section.Tab">
+              <div class="ci-section-head">
+                <h3>@section.Label <span>@section.Count</span></h3>
+                @if (section.SeeAll)
+                {
+                  var target = section.Tab;
+                  <button type="button" class="ci-see-all" aria-label="@ChatItemsCopy.SeeAll(section.Label)" @onclick="() => _tab = target">
+                    @ChatItemsCopy.SeeAllShort @section.Count<svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+                  </button>
+                }
+              </div>
+              <div class="ci-list">
+                @switch (section.Tab)
+                {
+                  case ChatItemsTab.Artifacts:
+                    @foreach (var made in _snapshot.Artifacts.Take(section.Shown))
+                    {
+                      var item = made;
+                      <button type="button" class="ci-row" data-kind="artifact" @onclick="() => OpenArtifact(item)">
+                        <span class="ci-icon"><svg viewBox="0 0 24 24">@((MarkupString)ArtifactIcon(item.Kind))</svg></span>
+                        <span class="ci-text"><span class="ci-title">@item.Title</span><span class="ci-meta">@ChatItemsCopy.Kind(item.Kind) · @ChatItemsCopy.Version(item.Versions.Count) · @ChatItemLabels.Time(item.Time)</span></span>
+                        <svg class="ci-trailing" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+                      </button>
+                    }
+                    break;
+                  case ChatItemsTab.Files:
+                    @foreach (var file in _snapshot.Files.Take(section.Shown))
+                    {
+                      var item = file;
+                      var why = FileProblem(item);
+                      <button type="button" class="ci-row @(why is null ? "" : "unavailable")" data-kind="file" title="@(why ?? item.Value)" disabled="@(why is not null)" @onclick="() => OpenFile(item)">
+                        <span class="ci-icon">
+                          @if (item.Kind == ChatItemKind.Image && _thumbs.GetValueOrDefault(item.Id) is { } thumb)
+                          {
+                            <img class="ci-thumb" src="@thumb" alt="" />
+                          }
+                          else
+                          {
+                            <svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>
+                          }
+                        </span>
+                        <span class="ci-text"><span class="ci-title">@item.Label</span><span class="ci-meta">@ChatItemLabels.TypeTag(item).ToUpperInvariant() · @ChatItemLabels.Time(item.Time)</span></span>
+                        <svg class="ci-trailing" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+                      </button>
+                    }
+                    break;
+                  default:
+                    @foreach (var link in _snapshot.Links.Take(section.Shown))
+                    {
+                      var item = link;
+                      <button type="button" class="ci-row" data-kind="link" title="@item.Value" @onclick="() => OpenLink(item)">
+                        <span class="ci-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></span>
+                        <span class="ci-text"><span class="ci-title">@ChatItemLabels.SlugTitle(item.Value)</span><span class="ci-meta">@ChatItemLabels.HostPath(item.Value).Split('/')[0] · @ChatItemLabels.Time(item.Time)</span></span>
+                        <svg class="ci-trailing" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
+                      </button>
+                    }
+                    break;
+                }
+              </div>
+            </section>
+          }
+        }
+      </div>
+    }
+  </aside>
+}
+
+@code {
+    private static readonly ChatItemsTab[] s_tabs = [ChatItemsTab.All, ChatItemsTab.Artifacts, ChatItemsTab.Files, ChatItemsTab.Web];
+    private static readonly string s_home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    private const int MaxOlderPages = 200;
+    private const long MaxThumbBytes = 8 * 1024 * 1024;
+
+    private bool _open;
+    private Guid? _chat;
+    private ChatSession? _session;
+    private ChatItemsSnapshot _snapshot = ChatItemsSnapshot.Empty;
+    private ChatItemsTab _tab = ChatItemsTab.All;
+    private ChatArtifact? _viewing;
+    private int? _version;
+    private bool _loadingOlder;
+    private long _signature = -1;
+    private readonly Dictionary<string, string> _thumbs = [];
+    private readonly HashSet<string> _thumbsAsked = [];
+    private CancellationTokenSource? _debounce;
+    private readonly HashSet<Guid> _olderRead = [];
+
+    private string Title => _chat is { } id && Tabs.Find(id) is { } tab ? tab.Title : "";
+
+    private bool IsLocal => _chat is not { } id || Tabs.Find(id) is not { } tab || tab.Gateway == Mercury.Core.Gateway.GatewayRegistry.LocalId;
+
+    protected override void OnInitialized()
+    {
+        State.Changed += OnState;
+        Tabs.Changed += OnTabs;
+        Hub.SessionReady += OnSessionReady;
+        _open = State.Open;
+        if (_open) Follow();
+    }
+
+    private void OnState() => InvokeAsync(() =>
+    {
+        if (_open == State.Open) return;
+        _open = State.Open;
+        if (_open) Follow(); else Unfollow();
+        StateHasChanged();
+    });
+
+    // A switch of chat: the panel starts on All with nothing open, from its first frame.
+    private void OnTabs() => InvokeAsync(() =>
+    {
+        if (!_open || Tabs.ActiveId == _chat) return;
+        Follow();
+        StateHasChanged();
+    });
+
+    private void OnSessionReady(Guid tabId) => InvokeAsync(() =>
+    {
+        if (!_open || tabId != Tabs.ActiveId) return;
+        Follow();
+        StateHasChanged();
+    });
+
+    private void Follow()
+    {
+        var id = Tabs.ActiveId;
+        var session = id is { } tabId ? Hub.Get(tabId) : null;
+        if (id == _chat && ReferenceEquals(session, _session)) return;
+        Unfollow();
+        _chat = id;
+        _session = session;
+        _tab = ChatItemsTab.All;
+        _viewing = null;
+        _version = null;
+        _snapshot = ChatItemsSnapshot.Empty;
+        _signature = -1;
+        if (_session is null) return;
+        _session.Changed += OnSessionChanged;
+        Refresh();
+        if (_chat is { } current && _olderRead.Add(current)) _ = ReadOlderAsync(_session, current);
+    }
+
+    private void Unfollow()
+    {
+        if (_session is not null) _session.Changed -= OnSessionChanged;
+        _session = null;
+        _debounce?.Cancel();
+    }
+
+    // Everything the chat holds is read, as Hermes desktop's index reads the whole stored transcript: older pages come in
+    // the background, a page at a time, the way the find bar loads them.
+    private async Task ReadOlderAsync(ChatSession session, Guid chat)
+    {
+        await InvokeAsync(() => { _loadingOlder = true; StateHasChanged(); });
+        try
+        {
+            // The transcript is read after the chat opens; wait for it rather than racing the first page.
+            for (var wait = 0; wait < 100 && session.State is ChatLoadState.NotLoaded or ChatLoadState.Loading; wait++) await Task.Delay(100);
+            for (var page = 0; page < MaxOlderPages && session.HasOlder; page++)
+                if (await session.LoadOlderAsync() == 0 && !session.LoadingOlder) break;
+        }
+        finally
+        {
+            await InvokeAsync(() => { _loadingOlder = false; if (_chat == chat) Refresh(); StateHasChanged(); });
+        }
+    }
+
+    private void OnSessionChanged(bool structural)
+    {
+        // Streamed text arrives many times a second; the list follows half a second after the last change.
+        _debounce?.Cancel();
+        var turn = _debounce = new CancellationTokenSource();
+        _ = Task.Delay(500, turn.Token).ContinueWith(_ => { if (!turn.IsCancellationRequested) InvokeAsync(Refresh); }, TaskScheduler.Default);
+    }
+
+    private void Refresh()
+    {
+        if (_session is not { } session || !_open) return;
+        var messages = session.Messages;
+        long signature = messages.Count;
+        foreach (var m in messages) signature = signature * 31 + m.Version;
+        if (signature == _signature) return;
+        _signature = signature;
+        _ = ScanAsync(messages, signature);
+    }
+
+    private async Task ScanAsync(IReadOnlyList<ChatMessage> messages, long signature)
+    {
+        var fallback = DateTimeOffset.Now;
+        var snapshot = await Task.Run(() => ChatItemsSnapshot.From(messages, fallback));
+        await InvokeAsync(() =>
+        {
+            if (signature != _signature) return;
+            _snapshot = snapshot;
+            if (_viewing is { } held) _viewing = snapshot.Artifacts.FirstOrDefault(a => a.Id == held.Id) ?? held;
+            StateHasChanged();
+            _ = LoadThumbsAsync(snapshot);
+        });
+    }
+
+    private async Task LoadThumbsAsync(ChatItemsSnapshot snapshot)
+    {
+        if (!IsLocal) return;
+        var chat = _chat;
+        foreach (var item in snapshot.Files.Where(f => f.Kind == ChatItemKind.Image).Take(24))
+        {
+            if (!_thumbsAsked.Add(item.Id)) continue;
+            var thumb = await Thumb(item);
+            if (thumb is null || _chat != chat) continue;
+            await InvokeAsync(() => { _thumbs[item.Id] = thumb; StateHasChanged(); });
+        }
+    }
+
+    private string? LocalPath(ChatItem item)
+    {
+        var value = item.Value;
+        if (value.StartsWith("file://", StringComparison.OrdinalIgnoreCase) && Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.IsFile) return uri.LocalPath;
+        if ((value.StartsWith("./", StringComparison.Ordinal) || value.StartsWith("../", StringComparison.Ordinal)) && _session?.Cwd is { Length: > 0 } cwd)
+            return Path.GetFullPath(Path.Join(cwd, value));
+        return new ToolFile(value).Local(s_home);
+    }
+
+    private static async Task<string?> ReadThumb(string local)
+    {
+        try
+        {
+            var info = new FileInfo(local);
+            if (!info.Exists || info.Length > MaxThumbBytes) return null;
+            var bytes = await File.ReadAllBytesAsync(local);
+            return Attachments.SniffImage(bytes) is { } mime ? Attachments.DataUrl(mime, bytes) : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private Task<string?> Thumb(ChatItem item) => item.Value.StartsWith("data:image/", StringComparison.Ordinal)
+        ? Task.FromResult<string?>(item.Value.Length <= MaxThumbBytes ? item.Value : null)
+        : LocalPath(item) is { } local ? ReadThumb(local) : Task.FromResult<string?>(null);
+
+    private string? RemoteGateway => IsLocal ? null : _chat is { } id ? Tabs.Find(id)?.Gateway : null;
+
+    // Why a file can't be opened from here, or null: a file on another machine (unless the pane can load it) or gone from this one.
+    private string? FileProblem(ChatItem item)
+    {
+        if (item.Value.StartsWith("data:", StringComparison.Ordinal)) return null;
+        var path = LocalPath(item) ?? item.Value;
+        return PreviewTargets.FileProblem(path, RemoteGateway, s_home, File.Exists);
+    }
+
+    private async Task OpenFile(ChatItem item)
+    {
+        if (item.Value.StartsWith("data:", StringComparison.Ordinal) || LocalPath(item) is not { } path || _chat is not { } id) return;
+        // A page, image or PDF shows in the preview pane beside the chat; anything else opens in its app.
+        if (PreviewTargets.OpensInPane(path)) { PreviewHost.OpenFromPage(path, id); return; }
+        if (IsLocal) await Riftway.Shell.OpenPathAsync(path);
+    }
+
+    private static async Task OpenLink(ChatItem item)
+    {
+        if (Uri.TryCreate(item.Value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https") await Riftway.Shell.OpenExternalAsync(uri.AbsoluteUri);
+    }
+
+    private void OpenArtifact(ChatArtifact artifact)
+    {
+        _viewing = artifact;
+        _version = null;
+    }
+
+    private static string ArtifactIcon(ChatArtifactKind kind) => kind switch
+    {
+        ChatArtifactKind.Html => "<rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2\"/><path d=\"M3 9h18\"/>",
+        ChatArtifactKind.Svg => "<rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/><circle cx=\"9\" cy=\"9\" r=\"2\"/><path d=\"m21 15-5-5L5 21\"/>",
+        _ => "<path d=\"m8 7-5 5 5 5M16 7l5 5-5 5\"/>",
+    };
+
+    public void Dispose()
+    {
+        State.Changed -= OnState;
+        Tabs.Changed -= OnTabs;
+        Hub.SessionReady -= OnSessionReady;
+        Unfollow();
+    }
+}

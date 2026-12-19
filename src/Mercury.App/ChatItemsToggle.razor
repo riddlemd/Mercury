@@ -1,0 +1,29 @@
+@implements IDisposable
+@using Mercury.Core.ChatItems
+@inject ChatItemsPaneState Items
+
+@* The tab bar's button for the chat items panel: it lights while the panel is open. Its own component, so a change to
+   the panel repaints this button and not the whole tab bar. *@
+<button type="button" class="tab-items @(_open ? "on" : "")" title="@(_open ? "Hide items" : "Show items")" aria-label="@(_open ? "Hide items" : "Show items")" aria-pressed="@(_open ? "true" : "false")"
+        @onclick="Items.Toggle">
+  <svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg>
+</button>
+
+@code {
+    private bool _open;
+
+    protected override void OnInitialized()
+    {
+        _open = Items.Open;
+        Items.Changed += OnChanged;
+    }
+
+    private void OnChanged() => InvokeAsync(() =>
+    {
+        if (_open == Items.Open) return;
+        _open = Items.Open;
+        StateHasChanged();
+    });
+
+    public void Dispose() => Items.Changed -= OnChanged;
+}

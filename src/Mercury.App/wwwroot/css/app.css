@@ -1232,3 +1232,61 @@ body.resizing .preview-pane { pointer-events: none; }
 .bot-chat-pin { flex: none; width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .bot-chat-top .row-meta { font-size: 11px; line-height: 17px; }
 .tab-face { width: 16px; height: 16px; flex: none; font-size: 9px; }
+
+/* ---- Chat items panel ---- */
+.tab-items { flex: none; width: 40px; display: grid; place-items: center; border: 0; background: transparent; color: var(--muted-foreground); cursor: pointer; }
+.tab-items:hover, .tab-items.on { color: var(--foreground); }
+.tab-items.on { color: var(--primary); }
+.tab-items svg, .ci-back svg, .ci-close svg, .ci-see-all svg, .ci-icon svg, .ci-trailing, .ci-empty-icon { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.tab-items svg { width: 15px; height: 15px; }
+.shell > .chat-items-pane { grid-row: 1; grid-column: 7; }
+.shell.chats-collapsed > .chat-items-pane { grid-column: 5; }
+.chat-items-pane { display: flex; flex-direction: column; width: 320px; min-width: 0; min-height: 0; border-left: 1px solid var(--border); background: var(--background); }
+.shell.agents-open > .chat-items-pane, .shell.settings-open > .chat-items-pane { visibility: hidden; }
+.ci-head { display: flex; align-items: center; gap: 8px; height: 44px; flex: none; padding: 0 8px 0 16px; border-bottom: 1px solid var(--border); }
+.ci-heading { flex: 1; min-width: 0; margin: 0; overflow: hidden; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.ci-close svg { width: 15px; height: 15px; }
+.ci-tabs { display: flex; flex: none; overflow-x: auto; scrollbar-width: none; padding: 0 8px; border-bottom: 1px solid var(--border); }
+.ci-tab { flex: none; display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 8px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted-foreground); font: inherit; font-size: 12.5px; cursor: pointer; }
+.ci-tab:hover { color: var(--foreground); }
+.ci-tab.active { color: var(--foreground); border-bottom-color: var(--primary); }
+.ci-count { font-size: 11px; color: var(--muted-foreground); }
+.ci-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; padding: 14px 12px 20px; }
+.ci-intro { margin: 0; font-size: 12px; line-height: 1.5; color: var(--muted-foreground); }
+.ci-section { display: flex; flex-direction: column; gap: 6px; }
+.ci-section-head { display: flex; align-items: center; justify-content: space-between; }
+.ci-section-head h3 { margin: 0; font-size: 12px; font-weight: 500; color: var(--muted-foreground); }
+.ci-section-head h3 span { margin-left: 6px; font-size: 11px; opacity: .7; }
+.ci-see-all { display: inline-flex; align-items: center; gap: 3px; border: 0; background: transparent; color: var(--muted-foreground); font: inherit; font-size: 11px; cursor: pointer; }
+.ci-see-all:hover { color: var(--foreground); }
+.ci-see-all svg { width: 12px; height: 12px; }
+.ci-list { display: flex; flex-direction: column; padding: 4px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+.ci-row { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; padding: 7px 8px; border: 0; border-radius: 7px; background: transparent; color: var(--foreground); font: inherit; text-align: left; cursor: pointer; }
+.ci-row:hover:not(:disabled) { background: var(--muted); }
+.ci-row.unavailable { opacity: .55; cursor: default; }
+.ci-icon { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 6px; background: var(--muted); color: var(--muted-foreground); overflow: hidden; }
+.ci-icon svg { width: 15px; height: 15px; }
+.ci-thumb { width: 100%; height: 100%; object-fit: cover; }
+.ci-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.ci-title { overflow: hidden; font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.ci-meta { overflow: hidden; font-size: 11px; color: var(--muted-foreground); text-overflow: ellipsis; white-space: nowrap; }
+.ci-trailing { flex: none; width: 13px; height: 13px; color: var(--muted-foreground); }
+.ci-empty { display: flex; flex-direction: column; align-items: center; gap: 4px; margin: auto; padding: 24px 16px; text-align: center; }
+.ci-empty-icon { width: 22px; height: 22px; margin-bottom: 6px; color: var(--muted-foreground); }
+.ci-empty-title { margin: 0; font-size: 13px; font-weight: 500; }
+.ci-empty-text { margin: 0; font-size: 12px; line-height: 1.5; color: var(--muted-foreground); }
+.ci-back { display: flex; align-items: center; gap: 4px; flex: none; height: 44px; padding: 0 12px; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: var(--muted-foreground); font: inherit; font-size: 12.5px; cursor: pointer; }
+.ci-back:hover { color: var(--foreground); }
+.ci-back svg { width: 14px; height: 14px; }
+.ci-viewer-head { display: flex; align-items: center; gap: 8px; flex: none; padding: 8px 12px; }
+.ci-viewer-title { min-width: 0; overflow: hidden; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.ci-versions { display: flex; gap: 2px; margin-left: auto; }
+.ci-version { border: 0; border-radius: 5px; padding: 2px 6px; background: transparent; color: var(--muted-foreground); font: inherit; font-size: 11px; cursor: pointer; }
+.ci-version.on { background: var(--accent); color: var(--foreground); }
+.ci-viewer { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--border); }
+.ci-frame { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
+.ci-svg { display: block; max-width: 100%; margin: 12px auto; }
+.ci-code { margin: 0; padding: 12px; font-size: 12px; line-height: 1.5; white-space: pre; overflow: auto; }
+@media (max-width: 900px) {
+  .shell > .chat-items-pane { position: absolute; top: 0; right: 0; bottom: 0; z-index: 31; max-width: calc(100% - 40px); box-shadow: -12px 0 32px rgb(0 0 0 / .35); }
+}

@@ -4,6 +4,7 @@
 @inject TabStore Tabs
 @inject PreviewLoader Loader
 @inject GatewayPool Pool
+@inject PreviewHost Host
 @inject IJSRuntime JS
 
 @* The preview pane: pages, images, PDFs and web addresses beside the chat. It re-renders on its own state and on the
@@ -93,6 +94,7 @@
     {
         Pane.Changed += OnChanged;
         Tabs.Changed += OnTabsChanged;
+        Host.FrameRunner = RunFrame;
         Snapshot();
     }
 
@@ -164,11 +166,53 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (_appOrigin is not null || _collapsed) return;
-        _appOrigin = await JS.InvokeAsync<string>("mercury.origin");
-        // A page tab drawn before the origin was known took the cautious answer (no same-origin); draw it again.
-        if (_front is { Target.Kind: PreviewKind.Url }) StateHasChanged();
+        if (_collapsed) return;
+        if (_appOrigin is null)
+        {
+            _appOrigin = await JS.InvokeAsync<string>("mercury.origin");
+            // A page tab drawn before the origin was known took the cautious answer (no same-origin); draw it again.
+            if (_front is { Target.Kind: PreviewKind.Url }) StateHasChanged();
+        }
+        if (_engine is null)
+        {
+            // The driver a local page carries; without it (script missing) the page is shown as it is.
+            try { _engine = await JS.InvokeAsync<string>("mercuryPreviewDrive.frameEngine"); }
+            catch (JSException) { _engine = ""; }
+            StateHasChanged();
+        }
     }
+
+    // ---- driving: the agent's clicks, typing and reads reach a page through its frame ----
+    private string? _engine;
+    private readonly Dictionary<(Guid, int), string> _tokens = [];
+    private (Guid Id, int Revision, PreviewContent? Content, string Doc)? _doc;
+
+    // One token per frame (tab and revision): the page's engine answers only messages that carry it.
+    private string TokenOf(PreviewTab tab)
+    {
+        lock (_tokens)
+        {
+            if (!_tokens.TryGetValue((tab.Id, tab.Revision), out var token))
+            {
+                foreach (var stale in _tokens.Keys.Where(k => k.Item1 == tab.Id).ToList()) _tokens.Remove(stale);
+                _tokens[(tab.Id, tab.Revision)] = token = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+            }
+            return token;
+        }
+    }
+
+    private string DocOf(PreviewTab tab)
+    {
+        var html = _content?.Html ?? "";
+        if (!tab.Origin.IsLocal) return PreviewFrame.WithRemoteCsp(html);
+        if (_doc is { } d && d.Id == tab.Id && d.Revision == tab.Revision && ReferenceEquals(d.Content, _content)) return d.Doc;
+        var doc = PreviewFrame.WithDriver(html, _engine ?? "", TokenOf(tab));
+        _doc = (tab.Id, tab.Revision, _content, doc);
+        return doc;
+    }
+
+    private Task<string?> RunFrame(Guid previewTabId, string command, CancellationToken ct) =>
+        JS.InvokeAsync<string?>("mercuryPreviewDrive.run", ct, previewTabId.ToString(), command, 6000).AsTask();
 
     private void Aux(MouseEventArgs e, Guid id)
     {
@@ -250,8 +294,17 @@
         }
         else
         {
-          <iframe @key="tab.Revision" class="pv-frame" title="@tab.Target.Label" sandbox="@PreviewFrame.Sandbox(tab.Target, !tab.Origin.IsLocal, _appOrigin)"
-                  srcdoc="@(tab.Origin.IsLocal ? _content.Html : PreviewFrame.WithRemoteCsp(_content.Html ?? ""))"></iframe>
+          @if (tab.Origin.IsLocal && _engine is null)
+          {
+            <div class="pv-loading" aria-label="Loading"><div></div><div></div></div>
+          }
+          else
+          {
+            @* A page from this Mac carries the driver the agent acts through (its token is this frame's own); the sandbox is unchanged. *@
+            <iframe @key="tab.Revision" class="pv-frame" title="@tab.Target.Label" sandbox="@PreviewFrame.Sandbox(tab.Target, !tab.Origin.IsLocal, _appOrigin)"
+                    data-pv-frame="@(tab.Origin.IsLocal ? tab.Id.ToString() : null)" data-pv-token="@(tab.Origin.IsLocal ? TokenOf(tab) : null)"
+                    srcdoc="@DocOf(tab)"></iframe>
+          }
         }
       }
       else if (tab.Target.Kind == PreviewKind.Image)
@@ -267,6 +320,7 @@
     public void Dispose()
     {
         _follow?.Cancel();
+        if (Host.FrameRunner == RunFrame) Host.FrameRunner = null;
         Pane.Changed -= OnChanged;
         Tabs.Changed -= OnTabsChanged;
     }

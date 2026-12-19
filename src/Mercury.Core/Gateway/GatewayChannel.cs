@@ -53,6 +53,13 @@ public sealed class GatewayChannel : IGatewayRpc, IAsyncDisposable
     public Task AnswerServerRequestAsync(JsonNode id, JsonObject result) =>
         AnswerAsync(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id.DeepClone(), ["result"] = result.DeepClone() });
 
+    public Task DeclineServerRequestAsync(JsonNode id, int code, string message) =>
+        AnswerAsync(new JsonObject
+        {
+            ["jsonrpc"] = "2.0", ["id"] = id.DeepClone(),
+            ["error"] = new JsonObject { ["code"] = code, ["message"] = message },
+        });
+
     /// <summary>Why the channel ended (null for a local dispose).</summary>
     public event Action<Exception?>? Closed;
 
@@ -160,7 +167,7 @@ public sealed class GatewayChannel : IGatewayRpc, IAsyncDisposable
             // A shown session claims it and answers later; otherwise decline at once so another window can answer
             // (4404 for a prompt meant for a person, method-not-found for anything else).
             if (ServerRequestReceived?.Invoke(request) == true) return;
-            var (code, message) = GatewayServerRequest.AsksAPerson(method) ? (GatewayServerRequest.NotShownCode, "not_shown") : (-32601, "unknown_method");
+            var (code, message) = GatewayServerRequest.AsksAPerson(method) || GatewayServerRequest.IsWindowBridge(method) ? (GatewayServerRequest.NotShownCode, "not_shown") : (-32601, "unknown_method");
             await AnswerAsync(new JsonObject
             {
                 ["jsonrpc"] = "2.0", ["id"] = request.Id.DeepClone(),

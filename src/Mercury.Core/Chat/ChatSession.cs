@@ -1619,10 +1619,18 @@ public sealed partial class ChatSession
         }
     }
 
+    /// <summary>The window's answer to the agent's preview tools (<c>preview.act</c> / <c>preview.read</c> frames); unset, those frames are declined.</summary>
+    public Mercury.Core.Preview.WindowBridge Bridge { get; } = new();
+
+    private bool ClaimBridge(GatewayServerRequest request) => Bridge.Claim(request, _rpc);
+
+    private void CancelBridge(string requestId) => Bridge.Cancel(requestId);
+
     /// <summary>A request frame the gateway sent this window for this session. True when it is a prompt this
     /// session shows (it will be answered through the frame); false leaves it for the caller to decline.</summary>
     public bool ClaimRequest(GatewayServerRequest request)
     {
+        if (GatewayServerRequest.IsWindowBridge(request.Method)) return ClaimBridge(request);
         if (PendingPrompt.FromRequest(request) is not { } prompt) return false;
         lock (_lock)
         {
@@ -1682,6 +1690,7 @@ public sealed partial class ChatSession
             case "approval.settled" or "clarify.settled":
                 return Str(p, "prompt_id") is { } settled && RemovePromptLocked(x => x.Answers(settled));
             case "request.cancel":
+                if (Str(p, "id") is { } cancelled) CancelBridge(cancelled);
                 return Str(p, "id") is { } withdrawn && RemovePromptLocked(x => x.Answers(withdrawn));
             case "message.complete":
                 // The turn ended: nothing it asked can still be waiting.

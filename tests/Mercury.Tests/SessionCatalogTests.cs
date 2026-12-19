@@ -77,6 +77,44 @@ public class SessionCatalogTests
     }
 
     [Fact]
+    public async Task Given_an_agent_created_elsewhere_after_the_list_loaded_When_the_roster_refreshes_Then_its_card_appears_with_its_chats()
+    {
+        // Given
+        var (source, catalog) = await LoadedAsync(s => s.Add("default", FakeSessionSource.Row("default", "a")));
+        source.Add("newbot", FakeSessionSource.Row("newbot", "n1"));
+
+        // When
+        await catalog.RefreshRosterAsync();
+        await catalog.WhenIdleAsync();
+
+        // Then
+        Assert.Equal(["default", "newbot"], catalog.Profiles.Select(p => p.Profile.Name));
+        Assert.Equal(["n1"], catalog.Find("newbot")!.Rows.Select(r => r.Id));
+    }
+
+    [Fact]
+    public async Task Given_an_agent_deleted_elsewhere_When_the_roster_refreshes_Then_its_card_goes_and_the_others_keep_their_rows()
+    {
+        // Given
+        var (source, catalog) = await LoadedAsync(s =>
+        {
+            s.Add("default", FakeSessionSource.Row("default", "a"));
+            s.Add("gone", FakeSessionSource.Row("gone", "g"));
+        });
+        source.Profiles.RemoveAll(p => p.Name == "gone");
+        var fetchesBefore = source.Fetches.GetValueOrDefault("default");
+
+        // When
+        await catalog.RefreshRosterAsync();
+        await catalog.WhenIdleAsync();
+
+        // Then
+        Assert.Equal(["default"], catalog.Profiles.Select(p => p.Profile.Name));
+        Assert.Equal(["a"], catalog.Find("default")!.Rows.Select(r => r.Id));
+        Assert.Equal(fetchesBefore, source.Fetches.GetValueOrDefault("default"));
+    }
+
+    [Fact]
     public async Task Given_two_profiles_When_loading_Then_each_shows_its_own_rows_newest_first()
     {
         // Given / When

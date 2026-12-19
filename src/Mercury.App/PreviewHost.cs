@@ -10,7 +10,7 @@ namespace Mercury.App;
 /// One window's side of the preview pane: it hears the agent's <c>preview.open</c> / <c>preview.close</c> from the window's
 /// chats, opens what a link or card on the page asks for, and clears a chat's previews when its tab closes.
 /// </summary>
-public sealed class PreviewHost : IDisposable
+public sealed class PreviewHost : IDisposable, IPreviewSurface
 {
     private static readonly string s_home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
@@ -19,12 +19,19 @@ public sealed class PreviewHost : IDisposable
     private readonly ChatHub _hub;
     private readonly HashSet<Guid> _attached = [];
     private readonly PreviewWatcher _watcher;
+    private readonly PreviewDriver _driver;
     private HashSet<Guid> _known;
+
+    /// <summary>How a command reaches the page in a tab's frame: the pane component sets it while it is mounted (it holds the page's
+    /// JS runtime). The answer is the page bridge's JSON; null means no frame to ask.</summary>
+    public Func<Guid, string, CancellationToken, Task<string?>>? FrameRunner { get; set; }
 
     public PreviewHost(PreviewPaneState pane, TabStore tabs, ChatHub hub)
     {
         (_pane, _tabs, _hub) = (pane, tabs, hub);
         _known = [.. tabs.Tabs.Select(t => t.Id)];
+        // The agent drives the page only for the chat the user is looking at in this window.
+        _driver = new PreviewDriver(pane, this, id => _tabs.ActiveId == id);
         // A page or image from this Mac reloads when the file changes on disk.
         _watcher = new PreviewWatcher(pane);
         hub.SessionReady += Attach;
@@ -32,10 +39,19 @@ public sealed class PreviewHost : IDisposable
         foreach (var id in _known) Attach(id);
     }
 
+    async Task<FrameAnswer> IPreviewSurface.RunAsync(Guid previewTabId, System.Text.Json.Nodes.JsonObject command, CancellationToken ct)
+    {
+        if (FrameRunner is not { } run) return new FrameAnswer(FrameState.NoFrame);
+        try { return FrameAnswer.FromJson(await run(previewTabId, command.ToJsonString(), ct).ConfigureAwait(false)); }
+        catch (Exception e) when (e is not OperationCanceledException) { return new FrameAnswer(FrameState.NoFrame); }
+    }
+
     private void Attach(Guid tabId)
     {
         if (_tabs.Find(tabId) is null || _hub.Get(tabId) is not { } session) return;
         lock (_attached) if (!_attached.Add(tabId)) return;
+        // preview.act / preview.read for this chat: answered here while its tab is open, declined (not shown) otherwise.
+        session.Bridge.Handler = (request, ct) => _driver.AnswerAsync(tabId, request, ct);
         session.PreviewRequested += e =>
         {
             // The reference client honours the agent only for a chat on screen: a background chat must not pull the pane open.

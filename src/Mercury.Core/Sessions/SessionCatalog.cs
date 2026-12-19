@@ -110,12 +110,34 @@ public sealed class SessionCatalog : IAsyncDisposable
 
     /// <summary>
     /// Re-reads the roster for what changes under a card without a chats change: each bot's Bot Chat (its last message,
-    /// activity, tip after a compaction) and its agent label and colour. Profiles are neither added nor dropped here
-    /// (<see cref="LoadAsync"/> does that); a bot's Bot Chat leaves the lists the moment the roster names it.
+    /// activity, tip after a compaction), its agent label and colour, and agents created or deleted elsewhere (the CLI,
+    /// another client), which no chats event announces. Kept cards keep their rows; a new card loads its first page.
+    /// A bot's Bot Chat leaves the lists the moment the roster names it.
     /// </summary>
     public async Task RefreshRosterAsync(CancellationToken ct = default)
     {
         var fresh = await _source.ListProfilesAsync(ct).ConfigureAwait(false);
+        List<string> added;
+        bool membership;
+        lock (_lock)
+        {
+            var known = _profiles.Select(p => p.Profile.Name).ToHashSet();
+            added = [.. fresh.Where(p => !known.Contains(p.Name)).Select(p => p.Name)];
+            membership = added.Count > 0 || known.Count != fresh.Count;
+            if (membership)
+            {
+                var old = _profiles.ToDictionary(p => p.Profile.Name);
+                _profiles = [.. fresh.Select(p => old.TryGetValue(p.Name, out var kept)
+                    ? (kept.Profile == p ? kept : BotChat.WithoutBotChat(kept with { Profile = p }))
+                    : new ProfileSessions(p, [], ImmutableDictionary<string, SessionStatus>.Empty, PageSize, false, null, false, null))];
+            }
+        }
+        if (membership)
+        {
+            Changed?.Invoke();
+            await Task.WhenAll(added.Select(RefreshNowAsync)).ConfigureAwait(false);
+            return;
+        }
         foreach (var p in fresh)
             Update(p.Name, s => s.Profile == p ? s : BotChat.WithoutBotChat(s with { Profile = p }));
     }

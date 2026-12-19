@@ -81,6 +81,18 @@ public static partial class PreviewFrame
         return prelude + (close.Success ? html.Insert(close.Index, scripts) : html + scripts);
     }
 
+    /// <summary>The driver the agent acts through: the page-side engine (<c>wwwroot/js/preview-drive.js</c>'s <c>frameEngine</c>) run
+    /// with this frame's token, before <c>&lt;/body&gt;</c> when there is one, else at the end. The engine answers only messages
+    /// from its parent carrying the token and gives the page nothing it didn't have: it lives in the sandboxed frame, whose opaque
+    /// origin still keeps it away from the app. An engine that could close the script block is refused (the page is left as it was).</summary>
+    public static string WithDriver(string html, string engineSource, string token)
+    {
+        if (engineSource.Contains("</script", StringComparison.OrdinalIgnoreCase) || engineSource.Length == 0) return html;
+        var script = "<script>(" + engineSource + ")(" + JsonSerializer.Serialize(token) + ")</script>";
+        var close = Regex.Match(html, @"</body\s*>", RegexOptions.IgnoreCase | RegexOptions.RightToLeft);
+        return close.Success ? html.Insert(close.Index, script) : html + script;
+    }
+
     /// <summary>The height a frame's report asks for, clamped to the band; null for a report that isn't ours, carries another
     /// frame's token, or isn't a sane number (anything inside the sandbox can post a message).</summary>
     public static int? HeightFromReport(string? type, string? token, string expectedToken, double height)
