@@ -82,7 +82,7 @@ public sealed class ChatWindows(IServiceProvider root, TabStore mainTabs, ChatHu
 
         var window = new BrowserWindow(new BrowserWindowOptions
         {
-            Width = 960, Height = 820, MinWidth = 480, MinHeight = 360, Title = $"{title} — {AppInfo.Name}",
+            Width = 960, Height = 820, MinWidth = 480, MinHeight = 360, Title = $"{title} — {AppInfo.Name}", Icon = AppIcon.Png,
             TitleBarStyle = TitleBarStyle.HiddenInset, BackgroundColor = "#0d1117", Show = !headless,
             WebPreferences = headless ? new WebPreferences { Offscreen = new OffscreenOptions { DeviceScaleFactor = 2 } } : new WebPreferences(),
         });

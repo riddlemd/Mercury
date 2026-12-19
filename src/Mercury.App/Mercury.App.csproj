@@ -4,7 +4,13 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>Mercury</AssemblyName>
     <RootNamespace>Mercury.App</RootNamespace>
+    <!-- The exe's own icon on Windows (Explorer, taskbar pin). -->
+    <ApplicationIcon Condition="$([MSBuild]::IsOSPlatform('Windows'))">Assets\Mercury.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="Assets\icon-512.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Riftway" />

@@ -66,6 +66,9 @@ var pool = provider.GetRequiredService<GatewayPool>();
 
 app.Ready += (_, _) =>
 {
+    // The bundle carries no icon yet (Riftway writes no CFBundleIconFile; docs/riftway-gaps.md), so the Dock gets
+    // it at launch; Finder and the app switcher show the generic icon until Riftway adds one.
+    if (!options.Headless && File.Exists(AppIcon.Png)) app.Dock.SetIcon(AppIcon.Png);
     AppMenu.Install(tabs, layout, hub, provider.GetRequiredService<ChatWindows>(), provider.GetRequiredService<Mercury.Core.Agents.AgentsPageState>(), provider.GetRequiredService<Mercury.Core.CommandCenter.CommandPaletteState>());
     var window = provider.GetRequiredService<MainWindow>().Open(options.Headless);
     gateway.KeepConnected();

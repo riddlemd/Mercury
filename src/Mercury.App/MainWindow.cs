@@ -12,6 +12,7 @@ public sealed class MainWindow(IServiceProvider services)
         var window = new BrowserWindow(new BrowserWindowOptions
         {
             Width = 1400, Height = 900, MinWidth = 720, MinHeight = 480, Title = AppInfo.Name,
+            Icon = AppIcon.Png,
             TitleBarStyle = TitleBarStyle.HiddenInset,
             // The page's own background, so a resize never flashes white.
             BackgroundColor = "#0d1117",
