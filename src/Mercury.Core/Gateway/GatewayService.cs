@@ -3,13 +3,26 @@ namespace Mercury.Core.Gateway;
 public enum GatewayState { Disconnected, Connecting, Connected, Failed }
 
 /// <summary>One gateway connection (this device's or a remote's) and its state, for the UI to render.</summary>
-public sealed class GatewayService(GatewayTarget target, GatewayConnector? connector = null) : IAsyncDisposable
+public sealed class GatewayService(GatewayTarget target, GatewayConnector? connector = null, Func<TimeSpan, CancellationToken, Task>? delay = null) : IAsyncDisposable
 {
+    /// <summary>The pause before the first retry after a drop; it doubles up to <see cref="MaxRetry"/>.</summary>
+    public static readonly TimeSpan FirstRetry = TimeSpan.FromSeconds(1);
+
+    public static readonly TimeSpan MaxRetry = TimeSpan.FromSeconds(30);
+
     /// <summary>How long a remote may take to accept the socket and answer the handshake; an asleep machine never answers.</summary>
     public static readonly TimeSpan RemoteConnectTimeout = TimeSpan.FromSeconds(15);
 
     private readonly GatewayConnector _connector = connector ?? new GatewayConnector();
+    private readonly Func<TimeSpan, CancellationToken, Task> _delay = delay ?? Task.Delay;
+    private readonly CancellationTokenSource _stop = new();
+    private readonly SemaphoreSlim _attempt = new(1, 1);
+    private TaskCompletionSource _changeSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private GatewayChannel? _channel;
+    private Task? _supervisor;
+    private CancellationTokenSource? _backoff;
+    private bool _nudged;
+    private bool _disposed;
 
     public GatewayTarget Target { get; } = target;
     public GatewayState State { get; private set; }
@@ -32,29 +45,91 @@ public sealed class GatewayService(GatewayTarget target, GatewayConnector? conne
         _ => "gateway",
     };
 
+    /// <summary>One connect attempt. Returns at once when another attempt is already running (never two at a time).</summary>
     public async Task ConnectAsync(CancellationToken ct = default)
     {
-        Set(GatewayState.Connecting, null);
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        if (Target is GatewayTarget.Remote) limit.CancelAfter(RemoteConnectTimeout);
+        if (_disposed || !_attempt.Wait(0, CancellationToken.None)) return;
         try
         {
-            var channel = await _connector.ConnectAsync(Target, limit.Token).ConfigureAwait(false);
-            channel.Closed += reason => Set(GatewayState.Disconnected, reason?.Message);
-            _channel = channel;
-            ConnectDuration = clock.Elapsed;
-            AuthRejected = false;
-            Set(GatewayState.Connected, null);
+            Set(GatewayState.Connecting, null);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct, _stop.Token);
+            if (Target is GatewayTarget.Remote) limit.CancelAfter(RemoteConnectTimeout);
+            try
+            {
+                var channel = await _connector.ConnectAsync(Target, limit.Token).ConfigureAwait(false);
+                var old = _channel;
+                _channel = channel;
+                channel.Closed += reason => { if (ReferenceEquals(_channel, channel)) Set(GatewayState.Disconnected, reason?.Message); };
+                ConnectDuration = clock.Elapsed;
+                AuthRejected = false;
+                if (channel.IsOpen) Set(GatewayState.Connected, null);
+                else Set(GatewayState.Disconnected, "Gateway closed while connecting");
+                if (old is not null) _ = old.DisposeAsync().AsTask().ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && !_stop.IsCancellationRequested)
+            {
+                Set(GatewayState.Failed, $"No answer within {RemoteConnectTimeout.TotalSeconds:0} s; the machine may be asleep or offline.");
+            }
+            catch (OperationCanceledException) { Set(GatewayState.Disconnected, null); }
+            catch (Exception e)
+            {
+                AuthRejected = IsAuthRefusal(e);
+                Set(GatewayState.Failed, AuthRejected ? "The gateway refused the session token." : e.Message);
+            }
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        finally { _attempt.Release(); }
+    }
+
+    /// <summary>
+    /// Keeps this gateway connected: connects now, and after any drop (not a refused token) retries with a growing
+    /// pause (1 s doubling to 30 s) until connected. One attempt at a time; ends with <see cref="DisposeAsync"/>.
+    /// </summary>
+    public void KeepConnected()
+    {
+        if (_disposed) return;
+        lock (_attempt)
         {
-            Set(GatewayState.Failed, $"No answer within {RemoteConnectTimeout.TotalSeconds:0} s; the machine may be asleep or offline.");
+            if (_supervisor is not null) return;
+            System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += OnNetworkChanged;
+            _supervisor = Task.Run(SuperviseAsync);
         }
-        catch (Exception e) when (e is GatewayConnectException or GatewayDisconnectedException or GatewayRpcException)
+    }
+
+    /// <summary>The machine woke or its network changed: a pending retry goes now instead of after its pause.</summary>
+    public void Nudge()
+    {
+        _nudged = true;
+        try { _backoff?.Cancel(); } catch (ObjectDisposedException) { }
+    }
+
+    private void OnNetworkChanged(object? sender, EventArgs e) => Nudge();
+
+    private async Task SuperviseAsync()
+    {
+        var pause = FirstRetry;
+        while (!_stop.IsCancellationRequested)
         {
-            AuthRejected = IsAuthRefusal(e);
-            Set(GatewayState.Failed, AuthRejected ? "The gateway refused the session token." : e.Message);
+            try
+            {
+                var changed = _changeSignal;
+                if (State == GatewayState.Connected) pause = FirstRetry;
+                if (State is GatewayState.Connected or GatewayState.Connecting || AuthRejected)
+                {
+                    await changed.Task.WaitAsync(_stop.Token).ConfigureAwait(false);
+                    continue;
+                }
+                await ConnectAsync(_stop.Token).ConfigureAwait(false);
+                if (State is GatewayState.Connected or GatewayState.Connecting || AuthRejected) continue;
+                using var wait = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+                _backoff = wait;
+                if (_nudged) wait.Cancel();
+                try { await _delay(pause, wait.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (!_stop.IsCancellationRequested) { pause = FirstRetry; }
+                finally { _backoff = null; _nudged = false; }
+                pause = TimeSpan.FromTicks(Math.Min(pause.Ticks * 2, MaxRetry.Ticks));
+            }
+            catch (OperationCanceledException) { }
         }
     }
 
@@ -68,11 +143,16 @@ public sealed class GatewayService(GatewayTarget target, GatewayConnector? conne
     {
         State = state;
         Error = error;
+        Interlocked.Exchange(ref _changeSignal, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
         Changed?.Invoke();
     }
 
     public async ValueTask DisposeAsync()
     {
+        _disposed = true;
+        System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
+        await _stop.CancelAsync().ConfigureAwait(false);
+        if (_supervisor is not null) await _supervisor.ConfigureAwait(false);
         if (_channel is not null) await _channel.DisposeAsync().ConfigureAwait(false);
     }
 }

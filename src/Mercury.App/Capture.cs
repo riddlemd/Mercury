@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
 using Riftway;
 
 namespace Mercury.App;
@@ -9,7 +10,7 @@ namespace Mercury.App;
 /// </summary>
 internal static class Capture
 {
-    public static async Task<int> RunAsync(BrowserWindow window, string path, string? script)
+    public static async Task<int> RunAsync(BrowserWindow window, string path, string? script, IServiceProvider? services = null)
     {
         var page = window.WebContents;
         var state = "";
@@ -28,10 +29,16 @@ internal static class Capture
             if (state.Length > 0) break;
             await Task.Delay(100).ConfigureAwait(false);
         }
-        if (!string.IsNullOrWhiteSpace(script))
+        // A script may hold steps split by a line "@@drop-gateway@@": between them the run closes its own gateway socket
+        // (nothing of the gateway process is touched) and waits for the app to reconnect, printing what it saw.
+        var steps = (script ?? "").Split("@@drop-gateway@@");
+        for (var n = 0; n < steps.Length; n++)
         {
+            var step = steps[n];
+            if (n > 0 && services is not null) await DropGatewayAsync(services).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(step)) continue;
             // A script's result is printed, so a headless run can read the page without a picture.
-            var answer = await page.ExecuteJavaScriptAsync(script).ConfigureAwait(false);
+            var answer = await page.ExecuteJavaScriptAsync(step).ConfigureAwait(false);
             if (answer is JsonValue av && av.TryGetValue<string>(out var said)) Console.WriteLine($"CAPTURE-JS {said}");
             else if (answer is not null) Console.WriteLine($"CAPTURE-JS {answer.ToJsonString()}");
         }
@@ -43,5 +50,31 @@ internal static class Capture
         await File.WriteAllBytesAsync(path, png).ConfigureAwait(false);
         Console.WriteLine($"CAPTURE {state} {png.Length} bytes -> {path}");
         return png.Length > 0 && state is "ready" or "empty" ? 0 : 1;
+    }
+
+    private static async Task DropGatewayAsync(IServiceProvider services)
+    {
+        var gateway = services.GetRequiredService<Mercury.Core.Gateway.GatewayService>();
+        var hub = services.GetRequiredService<Mercury.Core.Chat.ChatHub>();
+        var tabs = services.GetRequiredService<Mercury.Core.Tabs.TabStore>();
+        var session = tabs.ActiveId is { } id ? hub.Get(id) : null;
+        var before = gateway.Channel;
+        var subscription = session?.SubscriptionId;
+        var states = new List<string> { gateway.State.ToString() };
+        void Note() { lock (states) if (states[^1] != gateway.State.ToString()) states.Add(gateway.State.ToString()); }
+        gateway.Changed += Note;
+        Console.WriteLine($"DROP before: state={gateway.State} messages={session?.Messages.Count} subscription={subscription}");
+        if (before is not null) await before.DisposeAsync().ConfigureAwait(false);
+        for (var i = 0; i < 300 && !(gateway.State == Mercury.Core.Gateway.GatewayState.Connected && !ReferenceEquals(gateway.Channel, before)); i++)
+            await Task.Delay(100).ConfigureAwait(false);
+        for (var i = 0; i < 300 && session is not null && (session.SubscriptionId == subscription || session.State != Mercury.Core.Chat.ChatLoadState.Ready); i++)
+            await Task.Delay(100).ConfigureAwait(false);
+        gateway.Changed -= Note;
+        string[] seen;
+        lock (states) seen = [.. states];
+        Console.WriteLine($"DROP states={string.Join(">", seen)} newChannel={!ReferenceEquals(gateway.Channel, before)}");
+        if (session is null) return;
+        await session.RefreshBusyModeAsync().ConfigureAwait(false);
+        Console.WriteLine($"DROP after: state={gateway.State} chat={session.State} messages={session.Messages.Count} subscription={session.SubscriptionId} resumed={session.SubscriptionId != subscription} note={session.ConnectionNote ?? "none"} busyMode={session.BusyMode}");
     }
 }

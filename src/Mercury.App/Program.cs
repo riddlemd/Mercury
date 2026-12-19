@@ -59,14 +59,14 @@ app.Ready += (_, _) =>
 {
     AppMenu.Install(tabs, layout, hub, provider.GetRequiredService<ChatWindows>(), provider.GetRequiredService<Mercury.Core.Agents.AgentsPageState>());
     var window = provider.GetRequiredService<MainWindow>().Open(options.Headless);
-    _ = Task.Run(() => gateway.ConnectAsync());
+    gateway.KeepConnected();
     pool.Start();
     if (options.Capture is { } capturePath && !options.SelfCheck)
     {
         window.WebContents.ConsoleMessage += (_, e) => { if (e.Level >= ConsoleMessageLevel.Warning) Console.WriteLine($"console {e.Level}: {e.Message} ({e.SourceId}:{e.LineNumber})"); };
         _ = Task.Run(async () =>
         {
-            Environment.ExitCode = await Capture.RunAsync(window, capturePath, options.CaptureScript).ConfigureAwait(false);
+            Environment.ExitCode = await Capture.RunAsync(window, capturePath, options.CaptureScript, provider).ConfigureAwait(false);
             app.Quit();
         });
         return;

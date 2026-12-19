@@ -24,9 +24,17 @@ public sealed class GatewayChannel : IGatewayRpc, IAsyncDisposable
     private long _lastAliveTicks = Environment.TickCount64;
     private Task? _reader;
     private Task? _heartbeat;
+    private Task? _wakeWatch;
+    private readonly TimeSpan _wakeTick;
+    private readonly TimeSpan _sleepGap;
+    private readonly Func<DateTimeOffset> _wallClock;
 
-    public GatewayChannel(IMessageTransport transport, TimeSpan? heartbeatInterval = null, TimeSpan? heartbeatDeadline = null)
+    public GatewayChannel(IMessageTransport transport, TimeSpan? heartbeatInterval = null, TimeSpan? heartbeatDeadline = null,
+        TimeSpan? wakeTick = null, TimeSpan? sleepGap = null, Func<DateTimeOffset>? wallClock = null)
     {
+        _wakeTick = wakeTick ?? TimeSpan.FromSeconds(2);
+        _sleepGap = sleepGap ?? TimeSpan.FromSeconds(30);
+        _wallClock = wallClock ?? (() => DateTimeOffset.UtcNow);
         _transport = transport;
         _heartbeatInterval = heartbeatInterval ?? TimeSpan.FromSeconds(15);
         _heartbeatDeadline = heartbeatDeadline ?? TimeSpan.FromSeconds(45);
@@ -77,6 +85,7 @@ public sealed class GatewayChannel : IGatewayRpc, IAsyncDisposable
             }, ct: ct).ConfigureAwait(false);
         }
         catch (GatewayRpcException) { } // An older gateway refuses the client label; attribution only.
+        _wakeWatch = Task.Run(WakeWatchAsync, CancellationToken.None);
         if (ready?["heartbeat"]?.GetValueKind() == JsonValueKind.True)
             _heartbeat = Task.Run(HeartbeatLoopAsync, CancellationToken.None);
         return ready;
@@ -197,6 +206,29 @@ public sealed class GatewayChannel : IGatewayRpc, IAsyncDisposable
         catch (OperationCanceledException) { }
     }
 
+    // A short tick whose wall-clock gap says the machine slept: the socket is dead (the peer gave up on it or the
+    // network changed), so end the channel now instead of waiting up to the heartbeat deadline to notice.
+    private async Task WakeWatchAsync()
+    {
+        try
+        {
+            var last = _wallClock();
+            while (!_stop.IsCancellationRequested)
+            {
+                await Task.Delay(_wakeTick, _stop.Token).ConfigureAwait(false);
+                var now = _wallClock();
+                var gap = now - last;
+                last = now;
+                if (gap > _wakeTick + _sleepGap)
+                {
+                    Close(new GatewayDisconnectedException($"Machine slept for about {gap.TotalSeconds:0} s"));
+                    return;
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
     private void Close(Exception? reason)
     {
         if (!_closed.TrySetResult()) return;
@@ -215,6 +247,7 @@ public sealed class GatewayChannel : IGatewayRpc, IAsyncDisposable
         await _transport.DisposeAsync().ConfigureAwait(false);
         if (_reader is not null) await _reader.ConfigureAwait(false);
         if (_heartbeat is not null) await _heartbeat.ConfigureAwait(false);
+        if (_wakeWatch is not null) await _wakeWatch.ConfigureAwait(false);
         _stop.Dispose();
     }
 }

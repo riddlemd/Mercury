@@ -215,13 +215,12 @@ public class GatewayPoolTests
         return (new GatewayService(new GatewayTarget.Local(), connector), transports);
     }
 
-    private static GatewayPool Pool(IEnumerable<RemoteEndpoint> remotes, List<TimeSpan>? pauses = null)
+    private static GatewayPool Pool(IEnumerable<RemoteEndpoint> remotes)
     {
         var tabs = new TabStore();
         var (local, _) = Scripted();
         var hub = new ChatHub(local, tabs);
-        return new GatewayPool(local, new ChatsService(local, tabs), hub, tabs, remotes,
-            (pause, _) => { pauses?.Add(pause); return Task.CompletedTask; });
+        return new GatewayPool(local, new ChatsService(local, tabs), hub, tabs, remotes);
     }
 
     [Fact]
@@ -246,53 +245,6 @@ public class GatewayPoolTests
         Assert.Null(pool.ChatsFor("laptop"));
         Assert.Equal("Its session token is missing.", pool.Find("laptop")!.Problem);
         Assert.Null(pool.ChatsFor("nowhere"));
-    }
-
-    [Fact]
-    public async Task Given_a_remote_that_does_not_answer_When_kept_connecting_Then_it_retries_with_growing_pauses_until_it_connects()
-    {
-        // Given
-        var pauses = new List<TimeSpan>();
-        var pool = Pool([], pauses);
-        var (service, _) = Scripted(new GatewayConnectException("down"), new GatewayConnectException("down"), null);
-
-        // When
-        await pool.KeepConnectingAsync(service, CancellationToken.None);
-
-        // Then
-        Assert.Equal(GatewayState.Connected, service.State);
-        Assert.Equal([TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10)], pauses);
-    }
-
-    [Fact]
-    public async Task Given_a_remote_that_refuses_its_token_When_kept_connecting_Then_it_stops_after_one_try()
-    {
-        // Given
-        var pauses = new List<TimeSpan>();
-        var pool = Pool([], pauses);
-        var (service, _) = Scripted(new GatewayAuthException("401"), null);
-
-        // When
-        await pool.KeepConnectingAsync(service, CancellationToken.None);
-
-        // Then
-        Assert.Equal((GatewayState.Failed, true, "The gateway refused the session token."), (service.State, service.AuthRejected, service.Error));
-        Assert.Empty(pauses);
-    }
-
-    [Fact]
-    public async Task Given_a_remote_that_keeps_failing_When_kept_connecting_Then_the_pause_stops_growing_at_two_minutes()
-    {
-        // Given
-        var pauses = new List<TimeSpan>();
-        var pool = Pool([], pauses);
-        var (service, _) = Scripted([.. Enumerable.Repeat<Exception?>(new GatewayConnectException("down"), 7), null]);
-
-        // When
-        await pool.KeepConnectingAsync(service, CancellationToken.None);
-
-        // Then
-        Assert.Equal([5, 10, 20, 40, 80, 120, 120], pauses.Select(p => p.TotalSeconds));
     }
 
     [Theory]

@@ -86,6 +86,10 @@
     {
       <div class="composer-notice">@error</div>
     }
+    @if (_session?.ConnectionNote is { } connection)
+    {
+      <div class="composer-notice reconnecting" role="status" data-reconnecting="@TabId">@connection</div>
+    }
     @if (_attachProblem is { } problem)
     {
       <div class="composer-notice">@problem</div>
@@ -192,7 +196,7 @@
         </div>
       }
       @* Uncontrolled on purpose: typing never round-trips through .NET; the page saves the draft and sends on Enter. *@
-      <textarea class="composer-input" data-draft-tab="@TabId" data-attachments="@_files.Count" rows="1" placeholder="@(_turnLive ? "Working… you can type the next message" : "Ask anything")" aria-label="Message">@_initialDraft</textarea>
+      <textarea class="composer-input" data-draft-tab="@TabId" data-attachments="@_files.Count" data-offline="@(_session?.ConnectionNote is null ? null : "1")" rows="1" placeholder="@(_turnLive ? "Working… you can type the next message" : "Ask anything")" aria-label="Message">@_initialDraft</textarea>
       @* Model and effort sit left of Send, on the text's own row, as in the reference client. *@
       <RouteBar Session="_session" />
       <div class="composer-actions">

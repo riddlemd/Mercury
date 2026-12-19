@@ -108,6 +108,8 @@ else
     {
         if (!Guid.TryParse(tabId, out var id) || Hub.Get(id) is not { } session || Tabs.Find(id) is not { } tab) return;
         if (Capture.Active) return;
+        // Reconnecting: the composer keeps the text and shows why (the page held it back already).
+        if (session.ConnectionNote is not null) { Tabs.SetDraft(id, text); return; }
         Tabs.SetDraft(id, "");
         var command = SlashCommands.Parse(text);
         // A new chat's tab takes its first prompt as a title until the gateway names it; a command is no title.

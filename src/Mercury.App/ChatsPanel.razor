@@ -34,7 +34,7 @@
         <span class="device-dot"></span><span class="device-name">@host.Label</span>
         @if (status is "connecting" or "offline")
         {
-          <span class="device-state">@(status == "connecting" ? "Connecting…" : "Offline")</span>
+          <span class="device-state">@(status == "connecting" ? (catalog is null ? "Connecting…" : "Reconnecting…") : "Offline")</span>
         }
         <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </div>
@@ -92,6 +92,9 @@
     private static (string? Class, string? Text) Status(GatewayHost host) => host switch
     {
         { Problem: { } problem } => ("offline", problem),
+        // A machine that was connected and dropped (sleep, network): its list stays, the header says it is reconnecting.
+        { Chats.Catalog: not null, Service: { State: not GatewayState.Connected, AuthRejected: true, Error: var refused } } => ("offline", refused),
+        { Chats.Catalog: not null, Service: { State: not GatewayState.Connected } } => ("connecting", "Reconnecting…"),
         { Chats.Catalog: not null } => (null, null),
         { Service: { State: GatewayState.Failed or GatewayState.Disconnected, Error: var error } } when !host.IsLocal =>
             ("offline", error ?? "Not connected"),

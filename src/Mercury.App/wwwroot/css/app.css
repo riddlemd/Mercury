@@ -235,6 +235,7 @@ body.resizing iframe, body.resizing .tabhost { pointer-events: none; }
 .composer-stop { background: var(--foreground); color: var(--background); }
 .composer-stop svg { fill: currentColor; stroke: none; width: 14px; height: 14px; }
 .composer-notice { max-width: var(--chat-max); margin: 0 auto 6px; font-size: 12.5px; color: var(--destructive); }
+.composer-notice.reconnecting { color: var(--warning, #d29922); }
 .empty-state { display: grid; place-content: center; height: 100%; text-align: center; padding: 48px; }
 .empty-state p { margin: 4px 0; }
 .hero-title { font-size: 26px; font-weight: 650; letter-spacing: -.01em; }

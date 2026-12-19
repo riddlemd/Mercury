@@ -162,9 +162,25 @@ public sealed class ChatHub : IDisposable
         EnsureOpen(tabId);
     }
 
+    /// <summary>The machine's name for the composer's reconnecting note; set by the app (the pool knows the labels).</summary>
+    public Func<string, string?>? MachineLabel { get; set; }
+
+    // While a machine's connection is down its open chats hold their sends and say why.
+    private void NoteConnection(string id, GatewayService gateway)
+    {
+        var label = MachineLabel?.Invoke(id) ?? gateway.TargetLabel;
+        var note = gateway.AuthRejected ? $"{label} refused the session token." : $"Reconnecting to {label}…";
+        foreach (var (_, entry) in _byTab)
+            if (entry.Gateway == id) entry.Session.SetConnectionNote(note);
+    }
+
     private void OnGatewayChanged(string id, GatewayService gateway)
     {
-        if (gateway.State != GatewayState.Connected || gateway.Channel is not { } channel) return;
+        if (gateway.State != GatewayState.Connected || gateway.Channel is not { } channel)
+        {
+            if (_channels.ContainsKey(id)) NoteConnection(id, gateway);
+            return;
+        }
         if (_channels.TryGetValue(id, out var current) && ReferenceEquals(current, channel)) return;
         if (current is not null && _channelHandlers.TryRemove(current, out var old))
         {
@@ -177,6 +193,9 @@ public sealed class ChatHub : IDisposable
         _channelHandlers[channel] = (route, claim);
         channel.EventReceived += route;
         channel.ServerRequestReceived = claim;
+        // Open tabs follow the new connection: sends go out on it, and each chat resumes its gateway session.
+        foreach (var (_, entry) in _byTab)
+            if (entry.Gateway == id && entry.Session.Rebind(channel)) _ = entry.Session.OpenAsync();
         foreach (var store in Stores)
         {
             if (store.Active is { } active && active.Gateway == id) EnsureOpen(active.Id);

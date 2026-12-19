@@ -634,6 +634,8 @@ window.mercury = (() => {
     const text = input.value;
     // Files alone are a message too (the composer's chips carry them; .NET holds the bytes).
     if (!text.trim() && !Number(input.dataset.attachments)) return;
+    // The machine is reconnecting: keep the text in the box; the composer notice says why.
+    if (input.dataset.offline) return;
     const tab = input.dataset.draftTab;
     recall.delete(input);
     undoState.delete(input);

@@ -74,19 +74,38 @@ public sealed class ChatsService : IAsyncDisposable
     /// <summary>Raised when the catalog appears or any profile's state changes.</summary>
     public event Action? Changed;
 
+    private GatewayChannel? _bound;
+    private SwappableSource? _source;
+
+    // The list's source follows the connection: a new channel (after a drop or a sleep) swaps in underneath the
+    // same catalog, so the panel keeps showing its rows while they are re-read.
     private void OnGatewayChanged()
     {
-        if (_gateway.State != GatewayState.Connected || Catalog is not null) return;
-        if (_gateway.Channel is not { } channel) return;
+        if (_gateway.State != GatewayState.Connected) return;
+        if (_gateway.Channel is not { } channel || ReferenceEquals(channel, _bound)) return;
         // A remote has one credential for all its profiles; this device mints a REST ticket per profile home.
-        _http = _gateway.Target is GatewayTarget.Remote remote ? new RemoteHttpClient(remote)
-            : channel.LocalEndpoint is { } endpoint ? new NativeHttpClient(endpoint) : null;
-        if (_http is null) return;
-        var catalog = new SessionCatalog(new GatewaySessionSource(channel, _http, GatewayId));
-        Agents = new Mercury.Core.Agents.AgentsClient(_http, channel, local: _gateway.Target is not GatewayTarget.Remote);
-        catalog.Changed += OnCatalogChanged;
+        var http = _gateway.Target is GatewayTarget.Remote remote ? new RemoteHttpClient(remote)
+            : channel.LocalEndpoint is { } endpoint ? (IRestClient)new NativeHttpClient(endpoint) : null;
+        if (http is null) return;
+        if (_bound is not null) _bound.EventReceived -= OnEvent;
+        var oldHttp = _http;
+        _bound = channel;
+        _http = http;
+        var source = new GatewaySessionSource(channel, http, GatewayId);
+        Agents = new Mercury.Core.Agents.AgentsClient(http, channel, local: _gateway.Target is not GatewayTarget.Remote);
         channel.EventReceived += OnEvent;
-        var http = _http;
+        SessionCatalog catalog;
+        if (_source is { } swappable && Catalog is { } existing)
+        {
+            swappable.Inner = source;
+            catalog = existing;
+        }
+        else
+        {
+            _source = new SwappableSource(source);
+            catalog = new SessionCatalog(_source);
+            catalog.Changed += OnCatalogChanged;
+        }
         // The REST ticket is minted for the profile whose route is read; the catalog knows each profile's home.
         Actions = new SessionActions(channel, async (profile, path, ct) =>
             (await http.GetAsync(path + (profile == SessionActions.LaunchProfile ? "" : $"?profile={Uri.EscapeDataString(profile)}"),
@@ -96,9 +115,18 @@ public sealed class ChatsService : IAsyncDisposable
         _ = Task.Run(async () =>
         {
             try { await catalog.LoadAsync(_stop.Token).ConfigureAwait(false); }
-            catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or OperationCanceledException) { }
+            catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or OperationCanceledException or HttpRequestException) { }
         });
-        _poller = Task.Run(PollStatusAsync);
+        _poller ??= Task.Run(PollStatusAsync);
+        oldHttp?.Dispose();
+    }
+
+    private sealed class SwappableSource(ISessionSource inner) : ISessionSource
+    {
+        public ISessionSource Inner { get; set; } = inner;
+        public Task<IReadOnlyList<ProfileInfo>> ListProfilesAsync(CancellationToken ct) => Inner.ListProfilesAsync(ct);
+        public Task<SidebarPage> ListSessionsAsync(ProfileInfo profile, int limit, string? etag, CancellationToken ct) => Inner.ListSessionsAsync(profile, limit, etag, ct);
+        public Task<IReadOnlyDictionary<string, SessionStatus>> ActiveAsync(ProfileInfo profile, CancellationToken ct) => Inner.ActiveAsync(profile, ct);
     }
 
     private void OnEvent(GatewayEvent e)
@@ -127,8 +155,13 @@ public sealed class ChatsService : IAsyncDisposable
             {
                 var busy = Catalog?.Profiles.Any(p => p.WorkingCount > 0) == true;
                 await Task.Delay(busy ? _busyPoll : _idlePoll, _stop.Token).ConfigureAwait(false);
-                if (Catalog is { } catalog && _gateway.State == GatewayState.Connected)
-                    await catalog.RefreshStatusAsync(_stop.Token).ConfigureAwait(false);
+                try
+                {
+                    if (Catalog is { } catalog && _gateway.State == GatewayState.Connected)
+                        await catalog.RefreshStatusAsync(_stop.Token).ConfigureAwait(false);
+                }
+                // A drop mid-poll must not end the poller: the next connection resumes it.
+                catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or HttpRequestException) { }
             }
         }
         catch (OperationCanceledException) { }

@@ -16,6 +16,9 @@ public sealed record MachineBadge(string Name, string State, string Tooltip)
         var state = host switch
         {
             { Problem: not null } => Offline,
+            // Dropped after being connected (sleep, network): reconnecting, unless its token was refused.
+            { Chats.Catalog: not null, Service: { State: not GatewayState.Connected, AuthRejected: true } } => Offline,
+            { Chats.Catalog: not null, Service: { State: not GatewayState.Connected } } => Connecting,
             { Chats.Catalog: not null } => Online,
             { Service.State: GatewayState.Failed or GatewayState.Disconnected } when !host.IsLocal => Offline,
             { IsLocal: false } => Connecting,

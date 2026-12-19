@@ -17,7 +17,7 @@ public sealed partial class ChatSession
 {
     public const int PageSize = 80;
 
-    private readonly IGatewayRpc _rpc;
+    private volatile IGatewayRpc _rpc;
     private readonly Lock _lock = new();
     private readonly List<ChatMessage> _messages = [];
     private readonly List<PendingPrompt> _prompts = [];
@@ -27,7 +27,7 @@ public sealed partial class ChatSession
     private readonly Dictionary<string, ChatMessage> _bubbleFor = [];
     private readonly List<ComposerAttachment> _draftAttachments = [];
     private readonly Dictionary<string, IReadOnlyList<MessageAttachment>> _attachmentsFor = [];
-    private readonly TurnReducer _reducer;
+    private TurnReducer _reducer;
     private readonly SubagentTracker _subagents = new();
     private readonly ActivityTracker _activity = new();
     private readonly List<GatewayEvent> _early = [];
@@ -199,6 +199,39 @@ public sealed partial class ChatSession
         return p;
     }
 
+    private bool _reattach;
+
+    /// <summary>Why sends are refused right now (its machine is reconnecting); null while the connection is up.</summary>
+    public string? ConnectionNote { get; private set; }
+
+    /// <summary>Sets or clears the connection note; the composer shows it and holds sends while it is set.</summary>
+    public void SetConnectionNote(string? note)
+    {
+        lock (_lock) { if (ConnectionNote == note) return; ConnectionNote = note; }
+        Changed?.Invoke(true);
+    }
+
+    /// <summary>
+    /// The machine's connection was replaced (after a drop or a sleep): this chat talks through <paramref name="rpc"/>
+    /// from now on. Its tab, draft, files and send guard stay; the transcript is re-read and the gateway session
+    /// resumed again (a turn still running is picked up from the replay ring, as when opening a running chat).
+    /// Returns true when the chat had been opened, so the caller opens it again.
+    /// </summary>
+    public bool Rebind(IGatewayRpc rpc)
+    {
+        lock (_lock)
+        {
+            _rpc = rpc;
+            ConnectionNote = null;
+            if (StoredId is null || State == ChatLoadState.NotLoaded && !_attached) return false;
+            _attached = false;
+            _reattach = true;
+            _opening = null;
+            SubscriptionId = null;
+        }
+        return true;
+    }
+
     /// <summary>Loads the transcript and attaches; repeated calls share the one open.</summary>
     public Task OpenAsync()
     {
@@ -211,7 +244,10 @@ public sealed partial class ChatSession
 
     private async Task OpenCoreAsync()
     {
-        Set(() => { State = ChatLoadState.Loading; Error = null; });
+        bool reattach;
+        lock (_lock) reattach = _reattach;
+        // A re-attach keeps the transcript on screen while it is re-read; only a first open shows the skeleton.
+        Set(() => { if (!reattach) State = ChatLoadState.Loading; Error = null; });
         var transcript = ReadPageAsync(null);
         var resume = _rpc.RequestAsync("session.resume", Scoped(new JsonObject
         {
@@ -224,6 +260,7 @@ public sealed partial class ChatSession
             Set(() =>
             {
                 // A live turn may already have painted into the list; history goes in front of it.
+                if (reattach) ResetLiveStateLocked();
                 var history = TranscriptBuilder.Build(rows);
                 TranscriptBuilder.MakeIdsUnique(history, _messages);
                 _messages.InsertRange(0, history);
@@ -240,6 +277,7 @@ public sealed partial class ChatSession
         {
             var snapshot = await resume.ConfigureAwait(false) as JsonObject;
             await AdoptSnapshotAsync(snapshot).ConfigureAwait(false);
+            lock (_lock) _reattach = false;
             _ = RefreshBusyModeAsync();
             _ = RefreshContextEstimateAsync();
             _ = RefreshSubagentsAsync();
@@ -254,6 +292,17 @@ public sealed partial class ChatSession
         {
             lock (_lock) _opening = null;
         }
+    }
+
+    // The stored transcript replaces what was shown, so the live pieces built on it start over; the resume's snapshot
+    // and replay ring rebuild a running turn, its prompts and its queue.
+    private void ResetLiveStateLocked()
+    {
+        _messages.Clear();
+        _reducer = new TurnReducer(_messages);
+        _activity.Clear();
+        _prompts.Clear();
+        _bubbleFor.Clear();
     }
 
     private async Task AdoptSnapshotAsync(JsonObject? snapshot)
@@ -422,6 +471,8 @@ public sealed partial class ChatSession
     public async Task SendAsync(string text)
     {
         // A folder walked into from the @ menu and never committed is still the reference picked (path-refs.ts).
+        // The machine is reconnecting: nothing is taken from the composer, and the note says why.
+        if (ConnectionNote is not null) return;
         text = ComposerRefs.Pathify(text.Trim());
         var attachments = TakeDraftAttachments();
         if (text.Length == 0 && attachments.Count == 0) return;
