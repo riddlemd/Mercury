@@ -51,6 +51,9 @@ public sealed class ChatsService : IAsyncDisposable
     /// <summary>This machine's agent management (the Agents page); null until connected.</summary>
     public Mercury.Core.Agents.AgentsClient? Agents { get; private set; }
 
+    /// <summary>This machine's Hermes update routes (version check, update); a new one with each connection, null until connected.</summary>
+    public Mercury.Core.Updates.HermesUpdateClient? Updates { get; private set; }
+
     /// <summary>An agent was created, renamed or deleted: the panel re-lists this machine's agents.</summary>
     public Task ReloadAgentsAsync() => Catalog?.LoadAsync(_stop.Token) ?? Task.CompletedTask;
 
@@ -134,6 +137,7 @@ public sealed class ChatsService : IAsyncDisposable
         _http = http;
         var source = new GatewaySessionSource(channel, http, GatewayId);
         Agents = new Mercury.Core.Agents.AgentsClient(http, channel, local: _gateway.Target is not GatewayTarget.Remote);
+        Updates = new Mercury.Core.Updates.HermesUpdateClient(http);
         channel.EventReceived += OnEvent;
         SessionCatalog catalog;
         if (_source is { } swappable && Catalog is { } existing)

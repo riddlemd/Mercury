@@ -68,6 +68,12 @@ public static class SettingsCatalog
             [
                 new("machine-list", "Saved connections", "Every machine running Hermes that this app can reach.", Keywords: "gateway remote device machine", Below: true),
             ]),
+            new("hermes-versions", "Hermes versions", "info",
+            [
+                new("machine-versions", "Hermes on each machine",
+                    "Checked when a machine connects. Updating waits for its running chats to finish, restarts Hermes there and reconnects.",
+                    Keywords: "version update upgrade hermes machine channel stable canary", Below: true),
+            ]),
         ]),
         new("about", "About", "info", SettingsScope.Info,
             "Version details for this app and your machines.",
@@ -77,7 +83,6 @@ public static class SettingsCatalog
                 new("version-mercury", "Mercury", "This app.", Keywords: "version build"),
                 new("version-riftway", "Riftway", "The desktop framework Mercury runs on.", Keywords: "version framework"),
                 new("version-dotnet", ".NET", "The runtime Mercury runs on.", Keywords: "version runtime dotnet"),
-                new("version-hermes", "Hermes", "The version each connected machine runs.", Keywords: "version gateway machine", Below: true),
             ]),
         ]),
     ];

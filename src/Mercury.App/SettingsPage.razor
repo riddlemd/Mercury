@@ -22,7 +22,6 @@
 @code {
     private readonly Dictionary<string, AgentDirectory> _directories = [];
     private readonly HashSet<string> _listing = [];
-    private readonly Dictionary<string, string> _versions = [];
     private readonly Dictionary<string, int> _rev = [];
     private bool _confirmClearColors;
 
@@ -52,8 +51,6 @@
         try
         {
             _directories[host.Id] = await agents.ListAsync();
-            try { _versions[host.Id] = await agents.VersionAsync() ?? "unknown"; }
-            catch (Exception e) when (IsOffline(e)) { _versions[host.Id] = "unknown"; }
         }
         catch (Exception e) when (IsOffline(e)) { }
         finally { _listing.Remove(host.Id); }
@@ -112,7 +109,7 @@
             "version-mercury" => @<span class="setting-value">@AppInfo.Version</span>,
             "version-riftway" => @<span class="setting-value">@s_riftway</span>,
             "version-dotnet" => @<span class="setting-value">@Environment.Version.ToString(3)</span>,
-            "version-hermes" => HermesVersions(),
+            "machine-versions" => MachineVersions(),
             _ => @<span class="muted">—</span>,
         };
     }
@@ -147,11 +144,14 @@
           }
         </ul>;
 
-    private RenderFragment HermesVersions() =>
-        @<ul class="machine-list">
+    private RenderFragment MachineVersions() =>
+        @<ul class="machine-list mver-list">
           @foreach (var host in ManualOrder.Apply(Pool.Hosts, h => h.Id, Layout.Layout.OrderOf(ShellLayout.DevicesList)))
           {
-            <li data-version="@host.Id"><span class="machine-name">@host.Label</span><span class="setting-value machine-state">@(_versions.GetValueOrDefault(host.Id) ?? (MachineStatus.Of(host.Problem, host.Service?.State, host.Service?.AuthRejected == true).Online ? "…" : "offline"))</span></li>
+            @if (Pool.Updates.Find(host.Id) is { } update)
+            {
+              <MachineVersionRow @key="host.Id" Update="update" Host="host" />
+            }
           }
         </ul>;
 

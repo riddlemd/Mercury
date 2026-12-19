@@ -1,0 +1,203 @@
+@implements IDisposable
+@using Mercury.Core.Settings
+@using Mercury.Core.Updates
+
+@* One machine's Hermes version in Settings > Machines: the version, whether it is up to date, an update waiting (or Hermes
+   too old for something Mercury relies on), and the Update button. Update asks first (an inline card, not a modal), waits
+   for running chats to finish, follows the update and shows its result. Wording from Hermes desktop's machine-version-copy
+   (docs/gateway-updates-protocol.md). *@
+@{
+  var version = Update.Version;
+  var flow = Update.Flow;
+  var (offlineText, online) = MachineStatus.Of(Host.Problem, Host.Service?.State, Host.Service?.AuthRejected == true);
+}
+<li class="mver" data-machine-version="@Update.Id" data-state="@version.State.ToString().ToLowerInvariant()" data-flow="@flow.Phase.ToString().ToLowerInvariant()">
+  <div class="mver-main">
+    <span class="machine-name">@Update.Label</span>
+    <span class="mver-line setting-value">@VersionLine(version, flow, online, offlineText)</span>
+    <span class="mver-actions">
+      @if (flow.Phase == UpdatePhase.None)
+      {
+        @if (version.CanUpdate)
+        {
+          <button class="btn" data-action="update-machine" @onclick="Update.RequestUpdate">@UpdateWording.Update</button>
+        }
+        @if (version.State is not (VersionState.Idle or VersionState.Checking))
+        {
+          <button class="btn quiet" data-action="check-machine" @onclick="() => _ = Update.CheckAsync(force: true)">Check now</button>
+        }
+      }
+    </span>
+  </div>
+  @if (flow.Phase == UpdatePhase.None)
+  {
+    @if (Badge(version) is { } badge)
+    {
+      <p class="mver-note @badge.Class" data-badge="@badge.Class" role="@(badge.Class == "failed" ? "alert" : null)">@badge.Text</p>
+    }
+    @if (version.Command is { } command && version.State is VersionState.TooOld or VersionState.Manual)
+    {
+      <p class="mver-note muted">To update it, run <code>@command</code> on that machine.</p>
+    }
+    @if (version is { ChannelSelectable: true, Channel: { } channel })
+    {
+      <div class="mver-channel" data-channel>
+        <span class="muted">@UpdateWording.ChannelTitle</span>
+        <span class="mver-segments" role="group" aria-label="@UpdateWording.ChannelTitle">
+          @foreach (var option in Channels)
+          {
+            <button class="btn seg @(option == (Update.ChannelPending ?? channel) ? "on" : "")" data-channel-option="@option" disabled="@(Update.ChannelPending is not null)"
+                    aria-pressed="@(option == (Update.ChannelPending ?? channel) ? "true" : "false")" @onclick="() => PickChannel(option, channel)">@UpdateWording.ChannelLabel(option)</button>
+          }
+        </span>
+      </div>
+      @if (_confirmStable)
+      {
+        <div class="mver-confirm" data-confirm="stable" role="group" aria-label="@UpdateWording.StableConfirmTitle">
+          <strong>@UpdateWording.StableConfirmTitle</strong>
+          <p>@UpdateWording.StableConfirmBody</p>
+          <div class="mver-confirm-actions">
+            <button class="btn" @onclick="() => _confirmStable = false">@UpdateWording.Keep</button>
+            <button class="btn primary" data-action="confirm-stable" @onclick="ConfirmStable">@UpdateWording.StableConfirm</button>
+          </div>
+        </div>
+      }
+      @if (Update.ChannelError is { } channelError)
+      {
+        <p class="mver-note failed" role="alert">@channelError</p>
+      }
+    }
+  }
+  @switch (flow.Phase)
+  {
+    case UpdatePhase.Confirm:
+      <div class="mver-confirm" data-confirm="update" role="group" aria-label="@UpdateWording.ConfirmTitle(Update.Label)">
+        <strong>@UpdateWording.ConfirmTitle(Update.Label)</strong>
+        <p>@UpdateWording.ConfirmDescription</p>
+        <p class="muted">@(version.Current is { } cur ? UpdateWording.AvailableMove(cur, version.Latest ?? "newer") : UpdateWording.UpdateAvailable)</p>
+        <div class="mver-confirm-actions">
+          <button class="btn" data-action="keep" @onclick="Update.Dismiss">@UpdateWording.Keep</button>
+          <button class="btn primary" data-action="confirm-update" @onclick="() => _ = Update.ConfirmAsync()">@UpdateWording.Update</button>
+        </div>
+      </div>
+      break;
+    case UpdatePhase.WaitingForChats or UpdatePhase.Updating or UpdatePhase.Reconnecting:
+      <div class="mver-progress" data-progress role="status">
+        <span class="mver-spinner" aria-hidden="true"></span>
+        <span class="mver-progress-text">@ProgressText(flow)</span>
+        @if (flow.Cancelling)
+        {
+          <span class="muted">@UpdateWording.Cancelling</span>
+        }
+        else if (flow.Phase == UpdatePhase.WaitingForChats || flow.CanCancel)
+        {
+          <button class="btn" data-action="cancel-update" @onclick="() => _ = Update.CancelAsync()">@UpdateWording.CancelUpdate</button>
+        }
+      </div>
+      @if (flow.Error is { } stillError)
+      {
+        <p class="mver-note failed" role="alert">@stillError</p>
+      }
+      break;
+    case UpdatePhase.Done:
+      <div class="mver-result done" data-result="done" role="status">
+        <span>@(flow.Version is { } to ? $"Updated to v{to}" : "Update finished")</span>
+        <button class="btn quiet" data-action="dismiss" @onclick="Update.Dismiss">Dismiss</button>
+      </div>
+      @if (flow.Note is { } owed)
+      {
+        <p class="mver-note warn">@owed</p>
+      }
+      break;
+    case UpdatePhase.Failed:
+      <div class="mver-result failed" data-result="failed" role="alert">
+        <span>@UpdateWording.Failed</span>
+        <button class="btn quiet" data-action="dismiss" @onclick="Update.Dismiss">Dismiss</button>
+      </div>
+      @if (flow.Error is { } failure)
+      {
+        <p class="mver-note failed">@failure</p>
+      }
+      @if (flow.Command is { } run)
+      {
+        <p class="mver-note muted">Run <code>@run</code> on that machine instead.</p>
+      }
+      break;
+    case UpdatePhase.Cancelled:
+      <div class="mver-result" data-result="cancelled" role="status">
+        <span>@UpdateWording.Cancelled</span>
+        <button class="btn quiet" data-action="dismiss" @onclick="Update.Dismiss">Dismiss</button>
+      </div>
+      break;
+  }
+</li>
+
+@code {
+    private static readonly string[] Channels = ["stable", "canary", "main"];
+    private bool _confirmStable;
+
+    [Parameter, EditorRequired] public MachineUpdate Update { get; set; } = null!;
+    [Parameter, EditorRequired] public GatewayHost Host { get; set; } = null!;
+
+    private MachineUpdate? _bound;
+
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(_bound, Update)) return;
+        if (_bound is not null) _bound.Changed -= OnChanged;
+        _bound = Update;
+        Update.Changed += OnChanged;
+    }
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        if (_bound is not null) _bound.Changed -= OnChanged;
+    }
+
+    private void PickChannel(string option, string current)
+    {
+        if (option == current) return;
+        // Stable can land on an older release than the one running: ask first (Hermes desktop's stable confirm).
+        if (option == "stable") { _confirmStable = true; return; }
+        _ = Update.SetChannelAsync(option);
+    }
+
+    private void ConfirmStable()
+    {
+        _confirmStable = false;
+        _ = Update.SetChannelAsync("stable");
+    }
+
+    // The version, or what stands in its place (Hermes desktop: "Checking version…", "Version unknown").
+    private static string VersionLine(MachineVersionStatus version, UpdateFlowState flow, bool online, string offlineText)
+    {
+        // While updating the progress line below says so (and the restart is not an error); this slot keeps the version.
+        if (flow.Busy) return version.Current is { } running ? UpdateWording.Version(running) : UpdateWording.Updating;
+        if (version.State == VersionState.Checking && version.Current is null) return UpdateWording.Checking;
+        if (version.Current is { } current) return UpdateWording.Version(current);
+        return version.State == VersionState.Idle ? (online ? UpdateWording.Checking : offlineText) : UpdateWording.Unknown;
+    }
+
+    private (string Class, string Text)? Badge(MachineVersionStatus version) => version.State switch
+    {
+        VersionState.UpToDate => ("ok", version.Note is { } note ? $"{UpdateWording.UpToDate} · {note}" : UpdateWording.UpToDate),
+        VersionState.Available => ("warn", version.Current is { } cur && version.Latest is { } latest ? UpdateWording.AvailableMove(cur, latest) : UpdateWording.UpdateAvailable),
+        VersionState.Failed => ("failed", UpdateWording.CheckFailed(version.Reason ?? "no answer")),
+        VersionState.TooOld => ("too-old", version.Tooltip(Update.Label)!),
+        VersionState.Manual => ("muted", version.Note ?? "Hermes there is updated outside Mercury."),
+        _ => null,
+    };
+
+    private static string ProgressText(UpdateFlowState flow)
+    {
+        if (flow.Phase == UpdatePhase.Reconnecting) return UpdateWording.Restarting;
+        if (flow.Waiting && flow.Running > 0)
+        {
+            var text = UpdateWording.Waiting(flow.Running, flow.RunningAreChats);
+            return flow.WaitRemainingSeconds is { } s ? $"{text} ({s / 60}:{s % 60:00} left)" : text;
+        }
+        return flow.Progress ?? UpdateWording.Updating;
+    }
+}

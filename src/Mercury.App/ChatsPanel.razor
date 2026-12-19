@@ -1,3 +1,4 @@
+@using Mercury.Core.Updates
 @implements IDisposable
 @inject TabStore Tabs
 @inject GatewayPool Pool
@@ -32,7 +33,17 @@
            data-device="@host.Id" data-sort-handle title="@(statusText ?? (open ? "Minimize" : "Expand"))"
            @onclick="() => Layout.Update(l => l.ToggleDevice(host.Id))">
         <span class="device-dot"></span><span class="device-name">@host.Label</span>
-        @if (status is "connecting" or "offline")
+        @{ var update = Pool.Updates.Find(host.Id); var dot = update is null ? null : DotOf(update); }
+        @if (dot is { } d)
+        {
+          <span class="update-dot @d.Class" data-update-dot="@host.Id" title="@d.Tooltip" role="img" aria-label="@d.Tooltip"></span>
+        }
+        @if (update is { Busy: true })
+        {
+          @* The gateway going away and coming back is the update itself, not an error. *@
+          <span class="device-state">Updating…</span>
+        }
+        else if (status is "connecting" or "offline")
         {
           <span class="device-state">@(status == "connecting" ? (catalog is null ? "Connecting…" : "Reconnecting…") : "Offline")</span>
         }
@@ -94,6 +105,12 @@
         host.IsLocal ? state.Profile.Name : $"{host.Id}/{state.Profile.Name}";
 
     // The header's state class and its reason: connecting, offline (with why), or nothing once the list is in.
+    // The dot on a machine's name: an update waiting, Hermes there too old for something Mercury relies on, or an update running.
+    private static (string Class, string Tooltip)? DotOf(MachineUpdate update) =>
+        update.Busy ? ("updating", "Updating Hermes…")
+        : update.Version.Tooltip(update.Label) is { } tip ? (update.Version.State == VersionState.TooOld ? "too-old" : "available", tip)
+        : null;
+
     private static (string? Class, string? Text) Status(GatewayHost host) => host switch
     {
         { Problem: { } problem } => ("offline", problem),
@@ -114,6 +131,8 @@
         foreach (var host in Pool.Hosts)
             if (host.Chats is { } chats) chats.Changed += OnChanged;
         Pool.Changed += OnChanged;
+        // Only the machine headers show update state; Pool.Changed would re-render every pane on each check.
+        Pool.Updates.Changed += OnChanged;
         Layout.Changed += OnChanged;
         Hub.SubagentsChanged += OnSubagents;
         _subagentBusy = Hub.WithSubagentsWorking();
@@ -256,6 +275,7 @@
         foreach (var host in Pool.Hosts)
             if (host.Chats is { } chats) chats.Changed -= OnChanged;
         Pool.Changed -= OnChanged;
+        Pool.Updates.Changed -= OnChanged;
         Layout.Changed -= OnChanged;
         _clock?.Dispose();
     }

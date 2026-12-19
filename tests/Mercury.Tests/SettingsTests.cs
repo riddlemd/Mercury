@@ -117,7 +117,7 @@ public class SettingsSearchTests
 
         // Then
         Assert.Equal(["about"], sections.Select(s => s.Area.Key));
-        Assert.Equal(4, SettingsSearch.Count(sections));
+        Assert.Equal(3, SettingsSearch.Count(sections));
     }
 
     [Fact]

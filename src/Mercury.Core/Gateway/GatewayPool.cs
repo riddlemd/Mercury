@@ -43,7 +43,16 @@ public sealed class GatewayPool : IAsyncDisposable
             chats.Changed += () => hub.ListingChanged(id);
             _hosts.Add(new GatewayHost(remote.Id, remote.Label, service, chats, null));
         }
+        foreach (var host in _hosts)
+        {
+            var update = Updates.Add(new Mercury.Core.Updates.MachineUpdate(host.Id, host.Label, () => host.Chats?.Updates));
+            if (host.Chats is { } hostChats) hostChats.Changed += update.Observe;
+            update.Observe();
+        }
     }
+
+    /// <summary>Each machine's Hermes version and update: checked when the machine connects (and reconnects), never on a timer.</summary>
+    public Mercury.Core.Updates.MachineUpdates Updates { get; } = new();
 
     public IReadOnlyList<GatewayHost> Hosts => _hosts;
 

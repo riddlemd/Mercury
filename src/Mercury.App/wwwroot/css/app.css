@@ -1319,3 +1319,37 @@ body.resizing .preview-pane { pointer-events: none; }
 .al-gist { min-width: 0; overflow: hidden; color: var(--muted-foreground); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .al-reply.unsettled .al-gist { color: var(--destructive); }
 .al-reply-body { padding: 2px 12px 12px; font-size: 13px; }
+
+/* ---- Gateway updates ---- */
+.update-dot { flex: none; width: 7px; height: 7px; margin: 0 auto 0 -3px; border-radius: 50%; background: var(--warning, #d29922); }
+.device-name:has(+ .update-dot) { flex: 0 1 auto; min-width: 0; }
+.update-dot.too-old { background: var(--destructive, #f85149); }
+.update-dot.updating { background: var(--primary); animation: device-pulse 1.2s ease-in-out infinite; }
+.mver-list { gap: 0; }
+.mver-list > .mver { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 8px 12px; }
+.mver-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mver-main .machine-name { font-weight: 500; }
+.mver-line { margin-left: auto; }
+.mver-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.mver .btn.quiet { border-color: transparent; color: var(--muted-foreground); }
+.mver .btn.quiet:hover { color: var(--foreground); }
+.mver-note { margin: 0; font-size: 12px; line-height: 1.4; color: var(--muted-foreground); }
+.mver-note.ok { color: var(--success); }
+.mver-note.warn { color: var(--warning, #d29922); }
+.mver-note.failed, .mver-note.too-old { color: var(--destructive); }
+.mver-note code, .mver-confirm code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 11.5px; }
+.mver-channel { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+.mver-segments { display: inline-flex; }
+.mver-segments .btn.seg { padding: 3px 10px; font-size: 12px; border-radius: 0; margin-left: -1px; }
+.mver-segments .btn.seg:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+.mver-segments .btn.seg:last-child { border-radius: 0 6px 6px 0; }
+.mver-segments .btn.seg.on { background: color-mix(in srgb, var(--primary) 18%, transparent); border-color: var(--primary); position: relative; }
+.mver-confirm { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, var(--foreground) 4%, transparent); font-size: 12.5px; }
+.mver-confirm p { margin: 0; line-height: 1.4; }
+.mver-confirm-actions { display: flex; justify-content: flex-end; gap: 6px; padding-top: 4px; }
+.mver-progress { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.mver-progress-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mver-spinner { flex: none; width: 12px; height: 12px; border: 2px solid color-mix(in srgb, var(--foreground) 20%, transparent); border-top-color: var(--primary); border-radius: 50%; animation: spin .9s linear infinite; }
+.mver-result { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; }
+.mver-result.done { color: var(--success); }
+.mver-result.failed { color: var(--destructive); }

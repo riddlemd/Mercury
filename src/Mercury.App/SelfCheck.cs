@@ -426,6 +426,28 @@ internal static class SelfCheck
             Check(sp.Length == 7 && sp[0] == "true" && sp[1] == "true" && sp[2] == "2" && sp[3] == "interface,appearance,agents,machines,about" && sp[4] == "1" && sp[5] == "true" && sp[6] == "true" && footerOff
                 && layout.Layout.Section == ShellSection.Chats,
                 $"Settings opens over the chats, saves a footer switch, keeps agent settings on the agents' pages, searches by keyword, and Escape clears then closes ('{settingsPage}', footer saved {footerOff})");
+            // Settings > Machines shows this device's real Hermes version from the gateway's own update check (read when the
+            // machine connected; nothing is asked of the update routes but GETs here), and a waiting update also dots its
+            // machine's header in the chats panel.
+            var machineVersion = await Js("""
+                (async () => {
+                  const wait = (f, ms) => new Promise(res => { const s = performance.now(); const t = () => { const v = f(); if (v || performance.now() - s > ms) res(v); else setTimeout(t, 50); }; t(); });
+                  document.querySelector('#rail-settings').click();
+                  if (!await wait(() => document.querySelector('.settings-page'), 5000)) return 'no page';
+                  document.querySelector('.settings-area-btn[data-area="machines"]').click();
+                  const row = await wait(() => { const r = document.querySelector('.mver[data-machine-version="local"]'); return r && !['idle', 'checking'].includes(r.dataset.state) ? r : null; }, 20000);
+                  const out = row ? [row.dataset.state, row.querySelector('.mver-line')?.textContent ?? '', row.querySelector('.mver-note')?.textContent ?? ''].join('~') : 'no answer';
+                  const dot = document.querySelector('.device-header[data-device="local"] .update-dot') ? 'dot' : 'nodot';
+                  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+                  await wait(() => !document.querySelector('.settings-page'), 3000);
+                  return out + '|' + dot;
+                })()
+                """).ConfigureAwait(false);
+            var mv = machineVersion.Split('|');
+            var mvParts = mv[0].Split('~');
+            Check(mv.Length == 2 && mvParts.Length == 3 && mvParts[0] is "uptodate" or "available" or "manual" && System.Text.RegularExpressions.Regex.IsMatch(mvParts[1], @"^v\d+\.\d+\.\d+")
+                && (mvParts[0] == "available") == (mv[1] == "dot"),
+                $"Settings > Machines shows this device's real Hermes version and update state, and the machine header's dot follows it ('{machineVersion}')");
             // A pasted image becomes a chip with its thumbnail (held by the session, not the page); × takes it off.
             var paste = await Js("""
                 (async () => {
