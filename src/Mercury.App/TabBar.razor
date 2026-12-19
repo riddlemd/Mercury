@@ -18,6 +18,11 @@
            @ondragover="() => DragOver(index)" @ondrop="() => Drop(index)">
         <TabStatus TabId="tab.Id" Color="@Layout.Layout.ColorOf(tab.Session)" />
         <TabSourceBadge TabId="tab.Id" />
+        @if (Face(tab) is { } face)
+        {
+          @* A bot's Bot Chat tab shows the bot's face, the same orb as its card. *@
+          <span class="avatar tab-face" style="--avatar: @face.Color" aria-hidden="true">@face.Initial</span>
+        }
         <span class="tab-title">@tab.Title</span>
         <button class="tab-close" title="Close (⌘W)" aria-label="Close tab" @onclick:stopPropagation @onclick="() => Tabs.Close(tab.Id)">
           <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg>
@@ -29,6 +34,7 @@
     <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
   </button>
   <div class="tabbar-drag"></div>
+  <PreviewToggle />
 </div>
 <ChatActionsMenu Row="_menuRow" TabId="_menuTab" X="_menuX" Y="_menuY" OnClose="CloseMenu" OnNotice="Notice" />
 @if (_notice is { } notice)
@@ -77,6 +83,31 @@
         Snapshot();
         Tabs.Changed += OnChanged;
         Layout.Changed += OnLayout;
+        // A Bot Chat tab's face (the bot's colour) comes from the agent list, which may load after the tabs are restored.
+        _faceKey = FaceKey();
+        Pool.Changed += OnCatalog;
+        foreach (var host in Pool.Hosts)
+            if (host.Chats is { } chats) chats.Changed += OnCatalog;
+    }
+
+    private string _faceKey = "";
+
+    private string FaceKey() => string.Join('|', _tabs.Where(t => BotChat.IsTitle(t.Title)).Select(t => Face(t)));
+
+    private void OnCatalog() => InvokeAsync(() =>
+    {
+        var key = FaceKey();
+        if (key == _faceKey) return;
+        _faceKey = key;
+        StateHasChanged();
+    });
+
+    private (string Color, string Initial)? Face(ChatTab tab)
+    {
+        if (!BotChat.IsTitle(tab.Title) || tab.Session is not { } s) return null;
+        var profile = Pool.ChatsFor(s.Gateway)?.Catalog?.Find(s.Profile)?.Profile;
+        var label = profile?.Label ?? s.Profile;
+        return (profile?.Color ?? ProfileInfo.FallbackColor(s.Profile), label.Length > 0 ? char.ToUpperInvariant(label[0]).ToString() : "?");
     }
 
     private void Snapshot()
@@ -129,5 +160,8 @@
     {
         Tabs.Changed -= OnChanged;
         Layout.Changed -= OnLayout;
+        Pool.Changed -= OnCatalog;
+        foreach (var host in Pool.Hosts)
+            if (host.Chats is { } chats) chats.Changed -= OnCatalog;
     }
 }

@@ -2,6 +2,7 @@ using Mercury.App;
 using Mercury.Core;
 using Mercury.Core.Chat;
 using Mercury.Core.Gateway;
+using Mercury.Core.Preview;
 using Mercury.Core.Sessions;
 using Mercury.Core.Shell;
 using Mercury.Core.Tabs;
@@ -38,6 +39,12 @@ services.AddSingleton(new WindowRole(Detached: false));
 services.AddSingleton(new CaptureRun(options.Capture is not null));
 services.AddSingleton(tabs);
 services.AddSingleton(layout);
+// The preview pane's width and fold are the window's layout choices; its tabs live for the session.
+var previewPane = new PreviewPaneState(layout.Layout.PreviewWidth, layout.Layout.PreviewCollapsed);
+previewPane.Changed += () => layout.Update(l => l with { PreviewWidth = previewPane.Width, PreviewCollapsed = previewPane.Collapsed });
+services.AddSingleton(previewPane);
+services.AddSingleton(sp => new PreviewLoader(sp.GetRequiredService<GatewayPool>()));
+services.AddSingleton(sp => new PreviewHost(previewPane, tabs, sp.GetRequiredService<ChatHub>()));
 services.AddSingleton(new GatewayService(options.Target, new GatewayConnector(new EndpointCache(options.DataDir is not null ? AppPaths.EndpointCachePath(options.DataDir) : EndpointCache.DefaultPath))));
 services.AddSingleton(sp => new ChatsService(sp.GetRequiredService<GatewayService>(), tabs));
 services.AddSingleton(sp => new ChatHub(sp.GetRequiredService<GatewayService>(), tabs, hiddenSessions: options.SelfCheck));
@@ -52,10 +59,10 @@ services.AddSingleton(new Mercury.Core.Settings.SettingsPageState());
 services.AddSingleton(sp => new Mercury.Core.CommandCenter.ContentSearch(
     () => [.. sp.GetRequiredService<GatewayPool>().Hosts.Select(h => (Mercury.Core.CommandCenter.ISearchMachine)new Mercury.Core.CommandCenter.GatewaySearchMachine(h))]));
 services.AddSingleton(sp => new AppPaletteHost(tabs, layout, sp.GetRequiredService<ChatHub>(), sp.GetRequiredService<ChatWindows>(),
-    sp.GetRequiredService<GatewayPool>(), sp.GetRequiredService<Mercury.Core.Agents.AgentsPageState>()));
+    sp.GetRequiredService<GatewayPool>(), sp.GetRequiredService<Mercury.Core.Agents.AgentsPageState>(), previewPane));
 services.AddSingleton(sp => new Mercury.Core.CommandCenter.CommandPaletteState(
     () => Mercury.Core.CommandCenter.PaletteSnapshot.Capture(sp.GetRequiredService<GatewayPool>(), tabs, sp.GetRequiredService<ChatHub>(),
-        !layout.Layout.ChatsCollapsed && layout.Layout.Section == ShellSection.Chats),
+        !layout.Layout.ChatsCollapsed && layout.Layout.Section == ShellSection.Chats, !previewPane.Collapsed),
     sp.GetRequiredService<Mercury.Core.CommandCenter.ContentSearch>(), sp.GetRequiredService<AppPaletteHost>()));
 services.AddSingleton(sp => new ChatWindows(sp, tabs, sp.GetRequiredService<ChatHub>(), options.Headless));
 var provider = services.BuildServiceProvider();
@@ -69,7 +76,7 @@ app.Ready += (_, _) =>
     // The bundle carries no icon yet (Riftway writes no CFBundleIconFile; docs/riftway-gaps.md), so the Dock gets
     // it at launch; Finder and the app switcher show the generic icon until Riftway adds one.
     if (!options.Headless && File.Exists(AppIcon.Png)) app.Dock.SetIcon(AppIcon.Png);
-    AppMenu.Install(tabs, layout, hub, provider.GetRequiredService<ChatWindows>(), provider.GetRequiredService<Mercury.Core.Agents.AgentsPageState>(), provider.GetRequiredService<Mercury.Core.CommandCenter.CommandPaletteState>());
+    AppMenu.Install(tabs, layout, hub, provider.GetRequiredService<ChatWindows>(), provider.GetRequiredService<Mercury.Core.Agents.AgentsPageState>(), provider.GetRequiredService<Mercury.Core.CommandCenter.CommandPaletteState>(), previewPane);
     var window = provider.GetRequiredService<MainWindow>().Open(options.Headless);
     gateway.KeepConnected();
     pool.Start();
@@ -90,7 +97,7 @@ app.Ready += (_, _) =>
     {
         try
         {
-            Environment.ExitCode = await SelfCheck.RunAsync(window, gateway, tabs, layout, hub, options.ExpectGateway, options.LiveTurn, options.LiveApproval, provider.GetRequiredService<ChatWindows>(), pool).ConfigureAwait(false);
+            Environment.ExitCode = await SelfCheck.RunAsync(window, gateway, tabs, layout, hub, options.ExpectGateway, options.LiveTurn, options.LiveApproval, provider.GetRequiredService<ChatWindows>(), pool, previewPane).ConfigureAwait(false);
         }
         finally
         {

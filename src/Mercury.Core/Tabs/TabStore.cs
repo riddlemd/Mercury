@@ -54,6 +54,34 @@ public sealed class TabStore
         return InsertAndActivate(new ChatTab(Guid.NewGuid(), session.Profile, session, title, "", session.Gateway));
     });
 
+    /// <summary>
+    /// Shows a bot's Bot Chat <paramref name="session"/> (its current tip): the tab already on it comes forward; else a tab
+    /// titled <paramref name="title"/> left on an older compression segment of that bot moves to it (Repointed, so the
+    /// caller reloads its transcript); else a tab opens. The bot never ends with two Bot Chat tabs.
+    /// </summary>
+    public (ChatTab Tab, bool Repointed) FrontBotChat(string gateway, string profile, SessionRef session, string title) => Mutate(() =>
+    {
+        bool Mine(ChatTab t) => t.Session is { } s && s.Gateway == gateway && s.Profile == profile;
+        var exact = _tabs.Find(t => t.Session == session);
+        var stale = _tabs.Where(t => t.Id != exact?.Id && Mine(t) && t.Title == title).ToList();
+        ChatTab tab;
+        var repointed = false;
+        if (exact is not null) tab = exact with { Title = title };
+        else if (stale.Count > 0)
+        {
+            tab = stale[0] with { Session = session, Title = title };
+            stale.RemoveAt(0);
+            repointed = true;
+        }
+        else tab = new ChatTab(Guid.NewGuid(), profile, session, title, "", gateway);
+        foreach (var extra in stale) { _tabs.RemoveAll(t => t.Id == extra.Id); if (_activeId == extra.Id) _activeId = null; }
+        var index = IndexOf(tab.Id);
+        if (index >= 0) _tabs[index] = tab;
+        else InsertAndActivate(tab);
+        _activeId = tab.Id;
+        return (tab, repointed);
+    });
+
     /// <summary>Opens a new, session-less chat for <paramref name="profile"/> on <paramref name="gateway"/>.</summary>
     public ChatTab NewChat(string profile, string title = "New chat", string gateway = Mercury.Core.Gateway.GatewayRegistry.LocalId) =>
         Mutate(() => InsertAndActivate(new ChatTab(Guid.NewGuid(), profile, null, title, "", gateway)));

@@ -1146,3 +1146,88 @@ body.sorting .statusbar { pointer-events: none; }
 @media (max-width: 560px) { .palette-detail { display: none; } .palette-foot span:nth-child(3) { display: none; } .palette-backdrop { padding-top: 8vh; } }
 @media (prefers-reduced-motion: reduce) { .palette-backdrop { animation: none; } }
 
+
+/* Preview pane: pages, images, PDFs and addresses beside the chat. Its grip and the pane take the two columns after the
+   explicit ones (as wide as the pane's own width; an auto-placed item never makes a column, so they are placed by
+   number: the explicit count is 4 with the chats panel, 2 without, 1 in a chat's own window), so the chat keeps the
+   rest. Under 900px the pane floats over the chat instead of squeezing it. */
+.shell { grid-auto-columns: auto; }
+.shell > .preview-splitter { grid-row: 1; grid-column: 5; }
+.shell > .preview-pane { grid-row: 1; grid-column: 6; }
+.shell.chats-collapsed > .preview-splitter { grid-column: 3; }
+.shell.chats-collapsed > .preview-pane { grid-column: 4; }
+.shell.detached > .preview-splitter { grid-column: 2; }
+.shell.detached > .preview-pane { grid-column: 3; }
+.shell.chats-collapsed .preview-pane { max-width: calc(100vw - var(--rail-width) - 340px); }
+.preview-pane { position: relative; display: flex; flex-direction: column; min-width: 240px; max-width: calc(100vw - var(--rail-width) - var(--chats-width) - 340px); min-height: 0; border-left: 1px solid var(--border); background: var(--background); }
+.preview-splitter { z-index: 6; }
+.shell.agents-open > .preview-pane, .shell.agents-open > .preview-splitter, .shell.settings-open > .preview-pane, .shell.settings-open > .preview-splitter { visibility: hidden; }
+.pv-tabs { display: flex; align-items: stretch; height: 44px; flex: none; border-bottom: 1px solid var(--border); background: var(--card); }
+.pv-tab { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 180px; padding: 0 6px 0 10px; border-right: 1px solid var(--border); color: var(--muted-foreground); font-size: 12.5px; cursor: pointer; }
+.pv-tab:hover { color: var(--foreground); }
+.pv-tab.active { background: var(--background); color: var(--foreground); }
+.pv-tab-icon { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.pv-tab-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-pinned { width: 11px; height: 11px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; opacity: .8; }
+.pv-tab-close { display: grid; place-items: center; width: 18px; height: 18px; flex: none; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; opacity: .6; cursor: pointer; }
+.pv-tab-close:hover { background: var(--muted); opacity: 1; }
+.pv-tab-close svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
+.pv-drag { flex: 1; min-width: 12px; -webkit-app-region: drag; }
+.pv-hide { align-self: center; margin: 0 8px 0 2px; }
+.pv-hide svg, .pv-actions svg, .tab-preview svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.pv-tab-icon, .pv-pinned { fill: none; }
+.pv-bar { display: flex; align-items: center; gap: 8px; height: 34px; flex: none; padding: 0 6px 0 12px; border-bottom: 1px solid var(--border); }
+.pv-address { flex: 1; min-width: 0; overflow: hidden; color: var(--muted-foreground); font: 11.5px var(--font-mono); text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.pv-actions { display: flex; align-items: center; flex: none; }
+.pv-actions .icon-action.on { color: var(--primary); }
+.pv-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.pv-frame { flex: 1; width: 100%; min-height: 0; border: 0; background: #fff; color-scheme: normal; }
+.pv-image { flex: 1; min-height: 0; display: grid; place-items: center; overflow: auto; padding: 12px; background: var(--card); }
+.pv-image img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; }
+.pv-source { flex: 1; margin: 0; padding: 12px; overflow: auto; background: var(--background); color: var(--foreground); font: 12px/1.55 var(--font-mono); white-space: pre; }
+.pv-hint { flex: none; padding: 5px 12px; border-top: 1px solid var(--border); color: var(--muted-foreground); font-size: 11.5px; }
+.pv-hint .link-button, .pv-notice .link-button { padding: 0; border: 0; background: none; color: var(--primary); font: inherit; cursor: pointer; }
+.pv-notice, .pv-empty { margin: auto; max-width: 320px; padding: 24px; text-align: center; font-size: 13px; }
+.pv-notice p, .pv-empty p { margin: 4px 0; }
+.pv-empty { flex: 1; display: flex; flex-direction: column; justify-content: center; }
+.pv-loading { display: flex; flex-direction: column; gap: 10px; padding: 18px; }
+.pv-loading div { height: 14px; border-radius: 6px; background: linear-gradient(90deg, var(--muted), transparent); opacity: .6; }
+.pv-loading div + div { width: 60%; }
+.tab-preview { flex: none; width: 40px; display: grid; place-items: center; border: 0; background: transparent; color: var(--muted-foreground); cursor: pointer; }
+.tab-preview:hover, .tab-preview.on { color: var(--foreground); }
+.tab-preview.on { color: var(--primary); }
+body.resizing .preview-pane { pointer-events: none; }
+
+/* A ::preview directive in a reply: a quiet card, with the page above it drawn live when the directive names one. */
+.preview-directive { display: block; max-width: 960px; margin: 8px 0; }
+.pd-frame { display: block; width: 100%; height: 280px; overflow: hidden; border: 1px solid var(--border); border-radius: 10px 10px 0 0; border-bottom: 0; transition: height .2s; }
+.pd-frame iframe { display: block; width: 100%; height: 100%; border: 0; background: transparent; }
+.preview-directive.pd-failed .pd-frame { display: none; }
+.pd-bar { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+.pd-frame:not(:empty) + .pd-bar, .preview-directive:has(.pd-frame iframe) .pd-bar { border-radius: 0 0 10px 10px; }
+.pd-bar .file-icon { width: 16px; height: 16px; flex: none; }
+.pd-name { flex: 1; min-width: 0; overflow: hidden; color: var(--foreground); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.pd-bar button { flex: none; padding: 3px 9px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--muted-foreground); font-size: 12px; cursor: pointer; }
+.pd-bar button:hover { color: var(--foreground); border-color: color-mix(in srgb, var(--primary) 50%, var(--border)); }
+
+@media (max-width: 900px) {
+  .shell { position: relative; }
+  .shell > .preview-pane { position: absolute; top: 0; right: 0; bottom: 0; z-index: 30; max-width: calc(100% - 40px); box-shadow: -12px 0 32px rgb(0 0 0 / .35); }
+  .preview-splitter { display: none; }
+}
+/* ===== Bot Chat: a bot's permanent chat, pinned first in its card (lane bot-chat; keep this block together when merging) ===== */
+.bot-chat-row { display: flex; align-items: center; gap: 9px; height: 42px; margin: 4px 0 2px; padding: 0 8px 0 8px; border-radius: 8px; color: var(--foreground); cursor: pointer; user-select: none; contain: layout paint; }
+.bot-chat-row:hover { background: var(--muted); }
+.bot-chat-row.active { background: var(--accent); }
+.bot-chat-row.busy { opacity: .75; cursor: progress; }
+.bot-chat-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.bot-chat-avatar { width: 26px; height: 26px; font-size: 12px; }
+.bot-chat-text { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; gap: 1px; }
+.bot-chat-top { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.bot-chat-title { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13.5px; font-weight: 650; line-height: 17px; }
+.bot-chat-line { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; line-height: 15px; color: var(--muted-foreground); }
+.bot-chat-row.unread .bot-chat-line { color: var(--foreground); }
+.bot-chat-unread { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--primary); }
+.bot-chat-pin { flex: none; width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.bot-chat-top .row-meta { font-size: 11px; line-height: 17px; }
+.tab-face { width: 16px; height: 16px; flex: none; font-size: 9px; }

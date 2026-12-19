@@ -8,7 +8,7 @@ public enum PaletteKind { Chat, Agent, Action, Hit }
 /// panel control that already exists.</summary>
 public enum PaletteAction
 {
-    NewChat, NewChatWith, OpenAgents, OpenSettings, ToggleChatsPanel, ReopenClosedTab, StopResponse, ArchivedChats, ReconnectMachine,
+    NewChat, NewChatWith, OpenAgents, OpenSettings, ToggleChatsPanel, ReopenClosedTab, StopResponse, ArchivedChats, ReconnectMachine, TogglePreviewPane,
 }
 
 /// <summary>

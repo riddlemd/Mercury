@@ -1,0 +1,60 @@
+@using Mercury.Core.Sessions
+@* A bot's permanent chat, pinned first in its card: the agent's orb, the bold label, the last message under it, a pin, the
+   chat's state (working, needs you, unread) and when it last moved. Clicking opens (or first creates) the chat in its tab. *@
+<div class="bot-chat-row @(Active ? "active" : "") @(Unread ? "unread" : "") @(MenuOpen ? "menu-open" : "") @(Busy ? "busy" : "")"
+     role="button" tabindex="0" data-bot-chat="@Row.Profile" aria-busy="@(Busy ? "true" : null)" title="@Row.Label · @Row.Line"
+     @onclick="() => OnOpen.InvokeAsync()" @oncontextmenu="e => Context(e)" @oncontextmenu:preventDefault>
+  <span class="avatar bot-chat-avatar" style="--avatar: @Color">@Initial</span>
+  <span class="bot-chat-text">
+    <span class="bot-chat-top">
+      <span class="bot-chat-title">@Row.Label</span>
+      <svg class="row-pin bot-chat-pin" viewBox="0 0 24 24" aria-label="Pinned"><path d="M9 4h6l-1 6 4 4H6l4-4zM12 14v6"/></svg>
+      <span class="row-meta @StatusClass">@(Status is SessionStatus.Working or SessionStatus.Starting ? "Working" : Status == SessionStatus.Waiting ? "Needs you" : TimeLabel)</span>
+    </span>
+    <span class="bot-chat-line">@Row.Line</span>
+  </span>
+  @switch (Status)
+  {
+    case SessionStatus.Working:
+    case SessionStatus.Starting:
+      <span class="row-state spinner" aria-label="Working"></span>
+      break;
+    case SessionStatus.Waiting:
+      <span class="row-state waiting" aria-label="Needs you"></span>
+      break;
+    default:
+      @if (Busy)
+      {
+        <span class="row-state spinner" aria-label="Opening"></span>
+      }
+      else if (Unread)
+      {
+        <span class="bot-chat-unread" aria-label="Unread"></span>
+      }
+      break;
+  }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public BotChatRow Row { get; set; } = null!;
+    [Parameter] public string Color { get; set; } = "";
+    [Parameter] public string Initial { get; set; } = "?";
+    [Parameter] public SessionStatus Status { get; set; }
+    [Parameter] public bool Unread { get; set; }
+    [Parameter] public bool Active { get; set; }
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public bool MenuOpen { get; set; }
+    [Parameter] public string TimeLabel { get; set; } = "";
+    [Parameter] public EventCallback OnOpen { get; set; }
+    [Parameter] public EventCallback<(double X, double Y)> OnActions { get; set; }
+
+    private string StatusClass => Status switch
+    {
+        SessionStatus.Working or SessionStatus.Starting => "working",
+        SessionStatus.Waiting => "waiting",
+        _ => "",
+    };
+
+    // Nothing to act on until the chat exists.
+    private Task Context(MouseEventArgs e) => Row.Exists ? OnActions.InvokeAsync((e.ClientX, e.ClientY)) : Task.CompletedTask;
+}

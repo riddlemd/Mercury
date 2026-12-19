@@ -51,12 +51,17 @@
           {
             var key = ExpansionKey(host, state);
             var chats = ShellLayout.ChatsList(host.Id, state.Profile.Name);
+            var bot = BotChat.RowFor(state, host.Id);
+            var botActive = bot is not null && IsOnBotChat(bot);
             <ProfileCard @key="key" State="state" Expanded="IsExpanded(key, state)" Filter="@_filter"
                          ActiveSession="_activeSession" Minute="_minute" MenuFor="@_menuRow?.Ref" OnActions="ShowActions"
                          AgentMenuOpen="@(_agentMenu?.Key == key)" OnAgentMenu="p => ShowAgentMenu(host, catalog, state, key, p.X, p.Y)"
                          OnToggle="() => Toggle(key, state)" OnOpen="Open" OnNewChat="() => Tabs.NewChat(state.Profile.Name, gateway: host.Id)"
                          OnLoadMore="() => catalog.LoadMoreAsync(state.Profile.Name)"
                          Order="Layout.Layout.OrderOf(chats)" SortList="@chats" Colors="Layout.Layout" SubagentBusy="_subagentBusy"
+                         BotChat="bot" BotChatStatus="BotStatus(state, bot)" BotChatUnread="@(bot is not null && _botWatch.IsUnread(bot, botActive))" BotChatActive="botActive"
+                         BotChatBusy="_botOpening.Contains(key)" BotChatMenuOpen="@(bot?.Ref is { } botRef && _menuRow?.Ref == botRef)"
+                         OnOpenBotChat="() => OpenBotChat(host, state, bot)" OnBotChatActions="p => ShowBotChatActions(host, bot!, p.X, p.Y)"
                          ExpansionKey="@key" OnToggleGroup="g => Layout.Update(l => l.ToggleSourceGroup(g))" />
           }
           </div>
@@ -136,6 +141,57 @@
     private void Open(SessionRow row)
     {
         Mercury.Core.CommandCenter.ChatOpening.Open(Tabs, Windows.TryFocus, row.Ref, row.DisplayTitle);
+    }
+
+    // ----- Bot Chat: a bot's permanent chat, pinned first in its card (docs/bot-chat-protocol.md) -----
+    private readonly BotChatWatch _botWatch = new();
+    private readonly HashSet<string> _botOpening = [];
+
+    // The shown tab is the bot's chat on its tip or on the registry row it rotated from.
+    private bool IsOnBotChat(BotChatRow bot) =>
+        _activeSession is { } active && active.Gateway == bot.Gateway && active.Profile == bot.Profile && bot.Chat?.Has(active.SessionId) == true;
+
+    private SessionStatus BotStatus(ProfileSessions state, BotChatRow? bot)
+    {
+        if (bot?.Ref is not { } chat) return SessionStatus.Idle;
+        var status = state.StatusOf(chat.SessionId);
+        return status == SessionStatus.Idle && _subagentBusy.Contains(chat) ? SessionStatus.Working : status;
+    }
+
+    // One click: the chat's tab comes forward, or the chat is looked up (and created when the registry has none) and opens.
+    private async Task OpenBotChat(GatewayHost host, ProfileSessions state, BotChatRow? bot)
+    {
+        if (bot is null) return;
+        var key = ExpansionKey(host, state);
+        if (host.Chats?.BotChats is not { } client)
+        {
+            await Notice(("Not connected to that machine", true));
+            return;
+        }
+        if (!_botOpening.Add(key)) return;
+        StateHasChanged();
+        try
+        {
+            var opener = new BotChatOpener(client, Tabs, Windows.TryFocus, Hub.ReloadAsync);
+            await opener.OpenAsync(host.Id, bot.Profile, state.Profile.BotChat);
+            if (!bot.Exists && host.Chats?.Catalog is { } catalog) _ = catalog.RefreshRosterAsync();
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            await Notice((e.Message, true));
+        }
+        finally
+        {
+            _botOpening.Remove(key);
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    // The chat's own menu is the chat actions menu: it knows a chat titled Bot Chat has no rename, archive, delete or pin.
+    private void ShowBotChatActions(GatewayHost host, BotChatRow bot, double x, double y)
+    {
+        if (bot.Ref is not { } chat || bot.Chat is not { } info) return;
+        ShowActions((new SessionRow(chat.Profile, chat.SessionId, BotChat.Title, info.Preview, null, info.LastActive, info.MessageCount, false, false) { Gateway = host.Id }, x, y));
     }
 
     private SessionRow? _menuRow;

@@ -26,6 +26,15 @@ internal sealed class FakeSessionSource : ISessionSource
         return p;
     }
 
+    /// <summary>A bot agent: Bot Mode has touched it (and its Bot Chat, when <paramref name="chat"/> is given, exists).</summary>
+    public ProfileInfo Add(string name, bool bot, BotChatInfo? chat = null, SessionRow[]? rows = null)
+    {
+        var p = new ProfileInfo(name, "/h/" + name, name, "red", name == "default", false) { IsBot = bot, BotChat = chat };
+        Profiles.Add(p);
+        Rows[name] = [.. rows ?? []];
+        return p;
+    }
+
     public static SessionRow Row(string profile, string id, string? title = null, int minutesAgo = 0) =>
         new(profile, id, title ?? id, null, "gui", DateTimeOffset.UnixEpoch.AddDays(20000).AddMinutes(-minutesAgo), 2, false, false);
 

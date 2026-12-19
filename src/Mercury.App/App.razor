@@ -5,6 +5,9 @@
 @inject IJSRuntime JS
 @inject WindowRole Role
 @inject CaptureRun Capture
+@inject PreviewPaneState PreviewState
+@inject PreviewHost PreviewHost
+@inject PreviewLoader PreviewFiles
 
 <div class="window">
 @if (Role.Detached)
@@ -15,6 +18,7 @@
       <div class="titlebar-drag"></div>
       <TabHost />
     </section>
+    <PreviewPane />
   </div>
 }
 else
@@ -40,6 +44,7 @@ else
     <TabBar />
     <TabHost />
   </section>
+  <PreviewPane />
 </div>
 }
 <StatusBar />
@@ -167,11 +172,49 @@ else
 
     private static bool Exists(string p) => System.IO.File.Exists(p) || System.IO.Directory.Exists(p);
 
-    /// <summary>Opens a file a reply names in the app that opens it, or shows it in Finder. Returns why it couldn't,
-    /// or null.</summary>
+    /// <summary>The preview pane's splitter drag ended: the page resized the pane itself; this records the width.</summary>
+    [JSInvokable]
+    public void SetPreviewWidth(int width) => PreviewState.SetWidth(width);
+
+    [JSInvokable]
+    public void ResetPreviewWidth() => PreviewState.ResetWidth();
+
+    /// <summary>A card or button on the page asks for a page, image, PDF or address in the preview pane. Returns why it
+    /// can't be shown, or null.</summary>
+    [JSInvokable]
+    public string? OpenPreview(string target, string tabId) =>
+        Guid.TryParse(tabId, out var id) ? PreviewHost.OpenFromPage(target, id) : "That chat isn't open any more";
+
+    /// <summary>
+    /// The page a <c>::preview{file="…"}</c> directive names, framed for a reply: the theme the page sent first, the
+    /// measuring script after it. A page from another machine keeps its scripts out (only Mercury's own carry the nonce).
+    /// Null when the file isn't a page, can't be read or the chat has gone.
+    /// </summary>
+    [JSInvokable]
+    public async Task<string?> PreviewFrameDoc(string file, string tabId, string token, Dictionary<string, string> vars, string font, string scheme)
+    {
+        if (!Guid.TryParse(tabId, out var id) || PreviewHost.OriginFor(id) is not { } origin) return null;
+        var resolution = origin.IsLocal
+            ? PreviewTargets.Resolve(file, origin.Cwd, s_home)
+            : PreviewTargets.Resolve(file, origin.Cwd, s_home, exists: _ => false, isDirectory: _ => false);
+        if (resolution.Target is not { Kind: PreviewKind.Html } page) return null;
+        var content = await PreviewFiles.ReadAsync(PreviewKind.Html, page.Location, origin);
+        if (content.Html is null) return null;
+        var nonce = origin.IsLocal ? null : Guid.NewGuid().ToString("N");
+        var doc = PreviewFrame.InlineChrome(content.Html, token, PreviewFrame.ThemePrelude(vars, font, scheme), nonce);
+        return nonce is null ? doc : PreviewFrame.WithRemoteCsp(doc, nonce);
+    }
+
+    /// <summary>Opens a file a reply names: a page, image or PDF in the preview pane, anything else in the app that opens
+    /// it; ⌘-click shows it in Finder instead. Returns why it couldn't, or null.</summary>
     [JSInvokable]
     public async Task<string?> OpenFile(string path, string tabId, bool reveal)
     {
+        if (!reveal && PreviewTargets.OpensInPane(path))
+        {
+            if (PreviewTargets.FileProblem(path, RemoteOf(tabId), s_home, Exists) is { } blocked) return blocked;
+            return Guid.TryParse(tabId, out var id) ? PreviewHost.OpenFromPage(path, id) : "That chat isn't open any more";
+        }
         if (ReplyFiles.Problem(path, RemoteOf(tabId), s_home, Exists) is { } problem) return problem;
         var local = new ToolFile(path).Local(s_home)!;
         if (reveal) { Riftway.Shell.ShowItemInFolder(local); return null; }
@@ -184,7 +227,7 @@ else
     public IReadOnlyList<string?> FileProblems(string[] paths, string tabId)
     {
         var remote = RemoteOf(tabId);
-        return [.. paths.Select(p => ReplyFiles.Problem(p, remote, s_home, Exists))];
+        return [.. paths.Select(p => PreviewTargets.FileProblem(p, remote, s_home, Exists))];
     }
 
     /// <summary>A thumbnail for an image a reply hands over, as a data URL; null when it isn't one or is too big.</summary>

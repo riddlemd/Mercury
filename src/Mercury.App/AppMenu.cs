@@ -11,7 +11,7 @@ namespace Mercury.App;
 /// </summary>
 internal static class AppMenu
 {
-    public static void Install(TabStore tabs, ShellLayoutStore layout, ChatHub hub, ChatWindows windows, Mercury.Core.Agents.AgentsPageState agents, Mercury.Core.CommandCenter.CommandPaletteState palette)
+    public static void Install(TabStore tabs, ShellLayoutStore layout, ChatHub hub, ChatWindows windows, Mercury.Core.Agents.AgentsPageState agents, Mercury.Core.CommandCenter.CommandPaletteState palette, Mercury.Core.Preview.PreviewPaneState preview)
     {
         MenuItem Item(string label, string accelerator, Action action) =>
             new() { Label = label, Accelerator = accelerator, Click = (_, _, _) => action() };
@@ -27,6 +27,8 @@ internal static class AppMenu
             Item("Command Center…", "CmdOrCtrl+K", palette.Toggle),
             new MenuItem { Type = MenuItemType.Separator },
             Item("Toggle Chats Panel", "CmdOrCtrl+B", () => layout.Update(l => l with { ChatsCollapsed = !l.ChatsCollapsed })),
+            // A page, image, PDF or address beside the chat; a chat's own window toggles its own pane.
+            Item("Toggle Preview Pane", "CmdOrCtrl+Alt+P", () => { if (!windows.TogglePreviewFocused()) preview.Toggle(); }),
             new MenuItem { Type = MenuItemType.Separator },
             Item("Next Tab", "Ctrl+Tab", () => tabs.ActivateRelative(1)),
             Item("Previous Tab", "Ctrl+Shift+Tab", () => tabs.ActivateRelative(-1)),

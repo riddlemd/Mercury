@@ -108,6 +108,18 @@ public sealed class SessionCatalog : IAsyncDisposable
         return RefreshNowAsync(profile);
     }
 
+    /// <summary>
+    /// Re-reads the roster for what changes under a card without a chats change: each bot's Bot Chat (its last message,
+    /// activity, tip after a compaction) and its agent label and colour. Profiles are neither added nor dropped here
+    /// (<see cref="LoadAsync"/> does that); a bot's Bot Chat leaves the lists the moment the roster names it.
+    /// </summary>
+    public async Task RefreshRosterAsync(CancellationToken ct = default)
+    {
+        var fresh = await _source.ListProfilesAsync(ct).ConfigureAwait(false);
+        foreach (var p in fresh)
+            Update(p.Name, s => s.Profile == p ? s : BotChat.WithoutBotChat(s with { Profile = p }));
+    }
+
     /// <summary>Re-reads every profile's live status (a poll; change events cover row changes).</summary>
     public async Task RefreshStatusAsync(CancellationToken ct = default)
     {
@@ -191,7 +203,7 @@ public sealed class SessionCatalog : IAsyncDisposable
             Update(profile, s =>
             {
                 var next = page.NotModified ? s with { Loaded = true, Error = null }
-                    : s with { Rows = Merge(s.Rows, page.Rows), Sourced = Merge(s.Sourced, page.Sourced), MessagingCapped = page.MessagingCapped, CronCapped = page.CronCapped, Truncated = page.Truncated, Total = page.Total, Loaded = true, Error = null };
+                    : s with { Rows = Merge(s.Rows, Listed(page.Rows, s)), Sourced = Merge(s.Sourced, Listed(page.Sourced, s)), MessagingCapped = page.MessagingCapped, CronCapped = page.CronCapped, Truncated = page.Truncated, Total = page.Total, Loaded = true, Error = null };
                 if (status is not null && !SameStatus(next.Status, status)) next = next with { Status = status.ToImmutableDictionary() };
                 return next;
             });
@@ -202,6 +214,11 @@ public sealed class SessionCatalog : IAsyncDisposable
             Update(profile, s => s with { Loaded = true, Error = e.Message });
         }
     }
+
+    // The Bot Chat has its own pinned row on the card: it is never also a row of the list (hidden by the gateway already; this
+    // is the guard for a gateway that lists it, and for the tip a compaction rotated to).
+    private static IReadOnlyList<SessionRow> Listed(IReadOnlyList<SessionRow> rows, ProfileSessions s) =>
+        s.Profile.IsBot ? [.. rows.Where(r => !BotChat.IsBotChatRow(r, s.Profile.BotChat))] : rows;
 
     /// <summary>The new rows, reusing the old instance of every row that did not change, so its view skips a render.</summary>
     private static ImmutableArray<SessionRow> Merge(ImmutableArray<SessionRow> old, IReadOnlyList<SessionRow> fresh)

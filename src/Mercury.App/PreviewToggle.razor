@@ -1,0 +1,28 @@
+@implements IDisposable
+@inject PreviewPaneState Pane
+
+@* The tab bar's button for the preview pane: it lights while the pane is open. Its own component, so a change to the pane
+   repaints this button and not the whole tab bar. *@
+<button type="button" class="tab-preview @(_open ? "on" : "")" title="@(_open ? "Hide preview pane" : "Show preview pane") (⌥⌘P)" aria-label="@(_open ? "Hide preview pane" : "Show preview pane")" aria-pressed="@(_open ? "true" : "false")"
+        @onclick="Pane.Toggle">
+  <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
+</button>
+
+@code {
+    private bool _open;
+
+    protected override void OnInitialized()
+    {
+        _open = !Pane.Collapsed;
+        Pane.Changed += OnChanged;
+    }
+
+    private void OnChanged() => InvokeAsync(() =>
+    {
+        if (_open == !Pane.Collapsed) return;
+        _open = !Pane.Collapsed;
+        StateHasChanged();
+    });
+
+    public void Dispose() => Pane.Changed -= OnChanged;
+}

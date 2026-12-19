@@ -25,7 +25,7 @@ public sealed record CaptureRun(bool Active);
 public sealed class ChatWindows(IServiceProvider root, TabStore mainTabs, ChatHub hub, bool headless)
 {
     private readonly Lock _lock = new();
-    private readonly Dictionary<SessionRef, (BrowserWindow Window, TabStore Tabs)> _open = [];
+    private readonly Dictionary<SessionRef, (BrowserWindow Window, TabStore Tabs, Mercury.Core.Preview.PreviewPaneState Pane)> _open = [];
 
     /// <summary>Raised when a chat moves into or out of a window of its own.</summary>
     public event Action? Changed;
@@ -52,6 +52,15 @@ public sealed class ChatWindows(IServiceProvider root, TabStore mainTabs, ChatHu
         return focused is not null;
     }
 
+    /// <summary>⌥⌘P in a chat's own window folds or opens that window's preview pane; false when the main window is the focused one.</summary>
+    public bool TogglePreviewFocused()
+    {
+        Mercury.Core.Preview.PreviewPaneState? pane;
+        lock (_lock) pane = _open.Values.FirstOrDefault(e => e.Window.IsFocused).Pane;
+        pane?.Toggle();
+        return pane is not null;
+    }
+
     public BrowserWindow Open(SessionRef session, string title)
     {
         lock (_lock)
@@ -64,6 +73,9 @@ public sealed class ChatWindows(IServiceProvider root, TabStore mainTabs, ChatHu
 
         var tabs = new TabStore();
         tabs.OpenSession(session, title);
+        // A window of its own has its own preview pane, folded until something opens in it (its width is not saved).
+        var pane = new Mercury.Core.Preview.PreviewPaneState(root.GetRequiredService<ShellLayoutStore>().Layout.PreviewWidth);
+        var previewHost = new PreviewHost(pane, tabs, hub);
         var services = new ServiceCollection();
         services.AddRiftwayBlazor();
         services.AddSingleton(tabs);
@@ -77,6 +89,9 @@ public sealed class ChatWindows(IServiceProvider root, TabStore mainTabs, ChatHu
         services.AddSingleton(root.GetRequiredService<UsageMonitor>());
         services.AddSingleton(root.GetRequiredService<Mercury.Core.Agents.AgentsPageState>());
         services.AddSingleton(hub);
+        services.AddSingleton(pane);
+        services.AddSingleton(previewHost);
+        services.AddSingleton(root.GetRequiredService<PreviewLoader>());
         var provider = services.BuildServiceProvider();
         hub.Attach(tabs);
 
@@ -86,11 +101,12 @@ public sealed class ChatWindows(IServiceProvider root, TabStore mainTabs, ChatHu
             TitleBarStyle = TitleBarStyle.HiddenInset, BackgroundColor = "#0d1117", Show = !headless,
             WebPreferences = headless ? new WebPreferences { Offscreen = new OffscreenOptions { DeviceScaleFactor = 2 } } : new WebPreferences(),
         });
-        lock (_lock) _open[session] = (window, tabs);
+        lock (_lock) _open[session] = (window, tabs, pane);
         window.Closed += (_, _) =>
         {
             lock (_lock) _open.Remove(session);
             hub.Detach(tabs);
+            previewHost.Dispose();
             Changed?.Invoke();
             _ = provider.DisposeAsync().AsTask();
         };

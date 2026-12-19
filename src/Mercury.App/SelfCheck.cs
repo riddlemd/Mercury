@@ -15,7 +15,7 @@ internal static class SelfCheck
     private const string LocalCards = "'.device-group:has(> .device-header[data-device=local]) .profile-card'";
 
     public static async Task<int> RunAsync(BrowserWindow window, GatewayService gateway, TabStore tabs, ShellLayoutStore layout, ChatHub hub, bool expectGateway, bool liveTurn = false, bool liveApproval = false, ChatWindows? windows = null,
-        GatewayPool? pool = null)
+        GatewayPool? pool = null, Mercury.Core.Preview.PreviewPaneState? preview = null)
     {
         var page = window.WebContents;
         var failures = 0;
@@ -119,6 +119,61 @@ internal static class SelfCheck
         Check(back == "1234|half typed", $"switching back keeps the transcript's scroll position and the draft ('{back}')");
         var focused = await Js($"document.activeElement?.dataset?.draftTab ?? ''", v => v == first.ToString()).ConfigureAwait(false);
         Check(focused == first.ToString(), "the shown tab's composer has focus after a switch");
+
+        // The preview pane: a page opened in it runs in a sandboxed frame that can't reach this page, the pane's width
+        // follows its grip and is recorded, opening it leaves the transcript alone, and tabs still switch fast beside it.
+        if (preview is not null)
+        {
+            var previewDir = Path.Combine(Path.GetTempPath(), $"mercury-selfcheck-preview-{Environment.ProcessId}");
+            Directory.CreateDirectory(previewDir);
+            var pagePath = Path.Combine(previewDir, "page.html");
+            File.WriteAllText(pagePath, "<p>hello</p><script>var r;try{r=typeof parent.document.body}catch(e){r='blocked:'+e.name}parent.postMessage({kind:'iso',r:r},'*')</script>");
+            await page.ExecuteJavaScriptAsync("""
+                (() => {
+                  window.__iso = null; window.__mutations = 0;
+                  addEventListener('message', e => { if (e.data && e.data.kind === 'iso') window.__iso = e.data.r; });
+                  new MutationObserver(l => { window.__mutations += l.length; }).observe(document.querySelector('.tabpane.active .transcript-content'), { childList: true, subtree: true, characterData: true, attributes: true });
+                })()
+                """).ConfigureAwait(false);
+            preview.Open(new Mercury.Core.Preview.PreviewTarget(Mercury.Core.Preview.PreviewKind.Html, pagePath, "page.html", pagePath), first);
+            var sandbox = await Js("document.querySelector('.preview-pane iframe.pv-frame')?.getAttribute('sandbox') ?? ''", v => v.Length > 0).ConfigureAwait(false);
+            var isolated = await Js("window.__iso ?? ''", v => v.Length > 0).ConfigureAwait(false);
+            Check(sandbox == "allow-scripts" && isolated == "blocked:SecurityError", $"a page opened in the preview pane runs sandboxed and can't reach the app's page (sandbox '{sandbox}', parent.document: '{isolated}')");
+            var untouched = await Js("String(window.__mutations)").ConfigureAwait(false);
+            Check(untouched == "0", $"opening the pane leaves the transcript alone ({untouched} changes)");
+            var paneSwitchMs = await Js($$"""
+                new Promise(done => {
+                  const t0 = performance.now();
+                  document.querySelector('.tab[data-tab="{{second}}"]').click();
+                  const wait = () => document.querySelector('.tabpane.active')?.dataset.tab === '{{second}}'
+                    ? requestAnimationFrame(() => done(String(Math.round(performance.now() - t0))))
+                    : requestAnimationFrame(wait);
+                  wait();
+                })
+                """).ConfigureAwait(false);
+            var hiddenForOther = await Js("document.querySelector('.preview-pane .pv-tab') ? 'shown' : 'none'", v => v == "none").ConfigureAwait(false);
+            Check(int.TryParse(paneSwitchMs, out var pms) && pms < 150 && hiddenForOther == "none", $"with the pane open, switching tabs is still quick and the other chat shows none of its pages ({paneSwitchMs} ms, {hiddenForOther})");
+            await page.ExecuteJavaScriptAsync($"document.querySelector('.tab[data-tab=\"{first}\"]').click()").ConfigureAwait(false);
+            await Js($"document.querySelector('.preview-pane .pv-tab') ? 'shown' : ''", v => v == "shown").ConfigureAwait(false);
+            var widthBefore = preview.Width;
+            await page.ExecuteJavaScriptAsync("""
+                (() => {
+                  const s = document.querySelector('#preview-splitter');
+                  const r = s.getBoundingClientRect();
+                  const opts = x => ({ bubbles: true, pointerId: 1, button: 0, clientX: x, clientY: 300 });
+                  s.dispatchEvent(new PointerEvent('pointerdown', opts(r.left)));
+                  s.dispatchEvent(new PointerEvent('pointermove', opts(r.left - 40)));
+                  s.dispatchEvent(new PointerEvent('pointerup', opts(r.left - 40)));
+                })()
+                """).ConfigureAwait(false);
+            var widened = await PollStore(() => preview.Width == widthBefore + 40).ConfigureAwait(false);
+            Check(widened, $"dragging the pane's grip widens it and records the width ({widthBefore} -> {preview.Width})");
+            preview.SetCollapsed(true);
+            var folded = await Js("document.querySelector('.preview-pane') ? 'shown' : 'gone'", v => v == "gone").ConfigureAwait(false);
+            Check(folded == "gone", "folding the pane removes it and gives the chat its width back");
+            preview.Close(preview.Tabs.First().Id);
+            try { Directory.Delete(previewDir, recursive: true); } catch (IOException) { }
+        }
 
         // A right click in the composer gets the edit menu, with a misspelled word's fixes first.
         var menuLabels = await ComposerMenuAsync(window).ConfigureAwait(false);

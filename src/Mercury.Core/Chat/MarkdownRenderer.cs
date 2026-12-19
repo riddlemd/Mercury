@@ -25,7 +25,9 @@ public static class MarkdownRenderer
     public static string ToHtml(string markdown)
     {
         // Formulas leave the text before markdown runs (it would eat their `_` and `*`) and return as page-typeset elements.
-        var math = MathText.Extract(markdown);
+        // A ::preview directive leaves the text the same way: its attributes are data, and markdown would mangle them.
+        var previews = Preview.PreviewDirectives.Extract(markdown);
+        var math = MathText.Extract(previews.Text);
         var document = Markdown.Parse(ReplyFiles.RewriteMedia(math.Text), s_pipeline);
         foreach (var auto in document.Descendants<AutolinkInline>().ToList())
             if (ReplyFiles.MediaPath(auto.Url) is { } handed) auto.ReplaceBy(new HtmlInline(FileCard(handed)));
@@ -59,7 +61,7 @@ public static class MarkdownRenderer
         renderer.ObjectRenderers.Replace<CodeBlockRenderer>(new WrappedCodeBlockRenderer());
         renderer.Render(document);
         writer.Flush();
-        return MathText.Restore(writer.ToString(), math);
+        return Preview.PreviewDirectives.Restore(MathText.Restore(writer.ToString(), math), previews, Preview.PreviewDirectives.WidgetHtml);
     }
 
     // A GitHub pull request / issue or Linear issue link: the page draws it as a chip and, where the gateway can say,

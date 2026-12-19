@@ -45,6 +45,9 @@ public sealed class ChatsService : IAsyncDisposable
     /// <summary>The command palette's full-text chat search on this machine; null until connected.</summary>
     public Mercury.Core.CommandCenter.SessionSearch? Search { get; private set; }
 
+    /// <summary>This machine's Bot Chat lookup and creation (<c>docs/bot-chat-protocol.md</c>); null until connected.</summary>
+    public BotChatClient? BotChats { get; private set; }
+
     /// <summary>This machine's agent management (the Agents page); null until connected.</summary>
     public Mercury.Core.Agents.AgentsClient? Agents { get; private set; }
 
@@ -64,6 +67,24 @@ public sealed class ChatsService : IAsyncDisposable
         catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or HttpRequestException or TaskCanceledException)
         {
             return null;
+        }
+    }
+
+    /// <summary>A file on this machine, read through its gateway (<c>GET /api/fs/read-data-url</c>, the route the reference
+    /// client reads a remote chat's files with; the chat's own id lets the gateway resolve the chat's folder). A refusal
+    /// or a dropped link comes back as the content's problem, in the gateway's words.</summary>
+    public async Task<Preview.PreviewContent> FileContentAsync(Preview.PreviewKind kind, string profile, string path, string? sessionId, CancellationToken ct = default)
+    {
+        if (_http is not { } http) return Preview.PreviewContent.Failed("Not connected to this machine");
+        try
+        {
+            var route = $"/api/fs/read-data-url?path={Uri.EscapeDataString(path)}" + (string.IsNullOrEmpty(sessionId) ? "" : $"&session_id={Uri.EscapeDataString(sessionId)}");
+            var answer = await http.GetAsync(route, Catalog?.Find(profile)?.Profile.Home, ct: ct).ConfigureAwait(false);
+            return Preview.PreviewContent.FromDataUrl(kind, path, Preview.PreviewContent.DataUrlOf(answer.Body));
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or GatewayAuthException or HttpRequestException or TaskCanceledException)
+        {
+            return Preview.PreviewContent.Failed($"The machine couldn't hand the file over: {e.Message}");
         }
     }
 
@@ -132,6 +153,7 @@ public sealed class ChatsService : IAsyncDisposable
                 catalog.Find(profile)?.Profile.Home, ct: ct).ConfigureAwait(false)).Body);
         Catalog = catalog;
         Search = new Mercury.Core.CommandCenter.SessionSearch(http, GatewayId);
+        BotChats = new BotChatClient(channel, GatewayId);
         Changed?.Invoke();
         _ = Task.Run(async () =>
         {
@@ -154,7 +176,31 @@ public sealed class ChatsService : IAsyncDisposable
     {
         if (e.Type != "sessions.changed" || Catalog is not { } catalog) return;
         catalog.OnSessionsChanged(ChangedProfiles(e.Payload));
+        RequestRosterRefresh(catalog);
     }
+
+    private int _rosterPending;
+
+    // A bot's last message and its compaction tip ride the roster, not the chats list: one coalesced re-read after the burst.
+    private void RequestRosterRefresh(SessionCatalog catalog)
+    {
+        if (Interlocked.Exchange(ref _rosterPending, 1) == 1) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(RosterDebounce, _stop.Token).ConfigureAwait(false);
+                Interlocked.Exchange(ref _rosterPending, 0);
+                await catalog.RefreshRosterAsync(_stop.Token).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or OperationCanceledException or HttpRequestException)
+            {
+                Interlocked.Exchange(ref _rosterPending, 0);
+            }
+        });
+    }
+
+    private static readonly TimeSpan RosterDebounce = TimeSpan.FromMilliseconds(500);
 
     /// <summary>The profiles a <c>sessions.changed</c> names; none (refresh all) for the legacy empty payload.</summary>
     internal static IReadOnlyCollection<string> ChangedProfiles(JsonNode? payload)
@@ -179,7 +225,10 @@ public sealed class ChatsService : IAsyncDisposable
                 try
                 {
                     if (Catalog is { } catalog && _gateway.State == GatewayState.Connected)
+                    {
                         await catalog.RefreshStatusAsync(_stop.Token).ConfigureAwait(false);
+                        await catalog.RefreshRosterAsync(_stop.Token).ConfigureAwait(false);
+                    }
                 }
                 // A drop mid-poll must not end the poller: the next connection resumes it.
                 catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or HttpRequestException) { }

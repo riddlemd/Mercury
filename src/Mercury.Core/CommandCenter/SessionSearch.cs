@@ -68,6 +68,8 @@ public sealed class SessionSearch(IRestClient http, string gateway)
         foreach (var row in body?["results"] as JsonArray ?? [])
         {
             if (row is not JsonObject r || Str(r, "session_id") is not { Length: > 0 } id) continue;
+            // The Bot Chat is the agent's pinned row, never a search result (Hermes desktop drops it from its search hits too).
+            if (BotChat.IsTitle(Str(r, "title"))) continue;
             var active = JsonNumber.Unix(r["last_active"]) ?? JsonNumber.Unix(r["session_started"]) ?? DateTimeOffset.UnixEpoch;
             hits.Add(new SearchHit(gateway, Str(r, "profile") ?? profile, id, Str(r, "title"), Str(r, "snippet") ?? "", Str(r, "source"),
                 Str(r, "role"), active, r["archived"]?.GetValueKind() == JsonValueKind.True));

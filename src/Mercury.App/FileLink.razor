@@ -1,3 +1,4 @@
+@inject PreviewHost PreviewHost
 @* A file a step touched, as a link: it opens in the app that opens it, and can be shown in Finder. A looked-at image
    shows a thumbnail. A file on another machine, or gone from this one, is plain text saying why. *@
 <div class="tool-file @(File.IsImage && _thumb is not null ? "has-thumb" : "")">
@@ -76,6 +77,12 @@
     private async Task Open()
     {
         if (_local is null) return;
+        // A page, image or PDF shows in the preview pane beside the chat; anything else opens in its app.
+        if (Tab is not null && PreviewTargets.OpensInPane(_local))
+        {
+            _problem = PreviewHost.OpenFromPage(_local, Tab.Id);
+            return;
+        }
         var error = await Riftway.Shell.OpenPathAsync(_local);
         _problem = string.IsNullOrEmpty(error) ? null : error;
     }

@@ -13,6 +13,10 @@ public sealed record ShellLayout
 
     public int ChatsWidth { get; init; } = DefaultChatsWidth;
     public bool ChatsCollapsed { get; init; }
+
+    /// <summary>The preview pane's width and whether it is folded away; kept with the window like the chats panel's.</summary>
+    public int PreviewWidth { get; init; } = Preview.PreviewPaneState.DefaultWidth;
+    public bool PreviewCollapsed { get; init; } = true;
     public ShellSection Section { get; init; } = ShellSection.Chats;
 
     /// <summary>Profiles the user expanded (true) or collapsed (false) in the panel; absent ones follow <see cref="AutoExpand"/>.</summary>

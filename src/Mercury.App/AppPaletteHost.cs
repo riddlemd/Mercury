@@ -12,7 +12,7 @@ namespace Mercury.App;
 /// click on its panel row does (<see cref="ChatOpening"/>), an agent as the chats panel's agent menu does, and the other
 /// actions as the menu bar, the icon rail and the chats panel do.
 /// </summary>
-internal sealed class AppPaletteHost(TabStore tabs, ShellLayoutStore layout, ChatHub hub, ChatWindows windows, GatewayPool pool, AgentsPageState agents) : IPaletteHost
+internal sealed class AppPaletteHost(TabStore tabs, ShellLayoutStore layout, ChatHub hub, ChatWindows windows, GatewayPool pool, AgentsPageState agents, Mercury.Core.Preview.PreviewPaneState preview) : IPaletteHost
 {
     /// <summary>Back to the chats when the Agents or Settings page covers them, so what the palette opened is seen.</summary>
     private void ShowChats()
@@ -58,6 +58,11 @@ internal sealed class AppPaletteHost(TabStore tabs, ShellLayoutStore layout, Cha
                 // The icon rail's Chats button: toggles the panel, or brings the chats back from a page over them.
                 if (layout.Layout.Section is ShellSection.Agents or ShellSection.Settings) ShowChats();
                 else layout.Update(l => l with { ChatsCollapsed = !l.ChatsCollapsed });
+                break;
+            case PaletteAction.TogglePreviewPane:
+                // The tab bar's preview button; the pane sits beside the chat, so the chats come back from a page over them.
+                ShowChats();
+                preview.Toggle();
                 break;
             case PaletteAction.ReopenClosedTab:
                 tabs.ReopenClosed();

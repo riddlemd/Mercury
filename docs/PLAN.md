@@ -47,4 +47,4 @@ desktop app: the `tui_gateway` WebSocket RPC and the dashboard REST API.
   every 2 s); a child past its last checkpoint says it won't take instructions. Left: the reference client's
   separate Agents spawn-tree panel; a running child's own chat shows only its goal until it finishes (the gateway
   doesn't stream it there; the tail covers that). Protocol: [subagents-protocol.md](subagents-protocol.md).
-- **Bot Chats**: each bot profile's canonical "Bot Chat" (sent apart from the chat list) is not shown anywhere yet.
+- **Bot Chats**: shown as the pinned first row of each bot's card, opened or created on click (`docs/bot-chat-protocol.md`).

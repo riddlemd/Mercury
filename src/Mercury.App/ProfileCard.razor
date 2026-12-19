@@ -25,6 +25,14 @@
   {
     var rows = Visible();
     var groups = Groups();
+    @* The bot's permanent chat: pinned first, outside the reorderable list, present even with no other chats (a search shows it only on a match). *@
+    var pinned = BotChat is { } bot && (Filter.Length == 0 || bot.Matches(Filter));
+    @if (pinned)
+    {
+      <BotChatRowView Row="BotChat!" Color="@State.Profile.Color" Initial="@Initial" Status="BotChatStatus" Unread="BotChatUnread" Active="BotChatActive"
+                      Busy="BotChatBusy" MenuOpen="BotChatMenuOpen" TimeLabel="@(BotChat!.LastActive is { } at ? RelativeTime.Format(at, Minute) : "")"
+                      OnOpen="OnOpenBotChat" OnActions="OnBotChatActions" />
+    }
     <div class="session-list" data-sort="@SortList" data-sort-body>
       @foreach (var row in rows)
       {
@@ -37,7 +45,7 @@
       {
         <div class="session-placeholder"></div><div class="session-placeholder"></div>
       }
-      else if (rows.Count == 0 && groups.Count == 0)
+      else if (rows.Count == 0 && groups.Count == 0 && !pinned)
       {
         <p class="muted session-empty">@(Filter.Length > 0 ? "No matches" : "No chats yet")</p>
       }
@@ -103,6 +111,17 @@
     /// <summary>This agent's actions menu is open, so its header stays marked.</summary>
     [Parameter] public bool AgentMenuOpen { get; set; }
     [Parameter] public EventCallback OnLoadMore { get; set; }
+
+    /// <summary>The bot's pinned Bot Chat row; null for an ordinary agent (its card is unchanged).</summary>
+    [Parameter] public BotChatRow? BotChat { get; set; }
+    [Parameter] public SessionStatus BotChatStatus { get; set; }
+    [Parameter] public bool BotChatUnread { get; set; }
+    [Parameter] public bool BotChatActive { get; set; }
+    /// <summary>The chat is being looked up or created after a click.</summary>
+    [Parameter] public bool BotChatBusy { get; set; }
+    [Parameter] public bool BotChatMenuOpen { get; set; }
+    [Parameter] public EventCallback OnOpenBotChat { get; set; }
+    [Parameter] public EventCallback<(double X, double Y)> OnBotChatActions { get; set; }
     /// <summary>The hand-picked order of this card's chats, and the list name a drag saves it under.</summary>
     [Parameter] public IReadOnlyList<string> Order { get; set; } = [];
     [Parameter] public string SortList { get; set; } = "";
@@ -126,7 +145,7 @@
     /// <summary>A source group's header was clicked: its key, to fold or unfold.</summary>
     [Parameter] public EventCallback<string> OnToggleGroup { get; set; }
 
-    private (ProfileSessions, bool, string, SessionRef?, DateTimeOffset, SessionRef?, IReadOnlyList<string>, object?, object?, object?, object?, bool) _rendered;
+    private (ProfileSessions, bool, string, SessionRef?, DateTimeOffset, SessionRef?, IReadOnlyList<string>, object?, object?, object?, object?, bool, (BotChatRow?, SessionStatus, bool, bool, bool, bool)) _rendered;
 
     /// <summary>The layout, for the chats' colours; a new layout (any change) repaints the card.</summary>
     [Parameter] public Mercury.Core.Shell.ShellLayout? Colors { get; set; }
@@ -144,7 +163,8 @@
     protected override bool ShouldRender()
     {
         var now = (State, Expanded, Filter, ActiveSession, Minute, MenuFor, Order, (object?)Colors?.SessionColors, (object?)SubagentBusy,
-            (object?)Colors?.OpenSourceGroups, (object?)Colors?.Orders, AgentMenuOpen);
+            (object?)Colors?.OpenSourceGroups, (object?)Colors?.Orders, AgentMenuOpen,
+            (BotChat, BotChatStatus, BotChatUnread, BotChatActive, BotChatBusy, BotChatMenuOpen));
         if (now.Equals(_rendered)) return false;
         _rendered = now;
         return true;

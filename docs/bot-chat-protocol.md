@@ -1,0 +1,90 @@
+# Bot Chat protocol
+
+Every Hermes bot agent has ONE permanent chat: the session titled exactly `Bot Chat` on that agent's profile.
+Read from Hermes desktop's Bot Mode (`apps/desktop/src/plugins/hermes-bots/`, `apps/desktop/src/AGENTS.md`
+"Bot Mode") and the gateway (`tui_gateway/methods_profiles.py`, `tui_gateway/methods_session.py`). Mercury never
+patches Hermes; this file is what Mercury relies on.
+
+## Identity
+
+- Identity is `(profile, title == "Bot Chat")`, nothing else. The state DB's `UNIQUE(title)` index makes it a
+  registry of at most one row per profile. **Never store or pin a session id** (the old pointer design dangled
+  and lost chats). Mercury keeps no id between launches: the id comes from the roster or a title lookup each time.
+- The session is born hidden (`session.create {hidden: true}`) so the gateway's sidebar listings never return it.
+  Desktop also filters any row titled `Bot Chat` out of its search hits (`use-simplified-session-search.ts`).
+- Compression rotates the live tip: the registry row (`id`) stays the root, `resolved_id` is the current segment.
+  Open the tip; a tab titled `Bot Chat` keyed to an older segment is stale and is re-pointed
+  (`isStaleBotChatTile` in `canonical-chat.ts`).
+- Source of an existing Bot Chat is `local` or `gui`, never a messaging platform, so Mercury's messaging send
+  guard (`ChatSession.MessagingPlatform`, keyed on the session's `source`) does not apply to it.
+
+## Which profiles are bots
+
+Hermes desktop draws no line: with the Bot Mode plugin loaded, every agent row in its sidebar opens that agent's
+Bot Chat (`simplified-bot-chat-row.tsx`, `portal-agent-groups.tsx`); the default agent included. `profiles.list`
+has no `is_bot` flag. Mercury shows the pinned row only for a profile that Bot Mode has touched, so a profile
+created and used only from the CLI stays as it is:
+
+- its `ui_meta["hermes-bots"]` is a non-empty object (Bot Mode writes title, colour, shape, `created` on create/edit), or
+- its roster row has a `canonical_session` (the Bot Chat already exists).
+
+Profiles with `ui_meta["hermes-bots"].hidden == true` are not listed at all (unchanged).
+
+## Roster call
+
+`profiles.list {include_sessions?: true}` (JSON-RPC; Mercury already sends `{}`; default includes sessions), on
+each machine's own gateway. Row fields Mercury reads: `name`, `path`, `is_default`, `display_name`, `has_avatar`,
+`ui_meta`, and
+
+```
+canonical_session: null | {
+  id,            // registry row (root of the lineage)
+  resolved_id,   // compression tip: the session to open
+  root_title, title,
+  preview,       // latest message text (the second line of the row)
+  started_at, last_active (unix s), message_count, live_message_count
+}
+```
+
+`canonical_session` is resolved server-side by title (`_canonical_session_row`); archived rows read as absent
+except accidental reaper archives, which the gateway resurrects. Remote machines answer the same call; each
+`GatewayHost` has its own catalog, so remote bots get the row with no extra code.
+
+## Lookup (when the roster hint is missing or stale)
+
+`session.list {profile, title: "Bot Chat", include_hidden: true, limit: 200}`; the row with
+`root_title == "Bot Chat"` (or, without `root_title`, `title == "Bot Chat"`) is the registry row, `resolved_id` its tip.
+If rows came back but none match, the gateway ignored the `title` filter: scan again with `limit: 10000`.
+If still nothing and the roster named an id, probe `session.info {session_id}`: a live (not archived) row titled
+`Bot Chat` is the chat; `not_found` is absence; any other failure is NOT absence.
+**Fail closed**: a failed lookup throws, it never reads as "no Bot Chat" (the one way to fork the forever-chat).
+
+## Creation (first click, no row)
+
+1. Look up (above). Found: open it.
+2. `session.create {profile, title: "Bot Chat", hidden: true, follow_profile_config: true}` → `session_id`
+   (runtime) + `stored_session_id`.
+3. `session.title {session_id: runtime, title: "Bot Chat"}` materialises the lazy row and takes the title.
+4. Adopt-before-mint: a title rejection matching `already in use` means another writer won. Re-run the lookup,
+   else take the holder id named in the message (`already in use by session <id>`, verified by `session.info`),
+   and open that; the stray lazy row is abandoned (the gateway prunes it). Never prompt into the stray.
+5. Any other `session.title` failure (an old gateway) fails closed in Mercury. Desktop falls back to sending
+   the intro prompt `Hey, tell me about yourself!`; Mercury never sends a prompt on a click.
+6. Creation is single-flight per (machine, profile): a double click mints once.
+7. Then open `stored_session_id` as a normal stored chat.
+
+`profile` is omitted for the launch profile (`default`), as for every other Mercury call.
+
+## Context menu
+
+Desktop's tab menu omits only Rename on a Bot Chat (`workspaceSessionRenameable`); the roster row's own menu
+carries the agent verbs (Edit, Duplicate, New chat with, Open recent session). Mercury's Bot Chat row menu follows
+the user's pick: Open in new tab, New window, Open in terminal (local only), Appearance, Copy ID, Branch,
+Export; no Rename, Archive, Delete, Pin or Mark as unread (the row is pinned by design, the identity is its
+title, and the hidden chat has no server read mark: Mercury's unread dot is its own, per run). Agent verbs stay on the agent header's menu.
+
+## Not carried over
+
+- Avatar images: `has_avatar` / `profiles.get_asset` (data URL) exist, but Mercury's cards and tabs draw the agent's
+  colour and initial everywhere; the Bot Chat row and its tab use the same orb.
+- Desktop's intro kickoff on New Agent creation and its compat kickoff on old gateways.

@@ -187,6 +187,27 @@ public sealed partial class ChatSession
     /// <summary>Raised after any change. <paramref name="structural"/> false means only streamed text grew (coalesce repaints).</summary>
     public event Action<bool>? Changed;
 
+    /// <summary>The agent asked the client to open or close its preview pane (<c>preview.open</c> / <c>preview.close</c>).</summary>
+    public event Action<GatewayEvent>? PreviewRequested;
+
+    private readonly List<GatewayEvent> _previewEvents = [];
+
+    /// <summary>The chat's working folder as the gateway last reported it; a relative path in a preview request is read against it.</summary>
+    public string? Cwd { get; private set; }
+
+    // Raised outside the lock, after the events that asked were applied.
+    private void FlushPreviewEvents()
+    {
+        GatewayEvent[] pending;
+        lock (_lock)
+        {
+            if (_previewEvents.Count == 0) return;
+            pending = [.. _previewEvents];
+            _previewEvents.Clear();
+        }
+        foreach (var e in pending) PreviewRequested?.Invoke(e);
+    }
+
     /// <summary>The minted session's ids, once a new chat's first prompt creates it.</summary>
     public event Action<string>? Created;
 
@@ -357,6 +378,7 @@ public sealed partial class ChatSession
             _early.Clear();
         }
         Trace("open", RuntimeId);
+        FlushPreviewEvents();
         Changed?.Invoke(true);
     }
 
@@ -1199,6 +1221,7 @@ public sealed partial class ChatSession
             }
             change = ApplyLocked(e);
         }
+        FlushPreviewEvents();
         if (change != TurnChange.None) Changed?.Invoke(change == TurnChange.Structure);
     }
 
@@ -1213,6 +1236,7 @@ public sealed partial class ChatSession
         if (e.Type == "session.info" && e.Payload?["execution_generation"] is { } g && Long(g) is { } gen && gen > ExecutionGeneration)
             ExecutionGeneration = gen;
         var routeMoved = e.Type == "session.info" && AdoptRouteLocked(e.Payload as JsonObject);
+        if (Mercury.Core.Preview.PreviewGatewayEvents.IsPreviewEvent(e.Type)) _previewEvents.Add(e);
         if (e.Type == "session.updated" && Long(e.Payload?["revision"]) is { } rev && rev > Revision) Revision = rev;
         var change = _reducer.Apply(e);
         if (e.Type.StartsWith("subagent.", StringComparison.Ordinal) && ApplySubagentLocked(e.Type, e.Payload as JsonObject)) change = TurnChange.Structure;
@@ -1246,6 +1270,7 @@ public sealed partial class ChatSession
         // A local chat's info names its source (desktop, gui …); a platform lane's may name its platform.
         _infoSource = Str(info, "source") ?? _infoSource;
         Provider = Str(info, "provider") ?? Provider;
+        Cwd = Str(info, "cwd") ?? Cwd;
         Effort = Str(info, "reasoning_effort") ?? Effort;
         if (Long(info["revision"]) is { } revision && revision > Revision) Revision = revision;
         if (info.ContainsKey("reasoning_effort_wire") || info.ContainsKey("reasoning_effort")) EffortWire = Str(info, "reasoning_effort_wire");

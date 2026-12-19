@@ -58,6 +58,8 @@
         Open in terminal
       </button>
       <hr />
+      @if (!IsBotChat)
+      {
       <button role="menuitem" data-action="rename" @onclick="StartRename">
         <svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4"/></svg>
         Rename…
@@ -70,6 +72,7 @@
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/></svg>
         @(row.Unread ? "Mark as read" : "Mark as unread")
       </button>
+      }
       @* Appearance: the reference client's submenu, here opening in place under its row. *@
       <button role="menuitem" data-action="appearance" aria-expanded="@(_appearance ? "true" : "false")" @onclick="() => _appearance = !_appearance">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="9" cy="10" r="1.2"/><circle cx="14.5" cy="9" r="1.2"/><circle cx="15.5" cy="14" r="1.2"/></svg>
@@ -130,6 +133,8 @@
           Close all
         </button>
       }
+      @if (!IsBotChat)
+      {
       <hr />
       <button role="menuitem" data-action="archive" @onclick="() => Run(Archive)">
         <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9M10 13h4"/></svg>
@@ -139,6 +144,7 @@
         <svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>
         Delete
       </button>
+      }
     }
   </div>
 }
@@ -202,10 +208,15 @@
         catch (Exception e) { await OnNotice.InvokeAsync((e.Message, true)); }
     }
 
-    private Task OpenInTab()
+    // The Bot Chat is the agent's one permanent chat, identified by its title alone (docs/bot-chat-protocol.md): no rename, archive,
+    // delete or pin (the panel pins it by design), and no read mark (its unread state is the panel's own).
+    private bool IsBotChat => BotChat.IsTitle(Row?.Title);
+
+    private async Task OpenInTab()
     {
-        Tabs.OpenSession(Row!.Ref, Row.DisplayTitle);
-        return Task.CompletedTask;
+        if (!IsBotChat) { Tabs.OpenSession(Row!.Ref, Row.DisplayTitle); return; }
+        var (tab, repointed) = Tabs.FrontBotChat(Row!.Gateway, Row.Profile, Row.Ref, BotChat.Title);
+        if (repointed) await Hub.ReloadAsync(tab.Id);
     }
 
     private Task NewWindow()

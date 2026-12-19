@@ -3,6 +3,12 @@ namespace Mercury.Core.Sessions;
 /// <summary>A profile (agent) on this device, as the chats panel shows it.</summary>
 public sealed record ProfileInfo(string Name, string Home, string Label, string Color, bool IsDefault, bool HasAvatar)
 {
+    /// <summary>A bot agent: Bot Mode has touched the profile or it already has a Bot Chat. Its card pins that chat first.</summary>
+    public bool IsBot { get; init; }
+
+    /// <summary>The bot's permanent chat as the roster last reported it; null before it exists.</summary>
+    public BotChatInfo? BotChat { get; init; }
+
     /// <summary>A stable colour for a profile that set none, so its avatar never changes between launches.</summary>
     public static string FallbackColor(string name)
     {

@@ -16,12 +16,12 @@ public sealed record PaletteAgent(string Name, string Label, bool IsDefault, IRe
 public sealed record PaletteMachine(string Id, string Label, bool IsLocal, bool Online, string? OfflineReason, bool CanReconnect, IReadOnlyList<PaletteAgent> Agents);
 
 /// <summary>Everything the palette is built from, read once when it opens (so typing never reads live state).</summary>
-public sealed record PaletteSnapshot(IReadOnlyList<PaletteMachine> Machines, bool CanReopenTab, bool TurnLive, bool ChatsPanelShown)
+public sealed record PaletteSnapshot(IReadOnlyList<PaletteMachine> Machines, bool CanReopenTab, bool TurnLive, bool ChatsPanelShown, bool PreviewPaneShown = false)
 {
     public static readonly PaletteSnapshot Empty = new([], false, false, true);
 
     /// <summary>Reads the live app: each machine's connection and chat list, the tabs and the shown chat's turn.</summary>
-    public static PaletteSnapshot Capture(GatewayPool pool, TabStore tabs, ChatHub hub, bool chatsPanelShown)
+    public static PaletteSnapshot Capture(GatewayPool pool, TabStore tabs, ChatHub hub, bool chatsPanelShown, bool previewPaneShown = false)
     {
         var machines = new List<PaletteMachine>();
         foreach (var host in pool.Hosts)
@@ -36,7 +36,7 @@ public sealed record PaletteSnapshot(IReadOnlyList<PaletteMachine> Machines, boo
             machines.Add(new PaletteMachine(host.Id, host.Label, host.IsLocal, online, online ? null : reason, canReconnect, agents));
         }
         var turnLive = tabs.ActiveId is { } id && hub.Get(id) is { TurnLive: true };
-        return new PaletteSnapshot(machines, tabs.CanReopen, turnLive, chatsPanelShown);
+        return new PaletteSnapshot(machines, tabs.CanReopen, turnLive, chatsPanelShown, previewPaneShown);
     }
 }
 
@@ -63,6 +63,7 @@ public static class PaletteCatalog
         items.Add(Act("action:agents", PaletteAction.OpenAgents, "Agents", null, "agent manage create profiles"));
         items.Add(Act("action:settings", PaletteAction.OpenSettings, "Settings", "⌘,", "preferences appearance machines"));
         items.Add(Act("action:chats-panel", PaletteAction.ToggleChatsPanel, snapshot.ChatsPanelShown ? "Hide chats panel" : "Show chats panel", "⌘B", "sidebar toggle panel list"));
+        items.Add(Act("action:preview-pane", PaletteAction.TogglePreviewPane, snapshot.PreviewPaneShown ? "Hide preview pane" : "Show preview pane", "⌥⌘P", "preview pane side panel page image pdf html browser toggle"));
         items.Add(Act("action:reopen-tab", PaletteAction.ReopenClosedTab, "Reopen closed tab", "⇧⌘T", "undo close restore tab",
             enabled: snapshot.CanReopenTab, reason: "No closed tab to reopen.", showWhenEmpty: snapshot.CanReopenTab));
         items.Add(Act("action:stop", PaletteAction.StopResponse, "Stop response", "⌘.", "interrupt cancel halt reply",

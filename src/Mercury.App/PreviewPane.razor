@@ -1,0 +1,273 @@
+@implements IDisposable
+@using Mercury.Core.Preview
+@inject PreviewPaneState Pane
+@inject TabStore Tabs
+@inject PreviewLoader Loader
+@inject GatewayPool Pool
+@inject IJSRuntime JS
+
+@* The preview pane: pages, images, PDFs and web addresses beside the chat. It re-renders on its own state and on the
+   chat in front; the transcript never hears about it. A page runs in a sandboxed frame with an opaque origin, so it
+   can't reach this page, its bridge or Blazor. *@
+@if (!_collapsed)
+{
+  <div class="splitter preview-splitter" id="preview-splitter" title="Drag to resize; double-click to reset"></div>
+  <aside class="preview-pane" id="preview-pane" style="width: @(_width)px" aria-label="Preview">
+    <div class="pv-tabs" role="tablist">
+      @foreach (var tab in _visible)
+      {
+        var active = tab.Id == _front?.Id;
+        <div @key="tab.Id" class="pv-tab @(active ? "active" : "")" role="tab" aria-selected="@(active ? "true" : "false")" title="@Address(tab)"
+             data-pv-tab="@tab.Id" @onclick="() => Pane.Select(tab.Id, _owner)" @onauxclick="e => Aux(e, tab.Id)">
+          <svg class="pv-tab-icon" viewBox="0 0 24 24">@Icon(tab.Target.Kind)</svg>
+          <span class="pv-tab-title">@tab.Target.Label</span>
+          @if (tab.Pinned) { <svg class="pv-pinned" viewBox="0 0 24 24" aria-label="Pinned"><path d="M12 17v5M9 3h6l-1 6 3 4H7l3-4z"/></svg> }
+          <button type="button" class="pv-tab-close" title="Close" aria-label="Close @tab.Target.Label" @onclick:stopPropagation @onclick="() => Pane.Close(tab.Id)">
+            <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg>
+          </button>
+        </div>
+      }
+      <div class="pv-drag"></div>
+      <button type="button" class="icon-action pv-hide" title="Hide preview pane (⌥⌘P)" aria-label="Hide preview pane" @onclick="() => Pane.SetCollapsed(true)">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
+      </button>
+    </div>
+    @if (_front is { } front)
+    {
+      <div class="pv-bar">
+        <span class="pv-address" title="@Address(front)"><bdi>@Address(front)</bdi></span>
+        <span class="pv-actions">
+          @if (front.Target.Kind == PreviewKind.Html && !_remote)
+          {
+            <button type="button" class="icon-action pv-source @(front.ShowSource ? "on" : "")" title="@(front.ShowSource ? "Show the page" : "Show the source")" aria-label="@(front.ShowSource ? "Show the page" : "Show the source")"
+                    @onclick="() => Pane.SetShowSource(front.Id, !front.ShowSource)">
+              <svg viewBox="0 0 24 24"><path d="m8 7-5 5 5 5M16 7l5 5-5 5"/></svg>
+            </button>
+          }
+          <button type="button" class="icon-action pv-pin @(front.Pinned ? "on" : "")" title="@(front.Pinned ? "Unpin (shown in this chat only)" : "Pin (show in every chat)")" aria-label="@(front.Pinned ? "Unpin" : "Pin")"
+                  @onclick="() => Pane.SetPinned(front.Id, !front.Pinned)">
+            <svg viewBox="0 0 24 24"><path d="M12 17v5M9 3h6l-1 6 3 4H7l3-4z"/></svg>
+          </button>
+          <button type="button" class="icon-action pv-reload" title="Reload" aria-label="Reload" @onclick="() => Pane.Reload(front.Id)">
+            <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg>
+          </button>
+          @if (front.Target.IsFile)
+          {
+            <button type="button" class="icon-action pv-reveal" title="@(front.Origin.IsLocal ? "Show in Finder" : $"On {MachineOf(front)}: not on this Mac")" aria-label="Show in Finder" disabled="@(!front.Origin.IsLocal)"
+                    @onclick="() => Reveal(front)">
+              <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            </button>
+          }
+          <button type="button" class="icon-action pv-external" title="@ExternalTitle(front)" aria-label="@ExternalTitle(front)" disabled="@(front.Target.IsFile && !front.Origin.IsLocal)"
+                  @onclick="() => OpenExternal(front)">
+            <svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
+          </button>
+        </span>
+      </div>
+      <div class="pv-body" data-pv-kind="@front.Target.Kind">
+        @Body(front)
+      </div>
+    }
+    else
+    {
+      <div class="pv-empty">
+        <p>Nothing to preview in this chat.</p>
+        <p class="muted">Click a page, image or PDF a reply links to, or a ::preview card's "Open in pane".</p>
+      </div>
+    }
+  </aside>
+}
+
+@code {
+    private bool _collapsed = true;
+    private int _width = PreviewPaneState.DefaultWidth;
+    private Guid? _owner;
+    private IReadOnlyList<PreviewTab> _visible = [];
+    private PreviewTab? _front;
+    private bool _remote;
+    private string? _appOrigin;
+    private (Guid Id, int Revision)? _loadedKey;
+    private PreviewContent? _content;
+
+    protected override void OnInitialized()
+    {
+        Pane.Changed += OnChanged;
+        Tabs.Changed += OnTabsChanged;
+        Snapshot();
+    }
+
+    private void Snapshot()
+    {
+        _collapsed = Pane.Collapsed;
+        _width = Pane.Width;
+        _owner = Tabs.ActiveId;
+        _visible = _collapsed ? [] : Pane.VisibleTo(_owner);
+        _front = _collapsed ? null : Pane.SelectedFor(_owner);
+        _remote = _front is { Origin.IsLocal: false };
+        // A page or image is read once per tab and revision; coming back to a chat reuses the answer.
+        if (_front is { Target.IsFile: true, Missing: false } file)
+        {
+            var key = (file.Id, file.Revision);
+            if (_loadedKey != key)
+            {
+                _loadedKey = key;
+                _content = null;
+                _ = LoadAsync(file, key);
+            }
+        }
+        else
+        {
+            _loadedKey = null;
+            _content = null;
+        }
+    }
+
+    private async Task LoadAsync(PreviewTab tab, (Guid, int) key)
+    {
+        var content = await Loader.LoadAsync(tab);
+        await InvokeAsync(() =>
+        {
+            if (_loadedKey is not { } now || now != key) return;
+            _content = content;
+            StateHasChanged();
+        });
+    }
+
+    private void OnChanged() => InvokeAsync(() => { Snapshot(); StateHasChanged(); });
+
+    // Draft keystrokes change the tab store too; only a switch of the chat in front matters here. The switch itself is
+    // the tab bar's and the transcript's to paint (each render is its own round trip to the page), so the pane follows a
+    // beat later, and ⌘1…9 in a row follows once, instead of adding a render to the budget of the switch.
+    private CancellationTokenSource? _follow;
+
+    private void OnTabsChanged()
+    {
+        if (Tabs.ActiveId == _owner) return;
+        _follow?.Cancel();
+        var turn = _follow = new CancellationTokenSource();
+        _ = Follow(turn.Token);
+    }
+
+    private async Task Follow(CancellationToken token)
+    {
+        try { await Task.Delay(FollowDelay, token); }
+        catch (TaskCanceledException) { return; }
+        await InvokeAsync(() =>
+        {
+            if (token.IsCancellationRequested || Tabs.ActiveId == _owner) return;
+            Snapshot();
+            StateHasChanged();
+        });
+    }
+
+    private static readonly TimeSpan FollowDelay = TimeSpan.FromMilliseconds(120);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_appOrigin is not null || _collapsed) return;
+        _appOrigin = await JS.InvokeAsync<string>("mercury.origin");
+        // A page tab drawn before the origin was known took the cautious answer (no same-origin); draw it again.
+        if (_front is { Target.Kind: PreviewKind.Url }) StateHasChanged();
+    }
+
+    private void Aux(MouseEventArgs e, Guid id)
+    {
+        if (e.Button == 1) Pane.Close(id);
+    }
+
+    private string MachineOf(PreviewTab tab) => Pool.Find(tab.Origin.Gateway)?.Label ?? tab.Origin.Gateway;
+
+    private static string Address(PreviewTab tab) => tab.Target.Location;
+
+    private static string ExternalTitle(PreviewTab tab) => tab.Target.IsFile ? "Open in the default app" : "Open in the browser";
+
+    private async Task OpenExternal(PreviewTab tab)
+    {
+        if (tab.Target.IsFile)
+        {
+            if (tab.Origin.IsLocal) await Riftway.Shell.OpenPathAsync(tab.Target.Location);
+        }
+        else if (Uri.TryCreate(tab.Target.Location, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
+        {
+            await Riftway.Shell.OpenExternalAsync(uri.AbsoluteUri);
+        }
+    }
+
+    private static Task Reveal(PreviewTab tab)
+    {
+        if (tab.Origin.IsLocal) Riftway.Shell.ShowItemInFolder(tab.Target.Location);
+        return Task.CompletedTask;
+    }
+
+    private static RenderFragment Icon(PreviewKind kind) => kind switch
+    {
+        PreviewKind.Url => @<text><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></text>,
+        PreviewKind.Image => @<text><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-8 8"/></text>,
+        _ => @<text><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></text>,
+    };
+
+    private RenderFragment Body(PreviewTab tab) => @<text>
+      @if (tab.Missing)
+      {
+        <div class="pv-notice" role="status">
+          <p>This file no longer exists.</p>
+          <p class="muted">@tab.Target.Location</p>
+          <button type="button" class="ghost-button" @onclick="() => Pane.Close(tab.Id)">Close</button>
+        </div>
+      }
+      else if (!tab.Target.IsFile)
+      {
+        @if (PreviewTargets.ReachProblem(tab.Target, tab.Origin, MachineOf(tab)) is { } unreachable)
+        {
+          <div class="pv-notice" role="status">
+            <p>@unreachable</p>
+            <p class="muted">Open it on that machine, or ask the agent for an address this Mac can reach.</p>
+          </div>
+        }
+        else
+        {
+          <iframe @key="tab.Revision" class="pv-frame" title="@tab.Target.Label" src="@tab.Target.Location" sandbox="@PreviewFrame.Sandbox(tab.Target, false, _appOrigin)" referrerpolicy="no-referrer"></iframe>
+          <div class="pv-hint">@PreviewTargets.FrameHint(tab.Target) <button type="button" class="link-button" @onclick="() => OpenExternal(tab)">Open in browser</button></div>
+        }
+      }
+      else if (_content is null)
+      {
+        <div class="pv-loading" aria-label="Loading"><div></div><div></div></div>
+      }
+      else if (_content.Problem is { } problem)
+      {
+        <div class="pv-notice" role="status">
+          <p>@problem</p>
+          <p class="muted">@tab.Target.Location</p>
+          <button type="button" class="ghost-button" @onclick="() => Pane.Close(tab.Id)">Close</button>
+        </div>
+      }
+      else if (tab.Target.Kind == PreviewKind.Html)
+      {
+        @if (tab.ShowSource && tab.Origin.IsLocal)
+        {
+          <pre class="pv-source">@_content.Html</pre>
+        }
+        else
+        {
+          <iframe @key="tab.Revision" class="pv-frame" title="@tab.Target.Label" sandbox="@PreviewFrame.Sandbox(tab.Target, !tab.Origin.IsLocal, _appOrigin)"
+                  srcdoc="@(tab.Origin.IsLocal ? _content.Html : PreviewFrame.WithRemoteCsp(_content.Html ?? ""))"></iframe>
+        }
+      }
+      else if (tab.Target.Kind == PreviewKind.Image)
+      {
+        <div class="pv-image"><img src="@_content.DataUrl" alt="@tab.Target.Label" /></div>
+      }
+      else
+      {
+        <iframe @key="tab.Revision" class="pv-frame" title="@tab.Target.Label" src="@_content.DataUrl"></iframe>
+      }
+    </text>;
+
+    public void Dispose()
+    {
+        _follow?.Cancel();
+        Pane.Changed -= OnChanged;
+        Tabs.Changed -= OnTabsChanged;
+    }
+}

@@ -7,7 +7,11 @@ window.mercury = (() => {
   function init(dotnet) {
     app = dotnet;
     document.addEventListener('pointerdown', onSplitterDown);
-    document.addEventListener('dblclick', e => { if (e.target.id === 'chats-splitter') app.invokeMethodAsync('ResetChatsWidth'); });
+    document.addEventListener('dblclick', e => {
+      if (e.target.id === 'chats-splitter') app.invokeMethodAsync('ResetChatsWidth');
+      else if (e.target.id === 'preview-splitter') app.invokeMethodAsync('ResetPreviewWidth');
+    });
+    window.addEventListener('message', onPreviewMessage);
     document.addEventListener('input', onDraftInput);
     document.addEventListener('keydown', onComposerKey);
     document.addEventListener('keydown', onWindowEscape);
@@ -99,9 +103,10 @@ window.mercury = (() => {
   }
 
   function onSplitterDown(e) {
-    const splitter = e.target.closest?.('#chats-splitter');
+    const splitter = e.target.closest?.('#chats-splitter, #preview-splitter');
     if (!splitter || e.button !== 0) return;
     e.preventDefault();
+    if (splitter.id === 'preview-splitter') return onPreviewSplitterDown(e, splitter);
     const shell = splitter.closest('.shell');
     const panel = shell.querySelector('.chats-panel');
     const startX = e.clientX, startW = panel.getBoundingClientRect().width;
@@ -118,6 +123,32 @@ window.mercury = (() => {
       splitter.classList.remove('dragging');
       document.body.classList.remove('resizing');
       app.invokeMethodAsync('SetChatsWidth', width);
+    };
+    splitter.addEventListener('pointermove', move);
+    splitter.addEventListener('pointerup', up, { once: true });
+    splitter.addEventListener('pointercancel', up, { once: true });
+  }
+
+  // The preview pane's grip: the pane sits right of the chat, so dragging left widens it. The page moves it and .NET
+  // hears the width once, on release (clamped as the pane clamps: 300 to 900, and never so wide the chat vanishes).
+  function onPreviewSplitterDown(e, splitter) {
+    const shell = splitter.closest('.shell');
+    const pane = shell.querySelector('.preview-pane');
+    const startX = e.clientX, startW = pane.getBoundingClientRect().width;
+    let width = startW;
+    try { splitter.setPointerCapture(e.pointerId); } catch { /* a synthetic pointer has nothing to capture */ }
+    splitter.classList.add('dragging');
+    document.body.classList.add('resizing');
+    const move = ev => {
+      const room = shell.getBoundingClientRect().width - 78 - 340;
+      width = Math.round(Math.min(900, Math.max(300, Math.min(startW - (ev.clientX - startX), Math.max(300, room)))));
+      pane.style.width = width + 'px';
+    };
+    const up = () => {
+      splitter.removeEventListener('pointermove', move);
+      splitter.classList.remove('dragging');
+      document.body.classList.remove('resizing');
+      app.invokeMethodAsync('SetPreviewWidth', width);
     };
     splitter.addEventListener('pointermove', move);
     splitter.addEventListener('pointerup', up, { once: true });
@@ -740,6 +771,11 @@ window.mercury = (() => {
       if (input) { send(input); input.focus(); }
       return;
     }
+    // A ::preview card: "Open in pane" shows it beside the chat; the other button shows the file in Finder or opens the address.
+    const pdPane = e.target.closest?.('.preview-directive .pd-pane');
+    if (pdPane) { openPreviewCard(pdPane); return; }
+    const pdOther = e.target.closest?.('.preview-directive .pd-external');
+    if (pdOther) { openPreviewCardExternally(pdOther); return; }
     const fileRef = e.target.closest?.('a.file-ref, .file-card');
     if (fileRef) {
       e.preventDefault();
@@ -822,7 +858,71 @@ window.mercury = (() => {
   function queueDiagrams() {
     if (diagramQueued) return;
     diagramQueued = true;
-    requestAnimationFrame(() => { diagramQueued = false; focusOpened(); drawDiagrams(); highlightCode(); checkReplyFiles(); drawMath(); drawChips(); });
+    requestAnimationFrame(() => { diagramQueued = false; focusOpened(); drawDiagrams(); highlightCode(); checkReplyFiles(); drawPreviewWidgets(); drawMath(); drawChips(); });
+  }
+
+  // ::preview{file="…"} / ::preview{url="…"}: the reply holds a card (Blazor draws the bar). A page is also drawn live
+  // here, once the reply has stopped streaming (a half-written file renders as garbage that never corrects): the app
+  // frames the text, the page puts it in a sandboxed iframe (scripts run, opaque origin, no way to this document), and
+  // the page's own height comes back by postMessage tagged with this frame's token.
+  const previewFrames = new Map();
+  function themeBridge() {
+    const root = getComputedStyle(document.documentElement);
+    const names = { '--foreground': '--foreground', '--muted-foreground': '--muted-foreground', '--accent': '--primary', '--border': '--border', '--card': '--card' };
+    const vars = {};
+    for (const [alias, source] of Object.entries(names)) { const v = root.getPropertyValue(source).trim(); if (v) vars[alias] = v; }
+    return { vars, font: getComputedStyle(document.body).fontFamily, scheme: matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark' };
+  }
+  async function drawPreviewWidgets() {
+    if (!app) return;
+    const fresh = [...document.querySelectorAll('.markdown:not(.streaming) .preview-directive[data-kind="frame"]:not([data-drawn])')];
+    if (!fresh.length) return;
+    for (const [token, entry] of previewFrames) if (!entry.frame.isConnected) previewFrames.delete(token);
+    for (const el of fresh) {
+      el.dataset.drawn = '1';
+      const slot = el.querySelector('.pd-frame');
+      if (!slot) continue;
+      const token = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+      const theme = themeBridge();
+      let doc = null;
+      try { doc = await app.invokeMethodAsync('PreviewFrameDoc', el.dataset.target, tabOf(el), token, theme.vars, theme.font, theme.scheme); } catch { /* the card stays */ }
+      if (!el.isConnected) continue;
+      if (!doc) { el.classList.add('pd-failed'); continue; }
+      const frame = document.createElement('iframe');
+      frame.setAttribute('sandbox', 'allow-scripts');
+      frame.title = el.querySelector('.pd-name')?.textContent ?? 'Preview';
+      frame.srcdoc = doc;
+      slot.style.height = Math.min(1200, Math.max(120, Number(el.dataset.height) || 280)) + 'px';
+      slot.append(frame);
+      previewFrames.set(token, { frame, slot });
+    }
+  }
+  function onPreviewMessage(e) {
+    const d = e.data;
+    if (!d || typeof d !== 'object' || d.type !== 'mercury-preview-size' || typeof d.token !== 'string') return;
+    const entry = previewFrames.get(d.token);
+    if (!entry || e.source !== entry.frame.contentWindow) return;
+    if (typeof d.height !== 'number' || !Number.isFinite(d.height) || d.height <= 0) return;
+    const height = Math.min(1200, Math.max(120, Math.round(d.height)));
+    if (Math.abs(height - entry.slot.offsetHeight) > 4) entry.slot.style.height = height + 'px';
+  }
+  async function openPreviewCard(button) {
+    const card = button.closest('.preview-directive');
+    const problem = await app?.invokeMethodAsync('OpenPreview', card.dataset.target, tabOf(card));
+    if (problem) showCardProblem(button, problem);
+  }
+  async function openPreviewCardExternally(button) {
+    const card = button.closest('.preview-directive');
+    if (card.dataset.kind === 'url') { app?.invokeMethodAsync('OpenExternal', card.dataset.target); return; }
+    const problem = await app?.invokeMethodAsync('OpenFile', card.dataset.target, tabOf(card), true);
+    if (problem) showCardProblem(button, problem);
+  }
+  function showCardProblem(button, problem) {
+    const tip = document.createElement('span');
+    tip.className = 'file-problem-tip';
+    tip.textContent = problem;
+    button.after(tip);
+    setTimeout(() => tip.remove(), 2600);
   }
 
   // Files a reply names (a MEDIA card, a link to a path, a path in the text). The page asks the app once per file
@@ -1887,5 +1987,5 @@ window.mercury = (() => {
     state.watcher.observe(content, { childList: true, subtree: true, characterData: true });
   }
 
-  return { init, revealTab, focusComposer, attachTranscript, openModelPicker, fitPopup, refocusOpener, scrollToEnd, scrollToPanel, openExternal };
+  return { origin: () => location.origin, init, revealTab, focusComposer, attachTranscript, openModelPicker, fitPopup, refocusOpener, scrollToEnd, scrollToPanel, openExternal };
 })();

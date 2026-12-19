@@ -49,7 +49,11 @@ public sealed class GatewaySessionSource(GatewayChannel channel, IRestClient htt
             var isDefault = p["is_default"]?.GetValueKind() == JsonValueKind.True;
             var label = First(Str(bot, "title"), Str(p, "display_name")) ?? (isDefault ? "Hermes" : name);
             var color = First(Str(bot, "color")) ?? ProfileInfo.FallbackColor(name);
-            list.Add(new ProfileInfo(name, home, label, color, isDefault, p["has_avatar"]?.GetValueKind() == JsonValueKind.True));
+            list.Add(new ProfileInfo(name, home, label, color, isDefault, p["has_avatar"]?.GetValueKind() == JsonValueKind.True)
+            {
+                IsBot = BotChat.IsBotProfile(p),
+                BotChat = BotChatInfo.Parse(p["canonical_session"]),
+            });
         }
         // The default agent first, then by label, as the reference roster.
         return [.. list.OrderByDescending(p => p.IsDefault).ThenBy(p => p.Label, StringComparer.CurrentCultureIgnoreCase)];
