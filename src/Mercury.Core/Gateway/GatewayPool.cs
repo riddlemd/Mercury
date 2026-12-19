@@ -52,6 +52,9 @@ public sealed class GatewayPool : IAsyncDisposable
     /// <summary>The chat list of <paramref name="gateway"/>'s machine; null for an unknown or unusable one.</summary>
     public ChatsService? ChatsFor(string gateway) => Find(gateway)?.Chats;
 
+    /// <summary>The display name of the chat's agent (its card label), else the profile name before the agent list loads.</summary>
+    public string AgentLabel(Tabs.SessionRef chat) => ChatsFor(chat.Gateway)?.Catalog?.Find(chat.Profile)?.Profile?.Label ?? chat.Profile;
+
     /// <summary>Raised on any thread when a remote's connection or chat list changes.</summary>
     public event Action? Changed;
 

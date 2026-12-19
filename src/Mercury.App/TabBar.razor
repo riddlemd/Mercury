@@ -11,7 +11,7 @@
     {
       var active = tab.Id == _active;
       <div @key="tab.Id" class="tab @(active ? "active" : "") @(tab.Id == _dragging ? "dragging" : "")" role="tab"
-           aria-selected="@(active ? "true" : "false")" data-tab="@tab.Id" title="@tab.Title" draggable="true"
+           aria-selected="@(active ? "true" : "false")" data-tab="@tab.Id" title="@BotChat.TabTooltip(tab.Title, Agent(tab))" draggable="true"
            @onclick="() => Tabs.Activate(tab.Id)" @onauxclick="e => Aux(e, tab.Id)"
            @oncontextmenu="e => ShowMenu(e, tab)" @oncontextmenu:preventDefault
            @ondragstart="() => _dragging = tab.Id" @ondragend="() => _dragging = null"
@@ -23,7 +23,7 @@
           @* A bot's Bot Chat tab shows the bot's face, the same orb as its card. *@
           <span class="avatar tab-face" style="--avatar: @face.Color" aria-hidden="true">@face.Initial</span>
         }
-        <span class="tab-title">@tab.Title</span>
+        <span class="tab-title">@BotChat.TabLabel(tab.Title, Agent(tab))</span>
         <button class="tab-close" title="Close (⌘W)" aria-label="Close tab" @onclick:stopPropagation @onclick="() => Tabs.Close(tab.Id)">
           <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg>
         </button>
@@ -92,7 +92,7 @@
 
     private string _faceKey = "";
 
-    private string FaceKey() => string.Join('|', _tabs.Where(t => BotChat.IsTitle(t.Title)).Select(t => Face(t)));
+    private string FaceKey() => string.Join('|', _tabs.Where(t => BotChat.IsTitle(t.Title)).Select(t => $"{Face(t)}{Agent(t)}"));
 
     private void OnCatalog() => InvokeAsync(() =>
     {
@@ -109,6 +109,10 @@
         var label = profile?.Label ?? s.Profile;
         return (profile?.Color ?? ProfileInfo.FallbackColor(s.Profile), label.Length > 0 ? char.ToUpperInvariant(label[0]).ToString() : "?");
     }
+
+    // The agent a Bot Chat tab belongs to, by its display name; null for other tabs.
+    private string? Agent(ChatTab tab) =>
+        BotChat.IsTitle(tab.Title) && tab.Session is { } s ? Pool.AgentLabel(s) : null;
 
     private void Snapshot()
     {

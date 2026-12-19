@@ -79,6 +79,17 @@ public static class BotChat
     public static bool IsTitle(string? title) => title?.Trim() == Title;
 
     /// <summary>
+    /// What a tab shows for a chat. Every bot's chat has the same title, so a Bot Chat tab is named by its agent
+    /// (the title stays <see cref="Title"/>: it is the chat's identity). Other chats keep their own title.
+    /// </summary>
+    public static string TabLabel(string title, string? agentLabel) =>
+        IsTitle(title) && agentLabel?.Trim() is { Length: > 0 } agent ? agent : title;
+
+    /// <summary>The tab's tooltip and its window's title: the agent's name with "Bot Chat" for a Bot Chat, else the title.</summary>
+    public static string TabTooltip(string title, string? agentLabel) =>
+        IsTitle(title) && agentLabel?.Trim() is { Length: > 0 } agent ? $"{agent} · {Title}" : title;
+
+    /// <summary>
     /// A profile Bot Mode has touched: its <c>ui_meta["hermes-bots"]</c> holds something, or it already has a Bot Chat.
     /// Hermes desktop treats every profile as a bot; Mercury leaves a profile only the CLI knows as it was.
     /// </summary>

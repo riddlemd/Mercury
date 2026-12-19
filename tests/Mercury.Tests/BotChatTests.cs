@@ -659,4 +659,56 @@ public class BotChatTests
         await catalog.LoadAsync();
         return (source, catalog);
     }
+
+    // ---- what a tab calls the chat ----
+
+    [Theory]
+    [InlineData("Bot Chat")]
+    [InlineData("  Bot Chat ")]
+    public void Given_a_bot_chat_tab_When_labelled_Then_it_shows_the_agent_name(string title)
+    {
+        // Given
+        const string agent = "kHost (mac)";
+
+        // When
+        var label = BotChat.TabLabel(title, agent);
+        var tooltip = BotChat.TabTooltip(title, agent);
+
+        // Then
+        Assert.Equal("kHost (mac)", label);
+        Assert.Equal("kHost (mac) · Bot Chat", tooltip);
+    }
+
+    [Fact]
+    public void Given_an_ordinary_chat_tab_When_labelled_Then_its_own_title_stays()
+    {
+        // Given
+        const string title = "Pull and smoke test";
+
+        // When
+        var label = BotChat.TabLabel(title, "kHost (mac)");
+        var tooltip = BotChat.TabTooltip(title, "kHost (mac)");
+
+        // Then
+        Assert.Equal(title, label);
+        Assert.Equal(title, tooltip);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void Given_a_bot_chat_whose_agent_name_is_unknown_When_labelled_Then_it_falls_back_to_the_chat_title(string? agent)
+    {
+        // Given
+        const string title = "Bot Chat";
+
+        // When
+        var label = BotChat.TabLabel(title, agent);
+        var tooltip = BotChat.TabTooltip(title, agent);
+
+        // Then
+        Assert.Equal("Bot Chat", label);
+        Assert.Equal("Bot Chat", tooltip);
+    }
 }
