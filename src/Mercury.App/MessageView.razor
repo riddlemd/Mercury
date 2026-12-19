@@ -150,6 +150,11 @@
             <div class="reasoning-text">@reasoning.Text</div>
           </details>
         }
+        else if (segment.Letter is { } letter)
+        {
+          @* A message to a teammate bot: a letter card with the answer attached, never a raw tool step. *@
+          <AgentLetterCard @key="segment.Key" Tool="letter" Version="segment.Version" />
+        }
         else if (segment.Delegate is { } delegated)
         {
           @* Delegated work is a card of its own, never folded into a run of steps. *@
@@ -230,7 +235,7 @@
     private static string SenderInitial(string name) => name.Length > 0 ? char.ToUpperInvariant(name[0]).ToString() : "?";
 
     private sealed record Segment(string Key, TextPart? Text, IReadOnlyList<ChatPart> Steps, int Version, bool Last, ReasoningPart? Reasoning = null,
-        ToolPart? Delegate = null);
+        ToolPart? Delegate = null, ToolPart? Letter = null);
 
     /// <summary>Text and thought process stand alone; each run of tool calls between them becomes one step group.</summary>
     private List<Segment> Segments()
@@ -259,6 +264,10 @@
                 case ToolPart delegated when DelegateCard.Rows(delegated, []) is not null:
                     Flush();
                     segments.Add(new Segment($"d-{delegated.ToolId}", null, [], delegated.Version, false, null, delegated));
+                    break;
+                case ToolPart letter when AgentDelivery.Letter(letter) is not null:
+                    Flush();
+                    segments.Add(new Segment($"l-{letter.ToolId}", null, [], letter.Version, false, null, null, letter));
                     break;
                 case ToolPart:
                     run.Add(Message.Parts[i]);

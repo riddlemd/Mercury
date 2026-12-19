@@ -42,7 +42,7 @@
         <CascadingValue Value="_tab" IsFixed="true">
         <CascadingValue Value="_session">
         <CascadingValue Value="_find">
-        @foreach (var message in _messages.Skip(_hiddenCount))
+        @foreach (var message in _messages.Skip(_hiddenCount).Where(m => !m.Folded))
         {
           @* Keyed on the message itself: ids fall back to row timestamps, and rows the gateway rewrote together (a
              compaction) share a millisecond. A duplicate key throws in the renderer and freezes the whole window. *@

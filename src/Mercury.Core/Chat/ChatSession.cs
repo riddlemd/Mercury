@@ -285,6 +285,7 @@ public sealed partial class ChatSession
                 var history = TranscriptBuilder.Build(rows);
                 TranscriptBuilder.MakeIdsUnique(history, _messages);
                 _messages.InsertRange(0, history);
+                AgentDelivery.Attach(_messages);
                 _olderCursor = cursor;
                 State = ChatLoadState.Ready;
             });
@@ -472,6 +473,7 @@ public sealed partial class ChatSession
                 }
                 TranscriptBuilder.MakeIdsUnique(older, _messages);
                 _messages.InsertRange(0, older);
+                AgentDelivery.Attach(_messages);
                 _olderCursor = next;
                 added = older.Count;
             });

@@ -1290,3 +1290,32 @@ body.resizing .preview-pane { pointer-events: none; }
 @media (max-width: 900px) {
   .shell > .chat-items-pane { position: absolute; top: 0; right: 0; bottom: 0; z-index: 31; max-width: calc(100% - 40px); box-shadow: -12px 0 32px rgb(0 0 0 / .35); }
 }
+
+/* ---- Agent letter card ---- */
+.agent-letter { --orb: var(--primary); margin: 6px 0; border: 1px solid var(--border); border-left: 3px solid var(--orb); border-radius: 8px; background: var(--card); overflow: hidden; }
+.al-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 12.5px; }
+.al-head .al-orb { margin-right: -2px; }
+.al-to { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.al-time { flex: none; font-size: 12px; color: var(--muted-foreground); }
+.al-chip { display: inline-flex; align-items: center; gap: 5px; flex: none; margin-left: auto; padding: 1px 8px; border: 1px solid var(--border); border-radius: 10px; font-size: 11px; color: var(--muted-foreground); white-space: nowrap; }
+.al-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.al-chip.q { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 40%, var(--border)); }
+.al-chip.ok { color: var(--success); border-color: color-mix(in srgb, var(--success) 40%, var(--border)); }
+.al-chip.work { color: var(--primary); border-color: color-mix(in srgb, var(--primary) 40%, var(--border)); }
+.al-chip.fail { color: var(--destructive); border-color: color-mix(in srgb, var(--destructive) 40%, var(--border)); }
+.al-body { padding: 10px 12px; }
+.al-meta { margin-bottom: 6px; overflow: hidden; font-size: 12px; color: var(--muted-foreground); text-overflow: ellipsis; white-space: nowrap; }
+.al-meta.al-noreply { margin: 6px 0 0; font-style: italic; }
+.al-why { margin-bottom: 6px; font-size: 12px; color: var(--destructive); }
+.al-text { font-size: 13px; }
+.al-text > :first-child { margin-top: 0; }
+.al-text > :last-child { margin-bottom: 0; }
+.al-text.clamp { max-height: calc(1.5em * 4); overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+.al-more { display: block; margin-top: 4px; padding: 0; border: 0; background: none; color: var(--primary); font: inherit; font-size: 12px; cursor: pointer; }
+.al-reply { border-top: 1px solid var(--border); background: color-mix(in srgb, var(--primary) 5%, var(--card)); }
+.al-reply > summary { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 12px; font-size: 12.5px; cursor: pointer; list-style: none; }
+.al-reply > summary::-webkit-details-marker { display: none; }
+.al-reply > summary:hover { background: var(--muted); }
+.al-gist { min-width: 0; overflow: hidden; color: var(--muted-foreground); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.al-reply.unsettled .al-gist { color: var(--destructive); }
+.al-reply-body { padding: 2px 12px 12px; font-size: 13px; }

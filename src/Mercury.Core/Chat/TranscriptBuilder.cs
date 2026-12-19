@@ -65,12 +65,14 @@ public static class TranscriptBuilder
                         // The stored projection keeps output only for a few tools (write_file, patch, ...).
                         Result = row["content"] is { } content ? (content is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : content.ToJsonString()) : null,
                         Status = ToolStatus.Done,
+                        At = stamp,
                     });
                     break;
                 }
             }
         }
         MakeIdsUnique(messages, []);
+        AgentDelivery.Attach(messages);
         return messages;
     }
 
@@ -95,6 +97,7 @@ public static class TranscriptBuilder
     {
         var notice = new ChatMessage { Id = id, Role = ChatRole.System, RowId = rowId, Timestamp = stamp, Notice = GatewayNotice.Title(kind, displayMetadata) };
         if (GatewayNotice.Body(content) is { } body) notice.Parts.Add(new TextPart { Text = body, Sealed = true });
+        notice.DeliveryReply = AgentDelivery.ParseReplyNotice(content);
         return notice;
     }
 

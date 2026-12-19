@@ -1,0 +1,131 @@
+@using Mercury.Core.Chat
+@using Mercury.Core.Gateway
+@using Mercury.Core.Sessions
+@* A bot's message to a teammate bot (the message_agent tool) as a letter: who it went to, what was asked, the message,
+   and the teammate's answer folded inside once it arrives (never a separate "Background process finished" line). *@
+@if (Letter is { } letter)
+{
+  var first = Who(letter.Targets[0].Handle);
+  <div class="agent-letter @Css(letter.Status)" data-letter="@letter.Status.ToString().ToLowerInvariant()" style="--orb: @first.Color">
+    <div class="al-head">
+      @foreach (var target in letter.Targets)
+      {
+        @Orb(Who(target.Handle))
+      }
+      <span class="al-to">To @for (var i = 0; i < letter.Targets.Count; i++) { if (i > 0) { <text>, </text> } <b>@Who(letter.Targets[i].Handle).Label</b> }</span>
+      @if (letter.At is { } at)
+      {
+        <time class="al-time" datetime="@at.ToString("o")" title="@MessageTime.Tooltip(at, DateTimeOffset.Now)">· @MessageTime.Label(at, DateTimeOffset.Now)</time>
+      }
+      <span class="al-chip @Chip(letter.Status)" title="@letter.Refusal"><span class="al-dot"></span>@letter.StatusLabel</span>
+    </div>
+    <div class="al-body">
+      @if (letter.Refusal is { } why)
+      {
+        <div class="al-why">@why</div>
+      }
+      @if (letter.Expecting is { } expecting)
+      {
+        <div class="al-meta" title="@expecting">Asked for: @expecting</div>
+      }
+      @if (letter.Constraints is { } constraints)
+      {
+        <div class="al-meta al-constraints" title="@constraints">Constraints: @constraints</div>
+      }
+      <div class="al-text markdown @(Clamped(letter.Message) && !_all ? "clamp" : "")">@((MarkupString)MarkdownRenderer.ToHtml(letter.Message))</div>
+      @if (Clamped(letter.Message))
+      {
+        <button class="al-more" type="button" @onclick="() => _all = !_all">@(_all ? "Show less" : "Show all")</button>
+      }
+      @foreach (var target in letter.Targets.Where(t => t.Error is not null && letter.Refusal != t.Error))
+      {
+        <div class="al-why">@Who(target.Handle).Label: @target.Error</div>
+      }
+      @if (!letter.ExpectsReply && letter.Status != LetterStatus.Failed)
+      {
+        <div class="al-meta al-noreply">No reply expected</div>
+      }
+    </div>
+    @foreach (var target in letter.Targets.Where(t => t.Reply is not null))
+    {
+      var reply = target.Reply!;
+      var who = Who(target.Handle);
+      <details class="al-reply @(reply.Settled ? "" : "unsettled")" @key="@(target.DeliveryId ?? target.Handle)">
+        <summary>
+          @Orb(who)
+          <b>@who.Label @(reply.Settled ? "replied" : "did not answer")</b>
+          <span class="al-gist">· @When(letter.At, reply.At)@Gist(reply)</span>
+        </summary>
+        <div class="al-reply-body">
+          @if (reply.Text is { Length: > 0 } text)
+          {
+            <div class="markdown">@((MarkupString)MarkdownRenderer.ToHtml(text))</div>
+          }
+          else
+          {
+            <div class="al-meta">@(reply.Error ?? reply.Outcome ?? "No reply text.")</div>
+          }
+        </div>
+      </details>
+    }
+  </div>
+}
+else
+{
+  <ToolCard Part="Tool" Version="Tool.Version" />
+}
+
+@code {
+    [Parameter, EditorRequired] public ToolPart Tool { get; set; } = null!;
+    [Parameter] public int Version { get; set; }
+
+    /// <summary>The tab's machine: whose agent catalog names the teammates.</summary>
+    [CascadingParameter] public ChatTab? Tab { get; set; }
+
+    [Inject] private GatewayPool Pool { get; set; } = null!;
+
+    private bool _all;
+
+    private AgentLetter? Letter => AgentDelivery.Letter(Tool);
+
+    private sealed record Teammate(string Handle, string Label, string Color)
+    {
+        public string Initial => Label.Length > 0 ? char.ToUpperInvariant(Label[0]).ToString() : "?";
+    }
+
+    private Teammate Who(string handle)
+    {
+        // A teammate is addressed by profile name or by display name ("hermes" is the default agent's).
+        var catalog = Pool.ChatsFor(Tab?.Gateway ?? GatewayRegistry.LocalId)?.Catalog;
+        var info = catalog?.Find(handle)?.Profile
+            ?? catalog?.Profiles.Select(p => p.Profile).FirstOrDefault(p => string.Equals(p.Label, handle, StringComparison.OrdinalIgnoreCase));
+        var label = info?.Label is { Length: > 0 } l ? l : handle;
+        var color = info?.Color is { Length: > 0 } c ? c : ProfileInfo.FallbackColor(handle);
+        return new Teammate(handle, label, color);
+    }
+
+    // The clamp shows about four lines; a message past that offers the whole text.
+    private static bool Clamped(string text) => text.Length > 280 || text.Count(c => c == '\n') >= 4;
+
+    private static string Css(LetterStatus status) => status.ToString().ToLowerInvariant();
+
+    private static string Chip(LetterStatus status) => status switch
+    {
+        LetterStatus.Answered => "ok",
+        LetterStatus.Failed => "fail",
+        LetterStatus.Sending => "work",
+        _ => "q",
+    };
+
+    private static string When(DateTimeOffset? sent, DateTimeOffset? answered) =>
+        sent is { } a && answered is { } b && b >= a ? AgentDelivery.Later(b - a) : "answered";
+
+    private static string Gist(AgentReply reply)
+    {
+        var line = AgentDelivery.FirstLine(reply.Text ?? reply.Error ?? reply.Outcome);
+        return line.Length > 0 ? $" · “{line}”" : "";
+    }
+
+    // The same orb as the Agents page, small, inline.
+    private RenderFragment Orb(Teammate who) => @<span class="agent-orb al-orb" style="--orb: @who.Color; --orb-size: 18px" aria-hidden="true">@who.Initial</span>;
+}

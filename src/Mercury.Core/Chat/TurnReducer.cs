@@ -62,6 +62,7 @@ public sealed class TurnReducer(List<ChatMessage> messages)
                     // A live start carries the card's title at the top level; a stored row nests it in display_metadata.
                     var meta = p?["display_metadata"] ?? (Str(p, "display_text") is { } title ? new JsonObject { ["display_text"] = title } : null);
                     messages.Add(NoticeMessage($"notice-{turnId ?? Guid.NewGuid().ToString("N")}", kind!, meta, text, null, DateTimeOffset.Now));
+                    AgentDelivery.Attach(messages);
                 }
                 else if (kind != GatewayNotice.Hidden) ConfirmPrompt();
                 _turnId = turnId;
@@ -103,7 +104,7 @@ public sealed class TurnReducer(List<ChatMessage> messages)
                 var tool = new ToolPart
                 {
                     ToolId = id, Name = Str(p, "name") ?? Str(p, "tool_name") ?? "tool", Context = Str(p, "context"),
-                    Args = p?["args"]?.ToJsonString(), Status = ToolStatus.Running,
+                    Args = p?["args"]?.ToJsonString(), Status = ToolStatus.Running, At = DateTimeOffset.Now,
                 };
                 turn.Parts.Add(tool);
                 turn.Touch(tool);

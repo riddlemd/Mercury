@@ -36,6 +36,24 @@ public sealed class ToolPart : ChatPart
 
     /// <summary>The gateway's preview of what an edit changed (<c>tool.complete</c>'s <c>inline_diff</c>).</summary>
     public string? InlineDiff { get; internal set; }
+
+    /// <summary>When the call started (a stored tool row's time, or the live event's arrival).</summary>
+    public DateTimeOffset? At { get; internal set; }
+
+    private readonly List<AgentReply> _replies = [];
+
+    /// <summary>A <c>message_agent</c> call's teammate answers, attached by <see cref="AgentDelivery.Attach"/>.</summary>
+    public IReadOnlyList<AgentReply> Replies => _replies;
+
+    internal bool Holds(AgentReply reply) => _replies.Any(r => r.DeliveryId == reply.DeliveryId && r.ProcessId == reply.ProcessId);
+
+    internal void SetReply(ChatMessage owner, AgentReply reply)
+    {
+        var at = _replies.FindIndex(r => r.DeliveryId == reply.DeliveryId && r.ProcessId == reply.ProcessId);
+        if (at >= 0 && _replies[at] == reply) return;
+        if (at >= 0) _replies[at] = reply; else _replies.Add(reply);
+        owner.Touch(this);
+    }
 }
 
 /// <summary>
@@ -74,6 +92,12 @@ public sealed class ChatMessage
     /// <summary>Set on a gateway notice (a subagent or process finishing, a model switch): the one line shown; the
     /// result folds under it.</summary>
     public string? Notice { get; internal set; }
+
+    /// <summary>On a notice that carries teammates' answers to <c>message_agent</c> deliveries: what it carries.</summary>
+    public NoticeReply? DeliveryReply { get; internal set; }
+
+    /// <summary>The notice's content now shows inside a letter card, so the notice itself is not drawn.</summary>
+    public bool Folded { get; internal set; }
 
     /// <summary>Bumped on every change to the message or any part.</summary>
     public int Version { get; internal set; }
