@@ -43,6 +43,23 @@ public sealed class SettingsPageState(IReadOnlyList<SettingsArea> areas)
         Changed?.Invoke();
     }
 
+    /// <summary>The machine the page should scroll to once it shows (set by a menu outside the page).</summary>
+    public string? PendingMachine { get; private set; }
+
+    /// <summary>Shows the Machines area (ending a search) and asks the page to bring <paramref name="machine"/>'s version row into view.</summary>
+    public void OpenMachine(string machine)
+    {
+        (Area, Query, PendingMachine) = ("machines", "", machine);
+        Changed?.Invoke();
+    }
+
+    public string? TakePendingMachine()
+    {
+        var machine = PendingMachine;
+        PendingMachine = null;
+        return machine;
+    }
+
     public void Search(string text)
     {
         if (text == Query) return;

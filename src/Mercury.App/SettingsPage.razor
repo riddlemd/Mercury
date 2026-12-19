@@ -5,6 +5,7 @@
 @inject GatewayPool Pool
 @inject ShellLayoutStore Layout
 @inject SettingsPageState Page
+@inject IJSRuntime JS
 
 @* Settings: a full-window page over the chats panel and the chat, as the Agents page. Mercury's own settings, kept on
    this Mac, plus the machines and versions; each agent's settings live on its own page (Agents). Every control saves
@@ -36,6 +37,13 @@
     }
 
     private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    // The machine menu sent us here for one machine: its version row (with the update's confirm card) comes into view.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (Page.PendingMachine is null) return;
+        if (Page.TakePendingMachine() is { } machine) await JS.InvokeVoidAsync("mercury.scrollToMachine", machine);
+    }
 
     // A machine that connects (or reconnects) after the page opened lists its agents and version then.
     private void OnPool() => InvokeAsync(() =>

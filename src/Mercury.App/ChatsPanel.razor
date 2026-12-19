@@ -29,24 +29,32 @@
       var (status, statusText) = Status(host);
       @* A machine's group minimizes from its header; a search opens it so its matches show. *@
       <section @key="host.Id" class="device-group" data-sort-item="@host.Id">
-      <div class="device-header @(open ? "open" : "") @status" role="button" tabindex="0" aria-expanded="@(open ? "true" : "false")"
-           data-device="@host.Id" data-sort-handle title="@(statusText ?? (open ? "Minimize" : "Expand"))"
-           @onclick="() => Layout.Update(l => l.ToggleDevice(host.Id))">
+      @* A right-click (or Shift+F10 / the context-menu key, which mercury.js turns into the same event) or the ⋯ opens the machine's actions. *@
+      <div class="device-header @(open ? "open" : "") @status @(_machineMenu?.Id == host.Id ? "menu-open" : "")" role="button" tabindex="0" aria-expanded="@(open ? "true" : "false")"
+           aria-haspopup="menu" data-context-menu data-device="@host.Id" data-sort-handle title="@(statusText ?? (open ? "Minimize" : "Expand"))"
+           @onclick="() => Layout.Update(l => l.ToggleDevice(host.Id))" @oncontextmenu="e => ShowMachineMenu(host, e.ClientX, e.ClientY)" @oncontextmenu:preventDefault>
         <span class="device-dot"></span><span class="device-name">@host.Label</span>
         @{ var update = Pool.Updates.Find(host.Id); var dot = update is null ? null : DotOf(update); }
         @if (dot is { } d)
         {
           <span class="update-dot @d.Class" data-update-dot="@host.Id" title="@d.Tooltip" role="img" aria-label="@d.Tooltip"></span>
         }
-        @if (update is { Busy: true })
-        {
-          @* The gateway going away and coming back is the update itself, not an error. *@
-          <span class="device-state">Updating…</span>
-        }
-        else if (status is "connecting" or "offline")
-        {
-          <span class="device-state">@(status == "connecting" ? (catalog is null ? "Connecting…" : "Reconnecting…") : "Offline")</span>
-        }
+        @* The state text and the ⋯ share one slot: the ⋯ takes its place while the header is hovered, focused or its menu is open. *@
+        <span class="row-end device-end">
+          @if (update is { Busy: true })
+          {
+            @* The gateway going away and coming back is the update itself, not an error. *@
+            <span class="device-state row-meta">Updating…</span>
+          }
+          else if (status is "connecting" or "offline")
+          {
+            <span class="device-state row-meta">@(status == "connecting" ? (catalog is null ? "Connecting…" : "Reconnecting…") : "Offline")</span>
+          }
+          <button class="row-actions" data-popup-anchor="@(_machineMenu?.Id == host.Id ? "" : null)" title="Machine actions" aria-label="Machine actions: @host.Label" aria-haspopup="menu"
+                  @onclick:stopPropagation @onclick="e => ShowMachineMenu(host, e.ClientX, e.ClientY)">
+            <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+          </button>
+        </span>
         <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </div>
       @if (open)
@@ -81,6 +89,7 @@
       </section>
     }
   </div>
+  <MachineActionsMenu Target="_machineMenu" X="_menuX" Y="_menuY" OnClose="CloseMachineMenu" OnNotice="Notice" />
   <AgentActionsMenu Target="_agentMenu" X="_menuX" Y="_menuY" OnClose="CloseAgentMenu" OnNotice="Notice" />
   <ChatActionsMenu Row="_menuRow" X="_menuX" Y="_menuY" OnClose="CloseActions" OnNotice="Notice" />
   @if (_notice is { } notice)
@@ -222,7 +231,7 @@
     {
         // A second click on the open row's ⋯ closes its menu, as a toggle.
         if (_menuRow?.Ref == at.Row.Ref) { _menuRow = null; return; }
-        (_menuRow, _menuX, _menuY, _agentMenu) = (at.Row, at.X, at.Y, null);
+        (_menuRow, _menuX, _menuY, _agentMenu, _machineMenu) = (at.Row, at.X, at.Y, null, null);
     }
 
     private void CloseActions() => _menuRow = null;
@@ -235,11 +244,23 @@
         var others = catalog.Profiles.Where(p => p.Profile.Name != state.Profile.Name)
             .Select(p => (Key: ExpansionKey(host, p), Open: IsExpanded(ExpansionKey(host, p), p)))
             .Where(p => p.Open).Select(p => p.Key).ToList();
-        _menuRow = null;
+        (_menuRow, _machineMenu) = (null, null);
         (_agentMenu, _menuX, _menuY) = (new AgentMenuTarget(host, state, key, IsExpanded(key, state), others, _filter.Length > 0), x, y);
     }
 
     private void CloseAgentMenu() => _agentMenu = null;
+
+    private GatewayHost? _machineMenu;
+
+    // The ⋯ or a right-click on a machine's header: the menu opens at the pointer; a second ⋯ click closes it, as a chat row's does.
+    private void ShowMachineMenu(GatewayHost host, double x, double y)
+    {
+        if (_machineMenu?.Id == host.Id) { _machineMenu = null; return; }
+        (_menuRow, _agentMenu) = (null, null);
+        (_machineMenu, _menuX, _menuY) = (host, x, y);
+    }
+
+    private void CloseMachineMenu() => _machineMenu = null;
 
     private async Task Notice((string Text, bool Failed) notice)
     {

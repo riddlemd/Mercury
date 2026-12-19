@@ -1,0 +1,163 @@
+@using Mercury.Core.Settings
+@using Mercury.Core.Updates
+@inject TabStore Tabs
+@inject ShellLayoutStore Layout
+@inject SettingsPageState Settings
+@inject IJSRuntime JS
+
+@* The machine actions menu: the ⋯ (or a right-click, or Shift+F10) on a machine's header in the chats panel. Same look and
+   dismissal as the chat and agent menus; the rows that apply come from Core's MachineActions. Update runs the Settings >
+   Machines flow: its confirm card is the one Settings draws, so the menu opens that page at the machine rather than
+   carrying a second copy of the flow. *@
+@if (Target is { } target)
+{
+  var items = MachineActions.Items(Context(target));
+  <div class="chat-actions-menu machine-actions-menu" data-popup-open="" role="menu" aria-label="@(target.Label) actions"
+       style="left: @(X)px; top: @(Y)px" @ref="_el">
+    <button class="popup-close" data-popup-close hidden @onclick="Cancel"></button>
+    @{ var group = items[0].Group; }
+    @foreach (var item in items)
+    {
+      @if (item.Group != group)
+      {
+        group = item.Group;
+        <hr />
+      }
+      <button role="menuitem" data-action="@Slug(item.Action)" class="@(item.Enabled ? "" : "unavailable")"
+              aria-disabled="@(item.Enabled ? null : "true")" title="@item.Reason" @onclick="() => ActivateAsync(item, target)">
+        <svg viewBox="0 0 24 24"><path d="@Icon(item.Action)"/></svg>
+        @item.Label
+      </button>
+    }
+  </div>
+}
+
+@code {
+    /// <summary>The machine header the menu is open for; null when closed.</summary>
+    [Parameter] public GatewayHost? Target { get; set; }
+    [Parameter] public double X { get; set; }
+    [Parameter] public double Y { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    /// <summary>What happened, in a word, or why it failed; the panel shows it briefly.</summary>
+    [Parameter] public EventCallback<(string Text, bool Failed)> OnNotice { get; set; }
+
+    [Inject] private GatewayPool Pool { get; set; } = null!;
+
+    private ElementReference _el;
+    private GatewayHost? _shownFor;
+    private bool _fit;
+
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(Target, _shownFor)) return;
+        (_shownFor, _fit) = (Target, Target is not null);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_fit || Target is null) return;
+        _fit = false;
+        await JS.InvokeVoidAsync("mercury.fitPopup", _el);
+    }
+
+    private MachineMenuContext Context(GatewayHost host)
+    {
+        var update = Pool.Updates.Find(host.Id);
+        var service = host.Service;
+        var online = service?.State == GatewayState.Connected && host.Chats is not null;
+        return new MachineMenuContext(host.Label, online, service is not null && host.Problem is null && !service.AuthRejected,
+            service?.State == GatewayState.Connecting, DefaultAgent(host) is not null,
+            update?.Version ?? MachineVersionStatus.None, update?.Flow ?? UpdateFlowState.Idle);
+    }
+
+    // A new chat on a machine starts with its default agent (the first one when none is marked).
+    private static string? DefaultAgent(GatewayHost host)
+    {
+        var profiles = host.Chats?.Catalog?.Profiles;
+        return (profiles?.FirstOrDefault(p => p.Profile.IsDefault) ?? profiles?.FirstOrDefault())?.Profile.Name;
+    }
+
+    private static string Slug(MachineAction a) => a switch
+    {
+        MachineAction.Update => "update",
+        MachineAction.CancelUpdate => "cancel-update",
+        MachineAction.Updating => "updating",
+        MachineAction.NewChat => "new-chat",
+        MachineAction.CopyUpdateCommand => "copy-update-command",
+        MachineAction.CheckForUpdates => "check-updates",
+        MachineAction.Reconnect => "reconnect",
+        _ => "settings",
+    };
+
+    private static string Icon(MachineAction a) => a switch
+    {
+        MachineAction.Update => "M12 4v12M7 11l5 5 5-5M5 20h14",
+        MachineAction.CancelUpdate => "M6 6l12 12M18 6 6 18",
+        MachineAction.Updating => "M21 12a9 9 0 1 1-3-6.7M21 4v5h-5",
+        MachineAction.NewChat => "M12 5v14M5 12h14",
+        MachineAction.CopyUpdateCommand => "M8 8h12v12H8zM16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3",
+        MachineAction.CheckForUpdates => "M21 12a9 9 0 1 1-3-6.7M21 4v5h-5",
+        MachineAction.Reconnect => "M4 12a8 8 0 0 1 14-5.3M20 4v4h-4M20 12a8 8 0 0 1-14 5.3M4 20v-4h4",
+        _ => "M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0M14 4v4M6 10v4M16 16v4",
+    };
+
+    // Escape, a click outside, or Cancel: the menu goes and focus returns to the header a keyboard opened it from.
+    private async Task Cancel()
+    {
+        await OnClose.InvokeAsync();
+        await JS.InvokeVoidAsync("mercury.refocusOpener");
+    }
+
+    // An action closes the menu at once (focus goes where the action sends it); work and its notice follow.
+    private async Task Run(Func<Task> action)
+    {
+        await OnClose.InvokeAsync();
+        try { await action(); }
+        catch (Exception e) { await OnNotice.InvokeAsync((e.Message, true)); }
+    }
+
+    private Task ActivateAsync(MachineMenuItem item, GatewayHost host)
+    {
+        if (!item.Enabled) return Task.CompletedTask;
+        var update = Pool.Updates.Find(host.Id);
+        switch (item.Action)
+        {
+            case MachineAction.Update:
+                // The Update button's own call: ask to confirm. Nothing runs until the card's Update is pressed.
+                return Run(() => { update?.RequestUpdate(); OpenSettings(host); return Task.CompletedTask; });
+            case MachineAction.CancelUpdate:
+                return Run(() => update?.CancelAsync() ?? Task.CompletedTask);
+            case MachineAction.NewChat:
+                return Run(() =>
+                {
+                    if (DefaultAgent(host) is { } agent) Tabs.NewChat(agent, gateway: host.Id);
+                    return Task.CompletedTask;
+                });
+            case MachineAction.CopyUpdateCommand:
+                return Run(async () =>
+                {
+                    if (update?.Version.Command is not { } command) return;
+                    await Riftway.Clipboard.WriteTextAsync(command);
+                    await OnNotice.InvokeAsync(("Update command copied", false));
+                });
+            case MachineAction.CheckForUpdates:
+                return Run(() => { _ = update?.CheckAsync(force: true); return Task.CompletedTask; });
+            case MachineAction.Reconnect:
+                // The connection already retries on its own; this skips the pause (as a network change does).
+                return Run(async () =>
+                {
+                    host.Service?.Nudge();
+                    await OnNotice.InvokeAsync(($"Reconnecting to {host.Label}…", false));
+                });
+            default:
+                return Run(() => { OpenSettings(host); return Task.CompletedTask; });
+        }
+    }
+
+    // Settings > Machines, scrolled to the machine's version row.
+    private void OpenSettings(GatewayHost host)
+    {
+        Settings.OpenMachine(host.Id);
+        Layout.Update(l => l with { Section = ShellSection.Settings });
+    }
+}

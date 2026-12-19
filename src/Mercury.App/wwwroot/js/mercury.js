@@ -257,6 +257,18 @@ window.mercury = (() => {
     panel.classList.add('flash');
   }
 
+  // The machine menu's "Machine settings"/Update: Settings > Machines with that machine's version row in view (and its
+  // open confirm card with it), briefly outlined.
+  function scrollToMachine(id) {
+    const row = document.querySelector(`.mver[data-machine-version="${CSS.escape(id)}"]`);
+    if (!row) return false;
+    row.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    row.classList.remove('flash');
+    void row.offsetWidth;
+    row.classList.add('flash');
+    return true;
+  }
+
   // The slash menu: while a command's name is being typed ("/co"), the gateway's completions list above the
   // composer. Arrows move, Tab or a click fills the command in, Enter fills it in (or runs it when what is typed
   // already is that command), Escape or leaving the composer closes it. Only the latest request may paint.
@@ -1987,5 +1999,5 @@ window.mercury = (() => {
     state.watcher.observe(content, { childList: true, subtree: true, characterData: true });
   }
 
-  return { origin: () => location.origin, init, revealTab, focusComposer, attachTranscript, openModelPicker, fitPopup, refocusOpener, scrollToEnd, scrollToPanel, openExternal };
+  return { origin: () => location.origin, init, revealTab, focusComposer, attachTranscript, openModelPicker, fitPopup, refocusOpener, scrollToEnd, scrollToPanel, scrollToMachine, openExternal };
 })();

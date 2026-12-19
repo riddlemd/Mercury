@@ -448,6 +448,38 @@ internal static class SelfCheck
             Check(mv.Length == 2 && mvParts.Length == 3 && mvParts[0] is "uptodate" or "available" or "manual" && System.Text.RegularExpressions.Regex.IsMatch(mvParts[1], @"^v\d+\.\d+\.\d+")
                 && (mvParts[0] == "available") == (mv[1] == "dot"),
                 $"Settings > Machines shows this device's real Hermes version and update state, and the machine header's dot follows it ('{machineVersion}')");
+            // The machine menu (⋯ or right-click on a header): This device lists its rows, and the update row is there exactly when
+            // the check says an update is waiting. Nothing is run but "Machine settings", which only opens Settings > Machines at
+            // that machine; Update/Cancel/Reconnect are never clicked.
+            var machineMenu = await Js("""
+                (async () => {
+                  const wait = (f, ms) => new Promise(res => { const s = performance.now(); const t = () => { const v = f(); if (v || performance.now() - s > ms) res(v); else setTimeout(t, 50); }; t(); });
+                  const header = document.querySelector('.device-header[data-device="local"]');
+                  if (!header) return 'no header';
+                  const waiting = !!header.querySelector('.update-dot.available');
+                  header.querySelector('.row-actions').click();
+                  const menu = await wait(() => document.querySelector('.machine-actions-menu'), 3000);
+                  if (!menu) return 'no menu';
+                  const labels = [...menu.querySelectorAll('[role=menuitem]')].map(b => b.textContent.trim());
+                  const update = labels.find(l => l.startsWith('Update Hermes')) ?? '';
+                  const opened = header.classList.contains('menu-open');
+                  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+                  document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+                  const closed = await wait(() => !document.querySelector('.machine-actions-menu'), 3000);
+                  header.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 60, button: 2 }));
+                  const again = await wait(() => document.querySelector('.machine-actions-menu'), 3000);
+                  again?.querySelector('[data-action=settings]')?.click();
+                  const row = await wait(() => document.querySelector('.settings-page .mver[data-machine-version="local"]'), 5000);
+                  const shown = !!row && document.querySelector('.settings-area-btn[data-area="machines"]')?.getAttribute('aria-current') === 'true';
+                  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+                  await wait(() => !document.querySelector('.settings-page'), 3000);
+                  return [waiting, update, labels.includes('New chat on This device'), labels.at(-1), opened, !!closed, !!again, shown].join('|');
+                })()
+                """).ConfigureAwait(false);
+            var mm = machineMenu.Split('|');
+            Check(mm.Length == 8 && (mm[0] == "true") == mm[1].StartsWith("Update Hermes to v", StringComparison.Ordinal) && mm[2] == "true" && mm[3] == "Machine settings"
+                && mm[4] == "true" && mm[5] == "true" && mm[6] == "true" && mm[7] == "true",
+                $"The machine menu opens on This device (⋯ and right-click), lists the update row when the check says one is waiting, closes on Escape, and Machine settings opens Settings > Machines at that machine ('{machineMenu}')");
             // A pasted image becomes a chip with its thumbnail (held by the session, not the page); × takes it off.
             var paste = await Js("""
                 (async () => {

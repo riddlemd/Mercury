@@ -1353,3 +1353,12 @@ body.resizing .preview-pane { pointer-events: none; }
 .mver-result { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; }
 .mver-result.done { color: var(--success); }
 .mver-result.failed { color: var(--destructive); }
+
+/* ---- Machine actions menu ---- */
+/* The ⋯ shares the state text's slot and appears only when that slot is hovered, as on a chat row (.row-end rules); an empty slot keeps its 22px. */
+.device-header.menu-open .row-actions { display: inline-flex; }
+.device-header.menu-open .row-meta { visibility: hidden; }
+.device-header.menu-open { background: var(--accent); color: var(--foreground); }
+.machine-actions-menu { min-width: 232px; }
+.mver.flash { animation: machine-flash 1.4s ease-out; }
+@keyframes machine-flash { from { background: color-mix(in srgb, var(--primary) 16%, transparent); } to { background: transparent; } }
