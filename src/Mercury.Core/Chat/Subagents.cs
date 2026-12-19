@@ -40,6 +40,9 @@ public sealed class SubagentState
 
     internal bool LastWasThinking { get; set; }
 
+    /// <summary>Delegations this child already finished: their trailing frames are stale, whatever the row is doing now.</summary>
+    internal HashSet<string> Retired { get; } = [];
+
     /// <summary>A copy the window can read while events keep changing the original.</summary>
     internal SubagentState Copy()
     {
@@ -64,6 +67,9 @@ public sealed partial class SubagentTracker(Func<DateTimeOffset>? clock = null)
     private readonly Func<DateTimeOffset> _clock = clock ?? (() => DateTimeOffset.Now);
     private readonly List<SubagentState> _rows = [];
 
+    /// <summary>The divider line a continued run puts between the earlier activity and its own.</summary>
+    public const string ContinuedLine = "— Continued —";
+
     public IReadOnlyList<SubagentState> All => _rows;
 
     public SubagentState? Find(string id) => _rows.Find(r => r.Id == id);
@@ -82,7 +88,22 @@ public sealed partial class SubagentTracker(Func<DateTimeOffset>? clock = null)
             row = new SubagentState { Id = id, StartedAt = _clock(), ToolId = toolId };
             _rows.Add(row);
         }
-        else if (!row.Live && row.Status != SubagentStatus.Dispatched) return null;
+        else
+        {
+            var delegation = Str(p, "delegation_id");
+            // A late frame of a run that already finished must not touch the row, finished or not.
+            if (delegation is not null && row.Retired.Contains(delegation)) return null;
+            if (!row.Live && row.Status != SubagentStatus.Dispatched)
+            {
+                // delegate_task action='continue' runs a finished child again under the same subagent_id and a new
+                // delegation_id; its spawn_requested names none (the id is stamped after the build), so a spawn
+                // request after a completion is always a new run. Anything else needs a delegation we haven't seen
+                // (the row's own, once finished, is retired above) and a row that knew its delegation.
+                var rerun = type == "subagent.spawn_requested" || (delegation is not null && row.DelegationId is not null);
+                if (!rerun) return null;
+                Revive(row, type == "subagent.spawn_requested" ? SubagentStatus.Queued : SubagentStatus.Running, _clock());
+            }
+        }
         row.Goal = goal ?? row.Goal;
         row.TaskIndex = index;
         row.TaskCount = Int(p, "task_count") ?? row.TaskCount;
@@ -97,6 +118,7 @@ public sealed partial class SubagentTracker(Func<DateTimeOffset>? clock = null)
                 break;
             case "subagent.complete":
                 row.Status = Terminal(Str(p, "status"));
+                if (row.DelegationId is { } finished) row.Retired.Add(finished);
                 row.DurationSeconds = JsonNumber.Read(p["duration_seconds"]);
                 row.Summary = Str(p, "summary")
                     ?? (Str(p, "status") == "timeout" && row.DurationSeconds is { } d ? $"Timed out after {Math.Round(d)}s" : null);
@@ -139,8 +161,21 @@ public sealed partial class SubagentTracker(Func<DateTimeOffset>? clock = null)
                 row = new SubagentState { Id = id, StartedAt = started, ToolId = depth == 0 ? toolFor?.Invoke(goal) : null };
                 _rows.Add(row);
             }
-            // Lost track of is not finished: what the list says now wins; only a real completion is final.
-            else if (!row.Live && row.Status != SubagentStatus.Dispatched) continue;
+            // Lost track of is not finished: what the list says now wins; only a real completion is final, unless
+            // the list names a run we haven't seen (a continue) that is going.
+            else
+            {
+                var delegation = Str(p, "delegation_id");
+                var status = Str(p, "status")?.ToLowerInvariant();
+                if (delegation is not null && row.Retired.Contains(delegation)) continue;
+                if (!row.Live && row.Status != SubagentStatus.Dispatched)
+                {
+                    var going = status is null or "queued" or "running" or "active" or "pending";
+                    if (!going || delegation is null || row.DelegationId is null) continue;
+                    var at = JsonNumber.Read(p["started_at"]) is { } secs and > 0 ? DateTimeOffset.FromUnixTimeMilliseconds((long)(secs * 1000)) : _clock();
+                    Revive(row, SubagentStatus.Running, at);
+                }
+            }
             row.Goal = goal;
             row.Depth = depth;
             row.ParentId = Str(p, "parent_id") ?? row.ParentId;
@@ -154,6 +189,7 @@ public sealed partial class SubagentTracker(Func<DateTimeOffset>? clock = null)
                 null or "running" or "active" or "pending" => SubagentStatus.Running,
                 var other => Terminal(other),
             };
+            if (!row.Live && row.DelegationId is { } ended) row.Retired.Add(ended);
             if (row.Lines.Count == 0 && Str(p, "last_tool") is { } tool) AddLine(row, ToolLine(tool, null), thinking: false);
             changed = true;
         }
@@ -163,6 +199,25 @@ public sealed partial class SubagentTracker(Func<DateTimeOffset>? clock = null)
             changed = true;
         }
         return changed;
+    }
+
+    // A finished child running again: a clean slate for the new run (own timer, summary, tool count), the earlier
+    // activity kept above a divider so the row still reads as one child's history.
+    private static void Revive(SubagentState row, SubagentStatus status, DateTimeOffset started)
+    {
+        row.Status = status;
+        row.DelegationId = null;
+        row.StartedAt = started;
+        row.DurationSeconds = null;
+        row.Summary = null;
+        row.ToolCount = 0;
+        row.AcceptingSteer = true;
+        if (row.Lines.Count > 0 && row.Lines[^1] != ContinuedLine)
+        {
+            row.Lines.Add(ContinuedLine);
+            if (row.Lines.Count > SubagentState.MaxLines) row.Lines.RemoveAt(0);
+        }
+        row.LastWasThinking = false;
     }
 
     /// <summary>Children in tree order: each parent, then its own children, with how deep each sits.</summary>

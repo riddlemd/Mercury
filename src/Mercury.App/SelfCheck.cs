@@ -591,6 +591,20 @@ internal static class SelfCheck
 
             await SourceGroupsAsync(page, tabs, layout, hub, pool, Check).ConfigureAwait(false);
 
+            // MERCURY_LIVE_CONTINUE=<script file>: a real delegate_task spawn then action='continue' in a hidden chat, the page
+            // script polling the subagent rows (it prints its snapshots, and the tracker's rows are printed beside them).
+            if (Environment.GetEnvironmentVariable("MERCURY_LIVE_CONTINUE") is { Length: > 0 } continueScript && File.Exists(continueScript))
+            {
+                await page.ExecuteJavaScriptAsync("document.querySelector('#new-chat').click()").ConfigureAwait(false);
+                var continueTab = await PollStore(() => tabs.Active is { Session: null }).ConfigureAwait(false) ? tabs.Active!.Id : Guid.Empty;
+                await Js($"document.querySelector('.tabpane.active')?.dataset.tab", v => v == continueTab.ToString()).ConfigureAwait(false);
+                using var watching = new CancellationTokenSource();
+                _ = Capture.WatchSubagentsAsync(hub, tabs, watching.Token);
+                var answer = await page.ExecuteJavaScriptAsync((await File.ReadAllTextAsync(continueScript).ConfigureAwait(false)).Replace("__TAB__", continueTab.ToString())).ConfigureAwait(false);
+                watching.Cancel();
+                Console.WriteLine($"LIVE-CONTINUE {(answer is JsonValue cv && cv.TryGetValue<string>(out var cs) ? cs : answer?.ToJsonString())}");
+            }
+
             if (liveTurn)
             {
                 // One tiny real turn, typed and sent through the page, in a hidden session.

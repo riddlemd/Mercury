@@ -6,7 +6,7 @@
   <div class="delegate-card">
     @foreach (var (row, i) in rows.Select((r, i) => (r, i)))
     {
-      <div class="delegate-row @Css(row.Status)" @key="i">
+      <div class="delegate-row @Css(row.Status)" data-subagent="@row.SubagentId" data-status="@row.Status.ToString().ToLowerInvariant()" @key="i">
         <span class="delegate-glyph" title="@Label(row.Status)" aria-label="@Label(row.Status)">
           @switch (row.Status)
           {

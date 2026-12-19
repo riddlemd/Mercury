@@ -119,6 +119,31 @@ when the gateway relays no native `subagent.*` events (`D/app/session/hooks/use-
   snapshots into the same store after reload/reconnect (`D/app/chat/composer/status-stack/use-subagent-snapshot.ts`, `reconcileSubagentSnapshot`, `store/subagents.ts:250`;
   idle poll). Status bar: `usage.active_subagents` (async count) in `session.info`/usage payloads.
 
+### 2.1 `action='continue'` (a finished child runs again)
+
+`delegate_task(action='continue', subagent_id, message)` (`agent/subagents/continuation.py:continue_subagent` → `_start`)
+rebuilds the finished child under its OWN `subagent_id` (`rebuild=[{"subagent_id": sid, …}]`, `spawn.py:234,254`) and its own
+stored session, with a fresh `live_deleg_id`, and dispatches it through the same `_run_batch` as a spawn. On the parent stream it
+therefore emits the usual lifecycle again, with `task_index 0`, `task_count 1`:
+
+| Event | `subagent_id` | `delegation_id` |
+|---|---|---|
+| `spawn_requested` (`spawn.py:391`) | same as before | **absent** (stamped on the shared ref only after the build, `spawn.py:555-559`) |
+| `start`, `tool`, `thinking`, `progress`, `complete` | same as before | the NEW id |
+
+The tool result is the usual dispatch handle (new `delegation_id`, same `subagent_ids`); the result returns later as another
+`async_delegation_complete` turn. The `continue` call has no `goal`/`tasks`, so its own card is a plain step (no rows).
+
+Mercury (`SubagentTracker`): a finished row is **revived as a new run** by a `spawn_requested` for its id (a spawn request after
+a completion is always a new run), or by any other event / a `subagent.list` row that is going (running/queued) and names a
+`delegation_id` the row hasn't finished. Revival sets Queued (spawn) or Running, clears the delegation, summary, duration, tool
+count and steer flag, restarts the elapsed timer and adds a `— Continued —` line (`SubagentTracker.ContinuedLine`) after the
+earlier activity. A row remembers the delegations it finished (`Retired`): trailing frames of those, and a stale list still
+showing them, change nothing, whether the row is finished or running its next run. A finished row that never heard a
+delegation id is revived only by `spawn_requested`. The row keeps its `ToolId` (the spawn call's card follows the child's
+current state; a continue call renders no rows, and the subagents bar shows the live child wherever it was spawned).
+`ActivityTracker`'s sub-agent count is per start/complete pair, so a continued run counts again and nets to zero.
+
 ## 3. What the reference client renders
 
 ### 3.1 In-turn card — `D/components/assistant-ui/tool/delegate.tsx` (+ `delegate-model.ts`)

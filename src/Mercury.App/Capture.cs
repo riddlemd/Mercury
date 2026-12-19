@@ -32,6 +32,9 @@ internal static class Capture
         // A script may hold steps split by a line "@@drop-gateway@@": between them the run closes its own gateway socket
         // (nothing of the gateway process is touched) and waits for the app to reconnect, printing what it saw.
         var steps = (script ?? "").Split("@@drop-gateway@@");
+        using var watching = new CancellationTokenSource();
+        if (services is not null && Environment.GetEnvironmentVariable("MERCURY_CAPTURE_SUBAGENTS") == "1")
+            _ = WatchSubagentsAsync(services.GetRequiredService<Mercury.Core.Chat.ChatHub>(), services.GetRequiredService<Mercury.Core.Tabs.TabStore>(), watching.Token);
         for (var n = 0; n < steps.Length; n++)
         {
             var step = steps[n];
@@ -52,6 +55,7 @@ internal static class Capture
             if (answer is JsonValue av && av.TryGetValue<string>(out var said)) Console.WriteLine($"CAPTURE-JS {said}");
             else if (answer is not null) Console.WriteLine($"CAPTURE-JS {answer.ToJsonString()}");
         }
+        watching.Cancel();
         // Let the panel's rows, fonts and the last render settle into a frame.
         await Task.Delay(800).ConfigureAwait(false);
         var image = await window.CapturePageAsync().ConfigureAwait(false);
@@ -60,6 +64,30 @@ internal static class Capture
         await File.WriteAllBytesAsync(path, png).ConfigureAwait(false);
         Console.WriteLine($"CAPTURE {state} {png.Length} bytes -> {path}");
         return png.Length > 0 && state is "ready" or "empty" ? 0 : 1;
+    }
+
+    // MERCURY_CAPTURE_SUBAGENTS=1: prints the active chat's subagent rows (as the tracker holds them) each time they change.
+    internal static async Task WatchSubagentsAsync(Mercury.Core.Chat.ChatHub hub, Mercury.Core.Tabs.TabStore tabs, CancellationToken stop)
+    {
+        var last = "";
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (!stop.IsCancellationRequested)
+        {
+            if (tabs.ActiveId is { } id && hub.Get(id) is { } session)
+            {
+                var rows = session.Subagents.Select(s => new JsonObject
+                {
+                    ["id"] = s.Id, ["status"] = s.Status.ToString().ToLowerInvariant(), ["delegation"] = s.DelegationId, ["lines"] = s.Lines.Count, ["last"] = s.LastLine,
+                });
+                var json = new JsonObject { ["rows"] = new JsonArray([.. rows]) }.ToJsonString();
+                if (json != last)
+                {
+                    last = json;
+                    Console.WriteLine($"SNAP {clock.Elapsed.TotalSeconds:F1}s {json}");
+                }
+            }
+            try { await Task.Delay(150, stop).ConfigureAwait(false); } catch (OperationCanceledException) { return; }
+        }
     }
 
     private static async Task DropGatewayAsync(IServiceProvider services)

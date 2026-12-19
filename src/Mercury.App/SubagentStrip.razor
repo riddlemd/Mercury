@@ -15,7 +15,7 @@
       <div class="subagent-list">
         @foreach (var (item, level) in SubagentTracker.Tree(Items))
         {
-          <div class="subagent-item @(item.Id == _selected ? "selected" : "")" style="--level: @level" @key="item.Id">
+          <div class="subagent-item @(item.Id == _selected ? "selected" : "")" style="--level: @level" data-subagent="@item.Id" data-status="@item.Status.ToString().ToLowerInvariant()" @key="item.Id">
             <button class="subagent-line" title="@item.Goal" aria-expanded="@(item.Id == _selected ? "true" : "false")" @onclick="() => Select(item.Id)">
               <span class="tool-status spin"></span>
               <span class="subagent-text">
