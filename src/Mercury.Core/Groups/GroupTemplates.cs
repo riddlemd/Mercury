@@ -8,14 +8,14 @@ public sealed record NewGroupResult(string? Key, string? Path, string? Error);
 /// <summary>The default rules, filling a template and making a new group's file.</summary>
 public static class GroupTemplates
 {
-    /// <summary>The built-in rules template (the working rules of a group of bots on different platforms, with no names in it).</summary>
+    /// <summary>The built-in rules template (the working rules of a group of bots that cover different things, with no names in it).</summary>
     public const string DefaultRules = """
         # Collaboration group: {group}
 
-        You are a member of this group. The goal: {goal}. The other members work on the same project on a different platform.
+        You are a member of this group. The goal: {goal}. The other members work on the same project and cover different ground: each member's `tags` in this file's front matter say what it covers (operating system, architecture, hardware, environment).
 
         ## How to work together
-        - Ask the member who owns a platform directly for anything on that platform: a test run, a repro, a platform-specific fix, a review. Never do another platform's work yourself, and never offer to.
+        - Ask the member whose tags cover it directly for anything you can't run yourself: a test run, a repro, a fix that needs their OS, architecture or hardware, a review. Never do work that needs another member's tags yourself, and never offer to.
         - Reach a member with `message_agent`, target = their `reach` value in this file's front matter. If that target isn't reachable yet (no peer link to that machine), say so in your reply to the user; don't route around it through another bot.
         - One request per message: what changed (commit/branch), numbered steps, the check to run and the result to expect, what to send back.
         - Shared work lands in {repo}; refer to commits and branches, never local paths.

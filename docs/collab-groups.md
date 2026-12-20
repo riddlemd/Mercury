@@ -1,7 +1,7 @@
 # Collaboration groups
 
-A **group** is a set of bots, on several machines, working on one project from different platforms (say a macOS bot on a
-laptop and a Windows bot on a tower). Hermes already lets bots message each other across machines (`message_agent`; the
+A **group** is a set of bots, on several machines, working on one project from different machines (say a macOS bot on a
+laptop and a Windows bot on a tower), each covering what its machine can do. Hermes already lets bots message each other across machines (`message_agent`; the
 message lands in the target's Bot Chat). Mercury's part is to make the group visible and easy to drive: who is in it, how
 each member is doing, the shared board, what the members said to each other, and a box to talk to one of them.
 
@@ -31,12 +31,12 @@ members:
   - name: Scribe (mac)
     profile: scribe-mac
     machine: Laptop
-    platforms: [macOS, linux-arm64 (Docker)]
+    tags: [macos, arm64, metal, docker]
     reach: laptop/scribe-mac
   - name: Scribe Bot
     profile: scribe-bot
     machine: Tower
-    platforms: [Windows, linux-x64]
+    tags: [windows, x64, gpu, cuda]
     reach: tower/scribe-bot
 ---
 
@@ -63,13 +63,60 @@ Rules for the members…
 | `members[].name` | The member's name (required). |
 | `members[].profile` | The agent's profile name on its machine (required). Matched case-insensitively. |
 | `members[].machine` | The machine's label (see below). |
-| `members[].platforms` | Shown under the name. `[a, b]` or a `- a` list. |
+| `members[].tags` | What the member covers, shown as pills under its name (see Member tags). `[a, b]` or a `- a` list. |
+| `members[].platforms` | The older free-text form of `tags`: still read (converted to tags) when a member has no `tags`; Mercury drops it from a member only when it edits that member's tags. |
 | `members[].reach` | The `message_agent` target other members use (`machine/profile`). Used to recognise exchanges. |
 
 Unknown keys are ignored, so the file can carry whatever the members need. Supported YAML is the small subset above:
 mappings, `- ` lists, `[a, b]` lists, `"…"`/`'…'` text, `>` and `|` blocks, `#` comments. A file Mercury can't read still
 lists in the panel (marked "can't read this file") and its tab says why, with the line number: no front matter, a front
 matter that is never closed, a member with no name or profile, no members, a bad indent.
+
+## Member tags
+
+A member's **tags** say what it covers, so the others know whom to ask for a test on another OS, a CUDA run, a Docker repro.
+A tag is a lower-case token (letters, digits, `.`, `+`, `-`; custom ones at most 32 characters). Mercury offers a
+vocabulary and takes your own words too:
+
+| Category | Tags |
+|---|---|
+| Operating system | `windows`, `macos`, `linux`, `android`, `ios` |
+| Architecture | `x64`, `x86`, `arm64`, `arm` |
+| Hardware | `gpu`, `cuda`, `metal`, `rocm`, `npu` |
+| Environment | `docker`, `wsl`, `vm` |
+| Custom | anything else, slugged (`my rig` → `my-rig`) |
+
+Order of display and of writing: operating system, architecture, hardware, environment (each in the order above), then custom
+tags as entered. `cuda`, `metal` and `rocm` imply `gpu` and add it.
+
+**Free text becomes tags** (`MemberTags.Normalize`), word by word: `linux-arm64 (Docker)` → `linux`, `arm64`, `docker`;
+`linux-x64` → `linux`, `x64`; `gpu-cuda` → `gpu`, `cuda`; `Windows 11` → `windows` (a version number right after an OS
+is dropped); `Ubuntu 22.04` → `linux`. Aliases: `osx`/`darwin`/`mac`/`Mac OS X` → `macos`; `win`/`windows11` → `windows`;
+`amd64`/`x86_64`/`x86-64` → `x64`; `aarch64`/`Apple Silicon` → `arm64`; `i386`/`i686` → `x86`; `armv7l` → `arm`;
+`nvidia` → `gpu`, `cuda`; `wsl2` → `wsl`; `virtual machine` → `vm`; `container` → `docker`. A piece of text with no known
+word is one custom tag (`build farm` → `build-farm`); unknown words beside known ones are a tag each. Typed text is split
+at commas first.
+
+**In the file.** Reading: a member's `tags` wins (even `tags: []`); otherwise its `platforms` is converted through the
+normalizer, so older files keep working untouched. Writing: Mercury writes `tags` when it adds a member and when it edits
+one member's tags (Group settings › Members). An edit replaces that member's `tags` or `platforms` line (the first of the two,
+in place; a block list under it goes too; the other key is removed) and nothing else: no other member is rewritten, and
+everything else stays byte for byte (line endings, BOM, comments, unknown keys). A member with neither key gets a `tags:` line after
+its last line. Setting the tags a member already reads as is a no-op. `GroupFileEditor.SetMemberTags` re-parses its result and
+refuses a change that would alter any other member.
+
+**Suggestions.** The dialog and the member editor offer, as one-click chips, the tags the member's machine supports:
+this Mac from the runtime (`RuntimeInformation`), a remote from its gateway's `GET /api/system/stats`
+(`hermes_cli/web_routers/status.py`: `os` = `platform.system()`, `arch` = `platform.machine()`, `platform` = `platform.platform()`;
+read-only, kept once it answers; a gateway without the route, or unreachable, gives none). Suggested: the OS and architecture
+tags, `wsl` when a Linux platform string names Microsoft's kernel, and `gpu` + `metal` for macOS (Metal ships with it).
+**Hermes reports no GPU, container or VM**, so `cuda`, `rocm`, `npu`, `docker` and `vm` are never suggested: add them by hand.
+Nothing is prefilled: the person picks.
+
+**The tag box** (`TagEditor.razor`, rules in Core `TagEditorState`): chips with an ×, a text box where Enter or a comma adds
+what is typed (Enter never submits the dialog) and Backspace on an empty box removes the last chip, a menu of the known tags
+matching the typed letters (names and aliases, grouped by category, those already chosen left out), and the suggestion chips.
+Member pills (`TagPills.razor`) show the tags small, OS first, in the member strip.
 
 The body is free markdown. Mercury shows it as the group's **Board** (read-only); the members keep their own `### <name>`
 sections current.
@@ -88,7 +135,7 @@ agent of that profile shows *no agent … on …*.
   member-to-member exchange arrived since the group was last shown. Absent while the feature is off or the folder has no
   group. The panel's search matches group and member names.
 * **The group's tab** (one tab per group, a page, not a chat): header (name, goal, repo), a member strip (name, machine,
-  platforms, status, **Open Bot Chat**), the **Board** (the file's body; **Edit file** opens it in the default app, and
+  tags as pills, status, **Open Bot Chat**), the **Board** (the file's body; **Edit file** opens it in the default app, and
   Mercury re-reads it when the file changes), the **Conversation**, and a composer.
 * **Conversation**: the exchanges *between members only*, oldest first, merged from each member's Bot Chat:
   * what a member sent another with `message_agent` (the same letter card a bot's chat shows, with the answer folded in);
@@ -112,15 +159,14 @@ style:
 1. **Machine**: every machine Mercury lists; one that isn't connected is shown disabled with "Offline".
 2. **Existing agent** or **New agent**.
    * *Existing agent*: a drop-down of that machine's agents that aren't already members (same profile on the same machine),
-     a **Platforms** line, and a box, ticked by default, **Add the group's rules to its instructions (SOUL.md)**. Ticked,
+     the **Tags** box, and a box, ticked by default, **Add the group's rules to its instructions (SOUL.md)**. Ticked,
      the group's block (below) is appended to the agent's SOUL through the machine's own soul route, unless its SOUL already
      holds that group's opening marker.
    * *New agent*: created on that machine through its own `POST /api/profiles` (the call the Agents page makes, so it clones
      settings, skills and SOUL from the source agent, or installs the starter skills when blank). Fields: **Name** (default
      `<group>-<machine>`, both slugged; the group part is the file's name without `.md`; this Mac's machine part is its short
      host name), validated like the Agents page plus "already exists on <machine>"; **Clone from** (the machine's agents;
-     default: an existing member's agent on the same machine, else `default`); **Platforms** (this Mac's own system is
-     prefilled; Mercury isn't told a remote's, so that stays empty); **Instructions (SOUL.md)**, prefilled with
+     default: an existing member's agent on the same machine, else `default`); **Tags** (suggested from the machine, not prefilled); **Instructions (SOUL.md)**, prefilled with
      `You are a member of the “<group>” collaboration group, working on <machine>.` and the group block, editable.
 3. The create is slow, so it runs on after the dialog is hidden (**Hide**; **Stop waiting** as on the Agents page). A line
    under the member strip shows a hidden one's step and elapsed time, and a failure with **Dismiss**.
@@ -130,7 +176,7 @@ are the body up to its `## Board` heading (the board is the members' own notes a
 instructions); a body without a Board is all rules. The marker is how Mercury knows an agent already carries the group's block.
 
 When the agent is ready (or at once for an existing one whose instructions are saved), the member is **written into the
-file**: `name` (the agent's display name; a new agent's profile name), `profile`, `machine`, `platforms`, `reach`
+file**: `name` (the agent's display name; a new agent's profile name), `profile`, `machine`, `tags`, `reach`
 (`<machine lower-case>/<profile>`), at the end of `members:`, plus an empty `### <name>` at the end of the `## Board`
 section when the file has one. `machine` is the machine's label as the chats panel shows it, except for this Mac, which is
 written as its short host name: the label "This device" would mean a different machine to every other reader of the file
@@ -174,8 +220,8 @@ laid out like Mercury's Settings: sections on the left, grouped rows on the righ
 
 * **General**: name (`group`), `goal`, `repo`, saved into the front matter by `GroupFileEditor.SetHeader` (atomic
   write; every other byte stays; a value that already reads the same is left as written). Open file, Reveal in Finder.
-* **Members**: machine, platform, reach, state and linked state per member; Add member and Remove from group (the
-  same dialog and confirm as before).
+* **Members**: machine, reach, state and linked state per member, and a tag box per member (edit in place; each change is
+  written at once to that member's `tags` line only); Add member and Remove from group (the same dialog and confirm as before).
 * **Connections**: the peer-link section (`GroupConnections`), moved here. The composer hint and the chips' **Not linked
   — Set up connections** button (new on every member chip whose machine isn't linked to all the others) open it.
 * **Rules**: the markdown above `## Board`, in a box with a live preview. **Save rules** writes the file
@@ -191,7 +237,7 @@ laid out like Mercury's Settings: sections on the left, grouped rows on the righ
 | Key | Values | Meaning |
 |---|---|---|
 | `leader` | a member's name | the others ask them first about priorities |
-| `handoff` | `on`/`true`/`yes`/`1`, else off | work on another platform goes to the member who owns it |
+| `handoff` | `on`/`true`/`yes`/`1`, else off | work that needs another member's tags (another OS, architecture or hardware) goes to that member |
 | `max_exchanges` | positive whole number, blank = none | messages traded before checking with the user |
 | `needs_approval` | `[merge, push]`, a dash list or `merge, push` | waits for the user's say-so (merge, push, release, issue, delete, free text) |
 
@@ -224,6 +270,9 @@ something is unlinked), Open group file, Reveal in Finder, Move up / Move down, 
 New: `GroupOptions.cs` (options, rules block), `GroupTemplates.cs`, `CollabDefaults.cs`, `RulesPush.cs` (SOUL blocks,
 check/push), `GroupMenu.cs` (menu items, order); App: `GroupSettings.razor`, `GroupActionsMenu.razor`,
 `NewGroupDialog.razor`, `ApprovalPicker.razor`, `SelfCheckCollab.cs`.
+
+`MemberTags.cs` (vocabulary, normalizer, completions, suggestions, `HostSystem`, `TagEditorState`), `HostInfoClient.cs` (the
+`GET /api/system/stats` read); App: `TagEditor.razor`, `TagPills.razor`.
 
 `Mercury.Core/Groups/`: `GroupFile.cs` (parser), `GroupStore.cs` (folder + watcher, debounced, no polling),
 `GroupResolver.cs` (member ↔ machine/agent, composer rule, unread watch), `GroupTimeline.cs` (merge + transcript read),

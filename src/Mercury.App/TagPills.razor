@@ -1,0 +1,16 @@
+@using Mercury.Core.Groups
+
+@* A member's tags as small pills, operating system first. *@
+@if (Tags.Count > 0)
+{
+  <span class="tag-pills" data-role="member-tags">
+    @foreach (var tag in Tags)
+    {
+      <span class="tag-pill" data-tag="@tag" data-cat="@MemberTags.CategoryOf(tag).ToString().ToLowerInvariant()">@tag</span>
+    }
+  </span>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<string> Tags { get; set; } = [];
+}

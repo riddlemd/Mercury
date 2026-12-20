@@ -43,7 +43,7 @@ public class GroupFileTests
         Assert.Equal(2, group.Members.Count);
         var first = group.Members[0];
         Assert.Equal(("Scribe (mac)", "scribe-mac", "Laptop", "laptop/scribe-mac"), (first.Name, first.Profile, first.Machine, first.Reach));
-        Assert.Equal(["macOS", "linux-arm64 (Docker)"], first.Platforms);
+        Assert.Equal(["macos", "linux", "arm64", "docker"], first.Tags);
         Assert.Equal("Scribe Bot", group.Members[1].Name);
         Assert.StartsWith("# Studio rules", group.Body);
         Assert.Contains("### Scribe (mac)", group.Body);
@@ -63,7 +63,7 @@ public class GroupFileTests
         Assert.Equal("Quoted: name", group.Name);
         Assert.Equal("one line continued", group.Goal);
         Assert.Equal("a/b", group.Repo);
-        Assert.Equal(["macOS", "Windows"], group.Members[0].Platforms);
+        Assert.Equal(["windows", "macos"], group.Members[0].Tags);
         Assert.Equal("body", group.Body);
     }
 
@@ -80,8 +80,8 @@ public class GroupFileTests
         Assert.Equal("Track C#", group.Goal);
         Assert.Equal("it's", GroupFileParser.Parse("---\ngoal: 'it''s'\nmembers:\n  - name: A\n    profile: a\n---\n", "q.md").Group!.Goal);
         Assert.Equal("keep # this", group.Repo);
-        Assert.Equal(["macOS"], group.Members[0].Platforms);
-        Assert.Equal(["one (x, y)", "two, three", "four"], group.Members[1].Platforms);
+        Assert.Equal(["macos"], group.Members[0].Tags);
+        Assert.Equal(["one-x", "y", "two", "three", "four"], group.Members[1].Tags);
     }
 
     [Fact]

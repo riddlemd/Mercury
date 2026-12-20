@@ -20,7 +20,7 @@ public static partial class GroupFileEditor
     {
         // What the file can hold: one line per value, no padding.
         member = new GroupMember(SingleLine(member.Name), SingleLine(member.Profile), SingleLine(member.Machine),
-            [.. member.Platforms.Select(SingleLine)], SingleLine(member.Reach));
+            MemberTags.NormalizeAll(member.Tags), SingleLine(member.Reach));
         var before = Parse(text);
         if (before.Members.Any(m => Same(m, member.Profile, member.Machine)))
             throw new GroupEditException($"“{member.Profile}” on {member.Machine} is already in the group.");
@@ -35,7 +35,7 @@ public static partial class GroupFileEditor
         entry.Add($"{dash}- {new string(' ', list.FieldIndent - list.DashIndent - 2)}name: {Scalar(member.Name)}{eol}");
         entry.Add($"{field}profile: {Scalar(member.Profile)}{eol}");
         entry.Add($"{field}machine: {Scalar(member.Machine)}{eol}");
-        entry.Add($"{field}platforms: [{string.Join(", ", member.Platforms.Select(Flow))}]{eol}");
+        entry.Add($"{field}tags: [{string.Join(", ", member.Tags.Select(Flow))}]{eol}");
         entry.Add($"{field}reach: {Scalar(member.Reach)}{eol}");
         doc.Lines.InsertRange(list.LastContent + 1, entry);
 
@@ -73,8 +73,34 @@ public static partial class GroupFileEditor
         return result;
     }
 
+    /// <summary>The text with one member's tags set: its <c>tags</c> line is written (a <c>platforms</c> line, or both, becomes
+    /// that one line, in the place of the first) and nothing else changes, not even the other members' <c>platforms</c> lines.
+    /// Tags that already read the same leave the text as it was. The member is matched by profile and machine.</summary>
+    public static string SetMemberTags(string text, string profile, string machine, IEnumerable<string> tags)
+    {
+        var wanted = MemberTags.NormalizeAll(tags);
+        var before = Parse(text);
+        var index = before.Members.FindIndex(m => Same(m, profile, machine));
+        if (index < 0) throw new GroupEditException($"“{profile}” on {machine} isn't in the group.");
+
+        var doc = new Doc(text);
+        var list = doc.MembersList();
+        if (list.Entries.Count != before.Members.Count) throw new GroupEditException("The group file couldn't be updated safely; edit it by hand.");
+        var (from, to) = list.Entries[index];
+        var keys = doc.TagKeys(from, to, out var column);
+        if (before.Members[index].Tags.SequenceEqual(wanted)) return text;
+        doc.WriteTags(from, to, column, keys, $"tags: [{string.Join(", ", wanted.Select(Flow))}]");
+        var result = doc.Text();
+
+        var parsed = Parse(result);
+        if (parsed.Members.Count != before.Members.Count || !parsed.Members[index].Tags.SequenceEqual(wanted)
+            || parsed.Members.Where((_, i) => i != index).Zip(before.Members.Where((_, i) => i != index)).Any(p => !Equal(p.First, p.Second) || !p.First.Machine.Equals(p.Second.Machine, StringComparison.Ordinal)))
+            throw new GroupEditException("The group file couldn't be updated safely; edit it by hand.");
+        return result;
+    }
+
     private static bool Equal(GroupMember a, GroupMember b) =>
-        (a.Name, a.Profile, a.Machine, a.Reach) == (b.Name, b.Profile, b.Machine, b.Reach) && a.Platforms.SequenceEqual(b.Platforms);
+        (a.Name, a.Profile, a.Machine, a.Reach) == (b.Name, b.Profile, b.Machine, b.Reach) && a.Tags.SequenceEqual(b.Tags);
 
     private static bool Same(GroupMember m, string profile, string machine) =>
         m.Profile.Equals(profile, StringComparison.OrdinalIgnoreCase) && m.Machine.Trim().Equals(machine.Trim(), StringComparison.OrdinalIgnoreCase);
@@ -333,6 +359,55 @@ public static partial class GroupFileEditor
             if (entries.Count == 0) throw new GroupEditException("The group file has no members to edit.");
             return new MemberList(dashIndent, fieldIndent, lastContent, entries);
         }
+
+        // The "tags:"/"platforms:" keys of one member entry (lines from..to), each with the line it starts on, whether it is the
+        // tags key, and the last line of its own value (a block list under it); column is where the entry's keys start.
+        public List<(int Line, bool IsTags, int End)> TagKeys(int from, int to, out int column)
+        {
+            var first = Content(Lines[from]);
+            var after = first.TrimStart()[1..];
+            column = Indent(Lines[from]) + 1 + (after.Length - after.TrimStart().Length);
+            var keys = new List<(int, bool, int)>();
+            for (var i = from; i <= to; i++)
+            {
+                var m = TagKey().Match(Content(Lines[i]));
+                if (!m.Success || (i != from && Indent(Lines[i]) != column)) continue;
+                var end = i;
+                for (var j = i + 1; j <= to; j++)
+                {
+                    if (Blank(Lines[j]) || CommentOnly(Lines[j])) continue;
+                    if (Indent(Lines[j]) > column || Dash(Lines[j])) end = j; else break;
+                }
+                keys.Add((i, m.Groups[2].Value.Equals("tags", StringComparison.OrdinalIgnoreCase), end));
+            }
+            return keys;
+        }
+
+        // Puts one "tags: [...]" line where the entry's first tags/platforms key was (after its last line when it had none)
+        // and drops the other key and any lines of a block list under either.
+        public void WriteTags(int from, int to, int column, List<(int Line, bool IsTags, int End)> keys, string value)
+        {
+            if (keys.Count == 0)
+            {
+                Lines.Insert(to + 1, new string(' ', column) + value + Eol);
+                return;
+            }
+            var primary = keys[0];
+            foreach (var key in keys.OrderByDescending(k => k.Line))
+            {
+                if (key == primary)
+                {
+                    var line = Lines[key.Line];
+                    var prefix = TagKey().Match(Content(line)).Groups[1].Value;
+                    Lines.RemoveRange(key.Line + 1, key.End - key.Line);
+                    Lines[key.Line] = prefix + value + line[Content(line).Length..];
+                }
+                else Lines.RemoveRange(key.Line, key.End - key.Line + 1);
+            }
+        }
+
+        [GeneratedRegex(@"^(\s*(?:-\s+)?)(tags|platforms)\s*:", RegexOptions.IgnoreCase)]
+        private static partial Regex TagKey();
 
         // An empty "### name" at the end of the "## Board" section: after its last line with text, a blank line, then the heading.
         public void AddBoardHeading(string name)

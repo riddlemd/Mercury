@@ -80,40 +80,20 @@ public static class GroupMembership
         return kept.Length == 0 ? Block(groupKey, rules) + "\n" : $"{kept}\n\n{Block(groupKey, rules)}\n";
     }
 
-    /// <summary>Typed platforms (<c>macOS, linux (Docker, arm64)</c>) as a list: split at commas outside parentheses, blanks dropped.</summary>
-    public static IReadOnlyList<string> ParsePlatforms(string text)
-    {
-        var items = new List<string>();
-        var depth = 0;
-        var start = 0;
-        for (var i = 0; i <= text.Length; i++)
-        {
-            if (i < text.Length)
-            {
-                if (text[i] is '(' or '[') depth++;
-                else if (text[i] is ')' or ']') depth = Math.Max(0, depth - 1);
-                if (!(text[i] == ',' && depth == 0)) continue;
-            }
-            if (text[start..i].Trim() is { Length: > 0 } item) items.Add(item);
-            start = i + 1;
-        }
-        return items;
-    }
-
     /// <summary>The <c>message_agent</c> target the other members use: the machine's name in lower case, a slash, the profile.</summary>
     public static string Reach(string machine, string profile) => $"{machine.Trim().ToLowerInvariant()}/{profile}";
 }
 
-/// <summary>One member to add: where (group file, machine), who (profile, name, platforms) and how (a new agent or an existing one).</summary>
+/// <summary>One member to add: where (group file, machine), who (profile, name, tags) and how (a new agent or an existing one).</summary>
 /// <param name="FileMachine">The machine as the group file writes it (the machine's label; this Mac's short host name).</param>
 /// <param name="RulesToAdd">An existing agent: the rules to append to its instructions as the group's block; null leaves them alone.</param>
 public sealed record AddMemberRequest(
     string GroupKey, string GroupPath, string GroupName, string HostId, string HostLabel, string FileMachine,
-    string Profile, string DisplayName, IReadOnlyList<string> Platforms,
+    string Profile, string DisplayName, IReadOnlyList<string> Tags,
     bool CreateNew, string? CloneFrom, string? CloneLabel, string? Soul, string? RulesToAdd, bool LeaderIfFirst = false)
 {
     /// <summary>The entry the group file gets.</summary>
-    public GroupMember Member => new(DisplayName, Profile, FileMachine, Platforms, GroupMembership.Reach(FileMachine, Profile));
+    public GroupMember Member => new(DisplayName, Profile, FileMachine, MemberTags.NormalizeAll(Tags), GroupMembership.Reach(FileMachine, Profile));
 
     /// <summary>What running this would send and write, without sending or writing anything.</summary>
     public JsonObject Preview() => new()
@@ -124,7 +104,7 @@ public sealed record AddMemberRequest(
         ["member"] = new JsonObject
         {
             ["name"] = Member.Name, ["profile"] = Member.Profile, ["machine"] = Member.Machine,
-            ["platforms"] = new JsonArray([.. Member.Platforms.Select(p => (JsonNode?)JsonValue.Create(p))]), ["reach"] = Member.Reach,
+            ["tags"] = new JsonArray([.. Member.Tags.Select(p => (JsonNode?)JsonValue.Create(p))]), ["reach"] = Member.Reach,
         },
     };
 }

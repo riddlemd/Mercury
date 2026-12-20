@@ -57,7 +57,7 @@ public static class SettingsCatalog
             ]),
             new("collab-new", "New groups and members", "sliders",
             [
-                new("collab-handoff", "Hand off other platforms' work", "New groups tell members to hand work on another platform to the member who owns it.", Keywords: "collaboration group option"),
+                new("collab-handoff", "Hand off work that needs another member's tags", "New groups tell members to hand work that needs another member's tags (another OS, architecture or hardware) to that member.", Keywords: "collaboration group option"),
                 new("collab-max-exchanges", "Messages before checking with you", "How many messages members may trade before they check with you. Empty means no limit.", Keywords: "collaboration group max exchanges limit"),
                 new("collab-needs-approval", "Needs your approval", "What new groups tell members to wait for your say-so on.", Keywords: "collaboration group merge push release issue delete approval", Below: true),
                 new("collab-leader", "Leader", "None, or the first member added to a new group leads it.", Keywords: "collaboration group lead"),

@@ -2041,3 +2041,9 @@ window.mercuryGroups = (() => {
 
   return { followEnd, scrollToMessage };
 })();
+
+// ---- Member tags ----
+// Enter in a tag box adds the typed tag (the component does that); it must never submit the dialog's form.
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target instanceof Element && e.target.classList.contains('tag-input')) e.preventDefault();
+}, true);

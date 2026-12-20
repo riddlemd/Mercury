@@ -121,7 +121,7 @@ internal static class SelfCheckConnections
         await js(Wait(".tabpane.active [data-action=settings-back]"), null, 1).ConfigureAwait(false);
     }
 
-    private static async Task ShotAsync(BrowserWindow window, string dir, string name)
+    internal static async Task ShotAsync(BrowserWindow window, string dir, string name)
     {
         await Task.Delay(400).ConfigureAwait(false);
         var image = await window.CapturePageAsync().ConfigureAwait(false);

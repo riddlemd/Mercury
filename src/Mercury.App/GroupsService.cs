@@ -309,6 +309,29 @@ public sealed class GroupsService : IDisposable
         return null;
     }
 
+    // ---- member tags (rules in docs/collab-groups.md § Member tags) ----
+
+    private readonly Dictionary<string, IReadOnlyList<string>> _suggestedTags = [];
+
+    /// <summary>Tags a machine's own report supports: this Mac from the runtime, a remote from <c>GET /api/system/stats</c> (a GET,
+    /// kept once it answered). None for a machine that isn't connected or whose gateway doesn't answer.</summary>
+    public async Task<IReadOnlyList<string>> SuggestTagsAsync(string? hostId)
+    {
+        if (hostId is null || _pool.Find(hostId) is not { } host) return [];
+        if (host.IsLocal) return MemberTags.Suggest(HostSystem.Local());
+        lock (_lock)
+            if (_suggestedTags.TryGetValue(hostId, out var known)) return known;
+        if (host.Service?.State != GatewayState.Connected || host.Chats?.Rest is not { } rest) return [];
+        var system = await new HostInfoClient(rest).ReadAsync().ConfigureAwait(false);
+        var tags = MemberTags.Suggest(system);
+        if (system is not null) lock (_lock) _suggestedTags[hostId] = tags;
+        return tags;
+    }
+
+    /// <summary>Writes one member's tags into the group file (its own lines only). Returns why not, or null.</summary>
+    public string? SetMemberTags(string groupKey, MemberView view, IEnumerable<string> tags) =>
+        EditFile(groupKey, text => GroupFileEditor.SetMemberTags(text, view.Member.Profile, view.Member.Machine, tags));
+
     // ---- the group's page: header, rules, options, instructions; new groups (rules in docs/collab-groups.md) ----
 
     /// <summary>The self-check's recording souls (it never writes a real agent); null uses each machine's own soul route.</summary>

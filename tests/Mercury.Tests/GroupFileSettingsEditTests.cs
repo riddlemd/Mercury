@@ -167,7 +167,7 @@ public class GroupFileSettingsEditTests
         var text = GroupFileEditor.AddMember("---\ngroup: G\nmembers: []\n---\n\nrules\n", new GroupMember("Desk", "desk", "Laptop", ["macOS"], "laptop/desk"), addBoardSection: false);
 
         // Then
-        Assert.Equal("---\ngroup: G\nmembers:\n  - name: Desk\n    profile: desk\n    machine: Laptop\n    platforms: [macOS]\n    reach: laptop/desk\n---\n\nrules\n", text);
+        Assert.Equal("---\ngroup: G\nmembers:\n  - name: Desk\n    profile: desk\n    machine: Laptop\n    tags: [macos]\n    reach: laptop/desk\n---\n\nrules\n", text);
     }
 
     [Fact]

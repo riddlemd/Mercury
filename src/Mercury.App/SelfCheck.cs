@@ -915,6 +915,9 @@ internal static class SelfCheck
                 var parts = view.Split('|');
                 Check(parts.Length == 6 && parts[0] == "Studio" && parts[1] == "acme/studio" && parts[2].EndsWith(";not connected in Mercury/true", StringComparison.Ordinal) && parts[3] == "true" && parts[4] == "oox" && parts[5] == "true",
                     $"the group tab shows header, members (one not connected, its Open Bot Chat disabled), the board, a disabled All members option and an idle Send ('{view}')");
+                var pills = await Js("[...document.querySelectorAll('.tabpane.active [data-group-view=studio] .group-member')].map(m => [...m.querySelectorAll('.tag-pills .tag-pill')].map(p => p.textContent + '/' + p.dataset.cat).join('+')).join('|')", v => v.Length > 0, 100).ConfigureAwait(false);
+                Check(pills == "macos/os|windows/os", $"the members strip shows each member's tags as pills (old platforms lines read as tags) ('{pills}')");
+                if (Environment.GetEnvironmentVariable("MERCURY_CHECK_SHOTS") is { } stripShots) await SelfCheckConnections.ShotAsync(window, stripShots, "tags-members-strip.png").ConfigureAwait(false);
                 var tabCount = tabs.Tabs.Count(t => t.Group == "studio");
                 await page.ExecuteJavaScriptAsync("document.querySelector('.group-row[data-group=studio]').click()").ConfigureAwait(false);
                 Check(tabCount == 1 && tabs.Tabs.Count(t => t.Group == "studio") == 1, "opening the group twice keeps one tab");
@@ -955,7 +958,7 @@ internal static class SelfCheck
                       const f = n => d.querySelector('[data-field=' + n + ']');
                       if (!f('name') || !f('soul')) return '';
                       let req = null; try { req = JSON.parse(d.dataset.request); } catch { }
-                      return JSON.stringify({ name: f('name').value, clone: f('clone').value, soul: f('soul').value, platforms: f('platforms').value, req });
+                      return JSON.stringify({ name: f('name').value, clone: f('clone').value, soul: f('soul').value, tags: f('tags') ? 'field' : '', req });
                     })()
                     """, v => v.Length > 0, 100).ConfigureAwait(false);
                 using (var form = System.Text.Json.JsonDocument.Parse(filled.Length > 0 ? filled : "{}"))
@@ -975,6 +978,45 @@ internal static class SelfCheck
                         && req.GetProperty("member").GetProperty("reach").GetString() == $"{host.ToLowerInvariant()}/{wantName}",
                         "the request it would send names the agent, carries the instructions, and writes reach machine/profile");
                 }
+                // Tags in the dialog: this machine's suggestions are chips, one click adds, typing offers the vocabulary, Enter adds
+                // what is typed (and never submits the form), a chip's x removes. Only the request it WOULD send changes.
+                var wantSuggested = string.Join(',', Mercury.Core.Groups.MemberTags.Suggest(Mercury.Core.Groups.HostSystem.Local()));
+                var suggested = await Js("[...document.querySelectorAll('[data-group-add] [data-suggested]')].map(c => c.dataset.suggested).join(',')", v => v.Length > 0, 100).ConfigureAwait(false);
+                Check(suggested == wantSuggested && wantSuggested.Length > 0, $"the dialog suggests this machine's tags as chips ('{suggested}' vs '{wantSuggested}')");
+                const string RequestTags = "(() => { try { return JSON.parse(document.querySelector('[data-group-add]').dataset.request).member.tags.join(','); } catch { return 'none'; } })()";
+                const string Chips = "[...document.querySelectorAll('[data-group-add] .tag-chip')].map(c => c.dataset.tag).join(',')";
+                var firstTag = suggested.Split(',')[0];
+                await page.ExecuteJavaScriptAsync("document.querySelector('[data-group-add] [data-suggested]').click()").ConfigureAwait(false);
+                var added = await Js(Chips, v => v == firstTag, 50).ConfigureAwait(false);
+                var reqTags = await Js(RequestTags, v => v == firstTag, 50).ConfigureAwait(false);
+                Check(added == firstTag && reqTags == firstTag, $"clicking a suggested tag adds it as a chip and to the request ('{added}', '{reqTags}')");
+                await page.ExecuteJavaScriptAsync("""
+                    (() => {
+                      const i = document.querySelector('[data-group-add] .tag-input');
+                      i.focus(); i.value = 'cu'; i.dispatchEvent(new Event('input', { bubbles: true }));
+                    })()
+                    """).ConfigureAwait(false);
+                var menu = await Js("[...document.querySelectorAll('[data-group-add] [data-tag-option]')].map(o => o.dataset.tagOption).join(',')", v => v.Length > 0, 50).ConfigureAwait(false);
+                Check(menu == "cuda", $"typing 'cu' offers the matching known tag ('{menu}')");
+                await page.ExecuteJavaScriptAsync("document.querySelector('[data-group-add] [data-tag-option=cuda]').click()").ConfigureAwait(false);
+                var withCuda = await Js(Chips, v => v.Contains("cuda", StringComparison.Ordinal), 50).ConfigureAwait(false);
+                Check(withCuda.Split(',').Contains("gpu") && withCuda.Split(',').Contains("cuda"), $"picking cuda adds it with gpu ('{withCuda}')");
+                await page.ExecuteJavaScriptAsync("""
+                    (() => {
+                      const i = document.querySelector('[data-group-add] .tag-input');
+                      i.focus(); i.value = 'My Rig'; i.dispatchEvent(new Event('input', { bubbles: true }));
+                    })()
+                    """).ConfigureAwait(false);
+                await Task.Delay(200).ConfigureAwait(false);
+                await page.ExecuteJavaScriptAsync("document.querySelector('[data-group-add] .tag-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))").ConfigureAwait(false);
+                var withRig = await Js(Chips, v => v.Contains("my-rig", StringComparison.Ordinal), 50).ConfigureAwait(false);
+                Check(withRig.EndsWith(",my-rig", StringComparison.Ordinal) && await Js("document.querySelector('[data-group-add]') ? 'open' : 'closed'", _ => true, 1).ConfigureAwait(false) == "open",
+                    $"Enter adds the typed words as one custom tag, after the known ones, and does not submit the dialog ('{withRig}')");
+                if (Environment.GetEnvironmentVariable("MERCURY_CHECK_SHOTS") is { } dialogShots) await SelfCheckConnections.ShotAsync(window, dialogShots, "tags-add-dialog.png").ConfigureAwait(false);
+                await page.ExecuteJavaScriptAsync("document.querySelector('[data-group-add] [data-tag=cuda] .tag-x').click()").ConfigureAwait(false);
+                var withoutCuda = await Js(Chips, v => !v.Contains("cuda", StringComparison.Ordinal), 50).ConfigureAwait(false);
+                var requestAfter = await Js(RequestTags, v => !v.Contains("cuda", StringComparison.Ordinal), 50).ConfigureAwait(false);
+                Check(withoutCuda.Split(',').Contains("gpu") && !withoutCuda.Split(',').Contains("cuda") && requestAfter == withoutCuda, $"a chip's x removes that tag from the chips and the request ('{withoutCuda}', '{requestAfter}')");
                 await page.ExecuteJavaScriptAsync("""
                     (() => {
                       const n = document.querySelector('[data-group-add] [data-field=name]');
@@ -997,6 +1039,37 @@ internal static class SelfCheck
                 var dialogGone = await Js("document.querySelector('[data-group-add]') ? 'open' : 'closed'", v => v == "closed", 50).ConfigureAwait(false);
                 Check(dialogGone == "closed" && await File.ReadAllTextAsync(groupFile).ConfigureAwait(false) == original && tabs.Tabs.All(t => t.Profile != "studio-desk"),
                     "cancelling the dialog closes it and writes nothing");
+
+                // Group settings › Members: a member's tags are edited in place; the file changes on that member's lines only.
+                async Task<string> FileUntil(Func<string, bool> ok)
+                {
+                    var text = "";
+                    for (var tries = 0; tries < 100; tries++)
+                    {
+                        text = await File.ReadAllTextAsync(groupFile).ConfigureAwait(false);
+                        if (ok(text)) break;
+                        await Task.Delay(100).ConfigureAwait(false);
+                    }
+                    return text;
+                }
+                var memberBox = "document.querySelector('.tabpane.active [data-gs-member=' + CSS.escape('" + localAgent + "') + ']')";
+                await Js(SelfCheckConnections.Wait(".tabpane.active [data-action=group-settings]"), v => v == "ok", 5).ConfigureAwait(false);
+                await Js(SelfCheckConnections.Wait(".tabpane.active [data-gs-section=members]"), v => v == "ok", 5).ConfigureAwait(false);
+                var editors = await Js("[...document.querySelectorAll('.tabpane.active [data-gs-member]')].map(m => m.dataset.gsMember + ':' + [...m.querySelectorAll('.tag-chip')].map(c => c.dataset.tag).join('+')).join(',')", v => v.Contains(':', StringComparison.Ordinal) && !v.EndsWith(':'), 100).ConfigureAwait(false);
+                Check(editors == $"{localAgent}:macos,scribe:windows", $"Group settings › Members shows each member's tags in an editor ('{editors}')");
+                await page.ExecuteJavaScriptAsync("(() => { const i = " + memberBox + ".querySelector('.tag-input'); i.focus(); i.value = 'docker'; i.dispatchEvent(new Event('input', { bubbles: true })); })()").ConfigureAwait(false);
+                await Task.Delay(200).ConfigureAwait(false);
+                await page.ExecuteJavaScriptAsync("(() => " + memberBox + ".querySelector('.tag-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))()").ConfigureAwait(false);
+                var tagged = await FileUntil(t => t.Contains("tags: [macos, docker]", StringComparison.Ordinal)).ConfigureAwait(false);
+                Check(tagged == original.Replace("    platforms: [macOS]\n", "    tags: [macos, docker]\n") && tagged.Contains("    platforms: [Windows]\n", StringComparison.Ordinal),
+                    "adding a tag in Group settings writes `tags` for that member only: the other member's platforms line is untouched");
+                await Js(memberBox + ".querySelector('[data-tag=docker]') ? 'ok' : ''", v => v == "ok", 100).ConfigureAwait(false);
+                await page.ExecuteJavaScriptAsync(memberBox + ".querySelector('[data-tag=docker] .tag-x').click()").ConfigureAwait(false);
+                var untagged = await FileUntil(t => !t.Contains("docker", StringComparison.Ordinal)).ConfigureAwait(false);
+                Check(untagged == original.Replace("    platforms: [macOS]\n", "    tags: [macos]\n"), "removing the tag writes the shorter list back to that member's line");
+                original = untagged;
+                await page.ExecuteJavaScriptAsync("document.querySelector('.tabpane.active [data-action=settings-back]').click()").ConfigureAwait(false);
+                await Js("document.querySelector('.tabpane.active [data-action=group-settings]') ? 'ok' : ''", v => v == "ok", 100).ConfigureAwait(false);
 
                 // Remove from group lives in Group settings › Members now.
                 await Js(SelfCheckConnections.Wait(".tabpane.active [data-action=group-settings]"), v => v == "ok", 5).ConfigureAwait(false);

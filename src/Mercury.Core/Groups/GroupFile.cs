@@ -3,9 +3,9 @@ using Mercury.Core.Chat;
 
 namespace Mercury.Core.Groups;
 
-/// <summary>One bot in a collaboration group: who it is, the machine it runs on (by that machine's label), and the
-/// <c>message_agent</c> target other members use to reach it.</summary>
-public sealed record GroupMember(string Name, string Profile, string Machine, IReadOnlyList<string> Platforms, string Reach)
+/// <summary>One bot in a collaboration group: who it is, the machine it runs on (by that machine's label), its tags (what it
+/// covers: see <see cref="MemberTags"/>) and the <c>message_agent</c> target other members use to reach it.</summary>
+public sealed record GroupMember(string Name, string Profile, string Machine, IReadOnlyList<string> Tags, string Reach)
 {
     /// <summary>Does <paramref name="handle"/> (a <c>message_agent</c> target, a sender's name) mean this member? Compared
     /// the way Hermes routes: case-insensitive, <c>@</c>, <c>machine/</c> and <c>@machine</c> parts dropped.</summary>
@@ -98,14 +98,17 @@ public static class GroupFileParser
         if (name is null) throw new GroupFormatException($"Member {number} has no name.");
         var profile = Scalar(map, "profile");
         if (profile is null) throw new GroupFormatException($"Member '{name}' has no profile.");
-        var platforms = map.GetValueOrDefault("platforms") switch
-        {
-            List<object?> items => [.. items.OfType<string>()],
-            string one when one.Length > 0 => [one],
-            _ => new List<string>(),
-        };
-        return new GroupMember(name, profile, Scalar(map, "machine") ?? "", platforms, Scalar(map, "reach") ?? "");
+        // "tags" wins when the member has it (even empty); an older file's "platforms" is read as free text and converted.
+        var tags = MemberTags.NormalizeAll(TextItems(map.GetValueOrDefault(map.ContainsKey("tags") ? "tags" : "platforms")));
+        return new GroupMember(name, profile, Scalar(map, "machine") ?? "", tags, Scalar(map, "reach") ?? "");
     }
+
+    private static IEnumerable<string> TextItems(object? node) => node switch
+    {
+        List<object?> items => items.OfType<string>(),
+        string one when one.Length > 0 => [one],
+        _ => [],
+    };
 
     private static string? Scalar(Dictionary<string, object?> map, string key) =>
         map.GetValueOrDefault(key) is string s && s.Trim() is { Length: > 0 } t ? t : null;

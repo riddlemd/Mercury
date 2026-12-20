@@ -194,19 +194,6 @@ public class GroupMembershipTests
     }
 
     [Fact]
-    public void Given_typed_platforms_When_parsed_Then_commas_split_but_not_inside_parentheses()
-    {
-        Assert.Equal(["macOS", "linux (Docker, arm64)", "web"], GroupMembership.ParsePlatforms(" macOS, linux (Docker, arm64) , , web,"));
-    }
-
-    [Fact]
-    public void Given_brackets_and_a_stray_closer_When_platforms_are_parsed_Then_commas_split_only_at_the_top_level()
-    {
-        Assert.Equal(["linux [Docker, arm64]", "web)"], GroupMembership.ParsePlatforms("linux [Docker, arm64], web)"));
-        Assert.Equal(["a)", "b"], GroupMembership.ParsePlatforms("a), b"));
-    }
-
-    [Fact]
     public void Given_padding_around_the_machine_When_the_reach_is_made_Then_it_is_trimmed()
     {
         Assert.Equal("desk/p", GroupMembership.Reach("  Desk ", "p"));
@@ -273,18 +260,18 @@ public class MemberAdditionTests : IDisposable
 
     private static string SoulPath(string profile) => $"/api/profiles/{profile}/soul";
 
-    private static string Fields(GroupMember m) => $"{m.Name}|{m.Profile}|{m.Machine}|{string.Join(',', m.Platforms)}|{m.Reach}";
+    private static string Fields(GroupMember m) => $"{m.Name}|{m.Profile}|{m.Machine}|{string.Join(',', m.Tags)}|{m.Reach}";
 
     private IReadOnlyList<GroupMember> Members() => GroupFileParser.Parse(File.ReadAllText(_path), "studio.md").Group!.Members;
 
     [Fact]
-    public void Given_a_request_When_its_member_is_read_Then_it_carries_name_profile_machine_platforms_and_reach()
+    public void Given_a_request_When_its_member_is_read_Then_it_carries_name_profile_machine_tags_and_reach()
     {
         // When
         var member = NewAgent().Member;
 
         // Then
-        Assert.Equal("studio-desk|studio-desk|Desk|Windows|desk/studio-desk", Fields(member));
+        Assert.Equal("studio-desk|studio-desk|Desk|windows|desk/studio-desk", Fields(member));
     }
 
     [Fact]
@@ -330,7 +317,7 @@ public class MemberAdditionTests : IDisposable
         var call = Assert.Single(rest.Calls);
         Assert.Equal(("POST", "/api/profiles"), (call.Method, call.Path));
         Assert.Equal(("studio-desk", "default", "Be kind."), (call.Body!["name"]!.GetValue<string>(), call.Body["clone_from"]!.GetValue<string>(), call.Body["soul"]!.GetValue<string>()));
-        Assert.Equal("studio-desk|studio-desk|Desk|Windows|desk/studio-desk", Fields(Members()[1]));
+        Assert.Equal("studio-desk|studio-desk|Desk|windows|desk/studio-desk", Fields(Members()[1]));
         Assert.EndsWith("- Now: x\n\n### studio-desk\n", File.ReadAllText(_path));
         Assert.Contains("Adding to the group file…", steps);
     }
@@ -401,7 +388,7 @@ public class MemberAdditionTests : IDisposable
         Assert.Equal(CreationState.Done, addition.State);
         Assert.Equal([("GET", SoulPath("helper")), ("PUT", SoulPath("helper"))], rest.Calls.Select(c => (c.Method, c.Path)));
         Assert.Equal("Be brief.\n\n<!-- collab-group:studio -->\nBe kind.\n<!-- /collab-group:studio -->\n", rest.Calls[1].Body!["content"]!.GetValue<string>());
-        Assert.Equal("Helper|helper|Desk|Windows|desk/helper", Fields(Members()[1]));
+        Assert.Equal("Helper|helper|Desk|windows|desk/helper", Fields(Members()[1]));
     }
 
     [Fact]

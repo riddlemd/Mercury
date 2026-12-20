@@ -53,9 +53,7 @@
               }
             </select>
           </label>
-          <label>Platforms
-            <input data-field="platforms" value="@_platforms" placeholder="macOS, linux-arm64 (Docker)" autocomplete="off" @oninput="e => { _platforms = e.Value?.ToString() ?? string.Empty; _platformsTouched = true; }" />
-          </label>
+          @TagsField
           <label class="inline"><input type="checkbox" data-field="add-rules" checked="@_addRules" @onchange="e => _addRules = (bool)(e.Value ?? false)" /> Add the group's rules to its instructions (SOUL.md)</label>
           <p class="muted hint">Skipped when its instructions already carry this group's block.</p>
         }
@@ -83,9 +81,7 @@
           </select>
         </label>
         <p class="muted hint">Copies settings, skills, and SOUL.md instructions from the selected agent. A blank agent installs its own starter skills, which takes longer.</p>
-        <label>Platforms
-          <input data-field="platforms" value="@_platforms" placeholder="macOS, linux-arm64 (Docker)" autocomplete="off" @oninput="e => { _platforms = e.Value?.ToString() ?? string.Empty; _platformsTouched = true; }" />
-        </label>
+        @TagsField
         <label>Instructions (SOUL.md)
           <textarea rows="7" data-field="soul" @bind="_soul" @bind:after="() => _soulTouched = true"></textarea>
         </label>
@@ -114,9 +110,10 @@
     private string _name = "";
     private string _clone = "";
     private string _soul = "";
-    private string _platforms = "";
+    private IReadOnlyList<string> _tags = [];
+    private IReadOnlyList<string> _suggested = [];
     private bool _addRules;
-    private bool _nameTouched, _cloneTouched, _soulTouched, _platformsTouched, _submitted;
+    private bool _nameTouched, _cloneTouched, _soulTouched, _submitted;
     private string? _error, _loadError;
     private MemberAddition? _run;
     private readonly Dictionary<string, AgentDirectory> _directories = [];
@@ -154,6 +151,7 @@
     {
         _hostId = id;
         _error = null;
+        _suggested = [];
         _ = LoadAsync();
     }
 
@@ -189,13 +187,24 @@
         if (!_newAgent && Available.Count == 0 && !_nameTouched) _newAgent = true;
         if (!_nameTouched) _name = Groups.Defaults.AgentName(State.Key, machine);
         if (!_cloneTouched) _clone = GroupMembership.CloneSource(State.Members.Select(v => (v.HostId, v.ProfileName)), host.Id, names, Groups.Defaults.CloneFrom);
-        if (!_platformsTouched) _platforms = host.IsLocal ? LocalPlatform() : "";
+        _ = SuggestAsync(host.Id);
         if (!_soulTouched) _soul = GroupMembership.Soul(State.Entry.Name, State.Key, machine, Rules, Groups.Defaults.Identity);
     }
 
-    // What Mercury knows of a machine's system: only this Mac's own (a remote's isn't reported to it).
-    private static string LocalPlatform() =>
-        OperatingSystem.IsMacOS() ? "macOS" : OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsLinux() ? "Linux" : "";
+    // The tags the machine's own report supports (this Mac from the runtime, a remote from its gateway's system stats), offered as chips.
+    private async Task SuggestAsync(string hostId)
+    {
+        var tags = await Groups.SuggestTagsAsync(hostId);
+        if (hostId != _hostId || tags.SequenceEqual(_suggested)) return;
+        _suggested = tags;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private RenderFragment TagsField => @<div class="group-add-tags" data-field="tags">
+        <span class="field-label">Tags</span>
+        <TagEditor Name="new-member" Tags="_tags" TagsChanged="e => _tags = e" Suggested="_suggested" />
+        <p class="muted hint">What this member covers: operating system, architecture, hardware, environment, or your own words. The other members use them to know who to ask.</p>
+    </div>;
 
     private string? NameProblem() =>
         Directory is null ? null : GroupMembership.NameProblem(_name, Directory.Agents.Select(a => a.Name), Host?.Label ?? "");
@@ -207,17 +216,16 @@
     {
         if (Host is not { } host || !Online(host) || Directory is not { } dir || State.Entry is not { Group: not null } entry) return null;
         var machine = GroupsService.FileMachine(host);
-        var platforms = GroupMembership.ParsePlatforms(_platforms);
         if (_newAgent)
         {
             if (NameProblem() is not null) return null;
             var label = dir.Agents.FirstOrDefault(a => a.Name == _clone)?.Label;
-            return new AddMemberRequest(State.Key, entry.Path, entry.Name, host.Id, host.Label, machine, _name, _name, platforms,
+            return new AddMemberRequest(State.Key, entry.Path, entry.Name, host.Id, host.Label, machine, _name, _name, _tags,
                 CreateNew: true, _clone.Length == 0 ? null : _clone, label, _soul, null, Groups.Defaults.LeaderIfFirst);
         }
         if (Available.FirstOrDefault(a => a.Name == _existing) is not { } agent) return null;
         var rules = Rules;
-        return new AddMemberRequest(State.Key, entry.Path, entry.Name, host.Id, host.Label, machine, agent.Name, agent.Label, platforms,
+        return new AddMemberRequest(State.Key, entry.Path, entry.Name, host.Id, host.Label, machine, agent.Name, agent.Label, _tags,
             CreateNew: false, null, null, null, _addRules && rules.Length > 0 ? rules : null, Groups.Defaults.LeaderIfFirst);
     }
 

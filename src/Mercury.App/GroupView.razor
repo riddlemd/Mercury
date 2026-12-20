@@ -60,7 +60,8 @@ else
             <span class="avatar group-face" style="--avatar: @(view.Color ?? "var(--muted-foreground)")">@view.Initial<i class="member-dot @view.Dot"></i></span>
             <span class="group-member-text">
               <span class="group-member-name">@view.Member.Name</span>
-              <span class="group-member-where">@view.Member.Machine@(view.Member.Platforms.Count > 0 ? " · " + string.Join(", ", view.Member.Platforms) : "")</span>
+              <span class="group-member-where">@view.Member.Machine</span>
+              <TagPills Tags="view.Member.Tags" />
               <span class="group-member-state @view.Dot">@view.StateText</span>
               @if (view.HostId is not null && !Connections.MemberLinked(state.Key, view))
               {

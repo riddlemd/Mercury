@@ -9,7 +9,7 @@ namespace Mercury.Core.Groups;
 /// <c>docs/collab-groups.md</c>.
 /// </summary>
 /// <param name="Leader">A member's name, or null for none.</param>
-/// <param name="Handoff">Members must hand work on another platform to the member who owns it.</param>
+/// <param name="Handoff">Members must hand work that needs another member's tags (another OS, architecture or hardware) to that member.</param>
 /// <param name="MaxExchanges">Messages members may trade before checking with the user; null = no limit.</param>
 /// <param name="NeedsApproval">Things that wait for the user's say-so (merge, push, release, issue, delete, free text).</param>
 public sealed record GroupOptions(string? Leader, bool Handoff, int? MaxExchanges, IReadOnlyList<string> NeedsApproval)
@@ -47,7 +47,7 @@ public static class GroupRules
         if (!string.IsNullOrWhiteSpace(o.Leader))
             lines.Add($"- Leader: {o.Leader!.Trim()}. Ask them first about priorities, and tell them when you finish something the others depend on.");
         if (o.Handoff)
-            lines.Add("- Hand-off: work that belongs to another platform goes to the member who owns that platform; never do it yourself.");
+            lines.Add("- Hand-off: work that needs another member's tags (another OS, architecture or hardware) goes to that member; never do it yourself.");
         if (o.MaxExchanges is { } n)
             lines.Add($"- Exchanges: after {n} messages traded with other members on one matter, stop and check with the user before going on.");
         if (o.NeedsApproval.Count > 0)

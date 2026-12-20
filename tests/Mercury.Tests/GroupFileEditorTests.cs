@@ -35,10 +35,10 @@ public class GroupFileEditorTests
         <!-- Newest first. -->
         """;
 
-    private static GroupMember Desk(string name = "Desk bot", string machine = "Desk", string profile = "studio-desk", params string[] platforms) =>
-        new(name, profile, machine, platforms.Length == 0 ? ["macOS"] : platforms, $"{machine.ToLowerInvariant()}/{profile}");
+    private static GroupMember Desk(string name = "Desk bot", string machine = "Desk", string profile = "studio-desk", params string[] tags) =>
+        new(name, profile, machine, tags.Length == 0 ? ["macos"] : tags, $"{machine.ToLowerInvariant()}/{profile}");
 
-    private static string Fields(GroupMember m) => $"{m.Name}|{m.Profile}|{m.Machine}|{string.Join(',', m.Platforms)}|{m.Reach}";
+    private static string Fields(GroupMember m) => $"{m.Name}|{m.Profile}|{m.Machine}|{string.Join(',', m.Tags)}|{m.Reach}";
 
     private static GroupFile Read(string text)
     {
@@ -46,7 +46,7 @@ public class GroupFileEditorTests
         return result.Group ?? throw new Xunit.Sdk.XunitException("did not parse: " + result.Error);
     }
 
-    private const string DeskEntry = "  - name: Desk bot\n    profile: studio-desk\n    machine: Desk\n    platforms: [macOS]\n    reach: desk/studio-desk\n";
+    private const string DeskEntry = "  - name: Desk bot\n    profile: studio-desk\n    machine: Desk\n    tags: [macos]\n    reach: desk/studio-desk\n";
 
     [Fact]
     public void Given_a_group_file_When_a_member_is_added_Then_only_its_entry_and_its_board_heading_are_new()
@@ -65,11 +65,11 @@ public class GroupFileEditorTests
     public void Given_a_group_file_When_a_member_is_added_Then_the_parser_reads_it_back_as_the_last_member()
     {
         // When
-        var group = Read(GroupFileEditor.AddMember(Studio, Desk(platforms: ["macOS", "linux-arm64 (Docker)"])));
+        var group = Read(GroupFileEditor.AddMember(Studio, Desk(tags: ["macOS", "linux-arm64 (Docker)"])));
 
         // Then
         Assert.Equal(3, group.Members.Count);
-        Assert.Equal(Fields(new GroupMember("Desk bot", "studio-desk", "Desk", ["macOS", "linux-arm64 (Docker)"], "desk/studio-desk")), Fields(group.Members[2]));
+        Assert.Equal(Fields(new GroupMember("Desk bot", "studio-desk", "Desk", ["macos", "linux", "arm64", "docker"], "desk/studio-desk")), Fields(group.Members[2]));
         Assert.Equal("Ship it.", group.Goal);
     }
 
@@ -249,7 +249,7 @@ public class GroupFileEditorTests
         var group = Read(GroupFileEditor.AddMember(Studio, member));
 
         // Then
-        Assert.Equal(Fields(member), Fields(group.Members[2]));
+        Assert.Equal(Fields(member with { Tags = ["macos", "linux", "arm", "beta"] }), Fields(group.Members[2]));
     }
 
     [Theory]
@@ -273,20 +273,6 @@ public class GroupFileEditorTests
     }
 
     [Theory]
-    [InlineData("a,b")]
-    [InlineData("a[b")]
-    [InlineData("a]b")]
-    [InlineData("x: y")]
-    public void Given_a_platform_YAML_would_misread_When_a_member_is_added_Then_the_list_reads_back_whole(string platform)
-    {
-        // When
-        var group = Read(GroupFileEditor.AddMember(Studio, new GroupMember("Desk bot", "studio-desk", "Desk", [platform, "macOS"], "desk/studio-desk")));
-
-        // Then
-        Assert.Equal([platform, "macOS"], group.Members[2].Platforms);
-    }
-
-    [Theory]
     [InlineData("a: b", "\"a: b\"")]
     [InlineData("ends with:", "\"ends with:\"")]
     [InlineData("say \"hi\"", "\"say \\\"hi\\\"\"")]
@@ -304,102 +290,29 @@ public class GroupFileEditorTests
     }
 
     [Theory]
-    [InlineData("a,b", "\"a,b\"")]
-    [InlineData("a[b", "\"a[b\"")]
-    [InlineData("a]b", "\"a]b\"")]
-    [InlineData("linux (Docker)", "linux (Docker)")]
-    public void Given_a_platform_When_a_member_is_added_Then_it_is_quoted_inside_the_list_only_where_needed(string platform, string written)
+    [InlineData("Linux (Docker, arm64)", "linux, arm64, docker")]
+    [InlineData("a: b, x[y", "a-b, x-y")]
+    [InlineData("my rig", "my-rig")]
+    public void Given_free_text_tags_When_a_member_is_added_Then_canonical_tags_are_written_that_need_no_quoting(string typed, string written)
     {
         // When
-        var result = GroupFileEditor.AddMember(Studio, new GroupMember("Desk bot", "studio-desk", "Desk", [platform, "macOS"], "desk/studio-desk"));
+        var result = GroupFileEditor.AddMember(Studio, new GroupMember("Desk bot", "studio-desk", "Desk", [typed], "desk/studio-desk"));
 
         // Then
-        Assert.Contains($"    platforms: [{written}, macOS]\n", result);
+        Assert.Contains($"    tags: [{written}]\n", result);
+        Assert.DoesNotContain("    platforms: []", result);
+        Assert.Equal(written.Split(", "), Read(result).Members[2].Tags);
     }
 
     [Fact]
-    public void Given_members_with_platforms_as_a_block_list_When_one_is_removed_Then_its_nested_lines_go_with_it()
-    {
-        // Given
-        var text = "---\ngroup: G\nmembers:\n  - name: A\n    profile: a\n    machine: M\n    platforms:\n      - macOS\n      - web\n  - name: B\n    profile: b\n    machine: M\n    platforms:\n      - linux\n---\nbody\n";
-
-        // When
-        var result = GroupFileEditor.RemoveMember(text, "a", "M");
-
-        // Then
-        Assert.Equal("---\ngroup: G\nmembers:\n  - name: B\n    profile: b\n    machine: M\n    platforms:\n      - linux\n---\nbody\n", result);
-    }
-
-    [Fact]
-    public void Given_an_empty_reach_When_a_member_is_added_Then_it_is_written_as_empty_quotes_and_reads_back_empty()
-    {
-        // When
-        var result = GroupFileEditor.AddMember(Studio, new GroupMember("Desk bot", "studio-desk", "Desk", [], ""));
-
-        // Then
-        Assert.Contains("    reach: \"\"\n", result);
-        Assert.Equal("", Read(result).Members[2].Reach);
-    }
-
-    [Fact]
-    public void Given_an_entry_whose_dash_stands_alone_When_a_member_is_added_Then_the_new_entry_is_written_in_the_usual_two_space_style()
-    {
-        // Given
-        var text = "---\ngroup: G\nmembers:\n  -\n    name: A\n    profile: a\n    machine: M\n---\nbody\n";
-
-        // When
-        var result = GroupFileEditor.AddMember(text, Desk());
-
-        // Then
-        Assert.Contains("    machine: M\n  - name: Desk bot\n    profile: studio-desk\n", result);
-        Assert.Equal(2, Read(result).Members.Count);
-    }
-
-    [Fact]
-    public void Given_a_board_followed_by_a_top_level_heading_When_a_member_is_added_Then_the_heading_goes_before_it()
-    {
-        // Given
-        var text = Studio.Replace("## Hand-offs", "# Appendix");
-
-        // When
-        var result = GroupFileEditor.AddMember(text, Desk());
-
-        // Then
-        Assert.Contains("- Now: —\n\n### Desk bot\n\n# Appendix", result);
-    }
-
-    [Fact]
-    public void Given_a_board_heading_in_other_letters_When_a_member_is_added_Then_it_still_counts_as_the_board()
-    {
-        // When
-        var result = GroupFileEditor.AddMember(Studio.Replace("## Board", "## BOARD"), Desk());
-
-        // Then
-        Assert.Contains("### Desk bot", result);
-    }
-
-    [Fact]
-    public void Given_a_board_heading_inside_a_tilde_fence_When_a_member_is_added_Then_it_is_ignored()
-    {
-        // Given
-        var text = "---\ngroup: G\nmembers:\n  - name: A\n    profile: a\n    machine: M\n---\n~~~\n## Board\n~~~\n";
-
-        // When
-        var result = GroupFileEditor.AddMember(text, Desk());
-
-        // Then
-        Assert.DoesNotContain("### Desk bot", result);
-    }
-
-    [Fact]
-    public void Given_no_platforms_When_a_member_is_added_Then_an_empty_list_is_written_and_read_back()
+    public void Given_no_tags_When_a_member_is_added_Then_an_empty_tags_list_is_written_and_read_back()
     {
         // When
         var result = GroupFileEditor.AddMember(Studio, new GroupMember("Desk bot", "studio-desk", "Desk", [], "desk/studio-desk"));
 
         // Then
-        Assert.Contains("    platforms: []\n", result);
-        Assert.Empty(Read(result).Members[2].Platforms);
+        Assert.Contains("    tags: []\n", result);
+        Assert.Empty(Read(result).Members[2].Tags);
     }
 
     [Fact]

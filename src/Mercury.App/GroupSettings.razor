@@ -49,8 +49,12 @@
                 <div class="setting-main">
                   <div class="setting-text">
                     <span class="setting-label">@view.Member.Name <span class="gs-state @view.Dot">@view.StateText</span></span>
-                    <span class="setting-note">@view.Member.Machine@(view.Member.Platforms.Count > 0 ? " · " + string.Join(", ", view.Member.Platforms) : "") · reach <code>@view.Member.Reach</code></span>
+                    <span class="setting-note">@view.Member.Machine · reach <code>@view.Member.Reach</code></span>
                     <span class="setting-note gs-linked" data-linked="@LinkedText(view)">@LinkedText(view)</span>
+                    <span class="gs-tags">
+                      <TagEditor @key="@($"{MemberKey(view)}#{_tagNonce}")" Name="@view.Member.Profile" Tags="view.Member.Tags" Suggested="SuggestedFor(view)" TagsChanged="t => SaveTags(view, t)" />
+                      @if (_tagProblem is { } tagWhy && _tagMember == MemberKey(view)) { <span class="gs-msg bad" role="alert" data-gs-msg="tags">@tagWhy</span> }
+                    </span>
                   </div>
                   <div class="setting-control">
                     @if (_removing == MemberKey(view))
@@ -174,8 +178,8 @@
                 </select>
               </div></div></div>
             <div class="setting-row"><div class="setting-main">
-              <div class="setting-text"><span class="setting-label">Hand off other platforms' work</span><span class="setting-note">Members hand work on another platform to the member who owns it.</span></div>
-              <div class="setting-control"><input type="checkbox" class="setting-switch" role="switch" data-field="handoff" aria-label="Hand off other platforms' work" checked="@_opts.Handoff" @onchange="e => SetOpts(_opts with { Handoff = On(e) })" /></div>
+              <div class="setting-text"><span class="setting-label">Hand off work that needs another member's tags</span><span class="setting-note">Members hand work that needs another member's tags (another OS, architecture or hardware) to that member.</span></div>
+              <div class="setting-control"><input type="checkbox" class="setting-switch" role="switch" data-field="handoff" aria-label="Hand off work that needs another member's tags" checked="@_opts.Handoff" @onchange="e => SetOpts(_opts with { Handoff = On(e) })" /></div>
             </div></div>
             <div class="setting-row"><div class="setting-main">
               <div class="setting-text"><span class="setting-label">Messages before checking with you</span><span class="setting-note">How many messages members may trade before they check with you. Empty means no limit.</span></div>
@@ -266,6 +270,34 @@
     private bool GeneralDirty(GroupFile g) => _name.Trim() != g.Name || _goal.Trim() != (g.Goal ?? "") || _repo.Trim() != (g.Repo ?? "");
 
     private bool RulesDirty(GroupFile g) => _rules.Trim() != GroupRules.Editable(g.Body);
+
+    // Tags a member's machine suggests, read once per machine and kept (a GET of its system stats).
+    private readonly Dictionary<string, IReadOnlyList<string>> _suggestedByHost = [];
+    private readonly HashSet<string> _suggesting = [];
+    private int _tagNonce;
+    private string? _tagProblem, _tagMember;
+
+    private IReadOnlyList<string> SuggestedFor(MemberView view)
+    {
+        if (view.HostId is not { } host) return [];
+        if (_suggestedByHost.TryGetValue(host, out var known)) return known;
+        if (_suggesting.Add(host))
+            _ = Task.Run(async () =>
+            {
+                var tags = await Groups.SuggestTagsAsync(host);
+                _suggestedByHost[host] = tags;
+                await InvokeAsync(StateHasChanged);
+            });
+        return [];
+    }
+
+    // Writes the member's tags into the group file at once: its own lines only.
+    private void SaveTags(MemberView view, IReadOnlyList<string> tags)
+    {
+        var err = Groups.SetMemberTags(State.Key, view, tags);
+        (_tagProblem, _tagMember) = (err, err is null ? null : MemberKey(view));
+        if (err is not null) _tagNonce++;
+    }
 
     private static string MemberKey(MemberView view) => $"{view.Member.Profile}@{view.Member.Machine}";
 

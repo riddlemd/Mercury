@@ -1,0 +1,111 @@
+@using Mercury.Core.Groups
+@inject IJSRuntime JS
+
+@* The tag box of a group member: chips with a remove button, a text box (Enter or a comma adds what is typed; the menu below
+   lists the known tags that match, by category), and the tags the member's machine suggests as one-click chips. All the
+   rules (what typing, Enter, commas and Backspace do) live in Core TagEditorState; this only draws it. *@
+<div class="tag-editor" data-tag-editor="@Name">
+  <div class="tag-box" @onclick="FocusInputAsync">
+    @foreach (var tag in _state.Tags)
+    {
+      <span class="tag-pill tag-chip" data-tag="@tag" data-cat="@Cat(tag)">@tag<button type="button" class="tag-x" data-action="remove-tag" aria-label="@($"Remove tag {tag}")" @onclick="() => RemoveAsync(tag)" @onclick:stopPropagation>×</button></span>
+    }
+    <input @key="_generation" @ref="_input" class="tag-input" data-field="tag-input" type="text" autocomplete="off" spellcheck="false"
+           aria-label="Add a tag" placeholder="@(_state.Tags.Count == 0 ? "Add a tag: linux, arm64, docker…" : "")" value="@_state.Text"
+           @oninput="OnInputAsync" @onkeydown="OnKeyAsync" @onfocus="() => _open = true" @onblur="() => _open = false" />
+  </div>
+  @if (_open && _state.Completions.Count > 0)
+  {
+    <div class="tag-menu" role="listbox" data-role="tag-menu" aria-label="Known tags">
+      @foreach (var group in _state.Completions.GroupBy(t => t.Category))
+      {
+        <div class="tag-menu-group" data-cat="@Cat(group.First().Tag)">
+          <span class="tag-menu-head">@MemberTags.CategoryName(group.Key)</span>
+          @foreach (var info in group)
+          {
+            <button type="button" role="option" class="tag-option" data-tag-option="@info.Tag" @onmousedown:preventDefault @onclick="() => PickAsync(info.Tag)">
+              <span class="tag-pill" data-cat="@Cat(info.Tag)">@info.Tag</span><span class="tag-hint">@info.Hint</span>
+            </button>
+          }
+        </div>
+      }
+    </div>
+  }
+  @if (_state.Remaining(Suggested) is { Count: > 0 } offer)
+  {
+    <div class="tag-suggest" data-role="tag-suggestions">
+      <span class="tag-suggest-label">Suggested for this machine</span>
+      @foreach (var tag in offer)
+      {
+        <button type="button" class="tag-pill tag-suggested" data-suggested="@tag" data-cat="@Cat(tag)" title="@($"Add {tag}")" @onclick="() => PickAsync(tag)">+ @tag</button>
+      }
+    </div>
+  }
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<string> Tags { get; set; } = [];
+    [Parameter] public EventCallback<IReadOnlyList<string>> TagsChanged { get; set; }
+    [Parameter] public IReadOnlyList<string> Suggested { get; set; } = [];
+    [Parameter] public string Name { get; set; } = "";
+
+    private TagEditorState _state = new([]);
+    private IReadOnlyList<string>? _seen;
+    private ElementReference _input;
+    private int _generation;
+    private bool _open, _focusNext;
+
+    private static string Cat(string tag) => MemberTags.CategoryOf(tag).ToString().ToLowerInvariant();
+
+    protected override void OnParametersSet()
+    {
+        // The parent's list moved (the file was re-read): follow it, keeping what is being typed.
+        if (_seen is not null && _seen.SequenceEqual(Tags)) return;
+        _seen = Tags;
+        var typed = _state.Text;
+        _state = new TagEditorState(Tags);
+        _state.Typed(typed);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_focusNext) return;
+        _focusNext = false;
+        try { await _input.FocusAsync(); } catch (Exception e) when (e is JSException or InvalidOperationException) { }
+    }
+
+    private async Task FocusInputAsync()
+    {
+        try { await _input.FocusAsync(); } catch (Exception e) when (e is JSException or InvalidOperationException) { }
+    }
+
+    // A comma or Enter changes what the box holds, so the box is made again (a rendered value that did not change would not reach the page).
+    private Task Changed(bool refocus)
+    {
+        _seen = [.. _state.Tags];
+        if (refocus) { _generation++; _focusNext = true; }
+        return TagsChanged.InvokeAsync(_state.Tags);
+    }
+
+    private async Task OnInputAsync(ChangeEventArgs e)
+    {
+        if (_state.Typed(e.Value?.ToString() ?? "")) await Changed(refocus: true);
+    }
+
+    private async Task OnKeyAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") { if (_state.Commit()) await Changed(refocus: true); else { _generation++; _focusNext = true; } }
+        else if (e.Key == "Backspace") { if (_state.Backspace()) await Changed(refocus: false); }
+        else if (e.Key == "Escape") _open = false;
+    }
+
+    private async Task PickAsync(string tag)
+    {
+        if (_state.Add(tag)) await Changed(refocus: false);
+    }
+
+    private async Task RemoveAsync(string tag)
+    {
+        if (_state.Remove(tag)) await Changed(refocus: false);
+    }
+}
