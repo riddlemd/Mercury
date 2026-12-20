@@ -33,7 +33,6 @@
     private readonly Dictionary<string, int> _rev = [];
     private bool _confirmClearColors;
     private bool _newGroup;
-    private string? _tpl;
 
     private static readonly string s_riftway = MachineStatus.CleanVersion(typeof(Riftway.RiftwayApp).Assembly
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion);
@@ -174,15 +173,13 @@
 
     private static T Pick<T>(ChangeEventArgs e, T fallback) where T : struct, Enum => Enum.TryParse<T>(Text(e), out var v) ? v : fallback;
 
-    // The default rules: a markdown box with a live preview (placeholders filled with sample text) and Reset to the built-in text.
+    // The default rules: a markdown box and Reset to the built-in text.
     private RenderFragment RulesTemplate(CollabDefaults c) =>
         @<div class="collab-template" data-template>
           <textarea @key='Rev("collab-rules-template")' data-field="rules-template" rows="16" spellcheck="false" aria-label="Rules template" value="@c.Template"
-                    @oninput="e => _tpl = Text(e)"
-                    @onchange='e => { _tpl = null; SaveCollab("collab-rules-template", d => d with { RulesTemplate = Text(e)?.Trim() == GroupTemplates.DefaultRules.Trim() ? "" : Text(e) ?? string.Empty }); }'></textarea>
-          <div class="markdown gs-preview" data-template-preview>@((MarkupString)MarkdownRenderer.ToHtml(GroupTemplates.Render(_tpl ?? c.Template, "Example", "the group's goal", "owner/name", ["Member A", "Member B"])))</div>
+                    @onchange='e => { SaveCollab("collab-rules-template", d => d with { RulesTemplate = Text(e)?.Trim() == GroupTemplates.DefaultRules.Trim() ? "" : Text(e) ?? string.Empty }); }'></textarea>
           <div class="gs-actions">
-            <button class="btn" type="button" data-action="reset-template" disabled="@(string.IsNullOrWhiteSpace(c.RulesTemplate))" @onclick='() => { _tpl = null; SaveCollab("collab-rules-template", d => d with { RulesTemplate = string.Empty }); }'>Reset to built-in</button>
+            <button class="btn" type="button" data-action="reset-template" disabled="@(string.IsNullOrWhiteSpace(c.RulesTemplate))" @onclick='() => { SaveCollab("collab-rules-template", d => d with { RulesTemplate = string.Empty }); }'>Reset to built-in</button>
           </div>
         </div>;
 

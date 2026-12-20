@@ -1573,10 +1573,9 @@ span.group-repo { color: var(--muted-foreground); }
 .gs-msg { font-size: 12.5px; }
 .gs-msg.ok { color: var(--success); }
 .gs-msg.bad { color: var(--destructive); }
-.gs-rules-edit { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.gs-rules-edit { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .gs-rules-edit textarea, .collab-template textarea { width: 100%; min-height: 260px; resize: vertical; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12.5px; line-height: 1.45; box-sizing: border-box; }
-.gs-preview { min-width: 0; max-height: 360px; overflow: auto; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); }
-.collab-template { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.collab-template { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .collab-template .gs-actions { grid-column: 1 / -1; margin-top: 0; }
 .gs-soul-chip { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: var(--muted); color: var(--muted-foreground); }
 .gs-soul-chip.current { color: var(--success); }
@@ -1588,7 +1587,6 @@ span.group-repo { color: var(--muted-foreground); }
 .approval-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
 .approval-picker label.inline { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
 .conn-restart { display: flex; align-items: center; gap: 6px; margin: 6px 0; font-size: 13px; }
-@media (max-width: 900px) { .gs-rules-edit, .collab-template { grid-template-columns: minmax(0, 1fr); } }
 
 /* ---- bridge steps: one row per call a tool_call ran */
 .tool-sub { padding: 6px 0 2px; border-top: 1px solid var(--border); }

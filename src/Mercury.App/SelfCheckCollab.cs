@@ -103,6 +103,8 @@ internal static class SelfCheckCollab
         await Q(Click($"{Pane}[data-action=reset-rules]"), null, 1).ConfigureAwait(false);
         var reset = await Q($"document.querySelector('{Pane}[data-field=rules]')?.value ?? ''", v => v.Contains("How to work together", StringComparison.Ordinal), 100).ConfigureAwait(false);
         check(reset.Contains("# Collaboration group: Studio", StringComparison.Ordinal) && !reset.Contains("collab-options", StringComparison.Ordinal), "Reset to default fills the rules from the template with the group's own name, without the options block");
+        var rulesPreview = await Q($"document.querySelectorAll('{Pane}[data-gs-panel=rules] .markdown').length + ''", null, 1).ConfigureAwait(false);
+        check(rulesPreview == "0", $"the group's rules are a markdown box only, with no rendered preview beside it ({rulesPreview})");
         await Q(Click($"{Pane}[data-action=save-rules]"), null, 1).ConfigureAwait(false);
         await Q($"document.querySelector('{Pane}[data-gs-msg=rules]')?.textContent ?? ''", v => v.StartsWith("Saved", StringComparison.Ordinal), 100).ConfigureAwait(false);
         var saved = await File.ReadAllTextAsync(groupFile).ConfigureAwait(false);
@@ -197,6 +199,8 @@ internal static class SelfCheckCollab
         var template = await Q("document.querySelector('[data-template] textarea')?.value ?? ''", v => v.Length > 0, 50).ConfigureAwait(false);
         check(bind == nameof(PeerBindMode.Tailscale) && template.Contains("How to work together", StringComparison.Ordinal) && !template.Contains("/Users/", StringComparison.Ordinal),
             $"peer links default to Tailscale only and the rules template starts as the built-in rules ('{bind}')");
+        var templatePreview = await Q("document.querySelectorAll('[data-template] .markdown').length + ''", null, 1).ConfigureAwait(false);
+        check(templatePreview == "0", $"the rules template is a markdown box only, with no rendered preview beside it ({templatePreview})");
         await Q("(() => { const s = document.querySelector('[data-row=collab-peer-bind] select'); s.value = 'AllNetworks'; s.dispatchEvent(new Event('change', { bubbles: true })); return 'ok'; })()", null, 1).ConfigureAwait(false);
         await Task.Delay(300).ConfigureAwait(false);
         var bound = layout.Layout.Collab.PeerBind;

@@ -90,7 +90,6 @@
             <p class="setting-note gs-note">The markdown above <code>## Board</code> in the group's file. Members' instructions carry it between <code>collab-group</code> markers. The Group options block is added after it when you save.</p>
             <div class="gs-rules-edit">
               <textarea data-field="rules" rows="14" spellcheck="false" aria-label="Rules" @bind="_rules" @bind:event="oninput"></textarea>
-              <div class="markdown gs-preview" data-rules-preview>@((MarkupString)MarkdownRenderer.ToHtml(GroupRules.Compose(_rules, group.Options)))</div>
             </div>
             <div class="gs-actions">
               <button class="btn primary" type="button" data-action="save-rules" disabled="@(!RulesDirty(group))" @onclick="SaveRules">Save rules</button>
