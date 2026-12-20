@@ -54,6 +54,10 @@ public sealed class ChatsService : IAsyncDisposable
     /// <summary>This machine's Hermes update routes (version check, update); a new one with each connection, null until connected.</summary>
     public Mercury.Core.Updates.HermesUpdateClient? Updates { get; private set; }
 
+    /// <summary>This machine's dashboard REST client (a remote's token, or this device's per-profile tickets); null until
+    /// connected. Replaced on reconnect: take it per use.</summary>
+    public IRestClient? Rest => _http;
+
     /// <summary>An agent was created, renamed or deleted: the panel re-lists this machine's agents.</summary>
     public Task ReloadAgentsAsync() => Catalog?.LoadAsync(_stop.Token) ?? Task.CompletedTask;
 

@@ -1476,3 +1476,60 @@ span.group-repo { color: var(--muted-foreground); }
 .group-add-mode { display: flex; gap: 18px; margin-top: 4px; }
 .agents-dialog label.inline { flex-direction: row; align-items: center; gap: 6px; margin-top: 0; }
 .group-add-dialog .hint code { font-size: 11.5px; }
+
+/* ---- Group connections ---- */
+.group-connections { margin-top: 4px; }
+.group-connections .group-section-head h3:focus { outline: 0; }
+.group-connections .conn-link-all { margin-left: auto; height: 28px; font-size: 12.5px; }
+.conn-note, .conn-empty { margin: 4px 0; font-size: 12.5px; }
+.conn-summary { margin: 2px 0 8px; font-size: 12.5px; }
+.conn-summary.ok { color: var(--success); }
+.conn-pairs { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.conn-pair { padding: 4px 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--card); }
+.conn-link { display: grid; grid-template-columns: auto minmax(0, max-content) auto minmax(0, 1fr) auto; align-items: center; column-gap: 8px; min-height: 30px; font-size: 12.5px; }
+.conn-link + .conn-link { border-top: 1px solid var(--border); }
+.conn-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted-foreground); }
+.conn-dot.linked { background: var(--success); }
+.conn-dot.broken { background: var(--destructive); }
+.conn-dot.notready { background: var(--warning); }
+.conn-dir { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; }
+.conn-arrow { color: var(--muted-foreground); font-weight: 400; }
+.conn-status { white-space: nowrap; color: var(--muted-foreground); }
+.conn-status.linked { color: var(--success); }
+.conn-status.broken { color: var(--destructive); }
+.conn-status.notready { color: var(--warning); }
+.conn-reason { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted-foreground); }
+.conn-actions { display: flex; gap: 2px; justify-self: end; }
+.conn-actions .btn { height: 24px; padding: 0 8px; font-size: 12px; }
+.conn-actions .btn:disabled { opacity: .5; cursor: default; }
+.conn-test, .conn-inline-confirm { grid-column: 2 / -1; margin: 0 0 6px; font-size: 12px; }
+.conn-test.ok { color: var(--success); }
+.conn-test.bad { color: var(--destructive); }
+.conn-inline-confirm { display: flex; align-items: center; gap: 8px; }
+.conn-inline-confirm span { flex: 1 1 auto; color: var(--muted-foreground); }
+.conn-inline-confirm .btn { height: 26px; font-size: 12px; }
+.conn-blocked { margin: 8px 0 0; padding-left: 18px; font-size: 12px; color: var(--warning); }
+.conn-confirm { margin-top: 10px; padding: 10px 14px; border: 1px solid var(--ring); border-radius: 9px; background: var(--card); font-size: 12.5px; }
+.conn-confirm-head { margin: 0 0 8px; }
+.conn-machine { margin: 6px 0; }
+.conn-machine ul { margin: 3px 0 0; padding-left: 18px; color: var(--muted-foreground); }
+.conn-machine li { margin: 2px 0; }
+.conn-warn { margin: 8px 0 0; color: var(--warning); }
+.conn-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.conn-buttons .btn { height: 30px; }
+.conn-run { margin: 10px 0 0; padding: 0; list-style: none; font-size: 12.5px; }
+.conn-run li { display: flex; align-items: baseline; gap: 8px; margin: 3px 0; color: var(--muted-foreground); }
+.conn-run li[data-state=done], .conn-run li[data-state=running] { color: var(--foreground); }
+.conn-step-dot { flex: none; width: 8px; height: 8px; border: 1.5px solid var(--muted-foreground); border-radius: 50%; }
+.conn-run li[data-state=running] .conn-step-dot { border-color: var(--warning); border-top-color: transparent; animation: conn-spin .8s linear infinite; }
+.conn-run li[data-state=done] .conn-step-dot { border-color: var(--success); background: var(--success); }
+.conn-run li[data-state=failed] .conn-step-dot { border-color: var(--destructive); background: var(--destructive); }
+.conn-run li[data-state=skipped] { opacity: .55; }
+.conn-step-detail { color: var(--destructive); }
+.conn-result { margin: 8px 0 0; font-size: 12.5px; }
+.conn-result.ok { color: var(--success); }
+.conn-result.bad { color: var(--destructive); }
+@keyframes conn-spin { to { transform: rotate(360deg); } }
+.group-not-linked { grid-column: 1 / -1; margin: 0; font-size: 12px; }
+.group-not-linked button { padding: 0; border: 0; background: none; color: var(--warning); font: inherit; cursor: pointer; }
+.group-not-linked button:hover { text-decoration: underline; }

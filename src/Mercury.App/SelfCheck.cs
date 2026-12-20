@@ -848,6 +848,8 @@ internal static class SelfCheck
         // unreachable member is refused (nothing is sent anywhere). Clearing the setting hides the feature again.
         if (pool?.Hosts[0].Chats?.Catalog?.Profiles.FirstOrDefault()?.Profile.Name is { } localAgent)
         {
+            var connections = SelfCheckConnections.World(localAgent);
+            GroupConnectionsService.CheckWorld = connections;
             var groupsDir = Path.Combine(Path.GetTempPath(), $"mercury-groups-check-{Environment.ProcessId}");
             Directory.CreateDirectory(groupsDir);
             await File.WriteAllTextAsync(Path.Combine(groupsDir, "studio.md"),
@@ -887,6 +889,8 @@ internal static class SelfCheck
                 var refused = await Js("document.querySelector('.tabpane.active .group-composer-problem')?.textContent ?? ''", v => v.Length > 0, 50).ConfigureAwait(false);
                 Check(refused.Contains("not connected in Mercury", StringComparison.Ordinal) && tabs.Tabs.All(t => t.Profile != "scribe"),
                     $"a message to a member Mercury can't reach is refused and goes nowhere ('{refused}')");
+                await SelfCheckConnections.RunAsync(window, connections, localAgent, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+
 
                 // Add member / Remove from group on this temp file. The dialog is filled in and read but never submitted:
                 // a submit would create an agent on a real machine, so the check asserts the request it WOULD send instead.
@@ -965,6 +969,7 @@ internal static class SelfCheck
             }
             finally
             {
+                GroupConnectionsService.CheckWorld = null;
                 layout.Update(l => l with { GroupsFolder = "" });
                 var sectionGone = await Js("document.querySelector('[data-groups]') ? 'shown' : 'hidden'", v => v == "hidden", 50).ConfigureAwait(false);
                 Check(sectionGone == "hidden", "with the groups folder cleared the Groups section is gone");

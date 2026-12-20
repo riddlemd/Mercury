@@ -1,5 +1,8 @@
+@implements IDisposable
 @using Mercury.Core.Groups
 @inject GroupsService Groups
+@inject GroupConnectionsService Connections
+@inject Mercury.Core.Tabs.TabStore Tabs
 
 @* Message one member: the text goes into that member's Bot Chat as the person's own message (the same send as typing there),
    and the member answers there. "All members" is a later step and shows disabled. *@
@@ -17,6 +20,13 @@
   <textarea data-group-input rows="2" placeholder="@Placeholder" aria-label="Message" @bind="_text" @bind:event="oninput"></textarea>
   <button class="btn primary" type="submit" data-group-send disabled="@(_sending || string.IsNullOrWhiteSpace(_text))">@(_sending ? "Sending…" : "Send")</button>
   @if (_problem is { } problem) { <p class="group-problem group-composer-problem" role="alert">@problem</p> }
+  @if (Chosen is { } chosen && GroupKey is { } groupKey && !Connections.MemberLinked(groupKey, chosen))
+  {
+    <p class="group-not-linked" data-not-linked>
+      <button type="button" data-action="show-connections" title="@($"{chosen.Member.Machine} isn't linked to every other machine of the group: members there can't all message each other")"
+              @onclick="() => Connections.RequestShow(groupKey)">Not linked — Set up connections</button>
+    </p>
+  }
 </form>
 
 @code {
@@ -27,6 +37,14 @@
     private string _text = "";
     private bool _sending;
     private string? _problem;
+
+    private string? GroupKey => Tabs.Find(GroupTabId)?.Group;
+
+    protected override void OnInitialized() => Connections.Changed += OnConnections;
+
+    private void OnConnections() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Connections.Changed -= OnConnections;
 
     private MemberView? Chosen => Members.FirstOrDefault(m => m.Member.Profile == _to) ?? Members.FirstOrDefault();
 

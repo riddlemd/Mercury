@@ -34,6 +34,8 @@ if (!options.Ephemeral)
     ChatTrace.Sink = ChatTrace.FileSink(Path.Combine(Path.GetDirectoryName(layoutPath)!, "chat-trace.log"));
     // One line per step of a Hermes update (start answer, phases, waits, escalate, cancel, give-up, receipt): machine id and counts only.
     UpdateLog.Sink = UpdateLog.FileSink(Path.Combine(Path.GetDirectoryName(layoutPath)!, "update.log"));
+    // One line per step of a peer link, unlink or test (machine, step, outcome): never a key.
+    Mercury.Core.Peers.PeerLog.Sink = Mercury.Core.Peers.PeerLog.FileSink(Path.Combine(Path.GetDirectoryName(layoutPath)!, "peer-links.log"));
 }
 foreach (var session in options.Open) tabs.OpenSession(session, session.SessionId);
 
@@ -73,6 +75,8 @@ services.AddSingleton(sp => new Mercury.Core.CommandCenter.CommandPaletteState(
 services.AddSingleton(sp => new ChatWindows(sp, tabs, sp.GetRequiredService<ChatHub>(), options.Headless));
 // Collaboration groups (docs/collab-groups.md): the groups folder is a setting in layout.json; empty keeps the feature off.
 services.AddSingleton(sp => new GroupsService(sp.GetRequiredService<GatewayPool>(), layout, tabs, sp.GetRequiredService<ChatHub>(), sp.GetRequiredService<ChatWindows>()));
+// Peer links between a group's machines (docs/peer-links-protocol.md): read when a group's Connections section shows.
+services.AddSingleton(sp => new GroupConnectionsService(sp.GetRequiredService<GatewayPool>()));
 var provider = services.BuildServiceProvider();
 var gateway = provider.GetRequiredService<GatewayService>();
 var chats = provider.GetRequiredService<ChatsService>();

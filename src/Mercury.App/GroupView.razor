@@ -90,6 +90,7 @@ else
       }
       @if (_removeProblem is { } removeProblem) { <p class="group-problem" role="alert">@removeProblem</p> }
       @if (_chatProblem is { } chatProblem) { <p class="group-problem" role="alert">@chatProblem</p> }
+      <GroupConnections Group="state" />
 
       <section class="group-board" aria-label="Board">
         <div class="group-section-head">

@@ -1,0 +1,193 @@
+@implements IDisposable
+@using Mercury.Core.Peers
+@inject GroupConnectionsService Connections
+
+@* Peer links between the group's machines (docs/peer-links-protocol.md): whether bots on each machine can message the
+   others' bots, why not in plain words, one confirmed action that links every pair both ways, and per link Test / Unlink. *@
+<section class="group-connections" data-connections aria-label="Connections">
+  <div class="group-section-head">
+    <h3 tabindex="-1" @ref="_heading" class="@(_flash ? "group-flash" : "")">Connections</h3>
+    @if (S.Reading) { <span class="muted group-loading" data-connections-reading>Checking machines…</span> }
+    @if (S.Read && !S.Running && !S.Confirming && S.Plan.Steps.Count > 0)
+    {
+      <button class="btn primary conn-link-all" data-action="link-machines" @onclick="() => Connections.AskConfirm(Group.Key)">Link machines</button>
+    }
+    else
+    {
+      <button class="btn quiet" data-action="connections-refresh" disabled="@(S.Reading || S.Running)" @onclick="Refresh">Check again</button>
+    }
+  </div>
+
+  @foreach (var note in S.Unplaced) { <p class="conn-note muted">@note</p> }
+  @if (S.Machines.Count < 2)
+  {
+    <p class="muted conn-empty">@(S.Machines.Count == 1 ? "Every member Mercury can place runs on one machine: nothing to link." : "No member runs on a machine Mercury is connected to.")</p>
+  }
+  else if (!S.Read)
+  {
+    <p class="muted conn-empty">Reading each machine's peer links…</p>
+  }
+  else
+  {
+    @* After a run the result line says it; the summary would repeat it. *@
+    @if (S.Plan.AllLinked && S.Result is null) { <p class="conn-summary ok" data-connections-summary>Every machine can reach every other one.</p> }
+    <ul class="conn-pairs">
+      @foreach (var (a, b) in Pairs)
+      {
+        <li class="conn-pair">
+          @foreach (var (from, to) in new[] { (a, b), (b, a) })
+          {
+            @if (S.Plan.Link(from.HostId, to.HostId) is { } link)
+            {
+              var key = ConnectionsState.LinkKey(from.HostId, to.HostId);
+              var status = Css(link.Status);
+              <div class="conn-link" data-link="@key" data-status="@status">
+                <i class="conn-dot @status" aria-hidden="true"></i>
+                <span class="conn-dir">@from.Label <span class="conn-arrow" aria-label="to">→</span> @to.Label</span>
+                <span class="conn-status @status">@link.Label</span>
+                @if (link.Reasons.Count > 0)
+                {
+                  <span class="conn-reason" title="@string.Join("\n", link.Reasons)">@link.Reasons[0]@(link.Reasons.Count > 1 ? $" (+{link.Reasons.Count - 1})" : "")</span>
+                }
+                <span class="conn-actions">
+                  @if (link.Status != LinkStatus.Offline)
+                  {
+                    <button class="btn quiet" data-action="test-link" disabled="@(S.Testing.Contains(key) || S.Running)"
+                            title="Reads @to.Label's Bot Chat lookup the way @from.Label's bots would (sends nothing)" @onclick="() => Test(from.HostId, to.HostId)">@(S.Testing.Contains(key) ? "Testing…" : "Test")</button>
+                  }
+                  @if (link.HasEntry && link.Status != LinkStatus.Offline)
+                  {
+                    <button class="btn quiet" data-action="unlink" disabled="@S.Running" @onclick="() => Connections.AskUnlink(Group.Key, key)">Unlink</button>
+                  }
+                </span>
+                @if (S.Unlinking == key)
+                {
+                  <div class="conn-inline-confirm" data-unlink-confirm>
+                    <span>Remove @from.Label's link to @to.Label? Its bots can no longer message @to.Label's.</span>
+                    <button class="btn" data-action="cancel-unlink" @onclick="() => Connections.AskUnlink(Group.Key, null)">Cancel</button>
+                    <button class="btn danger" data-action="confirm-unlink" @onclick="() => Unlink(from.HostId, to.HostId)">Unlink</button>
+                  </div>
+                }
+                @if (S.Tests.GetValueOrDefault(key) is { } test)
+                {
+                  <div class="conn-test @(test.Outcome == PeerTestOutcome.Works ? "ok" : "bad")" data-test="@test.Outcome">@test.Text</div>
+                }
+              </div>
+            }
+          }
+        </li>
+      }
+    </ul>
+    @if (S.Plan.Blocked.Count > 0 && !S.Plan.AllLinked)
+    {
+      <ul class="conn-blocked">@foreach (var why in S.Plan.Blocked) { <li>@why</li> }</ul>
+    }
+  }
+
+  @if (S.Confirming)
+  {
+    <div class="conn-confirm" data-connections-confirm role="group" aria-label="Confirm linking">
+      <p class="conn-confirm-head"><b>Link machines</b> makes these changes. Keys are copied from machine to machine by Mercury and never shown.</p>
+      @foreach (var machine in S.Plan.Steps.GroupBy(s => s.Machine))
+      {
+        <div class="conn-machine" data-confirm-machine="@machine.Key">
+          <b>@machine.Key</b>
+          <ul>@foreach (var step in machine) { <li data-step-kind="@step.Kind">@step.Text</li> }</ul>
+        </div>
+      }
+      @if (S.Plan.Steps.Any(s => s.Kind == PeerStepKind.RestartGateway))
+      {
+        <p class="conn-warn">A gateway restart stops whatever that machine's agents are doing right now; Mercury reconnects on its own.</p>
+      }
+      <div class="conn-buttons">
+        <button class="btn" data-action="cancel-link" @onclick="() => Connections.CancelConfirm(Group.Key)">Cancel</button>
+        <button class="btn primary" data-action="confirm-link" @onclick="Link">Link</button>
+      </div>
+    </div>
+  }
+
+  @if (S.Run is { } run)
+  {
+    <ol class="conn-run" data-connections-run>
+      @foreach (var p in run)
+      {
+        <li data-state="@p.State.ToString().ToLowerInvariant()"><i class="conn-step-dot" aria-hidden="true"></i><span><b>@p.Step.Machine</b>: @p.Step.Text</span>@if (p.Detail is { } d) { <span class="conn-step-detail">@d</span> }</li>
+      }
+    </ol>
+    @if (S.Result is { } result)
+    {
+      <p class="conn-result @(result.Ok && result.Verified?.AllLinked == true ? "ok" : "bad")" data-connections-result>@ResultText(result)</p>
+    }
+  }
+  @if (S.Problem is { } problem && S.Result is null) { <p class="group-problem" role="alert">@problem</p> }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public GroupState Group { get; set; } = default!;
+
+    private ElementReference _heading;
+    private bool _flash;
+    private bool _focus;
+
+    private ConnectionsState S => Connections.Get(Group.Key);
+
+    private IEnumerable<(PeerMachine, PeerMachine)> Pairs =>
+        S.Machines.SelectMany((a, i) => S.Machines.Skip(i + 1).Select(b => (a, b)));
+
+    private static string Css(LinkStatus status) => status switch
+    {
+        LinkStatus.Linked => "linked",
+        LinkStatus.Offline => "offline",
+        LinkStatus.NotReady => "notready",
+        _ => "broken",
+    };
+
+    private static string ResultText(PeerRunResult result)
+    {
+        if (result.Verified is not { } plan) return result.Problem ?? "Done, but Mercury couldn't read the machines back to check.";
+        var working = plan.Links.Count(l => l.Status == LinkStatus.Linked);
+        var check = plan.AllLinked ? $"Checked: all {plan.Links.Count} links work." : $"Checked: {working} of {plan.Links.Count} links work.";
+        return result.Ok ? check : $"Stopped: {result.Problem}. {check}";
+    }
+
+    protected override void OnInitialized()
+    {
+        Connections.Changed += OnChanged;
+        Connections.ShowRequested += OnShow;
+    }
+
+    protected override void OnParametersSet() => Connections.Observe(Group);
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    private void OnShow(string key)
+    {
+        if (key != Group.Key) return;
+        InvokeAsync(() => { _focus = _flash = true; StateHasChanged(); });
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_focus) return;
+        _focus = false;
+        // Focusing the heading scrolls it into view; the flash says where to look.
+        await _heading.FocusAsync();
+        await Task.Delay(1800);
+        _flash = false;
+        StateHasChanged();
+    }
+
+    private Task Refresh() => Connections.RefreshAsync(Group);
+
+    private Task Link() => Connections.LinkAsync(Group);
+
+    private Task Unlink(string from, string to) => Connections.UnlinkAsync(Group, from, to);
+
+    private Task Test(string from, string to) => Connections.TestAsync(Group, from, to);
+
+    public void Dispose()
+    {
+        Connections.Changed -= OnChanged;
+        Connections.ShowRequested -= OnShow;
+    }
+}

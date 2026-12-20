@@ -7,7 +7,8 @@ each member is doing, the shared board, what the members said to each other, and
 
 Nothing here talks to Hermes except what Mercury already does: it reads each member's Bot Chat through the normal
 transcript call and sends through the normal Bot Chat send. It writes a group file in exactly two cases, both a click of
-the person's: **Add member** and **Remove from group** (below). Everything else in the file is left byte for byte.
+the person's: **Add member** and **Remove from group** (below). Everything else in the file is left byte for byte. The one
+place it changes Hermes settings is **Connections** (below), and only after an in-page confirm that lists every change.
 
 ## The setting
 
@@ -143,6 +144,28 @@ deleted and keeps its chats." Confirming deletes that member's lines from `membe
 section stays for the people to tidy, and the agent, its SOUL (and any group block in it) are untouched. The last member
 can't be removed (a group needs one).
 
+* **Connections** (under the member strip): whether bots on each member machine can message the bots on every other one
+  over a Hermes peer link (`hermes peer`, what `message_agent` uses for a `<peer>/<agent>` target). One row per direction
+  (`Laptop → Tower`) with a plain status (Linked, Not linked, Wrong address, Key missing, Key refused, Not ready, Offline)
+  and its reasons (the first shown, all in the tooltip). Members on a machine Mercury doesn't know are listed apart.
+  Each machine is read when the section shows and when a machine connects or drops, never on a timer.
+  * **Link machines** opens an in-page confirm listing every change per machine (no key value is ever shown), then runs
+    them with progress and re-reads every machine to show the checked result. A target machine that has no API server key
+    gets one, one that listens only on itself is opened (`API_SERVER_HOST=0.0.0.0`), member agents get the machine's key in
+    their own `.env`, and that machine's gateway is restarted (the confirm warns that running work is interrupted); each
+    sender gets `bot_peers.<peer>` and `HERMES_PEER_<PEER>_KEY` in its root profile. A target that is set to listen but
+    doesn't answer, or whose address Mercury can't tell, is listed as blocked instead of guessed at.
+  * **Test** (per direction) does, from this Mac, the read `hermes peer` does first: the stored address's `/health`, then
+    the Bot Chat lookup with the stored key for each member agent. Nothing is sent. A refused key marks the direction
+    *Key refused* so the next Link stores the key again.
+  * **Unlink** (per direction, confirmed in place) removes the sender's `bot_peers` entry and stored key; nothing on the
+    target changes and nothing restarts.
+  * The peer name is the peer part of the members' `reach` (`tower/scribe-bot` → `tower`), else the machine label in lower
+    case. Protocol, routes and why: `docs/peer-links-protocol.md`. Each step is logged (machine, step, outcome; never a
+    value) to `peer-links.log` in Mercury's data folder.
+* **Composer hint**: when the chosen member's machine isn't linked to every other machine, a small **Not linked — Set up
+  connections** link under the box brings the Connections section into view.
+
 ## Where the code is
 
 `Mercury.Core/Groups/`: `GroupFile.cs` (parser), `GroupStore.cs` (folder + watcher, debounced, no polling),
@@ -153,3 +176,7 @@ instructions block, `MemberAddition` = create/save instructions then write).
 `GroupConversation.razor`, `GroupComposerView.razor`, `GroupAddMember.razor` (the Add member dialog; its progress card is
 the shared `CreationProgress.razor` the Agents page also uses) (the tab). The tab is a `ChatTab` with `Group` set and no session
 (`TabStore.OpenGroup`); `ChatHub` never makes a chat session for it.
+Peer links: `Mercury.Core/Peers/` (`PeerModel.cs` names and settings, `PeerPlanner.cs` statuses and the plan,
+`PeerStateReader.cs` reads + the HTTP probe, `PeerMachineApi.cs` dashboard routes, `PeerLinkExecutor.cs` link / unlink /
+test, `PeerConfigText.cs` raw config edit, `MemoryPeerMachine.cs` memory machines for tests and the self-check);
+`Mercury.App/GroupConnectionsService.cs` and `GroupConnections.razor`.
