@@ -3,7 +3,7 @@ using Mercury.Core.Updates;
 namespace Mercury.Core.Gateway;
 
 /// <summary>What the menu on a machine's header in the chats panel can do.</summary>
-public enum MachineAction { Update, CancelUpdate, Updating, NewChat, CopyUpdateCommand, CheckForUpdates, Reconnect, MachineSettings }
+public enum MachineAction { Update, UpdateNow, CancelUpdate, Updating, NewChat, CopyUpdateCommand, CheckForUpdates, Reconnect, MachineSettings }
 
 /// <summary>One menu row. A row that can't run now stays listed, disabled, with <see cref="Reason"/> as its tooltip.</summary>
 public sealed record MachineMenuItem(MachineAction Action, string Label, int Group, bool Enabled = true, string? Reason = null);
@@ -31,8 +31,14 @@ public static class MachineActions
         if (flow.Busy)
         {
             if (flow.Cancelling) items.Add(new(MachineAction.Updating, UpdateWording.Cancelling, 0, false));
-            else if (flow.Phase == UpdatePhase.WaitingForChats || flow.CanCancel) items.Add(new(MachineAction.CancelUpdate, UpdateWording.CancelUpdate, 0));
-            else items.Add(new(MachineAction.Updating, UpdateWording.Updating, 0, false, "Cancel isn't offered now."));
+            else
+            {
+                // Hermes pauses the update for running work: stop waiting (interrupts it), or cancel the update.
+                if (flow.Forcing) items.Add(new(MachineAction.Updating, UpdateWording.Forcing, 0, false));
+                else if (flow.Waiting) items.Add(new(MachineAction.UpdateNow, UpdateWording.UpdateNowMenu, 0));
+                if (flow.CanCancel) items.Add(new(MachineAction.CancelUpdate, UpdateWording.CancelUpdate, 0));
+                else if (!flow.Waiting) items.Add(new(MachineAction.Updating, UpdateWording.Updating, 0, false, "Cancel isn't offered now."));
+            }
         }
         else if (version.CanUpdate)
             items.Add(new(MachineAction.Update, UpdateLabel(version), 0, c.Online, c.Online ? null : offline));

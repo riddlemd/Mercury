@@ -37,6 +37,15 @@ public sealed class HermesUpdateClient(IRestClient http)
     public async Task<UpdateStart> StartAsync(CancellationToken ct = default) =>
         UpdateParse.Start(await http.SendAsync(HttpMethod.Post, "/api/hermes/update", new JsonObject(), null, ct).ConfigureAwait(false));
 
+    /// <summary>Stops an update's wait for idle and applies it now (<c>escalate</c>: Hermes desktop's "Stop active work &amp; update now");
+    /// the gateway answers 409 when nothing is waiting any more.</summary>
+    public async Task<UpdateStart> EscalateAsync(string? actionId, CancellationToken ct = default)
+    {
+        var body = new JsonObject { ["force"] = true, ["escalate"] = true };
+        if (actionId is not null) body["action_id"] = actionId;
+        return UpdateParse.Start(await http.SendAsync(HttpMethod.Post, "/api/hermes/update", body, null, ct).ConfigureAwait(false));
+    }
+
     /// <summary>Cancels the update before it has begun changing files; the gateway answers 409 after that.</summary>
     public async Task<UpdateCancel> CancelAsync(string? actionId, CancellationToken ct = default)
     {

@@ -76,45 +76,59 @@ public sealed record MachineVersionStatus(
     };
 }
 
-public enum UpdatePhase { None, Confirm, WaitingForChats, Updating, Reconnecting, Done, Failed, Cancelled }
+public enum UpdatePhase { None, Confirm, Updating, Reconnecting, Done, Failed, Cancelled }
 
 /// <summary>Where an update the person started stands.</summary>
 public sealed record UpdateFlowState(
     UpdatePhase Phase, int Running = 0, bool RunningAreChats = true, string? Progress = null, string? Error = null,
     string? Command = null, string? Note = null, string? Version = null, bool CanCancel = false, bool Cancelling = false,
-    int? WaitRemainingSeconds = null, bool WaitingForIdle = false)
+    int? WaitRemainingSeconds = null, bool WaitingForIdle = false, IReadOnlyList<ActiveWorkUnit>? Units = null, bool ConfirmingForce = false,
+    bool Forcing = false, bool Warnings = false, bool Unconfirmed = false)
 {
     public static readonly UpdateFlowState Idle = new(UpdatePhase.None);
 
     /// <summary>The machine is mid-update: its connection drops are the update, not an error.</summary>
-    public bool Busy => Phase is UpdatePhase.WaitingForChats or UpdatePhase.Updating or UpdatePhase.Reconnecting;
+    public bool Busy => Phase is UpdatePhase.Updating or UpdatePhase.Reconnecting;
 
-    /// <summary>Held for running work to finish: before the update starts (Mercury's own wait) or in the update's own pause.</summary>
-    public bool Waiting => Phase == UpdatePhase.WaitingForChats || (Phase == UpdatePhase.Updating && WaitingForIdle);
+    /// <summary>The gateway's own pause for running work to finish (<c>waiting_for_idle</c>). Mercury starts the update at once
+    /// and never waits itself; this is only what the gateway reports.</summary>
+    public bool Waiting => Phase == UpdatePhase.Updating && WaitingForIdle;
+
+    /// <summary>What the pause waits for (empty when nothing is reported).</summary>
+    public IReadOnlyList<ActiveWorkUnit> WaitUnits => Units ?? [];
+
+    /// <summary>The wait can be cut short (Hermes desktop's "Stop active work &amp; update now").</summary>
+    public bool CanForce => Waiting && !Forcing && !Cancelling;
 }
 
-/// <summary>How often the flow asks, and how long it waits (Hermes desktop: 1.5 s polls, 6 min for the update, 4 min for the gateway to return).</summary>
-public sealed record UpdateTimings(TimeSpan PollChats, TimeSpan PollStatus, TimeSpan ActionMax, TimeSpan ReturnMax)
+/// <summary>How often the flow asks, and how long it waits (Hermes desktop: 1.5 s polls, 6 min for the update, 4 min for the gateway to return; longer when the log announces a drain).</summary>
+public sealed record UpdateTimings(TimeSpan PollStatus, TimeSpan ActionMax, TimeSpan ReturnMax, TimeSpan DrainGrace)
 {
-    public static readonly UpdateTimings Default = new(TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(1500), TimeSpan.FromMinutes(6), TimeSpan.FromMinutes(4));
+    public static readonly UpdateTimings Default = new(TimeSpan.FromMilliseconds(1500), TimeSpan.FromMinutes(6), TimeSpan.FromMinutes(4), TimeSpan.FromMinutes(1));
 }
 
 /// <summary>
 /// One machine's Hermes version and its update. The version is read when the machine connects (and reconnects), never on
-/// a timer. An update runs: confirm → wait for the running chats to finish (<c>active-work</c>) → start (<c>POST
-/// /api/hermes/update</c>) → follow the update's status, treating the gateway going away as the restart it is
-/// (<see cref="UpdatePhase.Reconnecting"/>) → the receipt. Rules in <c>docs/gateway-updates-protocol.md</c>.
+/// a timer. An update runs: confirm → start at once (<c>POST /api/hermes/update</c>; Mercury never waits for idle itself: Hermes
+/// pauses the update for running work and reports it as <c>waiting_for_idle</c>, with an escalate to stop waiting) → follow the
+/// update's status, treating the gateway going away as the restart it is (<see cref="UpdatePhase.Reconnecting"/>) → the
+/// receipt. A follow that loses the machine for good doesn't call the update failed until the receipt and the version have
+/// had their say. Rules in <c>docs/gateway-updates-protocol.md</c>.
 /// </summary>
 public sealed class MachineUpdate(string id, string label, Func<HermesUpdateClient?> client, Func<TimeSpan, CancellationToken, Task>? delay = null, UpdateTimings? timings = null)
 {
     private readonly Func<TimeSpan, CancellationToken, Task> _delay = delay ?? Task.Delay;
     private readonly UpdateTimings _timings = timings ?? UpdateTimings.Default;
     private readonly object _gate = new();
-    private CancellationTokenSource? _wait;
     private HermesUpdateClient? _seen;
     private string? _actionId;
-    private bool _started;
     private bool _cancelAsked;
+    private bool _confirmForce;
+    private bool _forcing;
+    private string? _forceError;
+    private string? _preVersion;
+    private DateTimeOffset _startedAt;
+    private string? _logKey;
     private int _checkGen;
 
     public string Id { get; } = id;
@@ -132,15 +146,33 @@ public sealed class MachineUpdate(string id, string label, Func<HermesUpdateClie
     /// <summary>Raised on any thread when the version or the update's state changes.</summary>
     public event Action? Changed;
 
+    private void Log(string evt, string? detail = null) => UpdateLog.Write(Id, evt, detail);
+
     private void Set(MachineVersionStatus? version = null, UpdateFlowState? flow = null)
     {
+        string? logged = null;
         lock (_gate)
         {
             if (version is not null) Version = version;
-            if (flow is not null) Flow = flow;
+            if (flow is not null)
+            {
+                Flow = flow;
+                var key = FlowKey(flow);
+                if (key != _logKey) { _logKey = key; logged = key; }
+            }
         }
+        if (logged is not null) Log("flow", logged);
         Changed?.Invoke();
     }
+
+    // What a log line says about a flow state: the phase, what is waited for (counts and kinds, never titles), the result.
+    private static string FlowKey(UpdateFlowState flow) => flow.Phase switch
+    {
+        UpdatePhase.Updating when flow.Waiting => $"Updating waiting count={flow.Running} kinds={string.Join(',', flow.WaitUnits.Select(u => u.Kind).Distinct())}{(flow.Forcing ? " forcing" : "")}",
+        UpdatePhase.Done => $"Done version={flow.Version ?? "-"}{(flow.Warnings ? " warnings" : "")}",
+        UpdatePhase.Failed or UpdatePhase.Cancelled => $"{flow.Phase} {(flow.Unconfirmed ? "unconfirmed " : "")}reason={flow.Error}",
+        _ => flow.Phase.ToString(),
+    };
 
     /// <summary>The machine's connection or client may have changed: a new client (a (re)connect) is checked once. While an
     /// update runs <see cref="CheckAsync"/> holds back (its restart is the reconnect) and the update re-reads the version itself.</summary>
@@ -180,6 +212,8 @@ public sealed class MachineUpdate(string id, string label, Func<HermesUpdateClie
         }
         lock (_gate) { if (gen != _checkGen) return; }
         Set(status);
+        // The machine is reachable again after a follow that lost it: the receipt and the version say how it ended.
+        if (Flow.Unconfirmed) await ResolveUnconfirmedAsync(http, status).ConfigureAwait(false);
     }
 
     /// <summary>The Update button: ask to confirm. Only a machine with an update waiting, and none already running.</summary>
@@ -202,20 +236,22 @@ public sealed class MachineUpdate(string id, string label, Func<HermesUpdateClie
     /// <summary>The confirm card's Update: runs the whole flow and returns when it ends.</summary>
     public async Task ConfirmAsync()
     {
-        CancellationTokenSource cts;
         lock (_gate)
         {
             if (Flow.Phase != UpdatePhase.Confirm) return;
-            cts = _wait = new CancellationTokenSource();
-            _started = false;
             _cancelAsked = false;
+            _confirmForce = false;
+            _forcing = false;
+            _forceError = null;
             _actionId = null;
+            _preVersion = Version.Current;
+            _startedAt = DateTimeOffset.UtcNow;
         }
-        Set(flow: new UpdateFlowState(UpdatePhase.WaitingForChats));
-        try { await RunAsync(cts.Token).ConfigureAwait(false); }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested) { Set(flow: new UpdateFlowState(UpdatePhase.Cancelled, Error: UpdateWording.Cancelled)); }
+        Log("confirm", $"from={_preVersion ?? "-"}");
+        // Mercury never waits for idle itself: a gateway serving always-busy agents never reaches zero. Start now; Hermes's own pause shows.
+        Set(flow: new UpdateFlowState(UpdatePhase.Updating, Progress: UpdateWording.Starting));
+        try { await RunAsync().ConfigureAwait(false); }
         catch (Exception e) { Set(flow: new UpdateFlowState(UpdatePhase.Failed, Error: Reason(e))); }
-        finally { lock (_gate) { _wait = null; } cts.Dispose(); }
     }
 
     private static string Reason(Exception e) => e switch
@@ -227,22 +263,11 @@ public sealed class MachineUpdate(string id, string label, Func<HermesUpdateClie
 
     private HermesUpdateClient Client() => client() ?? throw new GatewayDisconnectedException($"Not connected to {Label}");
 
-    private async Task RunAsync(CancellationToken ct)
+    private async Task RunAsync()
     {
-        // 1. Running chats are never interrupted: wait until none are left.
-        while (true)
-        {
-            ct.ThrowIfCancellationRequested();
-            var work = await Client().ActiveWorkAsync(ct).ConfigureAwait(false);
-            if (work.Count == 0) break;
-            Set(flow: new UpdateFlowState(UpdatePhase.WaitingForChats, Running: work.Count, RunningAreChats: work.Units.All(u => u.IsChat)));
-            await _delay(_timings.PollChats, ct).ConfigureAwait(false);
-        }
-        ct.ThrowIfCancellationRequested();
-
-        // 2. Start. From here the gateway owns the update; Cancel is the gateway's cancel route, not ours.
-        lock (_gate) { _started = true; }
+        // From here the gateway owns the update; Cancel is the gateway's cancel route, not ours.
         var start = await Client().StartAsync().ConfigureAwait(false);
+        Log("start", $"ok={start.Ok} already_running={start.AlreadyRunning} action={start.ActionId ?? "-"}{(start.Ok ? "" : $" refused={start.Message}")}");
         if (!start.Ok)
         {
             Set(flow: new UpdateFlowState(UpdatePhase.Failed, Error: start.Message ?? "Update not available on this machine.", Command: start.Command));
@@ -253,12 +278,17 @@ public sealed class MachineUpdate(string id, string label, Func<HermesUpdateClie
         await FollowAsync().ConfigureAwait(false);
     }
 
-    /// <summary>Follows the update's status until it ends. The gateway restarts partway: its status route stops answering
-    /// (<see cref="UpdatePhase.Reconnecting"/>, not an error) and the follow carries on when it is back.</summary>
+    // A span the follow may wait: the usual window, or the drain the log announced (plus a grace for the restart), whichever is longer.
+    private TimeSpan Window(TimeSpan usual, int drain) => drain > 0 ? TimeSpan.FromSeconds(Math.Max(usual.TotalSeconds, drain + _timings.DrainGrace.TotalSeconds)) : usual;
+
+    /// <summary>Follows the update's status until it ends. The gateway restarts partway (after draining, which can take minutes):
+    /// its status route stops answering (<see cref="UpdatePhase.Reconnecting"/>, not an error) and the follow carries on when it
+    /// is back. When it doesn't come back in time the receipt and the version decide before anything is called failed.</summary>
     private async Task FollowAsync()
     {
-        var actionMax = Polls(_timings.ActionMax);
-        var returnMax = Polls(_timings.ReturnMax);
+        var drain = 0;
+        var actionMax = Polls(Window(_timings.ActionMax, drain));
+        var returnMax = Polls(Window(_timings.ReturnMax, drain));
         var max = actionMax;
         var polls = 0;
         var reconnecting = false;
@@ -279,6 +309,15 @@ public sealed class MachineUpdate(string id, string label, Func<HermesUpdateClie
                 }
                 continue;
             }
+            if (status.DrainSeconds is { } seconds && seconds > drain)
+            {
+                // The gateway drains running work for up to this long before it restarts: the machine is away at least that long.
+                drain = seconds; polls = 0;
+                actionMax = Polls(Window(_timings.ActionMax, drain));
+                returnMax = Polls(Window(_timings.ReturnMax, drain));
+                max = actionMax;
+                Log("drain", $"up_to={seconds}s window={actionMax * _timings.PollStatus.TotalSeconds:0}s");
+            }
             if (reconnecting) { reconnecting = false; polls = 0; max = actionMax; }
             if (actionId is not null && status.ActionId is not null && status.ActionId != actionId)
             {
@@ -286,10 +325,14 @@ public sealed class MachineUpdate(string id, string label, Func<HermesUpdateClie
                 return;
             }
             if (status.Cancelling || _cancelAsked) observedCancel = true;
+            if (!status.WaitingForIdle) lock (_gate) { _forcing = false; _confirmForce = false; }
+            bool confirmForce, forcing;
+            string? forceError;
+            lock (_gate) { confirmForce = _confirmForce; forcing = _forcing; forceError = _forceError; }
             Set(flow: new UpdateFlowState(UpdatePhase.Updating, Running: status.ActiveWork.Count, RunningAreChats: status.ActiveWork.All(u => u.IsChat),
-                Progress: status.WaitingForIdle ? null : status.LastLine ?? UpdateWording.Updating, CanCancel: status.CanCancel && !status.Cancelling && !_cancelAsked,
+                Progress: status.WaitingForIdle ? null : status.LastLine ?? UpdateWording.Updating, Error: forceError, CanCancel: status.CanCancel && !status.Cancelling && !_cancelAsked,
                 Cancelling: status.Cancelling || _cancelAsked, WaitRemainingSeconds: status.WaitingForIdle ? status.WaitRemainingSeconds : null,
-                WaitingForIdle: status.WaitingForIdle));
+                WaitingForIdle: status.WaitingForIdle, Units: status.WaitingForIdle ? status.ActiveWork : null, ConfirmingForce: confirmForce, Forcing: forcing));
             if (status.Running || status.Cancelling)
             {
                 if (status.WaitingForIdle) polls = 0;
@@ -299,6 +342,7 @@ public sealed class MachineUpdate(string id, string label, Func<HermesUpdateClie
             if (status.Cancelled || observedCancel) { Set(flow: new UpdateFlowState(UpdatePhase.Cancelled, Error: UpdateWording.Cancelled)); await RefreshAsync().ConfigureAwait(false); return; }
             var receipt = status.Receipt;
             var proves = receipt is { Finished: true } && actionId is not null && receipt.ActionId == actionId;
+            Log("ended", $"exit={status.ExitCode?.ToString() ?? "-"} outcome={receipt?.Outcome ?? "-"} proves={proves}");
             if (status.ExitCode == 0 || (status.ExitCode is null && status.CompletedMarker) || (status.ExitCode is null && proves && receipt!.Outcome == "success"))
             {
                 await FinishAsync(receipt, actionId).ConfigureAwait(false);
@@ -314,7 +358,10 @@ public sealed class MachineUpdate(string id, string label, Func<HermesUpdateClie
             // Ended with nothing that proves how: keep asking until the deadline.
         }
         if (observedCancel || _cancelAsked) { Set(flow: new UpdateFlowState(UpdatePhase.Cancelled, Error: UpdateWording.Cancelled)); await RefreshAsync().ConfigureAwait(false); return; }
-        Set(flow: new UpdateFlowState(UpdatePhase.Failed, Error: UpdateWording.NoReturn));
+        Log("gave_up", $"after={polls * _timings.PollStatus.TotalSeconds:0}s drain={drain}s");
+        // Not coming back is not the same as failing: the receipt and the version may already say it worked.
+        if (client() is { } http && await TryResolveAsync(http, null).ConfigureAwait(false)) return;
+        Set(flow: new UpdateFlowState(UpdatePhase.Failed, Error: UpdateWording.NoReturn, Unconfirmed: true));
     }
 
     private int Polls(TimeSpan span) => Math.Max(1, (int)Math.Ceiling(span / _timings.PollStatus));
@@ -323,6 +370,58 @@ public sealed class MachineUpdate(string id, string label, Func<HermesUpdateClie
     {
         try { return client() is { } http ? await http.StatusAsync(actionId).ConfigureAwait(false) : null; }
         catch (Exception) { return null; }
+    }
+
+    /// <summary>A failed-for-not-returning update whose machine is reachable again.</summary>
+    private async Task ResolveUnconfirmedAsync(HermesUpdateClient http, MachineVersionStatus fresh) => await TryResolveAsync(http, fresh).ConfigureAwait(false);
+
+    /// <summary>Reads this run's receipt and, failing that, the version: when either proves the update ended, shows the real
+    /// result (done, done with warnings, failed with what the receipt says) and returns true.</summary>
+    private async Task<bool> TryResolveAsync(HermesUpdateClient http, MachineVersionStatus? fresh)
+    {
+        string? actionId;
+        lock (_gate) actionId = _actionId;
+        UpdateReceipt? receipt = null;
+        try { receipt = await http.ReceiptAsync().ConfigureAwait(false); } catch (Exception) { }
+        if (fresh is null)
+            try { fresh = MachineVersionStatus.From(await http.CheckAsync(force: true).ConfigureAwait(false)); } catch (Exception) { }
+        Log("resolve", $"receipt={receipt?.Outcome ?? "-"} post={receipt?.PostVersion ?? "-"} proves={Proves(receipt)} version={fresh?.Current ?? "-"} state={fresh?.State.ToString() ?? "-"}");
+        if (Proves(receipt))
+        {
+            var post = HermesVersion.Short(receipt!.PostVersion);
+            var moved = post is not null && post != HermesVersion.Short(_preVersion);
+            switch (receipt.Outcome)
+            {
+                case "success":
+                    await FinishAsync(receipt, actionId).ConfigureAwait(false);
+                    return true;
+                case "partial" when moved:
+                    await FinishAsync(receipt, actionId).ConfigureAwait(false);
+                    return true;
+                case "partial" or "failed" or "refused":
+                    var owed = Owed(receipt, actionId) ?? Steps(receipt);
+                    Set(flow: new UpdateFlowState(UpdatePhase.Failed, Error: owed is null ? UpdateWording.UpdateFailed : $"{UpdateWording.UpdateFailed} {owed}"));
+                    if (fresh is not null) Set(fresh);
+                    return true;
+            }
+        }
+        // No receipt to read (or an older one): a machine that now runs a different, current version has been updated.
+        if (fresh is { State: VersionState.UpToDate, Current: { } now } && now != HermesVersion.Short(_preVersion))
+        {
+            Set(flow: new UpdateFlowState(UpdatePhase.Done, Version: now));
+            return true;
+        }
+        return false;
+    }
+
+    // The receipt is this run's: this action's id, or (no id on it) one that started after ours did.
+    private bool Proves(UpdateReceipt? receipt)
+    {
+        if (receipt is not { Finished: true }) return false;
+        string? actionId;
+        lock (_gate) actionId = _actionId;
+        if (receipt.ActionId is not null) return actionId is not null && receipt.ActionId == actionId;
+        return DateTimeOffset.TryParse(receipt.StartedAt, out var at) && at >= _startedAt - TimeSpan.FromMinutes(2);
     }
 
     /// <summary>Steps a finished, committed run still owes (follow-ups, the user's own action): only this action's receipt counts.</summary>
@@ -335,41 +434,109 @@ public sealed class MachineUpdate(string id, string label, Func<HermesUpdateClie
         return parts.Count == 0 ? null : string.Join(' ', parts);
     }
 
+    // The receipt's steps that did not go well, as sentences ("A local change was set aside: …, stash 9f1c2ab.").
+    private static string? Steps(UpdateReceipt? receipt) => receipt is null || receipt.NotOk.Count == 0 ? null
+        : string.Join(' ', receipt.NotOk.Select(s => { var t = UpdateWording.StepNote(s); return $"{char.ToUpperInvariant(t[0])}{t[1..]}."; }));
+
     private async Task FinishAsync(UpdateReceipt? receipt, string? actionId)
     {
+        // The status carries the compact receipt: a run that ended with warnings has its steps only in the full one.
+        if (receipt is { Outcome: "partial", NotOk.Count: 0 } && client() is { } http)
+            try { if (await http.ReceiptAsync().ConfigureAwait(false) is { } full && (full.ActionId is null || full.ActionId == receipt.ActionId)) receipt = receipt with { Steps = full.Steps, PostVersion = receipt.PostVersion ?? full.PostVersion }; }
+            catch (Exception) { }
         var version = HermesVersion.Short(receipt?.PostVersion);
-        Set(flow: new UpdateFlowState(UpdatePhase.Done, Version: version, Note: Owed(receipt, actionId)));
+        var warnings = receipt?.Outcome == "partial";
+        var note = string.Join(' ', new[] { warnings ? Steps(receipt) : null, Owed(receipt, actionId) }.Where(n => n is not null));
+        Log("receipt", $"outcome={receipt?.Outcome ?? "-"} post={version ?? "-"} steps_not_ok={string.Join(',', receipt?.NotOk.Select(s => s.Name) ?? [])}");
+        Set(flow: new UpdateFlowState(UpdatePhase.Done, Version: version, Note: note.Length == 0 ? null : note, Warnings: warnings));
         await RefreshAsync().ConfigureAwait(false);
     }
 
     /// <summary>After an update ends (any way) the version is read again, now that the flow no longer holds checks back.</summary>
     private async Task RefreshAsync() => await CheckAsync(force: true).ConfigureAwait(false);
 
-    /// <summary>The Cancel button. While waiting for chats nothing has been touched, so it just stops waiting; once the
-    /// update has started it is the gateway's cancel route, which refuses (409) after the update began changing files.</summary>
+    /// <summary>The Cancel button: the gateway's cancel route (offered while Hermes reports <c>can_cancel</c>), which refuses (409) once the
+    /// update began changing files.</summary>
     public async Task CancelAsync()
     {
         string? actionId;
         lock (_gate)
         {
-            if (!_started) { _wait?.Cancel(); return; }
             // One press only: the button is gone from the same lock that lets the first press through.
             if (!Flow.CanCancel) return;
             _cancelAsked = true;
             actionId = _actionId;
             Flow = Flow with { CanCancel = false, Cancelling = true };
         }
+        Log("cancel", "pressed");
         Changed?.Invoke();
         try { await Client().CancelAsync(actionId).ConfigureAwait(false); }
         catch (GatewayRpcException e) when (e.Code == 409)
         {
+            Log("cancel", "refused (already applying)");
             lock (_gate) { _cancelAsked = false; }
             Set(flow: Flow with { CanCancel = false, Cancelling = false, Error = UpdateWording.CancelUnavailable });
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
+            Log("cancel", $"failed {Reason(e)}");
             lock (_gate) { _cancelAsked = false; }
             Set(flow: Flow with { Cancelling = false, Error = Reason(e) });
+        }
+    }
+
+    /// <summary>"Update now": asks to confirm stopping the active work (it interrupts what is running, as Hermes desktop warns).</summary>
+    public void RequestForce()
+    {
+        lock (_gate)
+        {
+            if (!Flow.CanForce) return;
+            _confirmForce = true;
+            Flow = Flow with { ConfirmingForce = true };
+        }
+        Changed?.Invoke();
+    }
+
+    /// <summary>"Keep waiting": drops the escalate confirmation.</summary>
+    public void KeepWaiting()
+    {
+        lock (_gate)
+        {
+            _confirmForce = false;
+            Flow = Flow with { ConfirmingForce = false };
+        }
+        Changed?.Invoke();
+    }
+
+    /// <summary>The confirmation's "Stop &amp; update now": <c>POST /api/hermes/update {escalate}</c> for the waiting update (Hermes
+    /// desktop's <c>forceBackendUpdate</c>). The follow carries on; the gateway answers 409 when nothing waits any more.</summary>
+    public async Task ForceAsync()
+    {
+        string? actionId;
+        lock (_gate)
+        {
+            if (!Flow.CanForce) return;
+            _confirmForce = false;
+            _forcing = true;
+            _forceError = null;
+            actionId = _actionId;
+            Flow = Flow with { ConfirmingForce = false, Forcing = true, Error = null };
+        }
+        Log("escalate", "sent");
+        Changed?.Invoke();
+        try
+        {
+            var answer = await Client().EscalateAsync(actionId).ConfigureAwait(false);
+            Log("escalate", $"ok={answer.Ok}");
+            if (!answer.Ok) throw new InvalidOperationException(UpdateWording.ForceFailed);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // 409: it stopped waiting by itself in the meantime, which is what was asked.
+            var stale = e is GatewayRpcException { Code: 409 };
+            Log("escalate", stale ? "no longer waiting" : $"failed {Reason(e)}");
+            lock (_gate) { _forcing = false; _forceError = stale ? null : UpdateWording.ForceFailed; }
+            Set(flow: Flow with { Forcing = false, Error = stale ? null : UpdateWording.ForceFailed });
         }
     }
 

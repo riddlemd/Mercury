@@ -81,7 +81,66 @@
         </div>
       </div>
       break;
-    case UpdatePhase.WaitingForChats or UpdatePhase.Updating or UpdatePhase.Reconnecting:
+    case UpdatePhase.Updating or UpdatePhase.Reconnecting when flow.Waiting:
+      @* Hermes holds the update for running work (its own wait, never Mercury's): what it waits for, for how long, and the two ways out. *@
+      <div class="mver-wait" data-wait role="status">
+        <div class="mver-progress">
+          <span class="mver-spinner" aria-hidden="true"></span>
+          <span class="mver-progress-text" data-wait-title>@(flow.Running > 0 ? UpdateWording.Waiting(flow.Running, flow.RunningAreChats) : UpdateWording.WaitTitle)</span>
+          @if (flow.WaitRemainingSeconds is { } left)
+          {
+            <span class="muted" data-wait-countdown>@UpdateWording.WaitCountdown(left)</span>
+          }
+        </div>
+        <p class="muted">@UpdateWording.WaitBody</p>
+        @if (flow.WaitUnits.Count > 0)
+        {
+          <ul class="mver-wait-units" data-wait-units>
+            @foreach (var unit in flow.WaitUnits)
+            {
+              <li data-wait-unit="@unit.Kind"><span class="mver-wait-title">@unit.Label</span><span class="muted">@UnitMeta(unit)</span></li>
+            }
+          </ul>
+        }
+        @if (flow.Forcing)
+        {
+          <p class="muted" data-forcing>@UpdateWording.Forcing</p>
+        }
+        else if (flow.ConfirmingForce)
+        {
+          <div class="mver-confirm" data-confirm="force" role="group" aria-label="@UpdateWording.ForceConfirmTitle">
+            <strong>@UpdateWording.ForceConfirmTitle</strong>
+            <p>@UpdateWording.ForceConfirmBody(flow.Running)</p>
+            <div class="mver-confirm-actions">
+              <button class="btn" data-action="keep-waiting" @onclick="Update.KeepWaiting">@UpdateWording.KeepWaiting</button>
+              <button class="btn primary" data-action="confirm-force" @onclick="() => _ = Update.ForceAsync()">@UpdateWording.ForceConfirmAction</button>
+            </div>
+          </div>
+        }
+        else
+        {
+          <div class="mver-wait-actions">
+            @if (flow.Cancelling)
+            {
+              <span class="muted">@UpdateWording.Cancelling</span>
+            }
+            else
+            {
+              <button class="btn" data-action="update-now" @onclick="Update.RequestForce">@UpdateWording.UpdateNow</button>
+              @if (flow.CanCancel)
+              {
+                <button class="btn" data-action="cancel-update" @onclick="() => _ = Update.CancelAsync()">@UpdateWording.CancelUpdate</button>
+              }
+            }
+          </div>
+        }
+      </div>
+      @if (flow.Error is { } waitError)
+      {
+        <p class="mver-note failed" role="alert">@waitError</p>
+      }
+      break;
+    case UpdatePhase.Updating or UpdatePhase.Reconnecting:
       <div class="mver-progress" data-progress role="status">
         <span class="mver-spinner" aria-hidden="true"></span>
         <span class="mver-progress-text">@ProgressText(flow)</span>
@@ -89,7 +148,7 @@
         {
           <span class="muted">@UpdateWording.Cancelling</span>
         }
-        else if (flow.Phase == UpdatePhase.WaitingForChats || flow.CanCancel)
+        else if (flow.CanCancel)
         {
           <button class="btn" data-action="cancel-update" @onclick="() => _ = Update.CancelAsync()">@UpdateWording.CancelUpdate</button>
         }
@@ -100,8 +159,8 @@
       }
       break;
     case UpdatePhase.Done:
-      <div class="mver-result done" data-result="done" role="status">
-        <span>@(flow.Version is { } to ? $"Updated to v{to}" : "Update finished")</span>
+      <div class="mver-result done @(flow.Warnings ? "warn" : "")" data-result="@(flow.Warnings ? "warnings" : "done")" role="status">
+        <span>@(flow.Warnings ? UpdateWording.UpdatedWithWarnings(flow.Version) : flow.Version is { } to ? $"Updated to v{to}" : "Update finished")</span>
         <button class="btn quiet" data-action="dismiss" @onclick="Update.Dismiss">Dismiss</button>
       </div>
       @if (flow.Note is { } owed)
@@ -117,6 +176,10 @@
       @if (flow.Error is { } failure)
       {
         <p class="mver-note failed">@failure</p>
+      }
+      @if (flow.Unconfirmed)
+      {
+        <p class="mver-note muted" data-unconfirmed>@UpdateWording.Unconfirmed</p>
       }
       @if (flow.Command is { } run)
       {
@@ -190,14 +253,10 @@
         _ => null,
     };
 
-    private static string ProgressText(UpdateFlowState flow)
-    {
-        if (flow.Phase == UpdatePhase.Reconnecting) return UpdateWording.Restarting;
-        if (flow.Waiting && flow.Running > 0)
-        {
-            var text = UpdateWording.Waiting(flow.Running, flow.RunningAreChats);
-            return flow.WaitRemainingSeconds is { } s ? $"{text} ({s / 60}:{s % 60:00} left)" : text;
-        }
-        return flow.Progress ?? UpdateWording.Updating;
-    }
+    private static string ProgressText(UpdateFlowState flow) =>
+        flow.Phase == UpdatePhase.Reconnecting ? UpdateWording.Restarting : flow.Progress ?? UpdateWording.Updating;
+
+    // "Subagent · Needs your answer": the kind (the title already names the work), and a question it is held on.
+    private static string UnitMeta(ActiveWorkUnit unit) =>
+        unit.WaitingForUser ? $"{UpdateWording.KindLabel(unit.Kind)} · {UpdateWording.NeedsAnswer}" : UpdateWording.KindLabel(unit.Kind);
 }

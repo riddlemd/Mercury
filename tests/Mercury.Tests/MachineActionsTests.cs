@@ -107,18 +107,49 @@ public class MachineActionsTests
     }
 
     [Fact]
-    public void Given_the_update_waits_for_chats_When_building_the_menu_Then_Cancel_update_replaces_Update()
+    public void Given_the_update_waits_for_idle_When_building_the_menu_Then_Update_now_and_Cancel_update_replace_Update()
     {
         // Given
-        var context = Ctx(Behind, new UpdateFlowState(UpdatePhase.WaitingForChats, Running: 2));
+        var context = Ctx(Behind, new UpdateFlowState(UpdatePhase.Updating, Running: 2, WaitingForIdle: true, CanCancel: true));
 
         // When
         var cancel = Find(context, MachineAction.CancelUpdate);
+        var now = Find(context, MachineAction.UpdateNow);
 
         // Then
         Assert.Null(Find(context, MachineAction.Update));
         Assert.True(cancel!.Enabled);
         Assert.Equal("Cancel update", cancel.Label);
+        Assert.True(now!.Enabled);
+        Assert.Equal("Update now (stop waiting)", now.Label);
+    }
+
+    [Fact]
+    public void Given_the_update_waits_but_the_gateway_offers_no_cancel_When_building_the_menu_Then_only_Update_now_is_listed()
+    {
+        var context = Ctx(Behind, new UpdateFlowState(UpdatePhase.Updating, WaitingForIdle: true, CanCancel: false));
+
+        Assert.NotNull(Find(context, MachineAction.UpdateNow));
+        Assert.Null(Find(context, MachineAction.CancelUpdate));
+        Assert.Null(Find(context, MachineAction.Updating));
+    }
+
+    [Fact]
+    public void Given_the_stop_waiting_is_in_flight_When_building_the_menu_Then_a_disabled_Stopping_row_replaces_Update_now()
+    {
+        var context = Ctx(Behind, new UpdateFlowState(UpdatePhase.Updating, WaitingForIdle: true, CanCancel: true, Forcing: true));
+
+        Assert.Null(Find(context, MachineAction.UpdateNow));
+        Assert.False(Find(context, MachineAction.Updating)!.Enabled);
+        Assert.Equal("Stopping active work…", Find(context, MachineAction.Updating)!.Label);
+    }
+
+    [Fact]
+    public void Given_an_update_that_is_not_waiting_When_building_the_menu_Then_Update_now_is_not_offered()
+    {
+        var context = Ctx(Behind, new UpdateFlowState(UpdatePhase.Updating, CanCancel: true));
+
+        Assert.Null(Find(context, MachineAction.UpdateNow));
     }
 
     [Fact]
@@ -153,7 +184,7 @@ public class MachineActionsTests
     public void Given_a_cancel_already_asked_When_building_the_menu_Then_a_disabled_Cancelling_row_shows_and_no_second_cancel()
     {
         // Given
-        var context = Ctx(Behind, new UpdateFlowState(UpdatePhase.WaitingForChats, Cancelling: true));
+        var context = Ctx(Behind, new UpdateFlowState(UpdatePhase.Updating, WaitingForIdle: true, Cancelling: true));
 
         // When
         var item = Find(context, MachineAction.Updating);

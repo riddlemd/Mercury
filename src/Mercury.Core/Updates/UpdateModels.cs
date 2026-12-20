@@ -15,6 +15,9 @@ public sealed record ActiveWorkUnit(string Kind, string? Title, string? Profile,
 {
     /// <summary>A chat turn (as opposed to a task or command).</summary>
     public bool IsChat => Kind is "chat" or "session" or "managed";
+
+    /// <summary>What the unit is called: its title, else its kind (Hermes desktop's <c>workRowTitle</c> / <c>kindFallbackLabel</c>).</summary>
+    public string Label => string.IsNullOrWhiteSpace(Title) ? UpdateWording.KindLabel(Kind) : Title.Trim();
 }
 
 /// <summary><c>GET /api/hermes/update/active-work</c>.</summary>
@@ -27,11 +30,17 @@ public sealed record ActiveWork(IReadOnlyList<ActiveWorkUnit> Units)
 /// <c>receipt</c> of the action status).</summary>
 public sealed record UpdateReceipt(
     string? Outcome, string? StartedAt, string? FinishedAt, string? ActionId, string? PostVersion,
-    IReadOnlyList<string> Followups, string? UserAction)
+    IReadOnlyList<string> Followups, string? UserAction, IReadOnlyList<ReceiptStep>? Steps = null)
 {
+    /// <summary>The steps of the full receipt that did not go well (empty on the compact summary, which carries none).</summary>
+    public IReadOnlyList<ReceiptStep> NotOk => Steps ?? [];
+
     /// <summary>The run ended (a receipt with outcome <c>running</c>, or without a finish time, proves nothing yet).</summary>
     public bool Finished => !string.IsNullOrEmpty(FinishedAt) && Outcome is "success" or "partial" or "failed" or "refused";
 }
+
+/// <summary>One step of the full receipt that did not succeed: its name and the detail the updater recorded.</summary>
+public sealed record ReceiptStep(string Name, string? Detail);
 
 /// <summary><c>POST /api/hermes/update</c>'s answer: started (with its action id), already running, or refused with a
 /// message and the command to run by hand (empty when the machine's updates are owned elsewhere).</summary>
@@ -49,10 +58,14 @@ public sealed record UpdateStatus(
     public bool CompletedMarker => ActionId is { Length: > 0 } id && Lines.Any(l => l == $"=== hermes-update completed {id} ===");
 
     public string? LastLine => Lines.LastOrDefault(l => !string.IsNullOrWhiteSpace(l))?.Trim();
+
+    /// <summary>The longest gateway drain the log announced (<c>→ default: draining (up to 1885s)...</c>): the gateway is then
+    /// away for up to that long before it restarts.</summary>
+    public int? DrainSeconds => UpdateParse.Drain(Lines);
 }
 
 /// <summary>Reads the update routes' answers. Every field is read by name and defaults when absent (older gateways).</summary>
-public static class UpdateParse
+public static partial class UpdateParse
 {
     public static UpdateCheck Check(JsonNode? body)
     {
@@ -83,8 +96,36 @@ public static class UpdateParse
             Str(o, "post_version"), followups, userAction);
     }
 
-    /// <summary>The receipt route's answer: <c>{receipt, summary}</c>; the summary is the compact form.</summary>
-    public static UpdateReceipt? ReceiptRoute(JsonNode? body) => Receipt((body as JsonObject)?["summary"]);
+    /// <summary>The receipt route's answer: <c>{receipt, summary}</c>. The summary is the compact form; the full receipt adds the
+    /// steps that did not go well, and stands in for what the summary lacks.</summary>
+    public static UpdateReceipt? ReceiptRoute(JsonNode? body)
+    {
+        var o = body as JsonObject;
+        var summary = Receipt(o?["summary"]);
+        if (o?["receipt"] is not JsonObject full) return summary;
+        var steps = (full["steps"] as JsonArray ?? []).OfType<JsonObject>()
+            .Where(st => st["ok"] is JsonValue ok && ok.TryGetValue<bool>(out var good) && !good)
+            .Select(st => new ReceiptStep(Str(st, "name") ?? "step", Str(st, "detail"))).ToList();
+        var post = full["post_update"] is JsonObject p ? Str(p, "version") : null;
+        var whole = new UpdateReceipt(Str(full, "outcome"), Str(full, "started_at"), Str(full, "finished_at"), Str(full, "action_id"), post, [], null, steps);
+        if (summary is null) return whole;
+        return summary with
+        {
+            Outcome = summary.Outcome ?? whole.Outcome, StartedAt = summary.StartedAt ?? whole.StartedAt, FinishedAt = summary.FinishedAt ?? whole.FinishedAt,
+            ActionId = summary.ActionId ?? whole.ActionId, PostVersion = summary.PostVersion ?? whole.PostVersion, Steps = steps,
+        };
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"draining[^\n]*?\(up to (\d+)s\)", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex DrainLine();
+
+    internal static int? Drain(IEnumerable<string> lines)
+    {
+        int? best = null;
+        foreach (var line in lines)
+            if (DrainLine().Match(line) is { Success: true } m && int.TryParse(m.Groups[1].Value, out var n) && n > (best ?? 0)) best = n;
+        return best;
+    }
 
     public static UpdateStart Start(JsonNode? body)
     {

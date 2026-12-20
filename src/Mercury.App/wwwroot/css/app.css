@@ -1323,6 +1323,7 @@ body.resizing .preview-pane { pointer-events: none; }
 /* ---- Gateway updates ---- */
 .update-dot { flex: none; width: 7px; height: 7px; margin: 0 auto 0 -3px; border-radius: 50%; background: var(--warning, #d29922); }
 .device-name:has(+ .update-dot) { flex: 0 1 auto; min-width: 0; }
+.device-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .update-dot.too-old { background: var(--destructive, #f85149); }
 .update-dot.updating { background: var(--primary); animation: device-pulse 1.2s ease-in-out infinite; }
 .mver-list { gap: 0; }
@@ -1353,6 +1354,14 @@ body.resizing .preview-pane { pointer-events: none; }
 .mver-result { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; }
 .mver-result.done { color: var(--success); }
 .mver-result.failed { color: var(--destructive); }
+.mver-result.done.warn { color: var(--warning, #d29922); }
+/* Hermes's own wait for running work: what it waits for, and the two ways out. */
+.mver-wait { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 12.5px; }
+.mver-wait p { margin: 0; line-height: 1.4; }
+.mver-wait-units { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.mver-wait-units li { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; }
+.mver-wait-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mver-wait-actions { display: flex; justify-content: flex-end; gap: 6px; }
 
 /* ---- Machine actions menu ---- */
 /* The ⋯ shares the state text's slot and appears only when that slot is hovered, as on a chat row (.row-end rules); an empty slot keeps its 22px. */

@@ -11,7 +11,7 @@ public class MachineUpdateTests
     private const string NoWork = """{"active_work":[],"count":0}""";
     private const string Started = """{"ok":true,"pid":7,"name":"hermes-update","action_id":"act1"}""";
 
-    private static readonly UpdateTimings Fast = new(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(5));
+    private static readonly UpdateTimings Fast = new(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(1));
 
     private static string Work(params string[] kinds) =>
         $$"""{"active_work":[{{string.Join(",", kinds.Select(k => $$"""{"kind":"{{k}}","title":"t"}"""))}}],"count":{{kinds.Length}}}""";
@@ -210,36 +210,6 @@ public class MachineUpdateTests
     // ---- the flow ----
 
     [Fact]
-    public async Task Given_running_chats_When_the_update_is_confirmed_Then_it_waits_for_them_before_starting_and_never_before()
-    {
-        // Given
-        var rest = Base().On("GET", "/api/hermes/update/active-work", Work("chat", "chat", "chat"), Work("chat"), NoWork);
-        var rig = await Offered(rest);
-
-        // When
-        await rig.Update.ConfirmAsync();
-
-        // Then: three asks (3 chats, 1 chat, none), then the one start, in that order
-        var routes = rest.Routes.SkipWhile(r => !r.EndsWith("active-work")).ToList();
-        Assert.Equal(["GET /api/hermes/update/active-work", "GET /api/hermes/update/active-work", "GET /api/hermes/update/active-work", "POST /api/hermes/update"], routes.Take(4));
-        Assert.Contains(rig.Flows, f => f is { Phase: UpdatePhase.WaitingForChats, Running: 3, RunningAreChats: true });
-        Assert.Contains(rig.Flows, f => f is { Phase: UpdatePhase.WaitingForChats, Running: 1 });
-        Assert.Equal(1, rest.Count("POST", "/api/hermes/update"));
-        Assert.Equal(UpdatePhase.Done, rig.Update.Flow.Phase);
-    }
-
-    [Fact]
-    public async Task Given_a_scheduled_task_among_the_running_work_When_waiting_Then_it_counts_tasks_not_chats()
-    {
-        var rest = Base().On("GET", "/api/hermes/update/active-work", Work("chat", "cron"), NoWork);
-        var rig = await Offered(rest);
-
-        await rig.Update.ConfirmAsync();
-
-        Assert.Contains(rig.Flows, f => f is { Phase: UpdatePhase.WaitingForChats, Running: 2, RunningAreChats: false });
-    }
-
-    [Fact]
     public async Task Given_an_update_that_restarts_the_gateway_When_followed_Then_the_dropped_status_reads_as_reconnecting_not_failed_and_ends_done_with_the_new_version()
     {
         // Given
@@ -255,7 +225,7 @@ public class MachineUpdateTests
         await rig.Update.ConfirmAsync();
 
         // Then
-        Assert.Equal([UpdatePhase.None, UpdatePhase.Confirm, UpdatePhase.WaitingForChats, UpdatePhase.Updating, UpdatePhase.Reconnecting, UpdatePhase.Updating, UpdatePhase.Done], rig.Phases);
+        Assert.Equal([UpdatePhase.None, UpdatePhase.Confirm, UpdatePhase.Updating, UpdatePhase.Reconnecting, UpdatePhase.Updating, UpdatePhase.Done], rig.Phases);
         Assert.Contains(rig.Flows, f => f.Phase == UpdatePhase.Updating && f.Progress == "→ Resolving Python dependencies");
         Assert.Contains(rig.Flows, f => f is { Phase: UpdatePhase.Reconnecting, Progress: UpdateWording.Restarting });
         Assert.DoesNotContain(rig.Flows, f => f.Phase == UpdatePhase.Failed);
@@ -311,22 +281,6 @@ public class MachineUpdateTests
         var waiting = rig.Flows.First(f => f.WaitingForIdle);
         Assert.Equal((2, true, true, 590, true), (waiting.Running, waiting.RunningAreChats, waiting.CanCancel, waiting.WaitRemainingSeconds, waiting.Waiting));
         Assert.Null(waiting.Progress);
-    }
-
-    [Fact]
-    public async Task Given_Cancel_while_waiting_for_chats_When_pressed_Then_nothing_is_started_and_the_gateways_cancel_route_is_not_used()
-    {
-        // Given
-        var rest = Base().On("GET", "/api/hermes/update/active-work", Work("chat"));
-        var rig = await Offered(rest, (u, _, _) => u.CancelAsync());
-
-        // When
-        await rig.Update.ConfirmAsync();
-
-        // Then
-        Assert.Equal(UpdatePhase.Cancelled, rig.Update.Flow.Phase);
-        Assert.Equal(0, rest.Count("POST", "/api/hermes/update"));
-        Assert.Equal(0, rest.Count("POST", "/api/hermes/update/cancel"));
     }
 
     [Fact]
@@ -469,7 +423,7 @@ public class MachineUpdateTests
     public async Task Given_only_an_older_runs_receipt_and_no_exit_When_followed_Then_it_proves_nothing_and_ends_without_a_return_after_the_deadline()
     {
         // Given: an unfinished-looking status that never proves this run, with a deadline of 20 polls
-        var rest = Base().On("GET", "/api/actions/hermes-update/status", Status(false, null, "", $$""","receipt":{{Receipt("success", action: "older")}}"""));
+        var rest = Base().On("GET", "/api/hermes/update/check", Available).On("GET", "/api/actions/hermes-update/status", Status(false, null, "", $$""","receipt":{{Receipt("success", action: "older")}}"""));
         var rig = await Offered(rest);
 
         // When
@@ -484,7 +438,7 @@ public class MachineUpdateTests
     public async Task Given_a_gateway_that_never_comes_back_When_followed_Then_it_gives_up_after_the_return_window_with_the_no_return_message()
     {
         var down = new HttpRequestException("down");
-        var rest = Base().On("GET", "/api/actions/hermes-update/status", Status(true), down);
+        var rest = Base().On("GET", "/api/hermes/update/check", Available).On("GET", "/api/actions/hermes-update/status", Status(true), down);
         var rig = await Offered(rest);
 
         await rig.Update.ConfirmAsync();
@@ -530,20 +484,6 @@ public class MachineUpdateTests
 
         Assert.Equal(UpdatePhase.Failed, rig.Update.Flow.Phase);
         Assert.Equal("lost the connection", rig.Update.Flow.Error);
-        Assert.Equal(0, rest.Count("POST", "/api/hermes/update"));
-    }
-
-    [Fact]
-    public async Task Given_the_active_work_route_is_missing_When_confirmed_Then_it_never_starts_blind()
-    {
-        var rest = new ScriptedRest()
-            .On("GET", "/api/hermes/update/check", Available)
-            .On("POST", "/api/hermes/update", Started);
-        var rig = await Offered(rest);
-
-        await rig.Update.ConfirmAsync();
-
-        Assert.Equal(UpdatePhase.Failed, rig.Update.Flow.Phase);
         Assert.Equal(0, rest.Count("POST", "/api/hermes/update"));
     }
 
@@ -604,7 +544,7 @@ public class MachineUpdateTests
     [Fact]
     public async Task Given_a_marker_for_another_action_When_the_exit_code_is_lost_Then_it_is_not_taken_for_this_one()
     {
-        var rest = Base().On("GET", "/api/actions/hermes-update/status", Status(false, null, "\"=== hermes-update completed other ===\""));
+        var rest = Base().On("GET", "/api/hermes/update/check", Available).On("GET", "/api/actions/hermes-update/status", Status(false, null, "\"=== hermes-update completed other ===\""));
         var rig = await Offered(rest);
 
         await rig.Update.ConfirmAsync();
@@ -809,7 +749,7 @@ public class MachineUpdateTests
     public async Task Given_a_receipt_of_this_action_with_no_finish_time_When_the_exit_code_is_lost_Then_it_proves_nothing()
     {
         var unfinished = ""","receipt":{"outcome":"success","started_at":"a","finished_at":null,"action_id":"act1"}""";
-        var rest = Base().On("GET", "/api/actions/hermes-update/status", Status(false, null, "", unfinished));
+        var rest = Base().On("GET", "/api/hermes/update/check", Available).On("GET", "/api/actions/hermes-update/status", Status(false, null, "", unfinished));
         var rig = await Offered(rest);
 
         await rig.Update.ConfirmAsync();
@@ -832,7 +772,7 @@ public class MachineUpdateTests
     public async Task Given_poll_timings_that_do_not_divide_the_window_When_the_update_never_ends_Then_the_window_rounds_up()
     {
         var rest = Base().On("GET", "/api/actions/hermes-update/status", Status(false, null));
-        var rig = await Offered(rest, timings: new UpdateTimings(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1.5), TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(5)));
+        var rig = await Offered(rest, timings: new UpdateTimings(TimeSpan.FromSeconds(1.5), TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(1)));
 
         await rig.Update.ConfirmAsync();
 
@@ -851,9 +791,8 @@ public class MachineUpdateTests
     }
 
     [Fact]
-    public void Given_each_phase_When_asked_if_it_is_waiting_Then_only_waiting_for_chats_and_the_updates_own_pause_are()
+    public void Given_each_phase_When_asked_if_it_is_waiting_Then_only_the_updates_own_pause_is()
     {
-        Assert.True(new UpdateFlowState(UpdatePhase.WaitingForChats).Waiting);
         Assert.True(new UpdateFlowState(UpdatePhase.Updating, WaitingForIdle: true).Waiting);
         Assert.False(new UpdateFlowState(UpdatePhase.Updating).Waiting);
         Assert.False(new UpdateFlowState(UpdatePhase.Reconnecting).Waiting);
@@ -870,34 +809,6 @@ public class MachineUpdateTests
         await rig.Update.CheckAsync();
 
         Assert.Equal((VersionState.Available, 3), (rig.Update.Version.State, rig.Update.Version.Behind));
-    }
-
-    [Fact]
-    public async Task Given_the_wait_for_chats_When_asked_again_or_checked_Then_nothing_is_started_or_checked_a_second_time()
-    {
-        // Given: held in the wait by the test's delay
-        var release = new TaskCompletionSource();
-        var rest = Base().On("GET", "/api/hermes/update/active-work", Work("chat"), NoWork);
-        var held = false;
-        var rig = await Offered(rest, (u, _, _) => { if (held) return Task.CompletedTask; held = true; return release.Task; });
-        var running = rig.Update.ConfirmAsync();
-        await WaitAsync(() => rig.Update.Flow is { Phase: UpdatePhase.WaitingForChats, Running: 1 });
-
-        // When
-        rig.Update.RequestUpdate();
-        await rig.Update.CheckAsync();
-        await rig.Update.SetChannelAsync("canary");
-        rig.Update.Dismiss();
-        await rig.Update.ConfirmAsync();
-
-        // Then
-        Assert.True(rig.Update.Busy);
-        Assert.Equal(UpdatePhase.WaitingForChats, rig.Update.Flow.Phase);
-        Assert.Equal(1, rest.Count("GET", "/api/hermes/update/check"));
-        Assert.Equal(0, rest.Count("POST", "/api/hermes/update/channel"));
-        release.SetResult();
-        await running;
-        Assert.Equal(UpdatePhase.Done, rig.Update.Flow.Phase);
     }
 
     [Fact]

@@ -12,6 +12,19 @@ public static class UpdateWording
     public const string Update = "Update";
     public const string Updating = "Updating…";
     public const string Started = "Update started";
+    public const string Starting = "Starting update…";
+    public const string HeaderRestarting = "Restarting…";
+    public const string WaitBody = "Live work is never interrupted. The update will continue automatically once these finish.";
+    public const string WaitTitle = "Waiting for active work to finish";
+    public const string NeedsAnswer = "Needs your answer";
+    public const string UpdateNow = "Update now";
+    public const string UpdateNowMenu = "Update now (stop waiting)";
+    public const string ForceConfirmTitle = "Stop active work and update now?";
+    public const string ForceConfirmAction = "Stop & update now";
+    public const string KeepWaiting = "Keep waiting";
+    public const string Forcing = "Stopping active work…";
+    public const string ForceFailed = "Could not stop the wait; the update carries on.";
+    public const string Unconfirmed = "Hermes didn’t answer for a while. Mercury will check the result once the machine is back.";
     public const string Failed = "Couldn’t update this machine";
     public const string ConfirmDescription = "Hermes updates and restarts on this machine. Chats running on it stop until it is back.";
     public const string CancelUpdate = "Cancel update";
@@ -43,6 +56,76 @@ public static class UpdateWording
     public static string Waiting(int count, bool chats) =>
         chats ? (count == 1 ? "Waiting for 1 running chat…" : $"Waiting for {count} running chats…")
               : (count == 1 ? "Waiting for 1 running task…" : $"Waiting for {count} running tasks…");
+
+    /// <summary>Hermes desktop's <c>forceConfirmBody</c>.</summary>
+    public static string ForceConfirmBody(int count) => count == 1
+        ? "This interrupts 1 running task so the backend can restart immediately."
+        : $"This interrupts {count} running tasks so the backend can restart immediately.";
+
+    /// <summary>Hermes desktop's <c>waitingCountdown</c> over <c>formatWaitDuration</c>.</summary>
+    public static string WaitCountdown(int seconds) => $"Waiting window: {Duration(seconds)} left";
+
+    /// <summary>Hermes desktop's <c>formatWaitDuration</c>: 45s, 25m, 1h 15m.</summary>
+    public static string Duration(int seconds)
+    {
+        var total = Math.Max(0, seconds);
+        if (total < 60) return $"{total}s";
+        var minutes = total / 60;
+        if (minutes < 60) return $"{minutes}m";
+        var hours = minutes / 60;
+        return minutes % 60 > 0 ? $"{hours}h {minutes % 60}m" : $"{hours}h";
+    }
+
+    /// <summary>Hermes desktop's <c>kindFallbackLabel</c>.</summary>
+    public static string KindLabel(string kind) => kind switch
+    {
+        "chat" or "managed" or "session" => "Active chat",
+        "cron" => "Scheduled task",
+        "delegation" => "Subagent",
+        "process" => "Background command",
+        _ => "Active task",
+    };
+
+    /// <summary>The machine header's state text and the dot's tooltip while an update runs.</summary>
+    public static string HeaderState(UpdateFlowState flow) =>
+        flow.Waiting ? HeaderWaiting(flow.Running)
+        : flow.Phase == UpdatePhase.Reconnecting ? HeaderRestarting
+        : Updating;
+
+    /// <summary>The header's short form of the wait (Hermes desktop's <c>pillHint</c>, "waiting · 3"): the sidebar header has no room for a sentence.</summary>
+    public static string HeaderWaiting(int count) => count > 0 ? $"Waiting · {count}" : "Waiting";
+
+    /// <summary>Hermes desktop's <c>pillTooltip</c>.</summary>
+    public static string WaitSummary(int count) => count switch { <= 0 => "Update waiting on active work", 1 => "Update waiting on 1 active task", _ => $"Update waiting on {count} active tasks" };
+
+    /// <summary>The header's tooltip while Hermes waits: what it waits for, one unit per line.</summary>
+    public static string WaitTooltip(UpdateFlowState flow)
+    {
+        var lines = flow.WaitUnits.Select(u => $"{u.Label} ({KindLabel(u.Kind)}{(u.WaitingForUser ? $", {NeedsAnswer.ToLowerInvariant()}" : "")})").ToList();
+        var head = flow.WaitRemainingSeconds is { } s ? $"{WaitSummary(flow.Running)}. {WaitCountdown(s)}" : WaitSummary(flow.Running);
+        return lines.Count == 0 ? head : head + "\n" + string.Join("\n", lines);
+    }
+
+    /// <summary>"Updated to v1.0.7, with warnings".</summary>
+    public static string UpdatedWithWarnings(string? version) => version is null ? "Updated, with warnings" : $"Updated to v{version}, with warnings";
+
+    /// <summary>One receipt step that did not go well, in words: the parked local change reads as what happened to it.</summary>
+    public static string StepNote(ReceiptStep step)
+    {
+        var detail = step.Detail?.Trim();
+        if (step.Name == "local_changes_stash")
+        {
+            // The updater records "parked: <stash ref> (<why>)".
+            var body = detail is not null && detail.StartsWith("parked:", StringComparison.Ordinal) ? detail["parked:".Length..].Trim() : detail;
+            if (string.IsNullOrEmpty(body)) return "a local change was set aside";
+            var open = body.IndexOf(" (", StringComparison.Ordinal);
+            var reference = open < 0 ? body : body[..open];
+            var why = open < 0 || !body.EndsWith(')') ? null : body[(open + 2)..^1];
+            return why is null ? $"a local change was set aside, stash {reference}" : $"a local change was set aside: {why}, stash {reference}";
+        }
+        var name = step.Name.Replace('_', ' ');
+        return string.IsNullOrEmpty(detail) ? name : $"{name}: {detail}";
+    }
 
     public static string Owed(string steps) => $"Updated, but still owed: {steps}. Re-run `hermes update` on the machine to finish them.";
 

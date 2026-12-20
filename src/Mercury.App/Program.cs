@@ -6,6 +6,7 @@ using Mercury.Core.Preview;
 using Mercury.Core.Sessions;
 using Mercury.Core.Shell;
 using Mercury.Core.Tabs;
+using Mercury.Core.Updates;
 using Microsoft.Extensions.DependencyInjection;
 using Riftway;
 using Riftway.Blazor;
@@ -29,7 +30,11 @@ var layoutPath = options.DataDir is not null ? AppPaths.LayoutPath(options.DataD
 var layout = new ShellLayoutStore(options.Ephemeral && options.DataDir is null ? null : layoutPath);
 // One line per chat create / open / bind / submit / refusal (ids and source only), so a misdirected send can be traced.
 if (!options.Ephemeral)
+{
     ChatTrace.Sink = ChatTrace.FileSink(Path.Combine(Path.GetDirectoryName(layoutPath)!, "chat-trace.log"));
+    // One line per step of a Hermes update (start answer, phases, waits, escalate, cancel, give-up, receipt): machine id and counts only.
+    UpdateLog.Sink = UpdateLog.FileSink(Path.Combine(Path.GetDirectoryName(layoutPath)!, "update.log"));
+}
 foreach (var session in options.Open) tabs.OpenSession(session, session.SessionId);
 
 var services = new ServiceCollection();

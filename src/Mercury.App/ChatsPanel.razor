@@ -43,8 +43,9 @@
         <span class="row-end device-end">
           @if (update is { Busy: true })
           {
-            @* The gateway going away and coming back is the update itself, not an error. *@
-            <span class="device-state row-meta">Updating…</span>
+            @* The gateway going away and coming back is the update itself, not an error. While Hermes waits for running work the
+               text says so, and the tooltip lists what it waits for. *@
+            <span class="device-state row-meta" data-update-state="@host.Id" title="@(update.Flow.Waiting ? UpdateWording.WaitTooltip(update.Flow) : null)">@UpdateWording.HeaderState(update.Flow)</span>
           }
           else if (status is "connecting" or "offline")
           {
