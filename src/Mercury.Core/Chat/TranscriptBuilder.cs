@@ -61,6 +61,7 @@ public static class TranscriptBuilder
                         ToolId = Str(row, "tool_call_id") ?? $"tool-{turn.Parts.Count}",
                         Name = Str(row, "name") ?? "tool",
                         Context = Str(row, "context"),
+                        Labels = ToolLabel.Read(row["labels"]),
                         Args = row["args"] is { } args ? args.ToJsonString() : null,
                         // The stored projection keeps output only for a few tools (write_file, patch, ...).
                         Result = row["content"] is { } content ? (content is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : content.ToJsonString()) : null,

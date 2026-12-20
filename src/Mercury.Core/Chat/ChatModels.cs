@@ -34,6 +34,9 @@ public sealed class ToolPart : ChatPart
     public string? Result { get; internal set; }
     public double? DurationS { get; internal set; }
 
+    /// <summary>The gateway's words for what the step does (<c>labels</c>): a bridged <c>tool_call</c> gets one per inner call.</summary>
+    public IReadOnlyList<ToolLabel> Labels { get; internal set; } = [];
+
     /// <summary>The gateway's preview of what an edit changed (<c>tool.complete</c>'s <c>inline_diff</c>).</summary>
     public string? InlineDiff { get; internal set; }
 

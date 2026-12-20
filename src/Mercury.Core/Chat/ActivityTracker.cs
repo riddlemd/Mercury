@@ -99,12 +99,12 @@ public sealed partial class ActivityTracker
                 Set(ActivityKind.PreparingTool, $"Preparing {ToolName(Str(p, "name"))}");
                 break;
             case "tool.start":
-                Set(ActivityKind.RunningTool, ActivityWording.ToolPending(Str(p, "name") ?? Str(p, "tool_name")), Str(p, "context"));
+                Set(ActivityKind.RunningTool, ActivityWording.ToolPending(p), Str(p, "context"));
                 break;
             case "tool.progress":
             {
                 var percent = JsonNumber.Int(p?["percent"]) ?? (JsonNumber.Read(p?["progress"]) is { } done && JsonNumber.Read(p?["total"]) is { } total and > 0 ? (int)(done * 100 / total) : null);
-                Set(ActivityKind.RunningTool, ActivityWording.ToolPending(Str(p, "name")), Str(p, "message") ?? Current?.Detail, percent);
+                Set(ActivityKind.RunningTool, ActivityWording.ToolPending(p, Current?.Text), Str(p, "message") ?? Current?.Detail, percent);
                 break;
             }
             case "tool.complete":

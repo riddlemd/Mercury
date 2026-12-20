@@ -1210,6 +1210,17 @@ public sealed partial class ChatSession
         catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException) { }
     }
 
+    /// <summary>Self-check seam: applies events as if the gateway had streamed them, to a chat that has no session to stream
+    /// (the gateway won't produce a bridged tool call on demand). Never used by the app itself.</summary>
+    public void ApplySynthetic(IEnumerable<GatewayEvent> events)
+    {
+        var change = TurnChange.None;
+        lock (_lock)
+            foreach (var e in events)
+                if (ApplyLocked(e) is var c && c > change) change = c;
+        if (change != TurnChange.None) Changed?.Invoke(change == TurnChange.Structure);
+    }
+
     /// <summary>An event for this session (routed by id). Events from before the snapshot wait for it.</summary>
     public void HandleEvent(GatewayEvent e)
     {

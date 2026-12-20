@@ -120,6 +120,46 @@ internal static class SelfCheck
         var focused = await Js($"document.activeElement?.dataset?.draftTab ?? ''", v => v == first.ToString()).ConfigureAwait(false);
         Check(focused == first.ToString(), "the shown tab's composer has focus after a switch");
 
+        // Bridge tool steps: a bridged background-process wait and a two-call batch read as the tools they ran, not "Tool call".
+        var bridgeTab = tabs.NewChat(tabs.Tabs[0].Profile);
+        await Js($"document.querySelector('.tabpane.active')?.dataset.tab", v => v == bridgeTab.Id.ToString()).ConfigureAwait(false);
+        if (hub.Get(bridgeTab.Id) is { } bridgeChat)
+        {
+            bridgeChat.ApplySynthetic(BridgeEvents());
+            await Js("""
+                (() => {
+                  const pane = document.querySelector('.tabpane.active');
+                  pane.querySelector('.step-head:not([aria-expanded=true])')?.click();
+                  return pane.querySelectorAll('.tool-card').length >= 2 ? 'cards' : '';
+                })()
+                """, v => v == "cards").ConfigureAwait(false);
+            await page.ExecuteJavaScriptAsync("document.querySelectorAll('.tabpane.active .tool-card .tool-head').forEach(h => h.click())").ConfigureAwait(false);
+            var bridged = await Js("""
+                (() => {
+                  const cards = [...document.querySelectorAll('.tabpane.active .tool-card')];
+                  if (cards.length < 2 || !cards.every(c => c.classList.contains('open'))) return '';
+                  const t = (c, sel) => c.querySelector(sel)?.textContent.trim() ?? '';
+                  return cards.map(c => [t(c, '.tool-head .tool-title'), t(c, '.tool-head .tool-target'), t(c, '.tool-head .tool-meta'), c.querySelectorAll('.tool-sub').length,
+                    [...c.querySelectorAll('.tool-sub')].map(r => t(r, '.tool-title') + '=' + (t(r, '.tool-error') || t(r, '.tool-output').replace(/\s+/g, ' ').slice(0, 24))).join(';'),
+                    t(c, '.terminal-output')].join('|')).join('\n');
+                })()
+                """, v => v.Contains('\n', StringComparison.Ordinal)).ConfigureAwait(false);
+            var rows = bridged.Split('\n');
+            Check(rows.Length == 2 && rows[0].StartsWith("Waited for a background process|proc_a38…|finished, exit 0|0||", StringComparison.Ordinal) && rows[0].EndsWith("all green", StringComparison.Ordinal),
+                $"a bridged process wait shows as the wait, with the short id, outcome and output ('{(rows.Length > 0 ? rows[0] : bridged)}')");
+            Check(rows.Length == 2 && rows[1].StartsWith("GitHub · create issue +1||1 failed|2|", StringComparison.Ordinal) && rows[1].Contains("GitHub · list issues=repo missing", StringComparison.Ordinal),
+                $"a two-call bridge is one step with a row per call and each call's own error ('{(rows.Length > 1 ? rows[1] : bridged)}')");
+            if (Environment.GetEnvironmentVariable("MERCURY_CAPTURE_DIR") is { Length: > 0 } bridgeDir)
+            {
+                var shot = await window.CapturePageAsync().ConfigureAwait(false);
+                await File.WriteAllBytesAsync(Path.Combine(bridgeDir, "bridge-steps.png"), shot.ToPng(2.0)).ConfigureAwait(false);
+            }
+        }
+        else Check(false, "the bridge-step check found its new chat's session");
+        tabs.Close(bridgeTab.Id);
+        tabs.Activate(first);
+        await Js($"document.querySelector('.tabpane.active')?.dataset.tab", v => v == first.ToString()).ConfigureAwait(false);
+
         // The preview pane: a page opened in it runs in a sandboxed frame that can't reach this page, the pane's width
         // follows its grip and is recorded, opening it leaves the transcript alone, and tabs still switch fast beside it.
         if (preview is not null)
@@ -1158,6 +1198,26 @@ internal static class SelfCheck
             var result = await page.ExecuteJavaScriptAsync(call).ConfigureAwait(false);
             return Mercury.Core.Preview.FrameAnswer.FromJson(result is JsonValue v && v.TryGetValue<string>(out var s) ? s : null);
         }
+    }
+
+    // A turn as the gateway streams it (payload shapes from Hermes's tui_gateway/tool_progress.py): a bridged background-process
+    // wait that finished, then a two-call connector batch whose second call failed.
+    private static IEnumerable<GatewayEvent> BridgeEvents()
+    {
+        static GatewayEvent E(string type, JsonNode payload) => new(type, "bridge-check", payload);
+        static JsonNode J(string json) => JsonNode.Parse(json)!;
+        var waitArgs = """{"calls":[{"name":"process_manage","arguments":{"action":"wait","session_id":"proc_a38aa0808bba","timeout":400}}]}""";
+        var waitLabels = """[{"kind":"tool","app":"Process Manage","action":"","emoji":"⚡","text":"Process Manage","name":"process_manage","preview":"wait proc_a38aa0808bb 400s"}]""";
+        var waitResult = """{"status":"exited","command":"make test","exit_code":0,"output":"all green"}""";
+        var batchArgs = """{"calls":[{"name":"connectors__github__create_issue","arguments":{"title":"A"}},{"name":"connectors__github__list_issues","arguments":{"state":"open"}}]}""";
+        var batchLabels = """[{"kind":"connector","app":"GitHub","action":"create issue","emoji":"🔗","text":"GitHub · create issue","name":"connectors__github__create_issue","preview":"A"},{"kind":"connector","app":"GitHub","action":"list issues","emoji":"🔗","text":"GitHub · list issues","name":"connectors__github__list_issues","preview":"open"}]""";
+        var batchResult = """{"results":[{"index":0,"name":"connectors__github__create_issue","response":{"number":12}},{"index":1,"name":"connectors__github__list_issues","error":{"code":"NOT_FOUND","message":"repo missing"}}],"success_count":1,"error_count":1,"total_count":2}""";
+        yield return E("message.start", J("""{"turn_id":"t-bridge"}"""));
+        yield return E("tool.start", new JsonObject { ["tool_id"] = "call-wait", ["name"] = "tool_call", ["context"] = "Process Manage", ["args"] = J(waitArgs), ["labels"] = J(waitLabels) });
+        yield return E("tool.complete", new JsonObject { ["tool_id"] = "call-wait", ["name"] = "tool_call", ["args"] = J(waitArgs), ["labels"] = J(waitLabels), ["duration_s"] = 400.2, ["result_text"] = waitResult });
+        yield return E("tool.start", new JsonObject { ["tool_id"] = "call-batch", ["name"] = "tool_call", ["context"] = "GitHub", ["args"] = J(batchArgs), ["labels"] = J(batchLabels) });
+        yield return E("tool.complete", new JsonObject { ["tool_id"] = "call-batch", ["name"] = "tool_call", ["args"] = J(batchArgs), ["labels"] = J(batchLabels), ["result_text"] = batchResult });
+        yield return E("message.complete", J("""{"text":"Both calls are done."}"""));
     }
 
     private static async Task<string> Poll(WebContents page, string expression, Func<string, bool> done, int tries = 100)

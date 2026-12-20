@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+
 namespace Mercury.Core.Chat;
 
 /// <summary>
@@ -32,6 +34,32 @@ public static class ActivityWording
         var bare = string.IsNullOrEmpty(name) ? "tool" : name.StartsWith("mcp__", StringComparison.Ordinal) ? name.Split("__")[^1] : name;
         return s_toolPending.TryGetValue(bare, out var phrase) ? phrase : $"Running {bare.Replace('_', ' ')}";
     }
+
+    /// <summary>A starting tool's action from its event payload: a bridge (<c>tool_call</c>, <c>tool_search</c>,
+    /// <c>tool_describe</c>) is named by the tool it runs, a <c>process_manage</c> call by what it does to the process.
+    /// <paramref name="keep"/> stands in when a bridge call's arguments haven't arrived (a progress frame).</summary>
+    public static string ToolPending(JsonObject? payload, string? keep = null)
+    {
+        var name = Text(payload, "name") ?? Text(payload, "tool_name");
+        var args = payload?["args"] as JsonObject;
+        var labels = ToolLabel.Read(payload?["labels"]);
+        switch (name)
+        {
+            case "tool_search": return "Searching tools";
+            case "tool_describe": return "Loading tool details";
+            case "process_manage": return ProcessWording.Titles(Text(args, "action")).Doing;
+            case "tool_call":
+                var calls = BridgeCalls.Calls(args);
+                if (calls.Count == 0) return keep ?? labels.FirstOrDefault()?.Text ?? ToolPending(name);
+                var first = calls[0].Name == "process_manage" ? ProcessWording.Titles(Text(calls[0].Arguments, "action")).Doing
+                    : s_toolPending.TryGetValue(calls[0].Name, out var phrase) ? phrase
+                    : labels.FirstOrDefault()?.Text ?? ToolPending(calls[0].Name);
+                return calls.Count > 1 ? $"{first} +{calls.Count - 1}" : first;
+            default: return ToolPending(name);
+        }
+    }
+
+    private static string? Text(JsonObject? o, string key) => o?[key] is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s : null;
 
     /// <summary>The strip's label for <paramref name="activity"/> after <paramref name="stepElapsed"/> in this step.</summary>
     public static (string Label, bool Prolonged) Label(TurnActivity activity, TimeSpan stepElapsed, string? model)

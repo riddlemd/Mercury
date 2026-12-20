@@ -1589,3 +1589,11 @@ span.group-repo { color: var(--muted-foreground); }
 .approval-picker label.inline { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
 .conn-restart { display: flex; align-items: center; gap: 6px; margin: 6px 0; font-size: 13px; }
 @media (max-width: 900px) { .gs-rules-edit, .collab-template { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---- bridge steps: one row per call a tool_call ran */
+.tool-sub { padding: 6px 0 2px; border-top: 1px solid var(--border); }
+.tool-sub:first-of-type { border-top: 0; }
+.tool-sub-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 12.5px; }
+.tool-sub-head .tool-target { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); }
+.tool-sub-command { margin-top: 4px !important; }
+.tool-sub.failed .tool-sub-head .tool-title { color: var(--destructive, #c0392b); }

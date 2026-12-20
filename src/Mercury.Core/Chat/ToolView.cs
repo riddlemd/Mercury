@@ -58,6 +58,9 @@ public sealed record ToolView
 
     /// <summary>Right-hand meta: "+12 −3" for an edit, "exit 1", or the duration.</summary>
     public string? Meta { get; init; }
+
+    /// <summary>One row per call when a bridge step ran several tools (a connector batch); empty for an ordinary step.</summary>
+    public IReadOnlyList<ToolView> Steps { get; init; } = [];
 }
 
 public static partial class ToolViews
@@ -84,9 +87,15 @@ public static partial class ToolViews
         var result = Parse(tool.Result);
         var record = result as JsonObject ?? [];
         var running = tool.Status == ToolStatus.Running;
+        // A bridge's step is the tool(s) it runs, drawn as a direct call would be.
+        if (name == "tool_call" && BridgeCalls.Expand(tool) is var inner && !(inner.Count == 1 && ReferenceEquals(inner[0], tool)))
+            return BridgeStep(tool, inner, inlineDiff);
         var error = ErrorOf(tool, record);
         var view = name switch
         {
+            "process_manage" => ProcessManage(tool, args, record, running),
+            "tool_search" => SearchTools(args, record, running),
+            "tool_describe" => DescribeTools(args, record, running),
             "terminal" or "execute_code" => Shell(name, args, record, tool.Result, running),
             "patch" or "write_file" or "edit_file" => Edit(name, args, record, inlineDiff ?? tool.InlineDiff, running),
             "read_file" => new ToolView
@@ -116,7 +125,7 @@ public static partial class ToolViews
                 Fields = Pick(args, ("question", "Asked")), Files = Files(Str(args, "image_url"), image: true), Output = TextOf(record, result),
             },
             "skill_view" => new ToolView { Title = running ? "Loading skill" : "Loaded skill", Target = Str(args, "name") ?? tool.Context },
-            _ => Generic(name, tool.Context, args, record, result, running),
+            _ => Generic(name, tool.Context, args, record, result, running, tool.Labels.FirstOrDefault()),
         };
         var meta = view.Meta ?? (view.ExitCode is { } code and not 0 ? $"exit {code}" : null) ?? Duration(tool, record);
         // A file a result names (a screenshot taken, an image made) is a link too.
@@ -175,7 +184,7 @@ public static partial class ToolViews
     public static IReadOnlyList<ChangedFile> ChangedFiles(IEnumerable<ToolPart> tools)
     {
         var files = new List<ChangedFile>();
-        foreach (var tool in tools)
+        foreach (var tool in tools.SelectMany(BridgeCalls.Expand))
         {
             var name = tool.Name.StartsWith("mcp__", StringComparison.Ordinal) ? tool.Name.Split("__")[^1] : tool.Name;
             if (name is not ("patch" or "write_file" or "edit_file") || tool.Status != ToolStatus.Done) continue;
@@ -224,19 +233,20 @@ public static partial class ToolViews
         };
     }
 
-    private static ToolView Generic(string name, string? context, JsonObject args, JsonObject record, JsonNode? result, bool running)
+    private static ToolView Generic(string name, string? context, JsonObject args, JsonObject record, JsonNode? result, bool running, ToolLabel? label = null)
     {
         // A path among the options is a link, not a field.
         var pathKey = new[] { "path", "file_path", "image_path" }.FirstOrDefault(k => Str(args, k) is { Length: > 0 });
         var fields = args.Where(kv => !s_technical.Contains(kv.Key) && kv.Key != pathKey).Select(kv => (kv.Key, Value: Scalar(kv.Value)))
-            .Where(kv => kv.Value is { Length: > 0 and <= 400 }).Select(kv => new ToolField(Label(kv.Key), kv.Value!)).Take(6).ToList();
+            .Where(kv => kv.Value is { Length: > 0 and <= 400 } && kv.Value != label?.Preview).Select(kv => new ToolField(Label(kv.Key), kv.Value!)).Take(6).ToList();
         return new ToolView
         {
-            Title = running ? $"{TitleCase(name)}…" : TitleCase(name),
-            Target = string.IsNullOrWhiteSpace(context) ? null : context,
+            // The gateway's own words for a tool with no view of ours (a bridged or MCP call): its label and the primary argument.
+            Title = label is not null ? (running ? $"{label.Text}…" : label.Text) : running ? $"{TitleCase(name)}…" : TitleCase(name),
+            Target = label is not null ? (label.Preview.Length > 0 ? label.Preview : null) : string.IsNullOrWhiteSpace(context) ? null : context,
             Fields = fields,
             Files = pathKey is null ? [] : Files(Str(args, pathKey)),
-            Output = TextOf(record, result),
+            Output = TextOf(record, result) ?? (label is not null ? ResponseText(result) : null),
         };
     }
 
@@ -257,6 +267,12 @@ public static partial class ToolViews
             if (Str(record, key) is { Length: > 0 } text && text.Trim().Length > 0) return Clip(text.Trim());
         return null;
     }
+
+    // A result with no text of its own (a connector's response object): shown as indented JSON.
+    private static string? ResponseText(JsonNode? result) =>
+        result is JsonObject { Count: > 0 } o && Str(o, "error") is null ? Clip(o.ToJsonString(s_pretty)) : null;
+
+    private static readonly JsonSerializerOptions s_pretty = new() { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private static string? Matches(JsonObject record) =>
         record["matches"] is JsonArray { Count: > 0 } matches

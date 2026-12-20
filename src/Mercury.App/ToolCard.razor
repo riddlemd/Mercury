@@ -60,6 +60,39 @@
       {
         <div class="tool-error">@error</div>
       }
+      @* A bridge step that ran several tools: one row per call, each with its own result. *@
+      @foreach (var step in View.Steps)
+      {
+        <div class="tool-sub @(step.Error is not null ? "failed" : "")">
+          <div class="tool-sub-head">
+            <span class="tool-title">@step.Title</span>
+            @if (step.Target is { Length: > 0 } stepTarget)
+            {
+              <span class="tool-target">@stepTarget</span>
+            }
+            @if (step.Meta is { } stepMeta)
+            {
+              <span class="tool-meta">@stepMeta</span>
+            }
+          </div>
+          @if (step.Command is { } stepCommand)
+          {
+            <pre class="tool-sub-command">@stepCommand</pre>
+          }
+          @foreach (var field in step.Fields)
+          {
+            <div class="tool-field"><span class="tool-field-label">@field.Label</span><span class="tool-field-value">@field.Value</span></div>
+          }
+          @if (step.Error is { } stepError)
+          {
+            <div class="tool-error">@stepError</div>
+          }
+          @if (step.Output is { } stepOutput)
+          {
+            <pre class="tool-output">@stepOutput</pre>
+          }
+        </div>
+      }
       @if (View.Output is { } text)
       {
         @if (View.OutputIsTerminal)

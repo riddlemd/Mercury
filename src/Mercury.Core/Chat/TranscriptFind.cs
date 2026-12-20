@@ -88,6 +88,7 @@ public static class TranscriptFind
         var detail = string.Join('\n', new[] { view.Command, view.WorkingDirectory, view.Error, view.Output }
             .Concat(view.Fields.Select(f => f.Value))
             .Concat(view.Diff?.Select(l => l.Text) ?? [])
+            .Concat(view.Steps.SelectMany(s => new[] { s.Title, s.Target, s.Command, s.Error, s.Output }))
             .Where(s => !string.IsNullOrEmpty(s)));
         var made = new ToolText(tool.Version, head, detail);
         s_tools.AddOrUpdate(tool, made);

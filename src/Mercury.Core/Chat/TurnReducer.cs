@@ -104,7 +104,7 @@ public sealed class TurnReducer(List<ChatMessage> messages)
                 var tool = new ToolPart
                 {
                     ToolId = id, Name = Str(p, "name") ?? Str(p, "tool_name") ?? "tool", Context = Str(p, "context"),
-                    Args = p?["args"]?.ToJsonString(), Status = ToolStatus.Running, At = DateTimeOffset.Now,
+                    Args = p?["args"]?.ToJsonString(), Status = ToolStatus.Running, At = DateTimeOffset.Now, Labels = ToolLabel.Read(p?["labels"]),
                 };
                 turn.Parts.Add(tool);
                 turn.Touch(tool);
@@ -119,6 +119,7 @@ public sealed class TurnReducer(List<ChatMessage> messages)
                 tool.DurationS = JsonNumber.Read(p?["duration_s"]) ?? tool.DurationS;
                 tool.InlineDiff = Str(p, "inline_diff") ?? Str(p?["tool_result_metadata"] as JsonObject, "inline_diff") ?? tool.InlineDiff;
                 tool.Context ??= Str(p, "context");
+                if (ToolLabel.Read(p?["labels"]) is { Count: > 0 } labels) tool.Labels = labels;
                 owner.Touch(tool);
                 return TurnChange.Structure;
             }

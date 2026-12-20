@@ -41,8 +41,10 @@ public static class RunSummary
 
     /// <summary>The run's line. <paramref name="live"/> is the caller's to say: a call left without a result by a
     /// turn that ended must read as finished, not as work still happening.</summary>
-    public static string Of(IReadOnlyList<ToolPart> tools, bool live)
+    public static string Of(IReadOnlyList<ToolPart> steps, bool live)
     {
+        // A bridged call counts as the tool(s) it runs.
+        IReadOnlyList<ToolPart> tools = [.. steps.SelectMany(BridgeCalls.Expand)];
         var narrating = live ? tools.FirstOrDefault(t => t.Status == ToolStatus.Running) ?? tools.LastOrDefault() : null;
         Kind? liveKind = narrating is null ? null : KindOf(narrating.Name);
         var skills = new List<string>();
