@@ -1370,3 +1370,8 @@ body.resizing .preview-pane { pointer-events: none; }
 .machine-actions-menu { min-width: 232px; }
 .mver.flash { animation: machine-flash 1.4s ease-out; }
 @keyframes machine-flash { from { background: color-mix(in srgb, var(--primary) 16%, transparent); } to { background: transparent; } }
+
+/* ---- Offline machine ---- */
+.device-empty.offline-line { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.offline-line .link-button { padding: 0; border: 0; background: none; color: var(--primary); font: inherit; cursor: pointer; }
+.offline-line .link-button:hover { text-decoration: underline; }

@@ -11,7 +11,7 @@ public sealed record MachineMenuItem(MachineAction Action, string Label, int Gro
 /// <summary>What the menu needs to know about the machine it opened on.</summary>
 /// <param name="Online">Connected: its update routes and agents answer.</param>
 /// <param name="CanNudge">Has a connection that is retrying on its own (so Reconnect can skip its pause): not a machine whose
-/// registry entry is unusable, and not one whose token was refused, where retrying cannot help.</param>
+/// registry entry is unusable. A refused token still retries (slowly), since a restarting gateway can refuse a good one.</param>
 /// <param name="Connecting">An attempt is running now.</param>
 /// <param name="HasAgent">The machine's agent list is in, so a new chat has an agent to start with.</param>
 public sealed record MachineMenuContext(string Label, bool Online, bool CanNudge, bool Connecting, bool HasAgent,

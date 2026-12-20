@@ -65,7 +65,7 @@
         var update = Pool.Updates.Find(host.Id);
         var service = host.Service;
         var online = service?.State == GatewayState.Connected && host.Chats is not null;
-        return new MachineMenuContext(host.Label, online, service is not null && host.Problem is null && !service.AuthRejected,
+        return new MachineMenuContext(host.Label, online, service is not null && host.Problem is null,
             service?.State == GatewayState.Connecting, DefaultAgent(host) is not null,
             update?.Version ?? MachineVersionStatus.None, update?.Flow ?? UpdateFlowState.Idle);
     }

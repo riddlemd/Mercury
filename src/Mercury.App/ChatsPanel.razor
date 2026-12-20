@@ -27,6 +27,10 @@
       var catalog = host.Chats?.Catalog;
       var open = _filter.Length > 0 || !Layout.Layout.IsDeviceCollapsed(host.Id);
       var (status, statusText) = Status(host);
+      @* A dropped machine keeps its list through the grace, then reads as offline (Core MachineListing). *@
+      var lostFor = host.Service?.LastConnected is { } lastUp ? DateTimeOffset.UtcNow - lastUp : (TimeSpan?)null;
+      var settled = MachineListing.Settle(status, catalog is not null, lostFor);
+      if (settled != status) (status, statusText) = (settled, host.Service?.Error ?? "Not connected");
       @* A machine's group minimizes from its header; a search opens it so its matches show. *@
       <section @key="host.Id" class="device-group" data-sort-item="@host.Id">
       @* A right-click (or Shift+F10 / the context-menu key, which mercury.js turns into the same event) or the ⋯ opens the machine's actions. *@
@@ -60,7 +64,19 @@
       </div>
       @if (open)
       {
-        @if (catalog is null)
+        @if (!MachineListing.ShowList(status))
+        {
+          @* Offline: no agents or chats from the last catalog, one line and a way to retry. *@
+          var fixedReason = host.Problem ?? (host.Service is { AuthRejected: true, Error: var refused } ? refused : null);
+          <p class="muted panel-empty device-empty offline-line" data-device-offline="@host.Id" data-sort-body title="@statusText">
+            <span>@MachineListing.OfflineLine(fixedReason, host.Service?.LastConnected, DateTimeOffset.UtcNow)</span>
+            @if (host.Service is not null && host.Problem is null)
+            {
+              <button type="button" class="link-button" data-device-reconnect="@host.Id" @onclick="() => Reconnect(host)">Reconnect</button>
+            }
+          </p>
+        }
+        else if (catalog is null)
         {
           <p class="muted panel-empty device-empty" data-device-empty="@host.Id" data-sort-body>@(statusText ?? "Connecting to Hermes…")</p>
         }
@@ -133,6 +149,29 @@
         { IsLocal: false } => ("connecting", null),
         _ => (null, null),
     };
+
+    // The machine menu's Reconnect: a pending retry goes now instead of after its pause.
+    private async Task Reconnect(GatewayHost host)
+    {
+        host.Service?.Nudge();
+        await Notice(($"Reconnecting to {host.Label}…", false));
+    }
+
+    // A dropped machine turns offline when its grace ends, with no other event to re-render the panel.
+    private Timer? _grace;
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        TimeSpan? next = null;
+        foreach (var host in Pool.Hosts)
+        {
+            if (host.Service is not { State: not GatewayState.Connected, LastConnected: { } lost } || host.Chats?.Catalog is null) continue;
+            var left = MachineListing.Grace - (DateTimeOffset.UtcNow - lost);
+            if (left > TimeSpan.Zero && (next is null || left < next)) next = left;
+        }
+        _grace?.Dispose();
+        _grace = next is { } due ? new Timer(_ => InvokeAsync(StateHasChanged), null, due + TimeSpan.FromMilliseconds(100), Timeout.InfiniteTimeSpan) : null;
+    }
 
     protected override void OnInitialized()
     {
@@ -292,6 +331,7 @@
 
     public void Dispose()
     {
+        _grace?.Dispose();
         Hub.SubagentsChanged -= OnSubagents;
         Tabs.Changed -= OnTabsChanged;
         foreach (var host in Pool.Hosts)

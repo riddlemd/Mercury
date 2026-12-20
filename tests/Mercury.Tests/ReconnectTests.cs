@@ -147,7 +147,7 @@ public class ReconnectSupervisorTests
     }
 
     [Fact]
-    public async Task Given_a_refused_token_When_kept_connected_Then_it_stops_after_one_try()
+    public async Task Given_a_refused_token_When_kept_connected_Then_it_retries_after_the_long_pause()
     {
         // Given
         var gateway = new ScriptedGateway(new GatewayAuthException("401"), null);
@@ -155,12 +155,29 @@ public class ReconnectSupervisorTests
 
         // When
         service.KeepConnected();
-        Assert.True(await ScriptedGateway.UntilAsync(() => service.AuthRejected));
-        await Task.Delay(100);
+        Assert.True(await ScriptedGateway.UntilAsync(() => service.State == GatewayState.Connected));
 
         // Then
-        Assert.Equal((GatewayState.Failed, 1), (service.State, gateway.Attempts));
-        Assert.Empty(gateway.Pauses);
+        Assert.Equal(2, gateway.Attempts);
+        Assert.Equal([TimeSpan.FromMinutes(2)], gateway.Pauses);
+        Assert.False(service.AuthRejected);
+    }
+
+    [Fact]
+    public async Task Given_a_refused_token_waiting_to_retry_When_nudged_Then_it_tries_again_at_once()
+    {
+        // Given
+        var gateway = new ScriptedGateway(new GatewayAuthException("401"), null) { PausesBlock = true };
+        await using var service = gateway.Service();
+        service.KeepConnected();
+        Assert.True(await ScriptedGateway.UntilAsync(() => gateway.Pauses.Count == 1 && service.AuthRejected));
+
+        // When
+        service.Nudge();
+
+        // Then
+        Assert.True(await ScriptedGateway.UntilAsync(() => service.State == GatewayState.Connected));
+        Assert.Equal(2, gateway.Attempts);
     }
 
     [Fact]

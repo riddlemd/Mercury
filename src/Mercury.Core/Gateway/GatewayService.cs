@@ -10,6 +10,9 @@ public sealed class GatewayService(GatewayTarget target, GatewayConnector? conne
 
     public static readonly TimeSpan MaxRetry = TimeSpan.FromSeconds(30);
 
+    /// <summary>The pause after a refused token. A restarting gateway can refuse a good token for a moment, so this keeps trying, slowly.</summary>
+    public static readonly TimeSpan AuthRetry = TimeSpan.FromMinutes(2);
+
     /// <summary>How long a remote may take to accept the socket and answer the handshake; an asleep machine never answers.</summary>
     public static readonly TimeSpan RemoteConnectTimeout = TimeSpan.FromSeconds(15);
 
@@ -34,6 +37,9 @@ public sealed class GatewayService(GatewayTarget target, GatewayConnector? conne
 
     /// <summary>How long the last connect took, ensure and handshake included.</summary>
     public TimeSpan? ConnectDuration { get; private set; }
+
+    /// <summary>When this gateway was last known connected: set on connecting, and moved to the drop when a live link ends. Null until it first connects. Kept in memory only.</summary>
+    public DateTimeOffset? LastConnected { get; private set; }
 
     /// <summary>Raised on any thread when <see cref="State"/> changes.</summary>
     public event Action? Changed;
@@ -114,17 +120,17 @@ public sealed class GatewayService(GatewayTarget target, GatewayConnector? conne
             {
                 var changed = _changeSignal;
                 if (State == GatewayState.Connected) pause = FirstRetry;
-                if (State is GatewayState.Connected or GatewayState.Connecting || AuthRejected)
+                if (State is GatewayState.Connected or GatewayState.Connecting)
                 {
                     await changed.Task.WaitAsync(_stop.Token).ConfigureAwait(false);
                     continue;
                 }
                 await ConnectAsync(_stop.Token).ConfigureAwait(false);
-                if (State is GatewayState.Connected or GatewayState.Connecting || AuthRejected) continue;
+                if (State is GatewayState.Connected or GatewayState.Connecting) continue;
                 using var wait = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
                 _backoff = wait;
                 if (_nudged) wait.Cancel();
-                try { await _delay(pause, wait.Token).ConfigureAwait(false); }
+                try { await _delay(AuthRejected ? AuthRetry : pause, wait.Token).ConfigureAwait(false); }
                 catch (OperationCanceledException) when (!_stop.IsCancellationRequested) { pause = FirstRetry; }
                 finally { _backoff = null; _nudged = false; }
                 pause = TimeSpan.FromTicks(Math.Min(pause.Ticks * 2, MaxRetry.Ticks));
@@ -141,6 +147,7 @@ public sealed class GatewayService(GatewayTarget target, GatewayConnector? conne
 
     private void Set(GatewayState state, string? error)
     {
+        if (state == GatewayState.Connected || State == GatewayState.Connected) LastConnected = DateTimeOffset.UtcNow;
         State = state;
         Error = error;
         Interlocked.Exchange(ref _changeSignal, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();

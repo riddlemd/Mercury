@@ -29,7 +29,7 @@ public sealed record PaletteSnapshot(IReadOnlyList<PaletteMachine> Machines, boo
             var catalog = host.Chats?.Catalog;
             var online = host.Service is { State: GatewayState.Connected } && catalog is not null;
             var reason = host.Problem ?? host.Service?.Error ?? (host.Service is { State: GatewayState.Connecting } ? "Connecting…" : "Not connected");
-            var canReconnect = !online && host.Problem is null && host.Service is { AuthRejected: false };
+            var canReconnect = !online && host.Problem is null && host.Service is not null;
             var agents = (catalog?.Profiles ?? [])
                 .Select(p => new PaletteAgent(p.Profile.Name, p.Profile.Label, p.Profile.IsDefault, [.. p.Rows, .. p.Sourced]) { Color = p.Profile.Color })
                 .ToList();
