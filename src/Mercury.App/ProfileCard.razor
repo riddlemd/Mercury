@@ -21,18 +21,20 @@
     </span>
     <svg class="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
   </div>
+  @* The bot's permanent chat is the agent's main chat (Hermes desktop's agent row opens it): pinned first, outside the reorderable list, shown even collapsed and with no other chats (a search shows it only on a match). *@
+  @{
+    var pinned = BotChat is { } bot && (Filter.Length == 0 || bot.Matches(Filter));
+  }
+  @if (pinned)
+  {
+    <BotChatRowView Row="BotChat!" Color="@State.Profile.Color" Initial="@Initial" Status="BotChatStatus" Unread="BotChatUnread" Active="BotChatActive"
+                    Busy="BotChatBusy" MenuOpen="BotChatMenuOpen" TimeLabel="@(BotChat!.LastActive is { } at ? RelativeTime.Format(at, Minute) : "")"
+                    OnOpen="OnOpenBotChat" OnActions="OnBotChatActions" />
+  }
   @if (Expanded)
   {
     var rows = Visible();
     var groups = Groups();
-    @* The bot's permanent chat: pinned first, outside the reorderable list, present even with no other chats (a search shows it only on a match). *@
-    var pinned = BotChat is { } bot && (Filter.Length == 0 || bot.Matches(Filter));
-    @if (pinned)
-    {
-      <BotChatRowView Row="BotChat!" Color="@State.Profile.Color" Initial="@Initial" Status="BotChatStatus" Unread="BotChatUnread" Active="BotChatActive"
-                      Busy="BotChatBusy" MenuOpen="BotChatMenuOpen" TimeLabel="@(BotChat!.LastActive is { } at ? RelativeTime.Format(at, Minute) : "")"
-                      OnOpen="OnOpenBotChat" OnActions="OnBotChatActions" />
-    }
     <div class="session-list" data-sort="@SortList" data-sort-body>
       @foreach (var row in rows)
       {

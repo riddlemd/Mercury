@@ -19,7 +19,7 @@ public class BotChatTests
     // ---- who is a bot, and the roster fields ----
 
     [Fact]
-    public void Given_roster_rows_When_parsed_Then_bot_status_follows_bot_mode_meta_or_an_existing_chat_and_ordinary_agents_stay_plain()
+    public void Given_roster_rows_When_parsed_Then_every_listed_agent_is_a_bot_and_only_hidden_ones_are_dropped()
     {
         // Given
         var roster = Obj("""
@@ -28,6 +28,7 @@ public class BotChatTests
           {"name":"touched","path":"/h/b","ui_meta":{"hermes-bots":{"title":"Touched","color":"red"}}},
           {"name":"empty-meta","path":"/h/c","ui_meta":{"hermes-bots":{}}},
           {"name":"has-chat","path":"/h/d","canonical_session":{"id":"root","resolved_id":"tip","preview":"hi","last_active":1700000000,"live_message_count":4}},
+          {"name":"main","path":"/h/f","is_default":true},
           {"name":"gone","path":"/h/e","ui_meta":{"hermes-bots":{"hidden":true}}}]}
         """);
 
@@ -35,10 +36,12 @@ public class BotChatTests
         var profiles = GatewaySessionSource.ParseProfiles(roster).ToDictionary(p => p.Name);
 
         // Then
-        Assert.False(profiles["cli-only"].IsBot);
+        Assert.True(profiles["cli-only"].IsBot);
         Assert.True(profiles["touched"].IsBot);
-        Assert.False(profiles["empty-meta"].IsBot);
+        Assert.True(profiles["empty-meta"].IsBot);
         Assert.True(profiles["has-chat"].IsBot);
+        Assert.True(profiles["main"].IsBot);
+        Assert.Null(profiles["cli-only"].BotChat);
         Assert.Equal(("root", "tip", "hi", 4), (profiles["has-chat"].BotChat!.Id, profiles["has-chat"].BotChat!.ResolvedId, profiles["has-chat"].BotChat!.Preview, profiles["has-chat"].BotChat!.MessageCount));
         Assert.Null(profiles["touched"].BotChat);
         Assert.DoesNotContain("gone", profiles.Keys);
@@ -432,6 +435,23 @@ public class BotChatTests
 
         // Then
         Assert.Equal(new SessionRef("bot", "r1-tip", "lab"), open.Ref);
+    }
+
+    [Fact]
+    public async Task Given_a_remote_machines_default_agent_with_no_bot_chat_When_opened_Then_it_is_created_on_that_machine_without_a_prompt()
+    {
+        // Given
+        var rpc = new FakeRpc();
+        rpc.Answers["session.list"] = _ => Obj("""{"sessions":[]}""");
+        rpc.Answers["session.create"] = _ => Obj("""{"session_id":"r","stored_session_id":"made"}""");
+
+        // When
+        var open = await Client(rpc, "lab").EnsureAsync("default", null);
+
+        // Then
+        Assert.Equal((new SessionRef("default", "made", "lab"), true), (open.Ref, open.Created));
+        Assert.Equal(1, Count(rpc, "session.create"));
+        Assert.Equal(0, Count(rpc, "prompt.submit"));
     }
 
     [Fact]

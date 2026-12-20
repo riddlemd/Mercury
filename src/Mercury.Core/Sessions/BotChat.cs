@@ -89,17 +89,10 @@ public static class BotChat
     public static string TabTooltip(string title, string? agentLabel) =>
         IsTitle(title) && agentLabel?.Trim() is { Length: > 0 } agent ? $"{agent} · {Title}" : title;
 
-    /// <summary>
-    /// A profile Bot Mode has touched: its <c>ui_meta["hermes-bots"]</c> holds something, or it already has a Bot Chat.
-    /// Hermes desktop treats every profile as a bot; Mercury leaves a profile only the CLI knows as it was.
-    /// </summary>
-    public static bool IsBotProfile(JsonObject profile) =>
-        (profile["ui_meta"]?["hermes-bots"] is JsonObject meta && meta.Count > 0) || BotChatInfo.Parse(profile["canonical_session"]) is not null;
-
     /// <summary>The row IS the Bot Chat (by title, or by the roster's registry/tip id): it belongs on the pinned row, not in the list.</summary>
     public static bool IsBotChatRow(SessionRow row, BotChatInfo? known) => IsTitle(row.Title) || (known?.Has(row.Id) ?? false);
 
-    /// <summary>The pinned row for a profile, or null for an ordinary (non-bot) agent.</summary>
+    /// <summary>The pinned row for a profile, or null when the profile is not flagged as a bot (every listed agent is, as in Hermes desktop).</summary>
     public static BotChatRow? RowFor(ProfileSessions state, string gateway) =>
         state.Profile.IsBot ? new BotChatRow(gateway, state.Profile.Name, state.Profile.BotChat) : null;
 

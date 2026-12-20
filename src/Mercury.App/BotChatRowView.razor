@@ -4,7 +4,6 @@
 <div class="bot-chat-row @(Active ? "active" : "") @(Unread ? "unread" : "") @(MenuOpen ? "menu-open" : "") @(Busy ? "busy" : "")"
      role="button" tabindex="0" data-bot-chat="@Row.Profile" aria-busy="@(Busy ? "true" : null)" title="@Row.Label · @Row.Line"
      @onclick="() => OnOpen.InvokeAsync()" @oncontextmenu="e => Context(e)" @oncontextmenu:preventDefault>
-  <span class="avatar bot-chat-avatar" style="--avatar: @Color">@Initial</span>
   <span class="bot-chat-text">
     <span class="bot-chat-top">
       <span class="bot-chat-title">@Row.Label</span>

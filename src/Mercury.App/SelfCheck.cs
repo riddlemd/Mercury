@@ -301,7 +301,7 @@ internal static class SelfCheck
                 """).ConfigureAwait(false);
             Check(slot.StartsWith("0|1|", StringComparison.Ordinal) && slot.EndsWith("same-slot", StringComparison.Ordinal),
                 $"a profile's + is hidden until wanted and then sits in the count's slot beside the chevron ('{slot}')");
-            // Dragging an agent's header down one place reorders the cards and saves the order; the drop opens nothing.
+            // Dragging an agent's header down one place (past the next card, whose pinned Bot Chat row shows even collapsed) reorders the cards and saves the order; the drop opens nothing.
             var dragged = await Js("""
                 (async () => {
                   const list = document.querySelector('.device-profiles[data-sort="profiles:local"]');
@@ -310,8 +310,8 @@ internal static class SelfCheck
                   const open = first.classList.contains('open'), before = ids(), r = head.getBoundingClientRect();
                   const o = y => ({ bubbles: true, cancelable: true, clientX: r.left + 20, clientY: y, button: 0, pointerId: 1, isPrimary: true });
                   head.dispatchEvent(new PointerEvent('pointerdown', o(r.top + 5)));
-                  for (let i = 1; i <= 10; i++) { window.dispatchEvent(new PointerEvent('pointermove', o(r.top + 5 + i * 4))); await new Promise(z => setTimeout(z, 16)); }
-                  window.dispatchEvent(new PointerEvent('pointerup', o(r.top + 45)));
+                  for (let i = 1; i <= 20; i++) { window.dispatchEvent(new PointerEvent('pointermove', o(r.top + 5 + i * 8))); await new Promise(z => setTimeout(z, 16)); }
+                  window.dispatchEvent(new PointerEvent('pointerup', o(r.top + 165)));
                   head.click();
                   await new Promise(z => setTimeout(z, 400));
                   const leftover = [...list.children].filter(c => c.style.transform).length;

@@ -22,11 +22,11 @@ patches Hermes; this file is what Mercury relies on.
 
 Hermes desktop draws no line: with the Bot Mode plugin loaded, every agent row in its sidebar opens that agent's
 Bot Chat (`simplified-bot-chat-row.tsx`, `portal-agent-groups.tsx`); the default agent included. `profiles.list`
-has no `is_bot` flag. Mercury shows the pinned row only for a profile that Bot Mode has touched, so a profile
-created and used only from the CLI stays as it is:
-
-- its `ui_meta["hermes-bots"]` is a non-empty object (Bot Mode writes title, colour, shape, `created` on create/edit), or
-- its roster row has a `canonical_session` (the Bot Chat already exists).
+has no `is_bot` flag, and Mercury draws no line either: every listed agent, on this device and on every remote,
+gets the pinned Bot Chat row, whether or not Bot Mode ever touched it (`ui_meta["hermes-bots"]` and
+`canonical_session` only decorate it: title/colour, and the existing chat's preview). The first click on an agent
+without a Bot Chat creates it (see below), through that agent's own machine. The row stays visible while the
+agent's card is collapsed (it is the agent's main chat); collapsing hides only the other chats.
 
 Profiles with `ui_meta["hermes-bots"].hidden == true` are not listed at all (unchanged).
 

@@ -51,7 +51,7 @@ public sealed class GatewaySessionSource(GatewayChannel channel, IRestClient htt
             var color = First(Str(bot, "color")) ?? ProfileInfo.FallbackColor(name);
             list.Add(new ProfileInfo(name, home, label, color, isDefault, p["has_avatar"]?.GetValueKind() == JsonValueKind.True)
             {
-                IsBot = BotChat.IsBotProfile(p),
+                IsBot = true, // Hermes desktop draws no line: every listed agent (default included) opens its Bot Chat.
                 BotChat = BotChatInfo.Parse(p["canonical_session"]),
             });
         }
