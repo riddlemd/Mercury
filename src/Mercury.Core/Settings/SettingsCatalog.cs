@@ -33,6 +33,10 @@ public static class SettingsCatalog
                 new("chats-panel-width", "Panel width", $"In pixels, {Shell.ShellLayout.MinChatsWidth}–{Shell.ShellLayout.MaxChatsWidth}. Dragging the panel's edge sets it too; double-click the edge to reset.", Keywords: "sidebar size"),
                 new("panel-order", "Hand-picked order", "Machines, agents and chats you dragged into place in the chats panel. Reset puts them back in their natural order.", Keywords: "sort drag reorder"),
             ]),
+            new("collab-groups", "Collaboration groups", "bot",
+            [
+                new("groups-folder", "Groups folder", "A folder of group files: one markdown file per group of bots working on a project from different machines. Empty keeps groups off. ~ is your home folder. Kept on this Mac.", Keywords: "collaboration group team project bots folder path"),
+            ]),
             new("footer", "Footer", "gauge",
             [
                 .. Shell.FooterItems.All.Select(i => new SettingDef($"footer-{i.Id}", i.Label, FooterNote(i.Id), Keywords: "status bar gauge meter")),

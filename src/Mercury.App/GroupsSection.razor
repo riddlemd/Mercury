@@ -1,0 +1,102 @@
+@implements IDisposable
+@using Mercury.Core.Groups
+@inject GroupsService Groups
+@inject TabStore Tabs
+@inject ShellLayoutStore Layout
+
+@* Collaboration groups: bots on several machines working on one project. The section sits ABOVE the machines because a
+   group spans them (a machine's section would claim members that live elsewhere); it is absent until a groups folder is
+   set and holds a group file. Each row: the group, its members' faces with a status dot, and a dot when a new
+   member-to-member exchange arrived since the group was last shown. *@
+@if (Shown.Count > 0)
+{
+  var open = Filter.Length > 0 || !Layout.Layout.IsDeviceCollapsed(CollapseKey);
+  <section class="device-group groups-section" data-groups>
+    <div class="device-header groups-header @(open ? "open" : "")" role="button" tabindex="0" aria-expanded="@(open ? "true" : "false")"
+         title="@(open ? "Minimize" : "Expand")" @onclick="() => Layout.Update(l => l.ToggleDevice(CollapseKey))">
+      <svg class="groups-glyph" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.4"/><path d="M16 14.2c3 0 5 2.2 5 5.2"/></svg>
+      <span class="device-name">Groups</span>
+      <span class="count">@Shown.Count</span>
+      <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+    </div>
+    @if (open)
+    {
+      @foreach (var group in Shown)
+      {
+        var active = Tabs.Active?.Group == group.Key;
+        var unread = Groups.Watch.IsUnread(group.Key, group.Newest, active);
+        <div @key="group.Key" class="group-row @(active ? "active" : "") @(unread ? "unread" : "") @(group.Entry.Error is not null ? "broken" : "")" role="button" tabindex="0"
+             data-group="@group.Key" title="@Tip(group)" @onclick="() => Open(group)" @onkeydown="e => Key(e, group)">
+          <span class="group-name">@group.Entry.Name</span>
+          @if (group.Entry.Error is { } error)
+          {
+            <span class="group-error">can't read this file</span>
+          }
+          else
+          {
+            <span class="group-faces">
+              @foreach (var view in group.Members)
+              {
+                <span class="avatar group-face" style="--avatar: @(view.Color ?? "var(--muted-foreground)")" data-member="@view.Member.Profile" data-state="@view.Dot">@view.Initial<i class="member-dot @view.Dot"></i></span>
+              }
+            </span>
+          }
+          @if (unread)
+          {
+            <span class="group-unread" aria-label="New messages between members"></span>
+          }
+        </div>
+      }
+    }
+  </section>
+}
+
+@code {
+    private const string CollapseKey = "@groups";
+
+    /// <summary>The panel's search text: a group shows when its name or a member's name matches.</summary>
+    [Parameter] public string Filter { get; set; } = "";
+
+    private IReadOnlyList<GroupState> Shown => [.. Groups.Groups.Where(Matches)];
+
+    private bool Matches(GroupState g) => Filter.Length == 0
+        || g.Entry.Name.Contains(Filter, StringComparison.CurrentCultureIgnoreCase)
+        || g.Members.Any(m => m.Member.Name.Contains(Filter, StringComparison.CurrentCultureIgnoreCase));
+
+    protected override void OnInitialized()
+    {
+        Groups.Changed += OnChanged;
+        Tabs.Changed += OnTabs;
+        Layout.Changed += OnChanged;
+    }
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    private Guid? _active;
+
+    private void OnTabs()
+    {
+        var active = Tabs.ActiveId;
+        if (active == _active) return;
+        _active = active;
+        OnChanged();
+    }
+
+    private void Open(GroupState group) => Tabs.OpenGroup(group.Key, group.Entry.Name);
+
+    private void Key(KeyboardEventArgs e, GroupState group)
+    {
+        if (e.Key is "Enter" or " ") Open(group);
+    }
+
+    private static string Tip(GroupState g) => g.Entry.Error is { } error
+        ? $"{g.Entry.Name}: {error}"
+        : $"{g.Entry.Name}\n" + string.Join("\n", g.Members.Select(m => $"{m.Member.Name} · {m.Member.Machine} · {m.StateText}"));
+
+    public void Dispose()
+    {
+        Groups.Changed -= OnChanged;
+        Tabs.Changed -= OnTabs;
+        Layout.Changed -= OnChanged;
+    }
+}

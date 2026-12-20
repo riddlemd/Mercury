@@ -437,7 +437,7 @@ internal static class SelfCheck
             var sp = settingsPage.Split('|');
             var footerOff = !layout.Layout.FooterShown.Contains(FooterItems.Cache);
             layout.Update(l => l with { Footer = null });
-            Check(sp.Length == 7 && sp[0] == "true" && sp[1] == "true" && sp[2] == "2" && sp[3] == "interface,appearance,agents,machines,about" && sp[4] == "1" && sp[5] == "true" && sp[6] == "true" && footerOff
+            Check(sp.Length == 7 && sp[0] == "true" && sp[1] == "true" && sp[2] == "3" && sp[3] == "interface,appearance,agents,machines,about" && sp[4] == "1" && sp[5] == "true" && sp[6] == "true" && footerOff
                 && layout.Layout.Section == ShellSection.Chats,
                 $"Settings opens over the chats, saves a footer switch, keeps agent settings on the agents' pages, searches by keyword, and Escape clears then closes ('{settingsPage}', footer saved {footerOff})");
             // Settings > Machines shows this device's real Hermes version from the gateway's own update check (read when the
@@ -840,6 +840,60 @@ internal static class SelfCheck
                     Check(after == "card-gone|true", $"Deny reaches the agent: the card goes and the agent reports the denial ('{after}')");
                 }
                 Check(!Directory.Exists(probeDir), "the denied command did not run");
+            }
+        }
+
+        // Collaboration groups: a group file in a temp folder names a real local agent and a member on a machine Mercury doesn't know.
+        // The panel lists the group with member status dots, its tab shows the members, board and composer, and a message to the
+        // unreachable member is refused (nothing is sent anywhere). Clearing the setting hides the feature again.
+        if (pool?.Hosts[0].Chats?.Catalog?.Profiles.FirstOrDefault()?.Profile.Name is { } localAgent)
+        {
+            var groupsDir = Path.Combine(Path.GetTempPath(), $"mercury-groups-check-{Environment.ProcessId}");
+            Directory.CreateDirectory(groupsDir);
+            await File.WriteAllTextAsync(Path.Combine(groupsDir, "studio.md"),
+                $"---\ngroup: Studio\ngoal: Ship the app.\nrepo: acme/studio\nmembers:\n  - name: Local Member\n    profile: {localAgent}\n    machine: This device\n    platforms: [macOS]\n    reach: laptop/{localAgent}\n  - name: Far Member\n    profile: scribe\n    machine: Nowhere\n    platforms: [Windows]\n---\n# Studio\n\n## Board\n### Local Member\n- Now: testing\n").ConfigureAwait(false);
+            try
+            {
+                layout.Update(l => l with { GroupsFolder = groupsDir });
+                var row = await Js("document.querySelector('.group-row[data-group=studio] .group-name')?.textContent ?? ''", v => v == "Studio", 100).ConfigureAwait(false);
+                Check(row == "Studio", $"the panel lists the group from the groups folder ('{row}')");
+                var faces = await Js("[...document.querySelectorAll('.group-row[data-group=studio] .group-face')].map(f => f.dataset.state).join(',')", v => v.Length > 0, 100).ConfigureAwait(false);
+                Check(faces is "online,offline" or "working,offline", $"each member face has a status dot: connected agent up, unknown machine offline ('{faces}')");
+                await page.ExecuteJavaScriptAsync("document.querySelector('.group-row[data-group=studio]').click()").ConfigureAwait(false);
+                var view = await Js("""
+                    (() => {
+                      const v = document.querySelector('.tabpane.active [data-group-view=studio]');
+                      if (!v) return '';
+                      const m = [...v.querySelectorAll('.group-member')].map(x => x.querySelector('.group-member-state').textContent + '/' + x.querySelector('.group-open-chat').disabled);
+                      const opts = [...v.querySelectorAll('[data-group-to] option')].map(o => o.disabled ? 'x' : 'o').join('');
+                      return [v.querySelector('.group-header h2')?.textContent, v.querySelector('.group-repo')?.textContent, m.join(';'), !!v.querySelector('[data-board] h3'), opts, v.querySelector('[data-group-send]')?.disabled].join('|');
+                    })()
+                    """, v => v.Length > 0, 100).ConfigureAwait(false);
+                var parts = view.Split('|');
+                Check(parts.Length == 6 && parts[0] == "Studio" && parts[1] == "acme/studio" && parts[2].EndsWith(";not connected in Mercury/true", StringComparison.Ordinal) && parts[3] == "true" && parts[4] == "oox" && parts[5] == "true",
+                    $"the group tab shows header, members (one not connected, its Open Bot Chat disabled), the board, a disabled All members option and an idle Send ('{view}')");
+                var tabCount = tabs.Tabs.Count(t => t.Group == "studio");
+                await page.ExecuteJavaScriptAsync("document.querySelector('.group-row[data-group=studio]').click()").ConfigureAwait(false);
+                Check(tabCount == 1 && tabs.Tabs.Count(t => t.Group == "studio") == 1, "opening the group twice keeps one tab");
+                await page.ExecuteJavaScriptAsync("""
+                    (() => {
+                      const v = document.querySelector('.tabpane.active [data-group-view=studio]');
+                      const to = v.querySelector('[data-group-to]'); to.value = 'scribe'; to.dispatchEvent(new Event('change', { bubbles: true }));
+                      const box = v.querySelector('[data-group-input]'); box.value = 'hello'; box.dispatchEvent(new Event('input', { bubbles: true }));
+                    })()
+                    """).ConfigureAwait(false);
+                await Task.Delay(300).ConfigureAwait(false);
+                await page.ExecuteJavaScriptAsync("document.querySelector('.tabpane.active [data-group-send]').click()").ConfigureAwait(false);
+                var refused = await Js("document.querySelector('.tabpane.active .group-composer-problem')?.textContent ?? ''", v => v.Length > 0, 50).ConfigureAwait(false);
+                Check(refused.Contains("not connected in Mercury", StringComparison.Ordinal) && tabs.Tabs.All(t => t.Profile != "scribe"),
+                    $"a message to a member Mercury can't reach is refused and goes nowhere ('{refused}')");
+            }
+            finally
+            {
+                layout.Update(l => l with { GroupsFolder = "" });
+                var sectionGone = await Js("document.querySelector('[data-groups]') ? 'shown' : 'hidden'", v => v == "hidden", 50).ConfigureAwait(false);
+                Check(sectionGone == "hidden", "with the groups folder cleared the Groups section is gone");
+                try { Directory.Delete(groupsDir, true); } catch (IOException) { }
             }
         }
 

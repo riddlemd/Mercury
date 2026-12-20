@@ -1,0 +1,67 @@
+@using Mercury.Core.Groups
+@* The conversation between members, oldest first. A member's send is the same letter card a bot's chat shows; a message
+   seen only on the receiving side gets the same card without the call. Each card links to the Bot Chat (and message) it
+   came from. Drawn only when its items change, so a status dot elsewhere never re-renders every card. *@
+<div class="group-timeline" data-timeline-count="@Items.Count">
+  @foreach (var item in Items)
+  {
+    var from = item.From < Members.Count ? Members[item.From] : null;
+    <article class="group-item" @key="Key(item)" data-from="@from?.Member.Profile">
+      <div class="group-item-from">
+        <span class="agent-orb al-orb" style="--orb: @(from?.Color ?? "var(--muted-foreground)"); --orb-size: 18px" aria-hidden="true">@from?.Initial</span>
+        <b>@(from?.Member.Name ?? "?")</b>
+        <button class="group-source" type="button" data-source="@item.Source.Member" title="Open in @Name(item.Source.Member)'s Bot Chat" @onclick="() => OnOpen.InvokeAsync(item.Source)">@Name(item.Source.Member)'s Bot Chat ↗</button>
+        @if (item.Delivered is { } arrived && arrived.Member != item.Source.Member)
+        {
+          <button class="group-source" type="button" data-source="@arrived.Member" title="Where it arrived" @onclick="() => OnOpen.InvokeAsync(arrived)">arrived in @Name(arrived.Member)'s ↗</button>
+        }
+      </div>
+      @if (item.Letter is { } call)
+      {
+        <CascadingValue Value="@Context(from)" IsFixed="false">
+          <AgentLetterCard Tool="call" Version="call.Version" />
+        </CascadingValue>
+      }
+      else
+      {
+        <div class="agent-letter answered" data-letter="received" style="--orb: @(from?.Color ?? "var(--primary)")">
+          <div class="al-head">
+            <span class="agent-orb al-orb" style="--orb: @(from?.Color ?? "var(--primary)"); --orb-size: 18px" aria-hidden="true">@from?.Initial</span>
+            <span class="al-to">From <b>@(from?.Member.Name ?? "?")</b> to @string.Join(", ", item.To.Select(Name))</span>
+            @if (item.At is { } at)
+            {
+              <time class="al-time" datetime="@at.ToString("o")" title="@MessageTime.Tooltip(at, DateTimeOffset.Now)">· @MessageTime.Label(at, DateTimeOffset.Now)</time>
+            }
+            <span class="al-chip ok"><span class="al-dot"></span>Received</span>
+          </div>
+          <div class="al-body"><div class="al-text markdown">@((MarkupString)MarkdownRenderer.ToHtml(item.Text))</div></div>
+        </div>
+      }
+    </article>
+  }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<TimelineItem> Items { get; set; } = [];
+    [Parameter, EditorRequired] public IReadOnlyList<MemberView> Members { get; set; } = [];
+    [Parameter] public EventCallback<TimelineSource> OnOpen { get; set; }
+
+    private IReadOnlyList<TimelineItem>? _items;
+    private string _membersKey = "";
+
+    private static string Key(TimelineItem item) => $"{item.Source.Member}/{item.Source.MessageId}/{item.Letter?.ToolId}";
+
+    private string Name(int member) => member < Members.Count ? Members[member].Member.Name : "?";
+
+    // The letter card names a teammate by its machine's agent list: the sender's machine answers.
+    private ChatTab? Context(MemberView? from) =>
+        from?.HostId is { } host ? new ChatTab(Guid.Empty, from.ProfileName ?? "", null, "", "", host) : null;
+
+    protected override bool ShouldRender()
+    {
+        var key = string.Join('|', Members.Select(m => $"{m.Member.Name}/{m.Color}/{m.HostId}"));
+        if (ReferenceEquals(_items, Items) && key == _membersKey) return false;
+        (_items, _membersKey) = (Items, key);
+        return true;
+    }
+}

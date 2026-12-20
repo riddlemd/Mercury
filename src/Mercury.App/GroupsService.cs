@@ -1,0 +1,244 @@
+using Mercury.Core;
+using Mercury.Core.Chat;
+using Mercury.Core.Gateway;
+using Mercury.Core.Groups;
+using Mercury.Core.Sessions;
+using Mercury.Core.Shell;
+using Mercury.Core.Tabs;
+
+namespace Mercury.App;
+
+/// <summary>A group as the panel and the group view draw it.</summary>
+public sealed record GroupState(GroupEntry Entry, IReadOnlyList<MemberView> Members, IReadOnlyList<TimelineItem> Timeline, bool Loading, string? Problem, DateTimeOffset? Newest)
+{
+    public string Key => Entry.Key;
+}
+
+/// <summary>
+/// Collaboration groups for the window: reads the groups folder (a setting kept in <c>layout.json</c>), matches each
+/// member to its machine and agent, and builds the conversation between members from their Bot Chats. Only the members'
+/// own Bot Chats are read, and only when one of them moved (its last-active time or tip changed), one coalesced read
+/// after a short pause; nothing polls. Rules: <c>docs/collab-groups.md</c>.
+/// </summary>
+public sealed class GroupsService : IDisposable
+{
+    private static readonly TimeSpan ReloadPause = TimeSpan.FromMilliseconds(700);
+
+    /// <summary>A busy bot's chat moves every few seconds: a group re-reads its members at most this often.</summary>
+    private static readonly TimeSpan ReloadSpacing = TimeSpan.FromSeconds(8);
+
+    /// <summary>How much of each member's Bot Chat is read: the newest pages of 80 rows (tool rows count), about 480 rows.</summary>
+    private const int TranscriptPages = 6;
+    private readonly GatewayPool _pool;
+    private readonly ShellLayoutStore _layout;
+    private readonly TabStore _tabs;
+    private readonly ChatHub _hub;
+    private readonly ChatWindows _windows;
+    private readonly Lock _lock = new();
+    private readonly Dictionary<string, string> _signatures = [];
+    private readonly Dictionary<string, CancellationTokenSource> _pending = [];
+    private readonly Dictionary<string, (IReadOnlyList<TimelineItem> Items, string? Problem, DateTimeOffset? Newest)> _loaded = [];
+    private readonly HashSet<string> _loading = [];
+    private readonly Dictionary<string, DateTimeOffset> _lastRead = [];
+    private IReadOnlyList<GroupState> _groups = [];
+    private string _folderSetting;
+    private int _stopped;
+
+    public GroupsService(GatewayPool pool, ShellLayoutStore layout, TabStore tabs, ChatHub hub, ChatWindows windows)
+    {
+        (_pool, _layout, _tabs, _hub, _windows) = (pool, layout, tabs, hub, windows);
+        Store = new GroupStore();
+        _folderSetting = layout.Layout.GroupsFolder;
+        Store.Changed += Rebuild;
+        Store.SetFolder(_folderSetting);
+        layout.Changed += OnLayout;
+        pool.Changed += Rebuild;
+        foreach (var host in pool.Hosts)
+            if (host.Chats is { } chats) chats.Changed += Rebuild;
+        Rebuild();
+    }
+
+    public GroupStore Store { get; }
+
+    public GroupWatch Watch { get; } = new();
+
+    /// <summary>Raised on any thread when a group's members, status or conversation changed.</summary>
+    public event Action? Changed;
+
+    /// <summary>The groups folder is set and holds at least one file: the panel shows its section.</summary>
+    public bool Any => Groups.Count > 0;
+
+    public IReadOnlyList<GroupState> Groups { get { lock (_lock) return _groups; } }
+
+    public GroupState? Find(string key) => Groups.FirstOrDefault(g => g.Key == key);
+
+    /// <summary>This Mac's own names, for matching a member's machine: its host name and, on macOS, its computer name.</summary>
+    public static IReadOnlyList<string> LocalNames { get; } = ReadLocalNames();
+
+    private static string[] ReadLocalNames()
+    {
+        var names = new List<string> { Environment.MachineName };
+        try { names.Add(System.Net.Dns.GetHostName()); } catch (System.Net.Sockets.SocketException) { }
+        return [.. names.Where(n => n.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)];
+    }
+
+    private void OnLayout()
+    {
+        var setting = _layout.Layout.GroupsFolder;
+        if (setting == _folderSetting) return;
+        _folderSetting = setting;
+        Store.SetFolder(setting);
+    }
+
+    private IReadOnlyList<HostFacts> Hosts() =>
+    [
+        .. _pool.Hosts.Select(h =>
+        {
+            var catalog = h.Chats?.Catalog;
+            var connected = catalog is not null && h.Service?.State == GatewayState.Connected;
+            IReadOnlyList<AgentFacts> agents = catalog is null ? [] :
+            [
+                .. catalog.Profiles.Select(p => new AgentFacts(p.Profile.Name, p.Profile.Label,
+                    p.Profile.Color is { Length: > 0 } color ? color : ProfileInfo.FallbackColor(p.Profile.Name), p.WorkingCount > 0, p.Profile.BotChat)),
+            ];
+            return new HostFacts(h.Id, h.Label, h.IsLocal, connected, agents);
+        }),
+    ];
+
+    private void Rebuild()
+    {
+        if (Volatile.Read(ref _stopped) == 1) return;
+        var hosts = Hosts();
+        var changed = false;
+        var reload = new List<string>();
+        lock (_lock)
+        {
+            var next = new List<GroupState>();
+            foreach (var entry in Store.Entries)
+            {
+                var views = entry.Group is null ? [] : entry.Group.Members.Select(m => GroupResolver.Resolve(m, hosts, LocalNames)).ToList();
+                var signature = string.Join('|', views.Select(v => $"{v.HostId}/{v.ProfileName}/{v.BotChat?.OpenId}/{v.BotChat?.LastActive.ToUnixTimeMilliseconds()}/{v.BotChat?.MessageCount}"));
+                if (entry.Group is not null && (!_signatures.TryGetValue(entry.Key, out var old) || old != signature)) reload.Add(entry.Key);
+                _signatures[entry.Key] = signature;
+                var (items, problem, newest) = _loaded.TryGetValue(entry.Key, out var done) ? done : ([], null, null);
+                next.Add(new GroupState(entry, views, items, _loading.Contains(entry.Key), problem, newest));
+            }
+            foreach (var gone in _signatures.Keys.Except(next.Select(g => g.Key)).ToList()) { _signatures.Remove(gone); _loaded.Remove(gone); }
+            changed = _groups.Count != next.Count || _groups.Zip(next).Any(p => !SameState(p.First, p.Second));
+            _groups = next;
+        }
+        foreach (var key in reload) ScheduleReload(key);
+        if (changed) Changed?.Invoke();
+    }
+
+    // Members are rebuilt on every pass, so they compare by what the view shows; the entry and the timeline by identity.
+    private static bool SameState(GroupState a, GroupState b) =>
+        ReferenceEquals(a.Entry, b.Entry) && ReferenceEquals(a.Timeline, b.Timeline) && a.Loading == b.Loading && a.Problem == b.Problem
+        && a.Newest == b.Newest && a.Members.SequenceEqual(b.Members);
+
+    private void ScheduleReload(string key)
+    {
+        CancellationTokenSource cts;
+        TimeSpan wait;
+        lock (_lock)
+        {
+            if (_pending.Remove(key, out var old)) old.Cancel();
+            _pending[key] = cts = new CancellationTokenSource();
+            var due = _lastRead.TryGetValue(key, out var last) ? last + ReloadSpacing - DateTimeOffset.UtcNow : TimeSpan.Zero;
+            wait = due > ReloadPause ? due : ReloadPause;
+        }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(wait, cts.Token).ConfigureAwait(false);
+                await ReloadAsync(key).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { }
+        });
+    }
+
+    /// <summary>Reads the members' Bot Chats now and rebuilds the group's conversation.</summary>
+    public async Task ReloadAsync(string key)
+    {
+        GroupState? state;
+        lock (_lock)
+        {
+            state = _groups.FirstOrDefault(g => g.Key == key);
+            if (state?.Entry.Group is null || !_loading.Add(key)) return;
+        }
+        Rebuild();
+        try
+        {
+            var transcripts = await Task.WhenAll(state.Members.Select(ReadAsync)).ConfigureAwait(false);
+            var group = state.Entry.Group!;
+            var aliases = state.Members.Select(m => (IReadOnlyList<string>)(m.AgentLabel is { Length: > 0 } label ? [label] : [])).ToList();
+            var items = GroupTimeline.Build(group.Members, [.. transcripts.Select(t => t.Messages)], aliases);
+            var problem = transcripts.Select(t => t.Problem).FirstOrDefault(p => p is not null);
+            lock (_lock) { _loaded[key] = (items, problem, items.Select(i => i.At).Max()); _lastRead[key] = DateTimeOffset.UtcNow; }
+        }
+        finally
+        {
+            lock (_lock) _loading.Remove(key);
+            Rebuild();
+        }
+    }
+
+    private async Task<(IReadOnlyList<ChatMessage>? Messages, string? Problem)> ReadAsync(MemberView view)
+    {
+        if (view.HostId is not { } hostId || view.ProfileName is not { } profile || view.BotChat?.OpenId is not { } chat) return (null, null);
+        if (_pool.Find(hostId)?.Service?.Channel is not { } channel) return (null, null);
+        try { return (await BotChatTranscript.ReadAsync(channel, profile, chat, TranscriptPages).ConfigureAwait(false), null); }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or TimeoutException)
+        {
+            return (null, $"Couldn't read {view.Member.Name}'s Bot Chat: {e.Message}");
+        }
+    }
+
+    /// <summary>Opens the member's Bot Chat in its tab (it is created on that machine when the agent has none yet).
+    /// Null when the chat is in a window of its own and that window came forward; the tab otherwise.</summary>
+    public async Task<ChatTab?> OpenBotChatAsync(MemberView view, CancellationToken ct = default)
+    {
+        if (view.HostId is not { } hostId || view.ProfileName is not { } profile || _pool.Find(hostId)?.Chats is not { BotChats: { } client } chats)
+            throw new BotChatException($"{view.Member.Name} isn't connected.");
+        var opener = new BotChatOpener(client, _tabs, _windows.TryFocus, _hub.ReloadAsync);
+        return await opener.OpenAsync(hostId, profile, chats.Catalog?.Find(profile)?.Profile.BotChat, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Sends <paramref name="text"/> into the member's Bot Chat as the person's own message (the same send as typing
+    /// there). Returns why it wasn't sent, or null. The chat's tab comes forward for an instant; <paramref name="backTo"/> is shown again.</summary>
+    public async Task<string?> SendAsync(MemberView view, string text, Guid? backTo)
+    {
+        if (GroupComposer.CannotSend(view, text) is { } why) return why;
+        try
+        {
+            var tab = await OpenBotChatAsync(view).ConfigureAwait(false);
+            if (tab is null) return $"{view.Member.Name}'s Bot Chat is open in its own window: send from there.";
+            var session = _hub.Get(tab.Id);
+            if (session is null) return $"{view.HostLabel} isn't connected.";
+            await session.OpenAsync().ConfigureAwait(false);
+            if (session.State == ChatLoadState.Failed) return $"Couldn't open {view.Member.Name}'s Bot Chat: {session.Error}";
+            await session.SendAsync(text.Trim()).ConfigureAwait(false);
+            return null;
+        }
+        catch (Exception e) when (e is BotChatException or GatewayRpcException or GatewayDisconnectedException or TimeoutException)
+        {
+            return e.Message;
+        }
+        finally
+        {
+            if (backTo is { } id) _tabs.Activate(id);
+        }
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _stopped, 1) == 1) return;
+        _layout.Changed -= OnLayout;
+        _pool.Changed -= Rebuild;
+        foreach (var host in _pool.Hosts)
+            if (host.Chats is { } chats) chats.Changed -= Rebuild;
+        lock (_lock) foreach (var cts in _pending.Values) cts.Cancel();
+        Store.Dispose();
+    }
+}

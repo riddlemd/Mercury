@@ -71,6 +71,8 @@ services.AddSingleton(sp => new Mercury.Core.CommandCenter.CommandPaletteState(
         !layout.Layout.ChatsCollapsed && layout.Layout.Section == ShellSection.Chats, !previewPane.Collapsed),
     sp.GetRequiredService<Mercury.Core.CommandCenter.ContentSearch>(), sp.GetRequiredService<AppPaletteHost>()));
 services.AddSingleton(sp => new ChatWindows(sp, tabs, sp.GetRequiredService<ChatHub>(), options.Headless));
+// Collaboration groups (docs/collab-groups.md): the groups folder is a setting in layout.json; empty keeps the feature off.
+services.AddSingleton(sp => new GroupsService(sp.GetRequiredService<GatewayPool>(), layout, tabs, sp.GetRequiredService<ChatHub>(), sp.GetRequiredService<ChatWindows>()));
 var provider = services.BuildServiceProvider();
 var gateway = provider.GetRequiredService<GatewayService>();
 var chats = provider.GetRequiredService<ChatsService>();

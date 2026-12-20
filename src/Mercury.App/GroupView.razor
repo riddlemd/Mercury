@@ -1,0 +1,181 @@
+@implements IDisposable
+@using Mercury.Core.Groups
+@inject GroupsService Groups
+@inject TabStore Tabs
+@inject IJSRuntime JS
+
+@* A collaboration group's tab: who is in it and how they are doing, the group's board (its markdown file, read-only here),
+   the conversation between members, and a box to message one member. The tab is a page, not a chat: it has no session. *@
+@if (State is not { } state)
+{
+  <div class="group-view" data-group-view="@Key">
+    <div class="empty-state"><p>This group's file is gone.</p><p class="muted">Close the tab, or put the file back in the groups folder.</p></div>
+  </div>
+}
+else if (state.Entry.Group is not { } group)
+{
+  <div class="group-view" data-group-view="@Key">
+    <div class="group-scroll">
+      <header class="group-header"><h2>@state.Entry.Name</h2></header>
+      <p class="group-problem" role="alert">@state.Entry.Error</p>
+      <button class="btn" data-action="edit-group-file" @onclick="() => EditFile(state.Entry.Path)">Edit file</button>
+      @if (_fileProblem is { } problem) { <p class="group-problem">@problem</p> }
+    </div>
+  </div>
+}
+else
+{
+  <div class="group-view" data-group-view="@Key">
+    <div class="group-scroll" id="group-scroll-@TabId">
+      <header class="group-header">
+        <h2>@group.Name</h2>
+        @if (group.Goal is { } goal) { <p class="group-goal">@goal</p> }
+        @if (group.Repo is { } repo)
+        {
+          @if (RepoUrl(repo) is { } url) { <a class="group-repo ext-link" href="@url">@repo</a> }
+          else { <span class="group-repo">@repo</span> }
+        }
+      </header>
+
+      <section class="group-members" aria-label="Members">
+        @foreach (var view in state.Members)
+        {
+          <div class="group-member" data-member="@view.Member.Profile" data-state="@view.Dot">
+            <span class="avatar group-face" style="--avatar: @(view.Color ?? "var(--muted-foreground)")">@view.Initial<i class="member-dot @view.Dot"></i></span>
+            <span class="group-member-text">
+              <span class="group-member-name">@view.Member.Name</span>
+              <span class="group-member-where">@view.Member.Machine@(view.Member.Platforms.Count > 0 ? " · " + string.Join(", ", view.Member.Platforms) : "")</span>
+              <span class="group-member-state @view.Dot">@view.StateText</span>
+            </span>
+            <button class="btn group-open-chat" data-action="open-bot-chat" disabled="@(!view.Online || _opening.Contains(view.Member.Profile))"
+                    title="@(view.Online ? $"Open {view.Member.Name}'s Bot Chat" : view.StateText)" @onclick="() => OpenChat(view)">Open Bot Chat</button>
+          </div>
+        }
+      </section>
+      @if (_chatProblem is { } chatProblem) { <p class="group-problem" role="alert">@chatProblem</p> }
+
+      <section class="group-board" aria-label="Board">
+        <div class="group-section-head">
+          <h3>Board</h3>
+          <button class="btn quiet" data-action="edit-group-file" title="Opens the group's file in its default app" @onclick="() => EditFile(group.Path)">Edit file</button>
+        </div>
+        @if (_fileProblem is { } problem) { <p class="group-problem">@problem</p> }
+        <div class="markdown group-board-body @(_boardAll || !LongBoard(group.Body) ? "" : "clamp")" data-board>@((MarkupString)MarkdownRenderer.ToHtml(group.Body))</div>
+        @if (LongBoard(group.Body))
+        {
+          <button class="al-more" type="button" data-action="board-more" @onclick="() => _boardAll = !_boardAll">@(_boardAll ? "Show less" : "Show all")</button>
+        }
+      </section>
+
+      <section class="group-conversation" aria-label="Conversation">
+        <div class="group-section-head">
+          <h3>Conversation</h3>
+          @if (state.Loading) { <span class="muted group-loading">Reading Bot Chats…</span> }
+        </div>
+        @if (state.Problem is { } why) { <p class="group-problem">@why</p> }
+        <GroupConversation Items="state.Timeline" Members="state.Members" OnOpen="OpenSource" />
+        @if (state.Timeline.Count == 0 && !state.Loading)
+        {
+          <p class="muted group-empty">Nothing between members yet. When one member messages another (<code>message_agent</code>), the exchange shows here, oldest first.</p>
+        }
+      </section>
+    </div>
+    <GroupComposerView Members="state.Members" GroupTabId="TabId" />
+  </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid TabId { get; set; }
+
+    private readonly HashSet<string> _opening = [];
+    private string? _chatProblem;
+    private string? _fileProblem;
+    private bool _boardAll;
+    private object? _shownTimeline;
+    private bool _wasShown;
+
+    private string? Key => Tabs.Find(TabId)?.Group;
+
+    private GroupState? State => Key is { } key ? Groups.Find(key) : null;
+
+    // The board shows about 240 px; more than that offers the whole text.
+    private static bool LongBoard(string body) => body.Length > 900 || body.Count(c => c == '\n') > 16;
+
+    private static string? RepoUrl(string repo) =>
+        System.Text.RegularExpressions.Regex.IsMatch(repo, @"^[\w.-]+/[\w.-]+$") ? $"https://github.com/{repo}" : null;
+
+    protected override void OnInitialized()
+    {
+        Groups.Changed += OnChanged;
+        Tabs.Changed += OnTabs;
+    }
+
+    // Coming to the front shows the newest end (a pane drawn while hidden has no height to scroll).
+    private void OnTabs()
+    {
+        if ((Tabs.ActiveId == TabId) != _wasShown) InvokeAsync(StateHasChanged);
+    }
+
+    private void OnChanged() => InvokeAsync(() =>
+    {
+        // The tab's title follows the file's group name.
+        if (State is { } s && Tabs.Find(TabId) is { } tab && tab.Title != s.Entry.Name) Tabs.SetTitle(TabId, s.Entry.Name);
+        StateHasChanged();
+    });
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (State is not { } state) return;
+        // A tab on screen has its news read, whether or not the panel is.
+        if (Tabs.ActiveId == TabId) Groups.Watch.IsUnread(state.Key, state.Newest, viewing: true);
+        // New conversation: the pane follows to the newest end when the person was at the end (or the tab just opened).
+        var shown = Tabs.ActiveId == TabId;
+        if (!ReferenceEquals(_shownTimeline, state.Timeline) || (shown && !_wasShown))
+        {
+            _shownTimeline = state.Timeline;
+            await JS.InvokeVoidAsync("mercuryGroups.followEnd", $"group-scroll-{TabId}");
+        }
+        _wasShown = shown;
+    }
+
+    private async Task EditFile(string path)
+    {
+        _fileProblem = null;
+        var error = await Riftway.Shell.OpenPathAsync(path);
+        if (!string.IsNullOrEmpty(error)) _fileProblem = error;
+    }
+
+    private async Task OpenChat(MemberView view)
+    {
+        _chatProblem = null;
+        if (!_opening.Add(view.Member.Profile)) return;
+        try { await Groups.OpenBotChatAsync(view); }
+        catch (Exception e) when (e is Mercury.Core.Sessions.BotChatException or Mercury.Core.Gateway.GatewayRpcException or Mercury.Core.Gateway.GatewayDisconnectedException)
+        {
+            _chatProblem = e.Message;
+        }
+        finally { _opening.Remove(view.Member.Profile); }
+    }
+
+    // A card's link: that member's Bot Chat comes forward, scrolled to the message when it is among those loaded.
+    private async Task OpenSource(TimelineSource source)
+    {
+        if (State?.Members is not { } members || source.Member >= members.Count) return;
+        _chatProblem = null;
+        try
+        {
+            var tab = await Groups.OpenBotChatAsync(members[source.Member]);
+            if (tab is not null) await JS.InvokeVoidAsync("mercuryGroups.scrollToMessage", tab.Id.ToString(), source.MessageId);
+        }
+        catch (Exception e) when (e is Mercury.Core.Sessions.BotChatException or Mercury.Core.Gateway.GatewayRpcException or Mercury.Core.Gateway.GatewayDisconnectedException)
+        {
+            _chatProblem = e.Message;
+        }
+    }
+
+    public void Dispose()
+    {
+        Groups.Changed -= OnChanged;
+        Tabs.Changed -= OnTabs;
+    }
+}

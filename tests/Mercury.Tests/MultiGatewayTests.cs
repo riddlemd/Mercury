@@ -309,6 +309,22 @@ public class MultiGatewayHubTests
     }
 
     [Fact]
+    public async Task Given_a_group_tab_When_its_session_is_asked_for_Then_there_is_none_even_with_the_gateway_up()
+    {
+        // Given
+        var tabs = new TabStore();
+        var (local, _) = Gateway();
+        await local.ConnectAsync();
+        using var hub = new ChatHub(local, tabs);
+        var group = tabs.OpenGroup("studio", "Studio");
+        var chat = tabs.NewChat("default");
+
+        // Then
+        Assert.Null(hub.Get(group.Id));
+        Assert.NotNull(hub.Get(chat.Id));
+    }
+
+    [Fact]
     public async Task Given_a_remote_tab_When_its_session_is_opened_Then_its_requests_go_to_the_remotes_socket_only()
     {
         // Given

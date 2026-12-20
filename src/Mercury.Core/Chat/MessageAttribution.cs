@@ -12,7 +12,7 @@ public enum AttributionKind
 }
 
 /// <summary>Who really wrote a user row that isn't the person's own message, and the text without the label.</summary>
-public sealed record Attribution(AttributionKind Kind, string Sender, string Body);
+public sealed record Attribution(AttributionKind Kind, string Sender, string Body, string? Handle = null);
 
 /// <summary>
 /// User rows written by someone other than the person at this desk. Two shapes reach a chat as user rows:
@@ -25,7 +25,7 @@ public sealed record Attribution(AttributionKind Kind, string Sender, string Bod
 /// </summary>
 public static partial class MessageAttribution
 {
-    [GeneratedRegex(@"^(?:Message from (?:🤖\s*)?([^:\n(]{1,64}?)(?:\s*\(@([a-z0-9][a-z0-9_-]{0,63})(?:@[a-zA-Z0-9][a-zA-Z0-9_-]{0,63})?\))?:\s*|\[Message from agent '([^']{1,64})'\]\s*)([\s\S]*)$")]
+    [GeneratedRegex(@"^(?:Message from (?:🤖\s*)?([^:\n]{1,64}?)(?:\s*\(@([a-z0-9][a-z0-9_-]{0,63})(?:@[a-zA-Z0-9][a-zA-Z0-9_-]{0,63})?\))?:\s*|\[Message from agent '([^']{1,64})'\]\s*)([\s\S]*)$")]
     private static partial Regex AgentMessage();
 
     [GeneratedRegex(@"^\[([^\[\]\r\n]{1,80})\] ([\s\S]+)$")]
@@ -38,7 +38,8 @@ public static partial class MessageAttribution
         if (AgentMessage().Match(text) is { Success: true } relay)
         {
             var sender = (relay.Groups[1].Success ? relay.Groups[1].Value : relay.Groups[3].Value).Trim();
-            return new Attribution(AttributionKind.Agent, sender.Length > 0 ? sender : "agent", relay.Groups[4].Value.Trim());
+            return new Attribution(AttributionKind.Agent, sender.Length > 0 ? sender : "agent", relay.Groups[4].Value.Trim(),
+                relay.Groups[2].Success ? relay.Groups[2].Value : null);
         }
         if (messagingChat && SenderLabel().Match(text) is { Success: true } labelled)
         {

@@ -2001,3 +2001,43 @@ window.mercury = (() => {
 
   return { origin: () => location.origin, init, revealTab, focusComposer, attachTranscript, openModelPicker, fitPopup, refocusOpener, scrollToEnd, scrollToPanel, scrollToMachine, openExternal };
 })();
+
+/* ---- Collaboration groups ---- */
+// The group view's page-side bits: Enter sends the composer (Shift+Enter is a new line), the conversation pane follows
+// to its newest end, and a card's link scrolls a Bot Chat to the message it came from.
+window.mercuryGroups = (() => {
+  document.addEventListener('keydown', e => {
+    const box = e.target.closest?.('textarea[data-group-input]');
+    if (!box || e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+    e.preventDefault();
+    box.form?.querySelector('[data-group-send]:not([disabled])')?.click();
+  });
+
+  // Follows to the end when the person was at (or near) it, and on the first draw.
+  function followEnd(id) {
+    const pane = document.getElementById(id);
+    if (!pane) return;
+    if (pane.dataset.stuck !== 'false') requestAnimationFrame(() => { pane.scrollTop = pane.scrollHeight; });
+    if (!pane.dataset.watching) {
+      pane.dataset.watching = 'true';
+      pane.addEventListener('scroll', () => { pane.dataset.stuck = String(pane.scrollHeight - pane.scrollTop - pane.clientHeight < 80); }, { passive: true });
+    }
+  }
+
+  // The Bot Chat's tab was just brought forward; its transcript may still be loading.
+  async function scrollToMessage(tabId, messageId) {
+    const deadline = performance.now() + 4000;
+    while (performance.now() < deadline) {
+      const el = document.querySelector(`.tabpane[data-tab="${CSS.escape(tabId)}"] [data-message="${CSS.escape(messageId)}"]`);
+      if (el) {
+        el.scrollIntoView({ block: 'center' });
+        el.classList.add('group-flash');
+        setTimeout(() => el.classList.remove('group-flash'), 1800);
+        return;
+      }
+      await new Promise(r => setTimeout(r, 150));
+    }
+  }
+
+  return { followEnd, scrollToMessage };
+})();

@@ -1,0 +1,235 @@
+using System.Text;
+using Mercury.Core.Chat;
+
+namespace Mercury.Core.Groups;
+
+/// <summary>One bot in a collaboration group: who it is, the machine it runs on (by that machine's label), and the
+/// <c>message_agent</c> target other members use to reach it.</summary>
+public sealed record GroupMember(string Name, string Profile, string Machine, IReadOnlyList<string> Platforms, string Reach)
+{
+    /// <summary>Does <paramref name="handle"/> (a <c>message_agent</c> target, a sender's name) mean this member? Compared
+    /// the way Hermes routes: case-insensitive, <c>@</c>, <c>machine/</c> and <c>@machine</c> parts dropped.</summary>
+    public bool Answers(string? handle) =>
+        AgentDelivery.Handle(handle ?? "") is { Length: > 0 } wanted
+        && (Same(wanted, Name) || Same(wanted, Profile) || Same(wanted, Reach));
+
+    private static bool Same(string wanted, string other) => other.Length > 0 && AgentDelivery.Handle(other) == wanted;
+}
+
+/// <summary>A parsed group file: the header, the members and the markdown body (rules, board, hand-offs).</summary>
+public sealed record GroupFile(string Key, string Path, string Name, string? Goal, string? Repo, IReadOnlyList<GroupMember> Members, string Body);
+
+/// <summary>A parse's outcome: the group, or the one-line reason the file can't be read.</summary>
+public sealed record GroupParseResult(GroupFile? Group, string? Error);
+
+/// <summary>
+/// Reads a group's markdown file: YAML front matter between two <c>---</c> lines, then the body. Only the YAML a
+/// group file uses is understood (mappings, <c>- </c> lists, <c>[a, b]</c> lists, quoted text, <c>&gt;</c> and <c>|</c>
+/// blocks, <c>#</c> comments); a key it doesn't know is ignored. Rules: <c>docs/collab-groups.md</c>.
+/// </summary>
+public static class GroupFileParser
+{
+    public static GroupParseResult Parse(string text, string fileName, string path = "")
+    {
+        try { return new GroupParseResult(Read(text, fileName, path), null); }
+        catch (GroupFormatException e) { return new GroupParseResult(null, e.Message); }
+    }
+
+    private static GroupFile Read(string text, string fileName, string path)
+    {
+        var all = text.TrimStart('\uFEFF').Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+        var start = 0;
+        while (start < all.Length && all[start].Trim().Length == 0) start++;
+        if (start >= all.Length || all[start].TrimEnd() != "---")
+            throw new GroupFormatException("No front matter: the file must start with a --- line, then group: and members:");
+        var end = Array.FindIndex(all, start + 1, l => l.TrimEnd() == "---");
+        if (end < 0) throw new GroupFormatException("The front matter is never closed (add a closing --- line).");
+
+        var lines = new List<Line>();
+        for (var n = start + 1; n < end; n++)
+        {
+            var raw = all[n];
+            var trimmed = StripComment(raw).TrimEnd();
+            if (trimmed.Trim().Length == 0) continue;
+            var lead = raw[..(raw.Length - raw.TrimStart().Length)];
+            if (lead.Contains('\t')) throw new GroupFormatException($"Line {n + 1}: indent with spaces, not tabs.");
+            lines.Add(new Line(n + 1, lead.Length, trimmed.Trim()));
+        }
+        var at = 0;
+        var root = lines.Count == 0 ? new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase) : Map(lines, ref at, lines[0].Indent);
+        if (at < lines.Count) throw new GroupFormatException($"Line {lines[at].No}: unexpected indentation.");
+
+        var key = System.IO.Path.GetFileNameWithoutExtension(fileName);
+        var name = Scalar(root, "group") ?? key;
+        var members = new List<GroupMember>();
+        if (root.TryGetValue("members", out var raws) && raws is not null)
+        {
+            if (raws is not List<object?> list) throw new GroupFormatException("'members' must be a list (one - name: … entry per member).");
+            for (var i = 0; i < list.Count; i++) members.Add(ReadMember(list[i], i + 1));
+        }
+        if (members.Count == 0) throw new GroupFormatException("The group has no members: add a members: list.");
+
+        var body = string.Join("\n", all[(end + 1)..]).Trim('\n', ' ', '\t');
+        return new GroupFile(key, path, name, Scalar(root, "goal"), Scalar(root, "repo"), members, body);
+    }
+
+    private static GroupMember ReadMember(object? node, int number)
+    {
+        if (node is not Dictionary<string, object?> map) throw new GroupFormatException($"Member {number} is not a set of name:/profile:/machine: lines.");
+        var name = Scalar(map, "name");
+        if (name is null) throw new GroupFormatException($"Member {number} has no name.");
+        var profile = Scalar(map, "profile");
+        if (profile is null) throw new GroupFormatException($"Member '{name}' has no profile.");
+        var platforms = map.GetValueOrDefault("platforms") switch
+        {
+            List<object?> items => [.. items.OfType<string>()],
+            string one when one.Length > 0 => [one],
+            _ => new List<string>(),
+        };
+        return new GroupMember(name, profile, Scalar(map, "machine") ?? "", platforms, Scalar(map, "reach") ?? "");
+    }
+
+    private static string? Scalar(Dictionary<string, object?> map, string key) =>
+        map.GetValueOrDefault(key) is string s && s.Trim() is { Length: > 0 } t ? t : null;
+
+    // ---- the YAML subset ----
+
+    private sealed record Line(int No, int Indent, string Text);
+
+    private static Dictionary<string, object?> Map(List<Line> lines, ref int i, int indent)
+    {
+        var map = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        while (i < lines.Count)
+        {
+            var line = lines[i];
+            if (line.Indent < indent) break;
+            if (line.Indent > indent) throw new GroupFormatException($"Line {line.No}: unexpected indentation.");
+            if (line.Text.StartsWith("- ", StringComparison.Ordinal) || line.Text == "-") break;
+            var colon = KeyColon(line.Text);
+            if (colon < 0) throw new GroupFormatException($"Line {line.No}: expected 'key: value'.");
+            var key = Unquote(line.Text[..colon].Trim());
+            var rest = line.Text[(colon + 1)..].Trim();
+            i++;
+            if (rest.Length == 0)
+            {
+                // A nested block: deeper lines, or a list written at the key's own indent.
+                if (i < lines.Count && lines[i].Indent > indent) map[key] = Block(lines, ref i, lines[i].Indent);
+                else if (i < lines.Count && lines[i].Indent == indent && (lines[i].Text.StartsWith("- ", StringComparison.Ordinal) || lines[i].Text == "-"))
+                    map[key] = Seq(lines, ref i, indent);
+                else map[key] = null;
+            }
+            else if (rest is "|" or ">" or "|-" or ">-" or "|+" or ">+")
+            {
+                var fold = rest[0] == '>';
+                var parts = new List<string>();
+                while (i < lines.Count && lines[i].Indent > indent) { parts.Add(lines[i].Text); i++; }
+                map[key] = string.Join(fold ? " " : "\n", parts);
+            }
+            else map[key] = Value(rest);
+        }
+        return map;
+    }
+
+    private static object Block(List<Line> lines, ref int i, int indent) =>
+        lines[i].Text.StartsWith("- ", StringComparison.Ordinal) || lines[i].Text == "-"
+            ? Seq(lines, ref i, indent)
+            : Map(lines, ref i, indent);
+
+    private static List<object?> Seq(List<Line> lines, ref int i, int indent)
+    {
+        var items = new List<object?>();
+        while (i < lines.Count && lines[i].Indent == indent && (lines[i].Text.StartsWith("- ", StringComparison.Ordinal) || lines[i].Text == "-"))
+        {
+            var line = lines[i];
+            var after = line.Text.Length > 1 ? line.Text[1..] : "";
+            var content = after.TrimStart();
+            if (content.Length == 0)
+            {
+                i++;
+                items.Add(i < lines.Count && lines[i].Indent > indent ? Block(lines, ref i, lines[i].Indent) : null);
+            }
+            else if (!content.StartsWith('[') && !content.StartsWith('"') && !content.StartsWith('\'') && KeyColon(content) >= 0)
+            {
+                // "- name: X": the entry's map starts on the dash's line; its other keys line up under "name".
+                var column = indent + 1 + (after.Length - content.Length);
+                lines[i] = new Line(line.No, column, content);
+                items.Add(Map(lines, ref i, column));
+            }
+            else
+            {
+                items.Add(Value(content));
+                i++;
+            }
+        }
+        return items;
+    }
+
+    private static object? Value(string text)
+    {
+        if (text.StartsWith('[') && text.EndsWith(']')) return Flow(text[1..^1]);
+        return Unquote(text);
+    }
+
+    private static List<object?> Flow(string inner)
+    {
+        var items = new List<object?>();
+        var sb = new StringBuilder();
+        char? quote = null;
+        var depth = 0;
+        foreach (var c in inner)
+        {
+            if (quote is { } q) { sb.Append(c); if (c == q) quote = null; continue; }
+            switch (c)
+            {
+                case '"' or '\'': quote = c; sb.Append(c); break;
+                case '(' or '[' or '{': depth++; sb.Append(c); break;
+                case ')' or ']' or '}': depth--; sb.Append(c); break;
+                case ',' when depth <= 0: Flush(); break;
+                default: sb.Append(c); break;
+            }
+        }
+        Flush();
+        return items;
+
+        void Flush()
+        {
+            var item = sb.ToString().Trim();
+            sb.Clear();
+            if (item.Length > 0) items.Add(Unquote(item));
+        }
+    }
+
+    private static string Unquote(string s)
+    {
+        if (s.Length >= 2 && s[0] == '"' && s[^1] == '"') return s[1..^1].Replace("\\\"", "\"").Replace("\\\\", "\\");
+        if (s.Length >= 2 && s[0] == '\'' && s[^1] == '\'') return s[1..^1].Replace("''", "'");
+        return s;
+    }
+
+    // The colon that ends a key: followed by a space or the end of the line.
+    private static int KeyColon(string text)
+    {
+        for (var n = 0; n < text.Length; n++)
+        {
+            var c = text[n];
+            if (c == ':' && (n == text.Length - 1 || text[n + 1] == ' ')) return n;
+        }
+        return -1;
+    }
+
+    // A # starts a comment at the line's start or after a space, outside quotes.
+    private static string StripComment(string line)
+    {
+        char? quote = null;
+        for (var n = 0; n < line.Length; n++)
+        {
+            var c = line[n];
+            if (quote is { } q) { if (c == q) quote = null; continue; }
+            if (c is '"' or '\'' && (n == 0 || line[n - 1] is ' ' or ':' or '[' or ',')) { quote = c; continue; }
+            if (c == '#' && (n == 0 || line[n - 1] == ' ')) return line[..n];
+        }
+        return line;
+    }
+
+    private sealed class GroupFormatException(string message) : Exception(message);
+}

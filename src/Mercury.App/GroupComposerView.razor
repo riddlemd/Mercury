@@ -1,0 +1,53 @@
+@using Mercury.Core.Groups
+@inject GroupsService Groups
+
+@* Message one member: the text goes into that member's Bot Chat as the person's own message (the same send as typing there),
+   and the member answers there. "All members" is a later step and shows disabled. *@
+<form class="group-composer" data-group-composer @onsubmit="SendAsync" @onsubmit:preventDefault>
+  <label class="group-to">
+    <span>Message</span>
+    <select data-group-to aria-label="Message to" @bind="_to">
+      @foreach (var view in Members)
+      {
+        <option value="@view.Member.Profile">@view.Member.Name@(view.Online ? "" : $" ({view.StateText})")</option>
+      }
+      <option value="" disabled>All members (soon)</option>
+    </select>
+  </label>
+  <textarea data-group-input rows="2" placeholder="@Placeholder" aria-label="Message" @bind="_text" @bind:event="oninput"></textarea>
+  <button class="btn primary" type="submit" data-group-send disabled="@(_sending || string.IsNullOrWhiteSpace(_text))">@(_sending ? "Sending…" : "Send")</button>
+  @if (_problem is { } problem) { <p class="group-problem group-composer-problem" role="alert">@problem</p> }
+</form>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<MemberView> Members { get; set; } = [];
+    [Parameter] public Guid GroupTabId { get; set; }
+
+    private string _to = "";
+    private string _text = "";
+    private bool _sending;
+    private string? _problem;
+
+    private MemberView? Chosen => Members.FirstOrDefault(m => m.Member.Profile == _to) ?? Members.FirstOrDefault();
+
+    private string Placeholder => Chosen is { } m ? $"Message {m.Member.Name}" : "Message";
+
+    protected override void OnParametersSet()
+    {
+        if (Members.All(m => m.Member.Profile != _to)) _to = Members.FirstOrDefault()?.Member.Profile ?? "";
+    }
+
+    private async Task SendAsync()
+    {
+        if (_sending) return;
+        _problem = GroupComposer.CannotSend(Chosen, _text);
+        if (_problem is not null || Chosen is not { } member) return;
+        _sending = true;
+        try
+        {
+            _problem = await Groups.SendAsync(member, _text, GroupTabId);
+            if (_problem is null) _text = "";
+        }
+        finally { _sending = false; }
+    }
+}

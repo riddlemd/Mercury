@@ -18,6 +18,11 @@
            @ondragover="() => DragOver(index)" @ondrop="() => Drop(index)">
         <TabStatus TabId="tab.Id" Color="@Layout.Layout.ColorOf(tab.Session)" />
         <TabSourceBadge TabId="tab.Id" />
+        @if (tab.Group is not null)
+        {
+          @* A group's tab is a page about several agents, not a chat: a people glyph where a chat shows its status. *@
+          <svg class="tab-group-glyph" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.4"/><path d="M16 14.2c3 0 5 2.2 5 5.2"/></svg>
+        }
         @if (Face(tab) is { } face)
         {
           @* Every chat of an agent shows the agent's face, the same orb as its card. *@

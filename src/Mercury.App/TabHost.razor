@@ -14,7 +14,14 @@
   @foreach (var tab in _tabs)
   {
     <div @key="tab.Id" class="tabpane @(tab.Id == _active ? "active" : "")" data-tab="@tab.Id" role="tabpanel">
-      <ChatView TabId="tab.Id" />
+      @if (tab.Group is not null)
+      {
+        <GroupView TabId="tab.Id" />
+      }
+      else
+      {
+        <ChatView TabId="tab.Id" />
+      }
     </div>
   }
 </div>

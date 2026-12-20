@@ -867,14 +867,16 @@ public class MessageAttributionTests
     [InlineData("[bot1] the build is green", true, AttributionKind.Sender, "bot1", "the build is green")]
     [InlineData("[Pat Lee | Slack user <@U123>] lunch?", true, AttributionKind.Sender, "Pat Lee", "lunch?")]
     [InlineData("[bot1] line one\nline two", true, AttributionKind.Sender, "bot1", "line one\nline two")]
-    [InlineData("Message from 🤖 Helper (@helper): please review", false, AttributionKind.Agent, "Helper", "please review")]
-    [InlineData("Message from 🤖 Helper (@helper@studio): relayed", true, AttributionKind.Agent, "Helper", "relayed")]
+    [InlineData("Message from 🤖 Helper (@helper): please review", false, AttributionKind.Agent, "Helper", "please review", "helper")]
+    [InlineData("Message from 🤖 Helper (@helper@studio): relayed", true, AttributionKind.Agent, "Helper", "relayed", "helper")]
+    [InlineData("Message from 🤖 Scribe (mac) (@scribe-mac): hi there", false, AttributionKind.Agent, "Scribe (mac)", "hi there", "scribe-mac")]
+    [InlineData("Message from 🤖 Scribe (mac): no handle", false, AttributionKind.Agent, "Scribe (mac)", "no handle")]
     [InlineData("Message from Scout: plain relay", false, AttributionKind.Agent, "Scout", "plain relay")]
     [InlineData("[Message from agent 'Coder'] done", false, AttributionKind.Agent, "Coder", "done")]
     [InlineData("Message from 🤖 Helper:", false, AttributionKind.Agent, "Helper", "")]
     [InlineData("Message from 🤖 Helper: spaced out  \n", false, AttributionKind.Agent, "Helper", "spaced out")]
     public void Given_a_row_written_by_someone_else_When_attributed_Then_the_sender_and_text_are_split(
-        string text, bool messaging, AttributionKind kind, string sender, string body)
+        string text, bool messaging, AttributionKind kind, string sender, string body, string? handle = null)
     {
         // Given
         var row = text;
@@ -883,7 +885,7 @@ public class MessageAttributionTests
         var got = MessageAttribution.Of(row, messaging);
 
         // Then
-        Assert.Equal(new Attribution(kind, sender, body), got);
+        Assert.Equal(new Attribution(kind, sender, body, handle), got);
     }
 
     [Theory]

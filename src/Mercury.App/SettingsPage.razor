@@ -5,6 +5,7 @@
 @inject GatewayPool Pool
 @inject ShellLayoutStore Layout
 @inject SettingsPageState Page
+@inject GroupsService Groups
 @inject IJSRuntime JS
 
 @* Settings: a full-window page over the chats panel and the chat, as the Agents page. Mercury's own settings, kept on
@@ -32,6 +33,7 @@
     protected override void OnInitialized()
     {
         Page.Changed += OnChanged;
+        Groups.Changed += OnChanged;
         Pool.Changed += OnPool;
         foreach (var host in Pool.Hosts) _ = ListAsync(host);
     }
@@ -108,6 +110,11 @@
                        @onchange="e => SaveAppText(row.Key, Text(e) ?? string.Empty, t => l => l.WithChatsWidth(SettingValues.Whole(t, ShellLayout.MinChatsWidth, ShellLayout.MaxChatsWidth)))" />
                 <span class="muted">px</span>
               </span>,
+            "groups-folder" => @<span class="setting-inline">
+                <input @key="Rev(row.Key)" class="setting-text-input wide" value="@(layout.GroupsFolder)" data-committed="@(layout.GroupsFolder)" placeholder="No folder: groups are off" aria-label="@row.Label" spellcheck="false"
+                       @onchange="e => SaveAppText(row.Key, (Text(e) ?? string.Empty).Trim(), t => l => l with { GroupsFolder = t })" />
+                <span class="muted groups-folder-state" data-groups-state>@GroupsState()</span>
+              </span>,
             "panel-order" => @<button class="btn" data-action="reset-order" disabled="@(layout.Orders.IsEmpty)" @onclick='() => SaveApp("panel-order", l => l with { Orders = l.Orders.Clear() })'>Reset</button>,
             "footer-reset" => @<button class="btn" data-action="reset-footer" disabled="@(layout.Footer is null)" @onclick='() => SaveApp("footer-reset", l => l with { Footer = null })'>Reset</button>,
             "theme-mode" => @<span class="setting-value">Follows macOS</span>,
@@ -121,6 +128,14 @@
             _ => @<span class="muted">—</span>,
         };
     }
+
+    // What the folder holds right now, so a wrong path says so instead of silently listing nothing.
+    private string GroupsState() => Groups.Store switch
+    {
+        { Enabled: false } => "",
+        { Problem: { } problem } => problem,
+        var store => store.Entries.Count == 1 ? "1 group" : $"{store.Entries.Count} groups",
+    };
 
     private RenderFragment ChatColors(ShellLayout layout)
     {
@@ -166,6 +181,7 @@
     public void Dispose()
     {
         Page.Changed -= OnChanged;
+        Groups.Changed -= OnChanged;
         Pool.Changed -= OnPool;
     }
 }

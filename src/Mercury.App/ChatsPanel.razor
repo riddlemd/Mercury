@@ -22,6 +22,7 @@
   @* Machines, a machine's agents and an agent's chats reorder by dragging (mercury.js); each list stays in its own
      container, so nothing moves to another machine or agent. A search shows a subset, so it pauses dragging. *@
   <div class="panel-body" id="chats-list" data-sort="@ShellLayout.DevicesList" data-sort-off="@(_filter.Length > 0 ? "true" : null)">
+    <GroupsSection Filter="@_filter" />
     @foreach (var host in ManualOrder.Apply(Pool.Hosts, h => h.Id, Layout.Layout.OrderOf(ShellLayout.DevicesList)))
     {
       var catalog = host.Chats?.Catalog;

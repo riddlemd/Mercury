@@ -13,6 +13,9 @@ public sealed record ChatTab(Guid Id, string Profile, SessionRef? Session, strin
     /// <summary>The unsent message this new chat took over from a chat that was archived or deleted, while its
     /// "Restored your unsent message" notice shows; null once dismissed.</summary>
     public string? RestoredDraft { get; init; }
+
+    /// <summary>Set on a collaboration group's tab (the group file's key): the tab shows that group, not a chat, and has no session.</summary>
+    public string? Group { get; init; }
 }
 
 /// <summary>
@@ -80,6 +83,17 @@ public sealed class TabStore
         else InsertAndActivate(tab);
         _activeId = tab.Id;
         return (tab, repointed);
+    });
+
+    /// <summary>Focuses the tab showing collaboration group <paramref name="key"/>, or opens one (right of the active tab).</summary>
+    public ChatTab OpenGroup(string key, string title) => Mutate(() =>
+    {
+        if (_tabs.Find(t => t.Group == key) is { } existing)
+        {
+            _activeId = existing.Id;
+            return existing;
+        }
+        return InsertAndActivate(new ChatTab(Guid.NewGuid(), "", null, title, "") { Group = key });
     });
 
     /// <summary>Opens a new, session-less chat for <paramref name="profile"/> on <paramref name="gateway"/>.</summary>
@@ -153,6 +167,11 @@ public sealed class TabStore
             {
                 _activeId = open.Id;
                 return open;
+            }
+            if (entry.Tab.Group is { } group && _tabs.Find(t => t.Group == group) is { } shown)
+            {
+                _activeId = shown.Id;
+                return shown;
             }
             var tab = entry.Tab with { Id = Guid.NewGuid() };
             _tabs.Insert(Math.Min(entry.Index, _tabs.Count), tab);
@@ -307,7 +326,7 @@ public sealed class TabStore
         _closed.Clear();
         foreach (var tab in snapshot.Tabs)
             if (tab.Session is null || _tabs.All(t => t.Session != tab.Session))
-                if (_tabs.All(t => t.Id != tab.Id)) _tabs.Add(tab);
+                if (_tabs.All(t => t.Id != tab.Id) && (tab.Group is null || _tabs.All(t => t.Group != tab.Group))) _tabs.Add(tab);
         _activeId = _tabs.Any(t => t.Id == snapshot.ActiveId) ? snapshot.ActiveId : _tabs.FirstOrDefault()?.Id;
         return true;
     });
