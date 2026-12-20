@@ -1,6 +1,8 @@
 @implements IDisposable
 @using System.Reflection
 @using Mercury.Core.Agents
+@using Mercury.Core.Groups
+@using Mercury.Core.Peers
 @using Mercury.Core.Settings
 @inject GatewayPool Pool
 @inject ShellLayoutStore Layout
@@ -19,6 +21,10 @@
     <button id="settings-close" class="icon-button settings-close" title="Close settings (Esc)" aria-label="Close settings" @onclick="Close"><SettingsIcon Name="close" /></button>
   </header>
   <SettingsLayout Page="Page" Control="Control" />
+  @if (_newGroup)
+  {
+    <NewGroupDialog OnClose="() => _newGroup = false" />
+  }
 </section>
 
 @code {
@@ -26,6 +32,8 @@
     private readonly HashSet<string> _listing = [];
     private readonly Dictionary<string, int> _rev = [];
     private bool _confirmClearColors;
+    private bool _newGroup;
+    private string? _tpl;
 
     private static readonly string s_riftway = MachineStatus.CleanVersion(typeof(Riftway.RiftwayApp).Assembly
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion);
@@ -115,6 +123,31 @@
                        @onchange="e => SaveAppText(row.Key, (Text(e) ?? string.Empty).Trim(), t => l => l with { GroupsFolder = t })" />
                 <span class="muted groups-folder-state" data-groups-state>@GroupsState()</span>
               </span>,
+            "new-group" => @<button class="btn" data-action="new-group" disabled="@(!Groups.Store.Enabled || Groups.Store.Problem is not null)" title="@(Groups.Store.Enabled ? null : "Set the groups folder first")" @onclick="() => _newGroup = true">New group…</button>,
+            "collab-rules-template" => RulesTemplate(layout.Collab),
+            "collab-identity" => @<input @key="Rev(row.Key)" class="setting-text-input wide" value="@(layout.Collab.Identity)" data-committed="@(layout.Collab.Identity)" aria-label="@row.Label" spellcheck="false"
+                       @onchange="e => SaveAppText(row.Key, Text(e) ?? string.Empty, t => l => l with { Collab = l.Collab with { Identity = string.IsNullOrWhiteSpace(t) ? CollabDefaults.DefaultIdentity : t } })" />,
+            "collab-handoff" => Toggle(row.Key, layout.Collab.Handoff, on => SaveCollab(row.Key, c => c with { Handoff = on })),
+            "collab-max-exchanges" => @<input @key="Rev(row.Key)" class="setting-text-input" inputmode="numeric" value="@(layout.Collab.MaxExchanges)" data-committed="@(layout.Collab.MaxExchanges)" placeholder="No limit" aria-label="@row.Label"
+                       @onchange="e => SaveCollab(row.Key, c => c with { MaxExchanges = GroupOptions.ParseCount(Text(e))?.ToString() ?? string.Empty })" />,
+            "collab-needs-approval" => @<ApprovalPicker Value="GroupOptions.ParseList(layout.Collab.NeedsApproval)" ValueChanged='a => SaveCollab(row.Key, c => c with { NeedsApproval = string.Join(", ", a) })' />,
+            "collab-leader" => @<select @key="Rev(row.Key)" aria-label="@row.Label" @onchange="e => SaveCollab(row.Key, c => c with { Leader = Pick(e, c.Leader) })">
+                <option value="@LeaderPolicy.None" selected="@(layout.Collab.Leader == LeaderPolicy.None)">None</option>
+                <option value="@LeaderPolicy.FirstMember" selected="@(layout.Collab.Leader == LeaderPolicy.FirstMember)">The first member added</option>
+              </select>,
+            "collab-add-rules" => Toggle(row.Key, layout.Collab.AddRulesToExisting, on => SaveCollab(row.Key, c => c with { AddRulesToExisting = on })),
+            "collab-clone" => @<select @key="Rev(row.Key)" aria-label="@row.Label" @onchange="e => SaveCollab(row.Key, c => c with { CloneFrom = Pick(e, c.CloneFrom) })">
+                <option value="@CloneDefault.SameMachineMember" selected="@(layout.Collab.CloneFrom == CloneDefault.SameMachineMember)">A member's agent on that machine, else default</option>
+                <option value="@CloneDefault.DefaultAgent" selected="@(layout.Collab.CloneFrom == CloneDefault.DefaultAgent)">The default agent</option>
+                <option value="@CloneDefault.Blank" selected="@(layout.Collab.CloneFrom == CloneDefault.Blank)">None (blank agent)</option>
+              </select>,
+            "collab-name-pattern" => @<input @key="Rev(row.Key)" class="setting-text-input" value="@(layout.Collab.AgentNamePattern)" data-committed="@(layout.Collab.AgentNamePattern)" aria-label="@row.Label" spellcheck="false"
+                       @onchange="e => SaveCollab(row.Key, c => c with { AgentNamePattern = string.IsNullOrWhiteSpace(Text(e)) ? CollabDefaults.DefaultNamePattern : Text(e)!.Trim() })" />,
+            "collab-peer-bind" => @<select @key="Rev(row.Key)" aria-label="@row.Label" @onchange="e => SaveCollab(row.Key, c => c with { PeerBind = Pick(e, c.PeerBind) })">
+                <option value="@PeerBindMode.Tailscale" selected="@(layout.Collab.PeerBind == PeerBindMode.Tailscale)">Tailscale address only (recommended)</option>
+                <option value="@PeerBindMode.AllNetworks" selected="@(layout.Collab.PeerBind == PeerBindMode.AllNetworks)">All networks (0.0.0.0)</option>
+              </select>,
+            "collab-peer-restart" => Toggle(row.Key, layout.Collab.RestartAuto, on => SaveCollab(row.Key, c => c with { RestartAuto = on })),
             "panel-order" => @<button class="btn" data-action="reset-order" disabled="@(layout.Orders.IsEmpty)" @onclick='() => SaveApp("panel-order", l => l with { Orders = l.Orders.Clear() })'>Reset</button>,
             "footer-reset" => @<button class="btn" data-action="reset-footer" disabled="@(layout.Footer is null)" @onclick='() => SaveApp("footer-reset", l => l with { Footer = null })'>Reset</button>,
             "theme-mode" => @<span class="setting-value">Follows macOS</span>,
@@ -136,6 +169,22 @@
         { Problem: { } problem } => problem,
         var store => store.Entries.Count == 1 ? "1 group" : $"{store.Entries.Count} groups",
     };
+
+    private void SaveCollab(string row, Func<CollabDefaults, CollabDefaults> change) => SaveApp(row, l => l with { Collab = change(l.Collab) });
+
+    private static T Pick<T>(ChangeEventArgs e, T fallback) where T : struct, Enum => Enum.TryParse<T>(Text(e), out var v) ? v : fallback;
+
+    // The default rules: a markdown box with a live preview (placeholders filled with sample text) and Reset to the built-in text.
+    private RenderFragment RulesTemplate(CollabDefaults c) =>
+        @<div class="collab-template" data-template>
+          <textarea @key='Rev("collab-rules-template")' data-field="rules-template" rows="16" spellcheck="false" aria-label="Rules template" value="@c.Template"
+                    @oninput="e => _tpl = Text(e)"
+                    @onchange='e => { _tpl = null; SaveCollab("collab-rules-template", d => d with { RulesTemplate = Text(e)?.Trim() == GroupTemplates.DefaultRules.Trim() ? "" : Text(e) ?? string.Empty }); }'></textarea>
+          <div class="markdown gs-preview" data-template-preview>@((MarkupString)MarkdownRenderer.ToHtml(GroupTemplates.Render(_tpl ?? c.Template, "Example", "the group's goal", "owner/name", ["Member A", "Member B"])))</div>
+          <div class="gs-actions">
+            <button class="btn" type="button" data-action="reset-template" disabled="@(string.IsNullOrWhiteSpace(c.RulesTemplate))" @onclick='() => { _tpl = null; SaveCollab("collab-rules-template", d => d with { RulesTemplate = string.Empty }); }'>Reset to built-in</button>
+          </div>
+        </div>;
 
     private RenderFragment ChatColors(ShellLayout layout)
     {

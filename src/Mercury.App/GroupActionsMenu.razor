@@ -1,0 +1,172 @@
+@implements IDisposable
+@using Mercury.Core.Groups
+@inject TabStore Tabs
+@inject ShellLayoutStore Layout
+@inject GroupsService Groups
+@inject GroupConnectionsService Connections
+@inject IJSRuntime JS
+
+@* A group row's actions: the ⋯, a right-click or Shift+F10 on a row in the chats panel. Same look and dismissal as the
+   machine and chat menus; which rows show comes from Core's GroupActions. Plain actions only: nothing here deletes. *@
+@if (Target is { } target)
+{
+  var items = GroupActions.Items(Context(target));
+  <div class="chat-actions-menu group-actions-menu" data-popup-open="" role="menu" aria-label="@(target.Entry.Name) actions"
+       style="left: @(X)px; top: @(Y)px" @ref="_el">
+    <button class="popup-close" data-popup-close hidden @onclick="Cancel"></button>
+    @{ var block = items[0].Group; }
+    @foreach (var item in items)
+    {
+      @if (item.Group != block)
+      {
+        block = item.Group;
+        <hr />
+      }
+      <button role="menuitem" data-action="@Slug(item.Action)" class="@(item.Enabled ? "" : "unavailable")"
+              aria-disabled="@(item.Enabled ? null : "true")" title="@item.Reason" @onclick="() => ActivateAsync(item, target)">
+        <svg viewBox="0 0 24 24"><path d="@Icon(item.Action)"/></svg>
+        @item.Label
+      </button>
+    }
+  </div>
+}
+
+@code {
+    /// <summary>The group the menu is open for; null when closed.</summary>
+    [Parameter] public GroupState? Target { get; set; }
+    [Parameter] public double X { get; set; }
+    [Parameter] public double Y { get; set; }
+    /// <summary>The panel's group keys as listed now, top to bottom (Move up / Move down trade places in it).</summary>
+    [Parameter] public IReadOnlyList<string> Order { get; set; } = [];
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback OnNewGroup { get; set; }
+    [Parameter] public EventCallback<(string Text, bool Failed)> OnNotice { get; set; }
+
+    private ElementReference _el;
+    private GroupState? _shownFor;
+    private bool _fit;
+
+    protected override void OnInitialized() => Connections.Changed += OnConnections;
+
+    private void OnConnections() => InvokeAsync(StateHasChanged);
+
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(Target, _shownFor)) return;
+        (_shownFor, _fit) = (Target, Target is not null);
+        // Whether something is unlinked is read when it is needed (read only, once per change of machines).
+        if (Target?.Entry.Group is not null) Connections.Observe(Target);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_fit || Target is null) return;
+        _fit = false;
+        await JS.InvokeVoidAsync("mercury.fitPopup", _el);
+    }
+
+    private GroupMenuContext Context(GroupState group)
+    {
+        var at = Order.ToList().IndexOf(group.Key);
+        var links = Connections.Get(group.Key);
+        return new GroupMenuContext(group.Entry.Group is not null, links.Read && links.Plan.Steps.Count > 0, at > 0, at >= 0 && at < Order.Count - 1);
+    }
+
+    private static string Slug(GroupAction a) => a switch
+    {
+        GroupAction.Open => "open",
+        GroupAction.Settings => "settings",
+        GroupAction.Members => "members",
+        GroupAction.Connections => "connections",
+        GroupAction.Rules => "rules",
+        GroupAction.Options => "options",
+        GroupAction.AddMember => "add-member",
+        GroupAction.LinkMachines => "link-machines",
+        GroupAction.OpenFile => "open-file",
+        GroupAction.Reveal => "reveal",
+        GroupAction.MoveUp => "move-up",
+        GroupAction.MoveDown => "move-down",
+        _ => "new-group",
+    };
+
+    private static string Icon(GroupAction a) => a switch
+    {
+        GroupAction.Open => "M5 12h14M13 6l6 6-6 6",
+        GroupAction.Settings => "M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0M14 4v4M6 10v4M16 16v4",
+        GroupAction.Members => "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M17 10a2.4 2.4 0 1 0 0-4.8M16 14.2c3 0 5 2.2 5 5.2",
+        GroupAction.Connections => "M9 12h6M7 8H6a4 4 0 0 0 0 8h1M17 8h1a4 4 0 0 1 0 8h-1",
+        GroupAction.Rules => "M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7",
+        GroupAction.Options => "M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0M14 4v4M6 10v4M16 16v4",
+        GroupAction.AddMember => "M12 5v14M5 12h14",
+        GroupAction.LinkMachines => "M9 12h6M7 8H6a4 4 0 0 0 0 8h1M17 8h1a4 4 0 0 1 0 8h-1",
+        GroupAction.OpenFile => "M6 3h9l4 4v14H6zM14 3v5h5",
+        GroupAction.Reveal => "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+        GroupAction.MoveUp => "M12 19V5M6 11l6-6 6 6",
+        GroupAction.MoveDown => "M12 5v14M6 13l6 6 6-6",
+        _ => "M12 5v14M5 12h14",
+    };
+
+    // Escape, a click outside, or Cancel: the menu goes and focus returns to the row a keyboard opened it from.
+    private async Task Cancel()
+    {
+        await OnClose.InvokeAsync();
+        await JS.InvokeVoidAsync("mercury.refocusOpener");
+    }
+
+    private async Task Run(Func<Task> action)
+    {
+        await OnClose.InvokeAsync();
+        try { await action(); }
+        catch (Exception e) { await OnNotice.InvokeAsync((e.Message, true)); }
+    }
+
+    private Task ActivateAsync(GroupMenuItem item, GroupState group)
+    {
+        if (!item.Enabled) return Task.CompletedTask;
+        return item.Action switch
+        {
+            GroupAction.Open => Run(() => { Tabs.OpenGroup(group.Key, group.Entry.Name); return Task.CompletedTask; }),
+            GroupAction.Settings => Go(group, new GroupRequest("general")),
+            GroupAction.Members => Go(group, new GroupRequest("members")),
+            GroupAction.Connections => Go(group, new GroupRequest("connections")),
+            GroupAction.Rules => Go(group, new GroupRequest("rules")),
+            GroupAction.Options => Go(group, new GroupRequest("options")),
+            GroupAction.AddMember => Go(group, new GroupRequest("members", AddMember: true)),
+            GroupAction.LinkMachines => Go(group, new GroupRequest("connections", Link: true)),
+            GroupAction.OpenFile => Run(async () =>
+            {
+                if (await Riftway.Shell.OpenPathAsync(group.Entry.Path) is { Length: > 0 } error) await OnNotice.InvokeAsync((error, true));
+            }),
+            GroupAction.Reveal => Run(() => Reveal(group.Entry.Path)),
+            GroupAction.MoveUp => Run(() => Move(group, -1)),
+            GroupAction.MoveDown => Run(() => Move(group, 1)),
+            _ => Run(async () => await OnNewGroup.InvokeAsync()),
+        };
+    }
+
+    private Task Go(GroupState group, GroupRequest request) => Run(() =>
+    {
+        Tabs.OpenGroup(group.Key, group.Entry.Name);
+        Groups.Request(group.Key, request);
+        return Task.CompletedTask;
+    });
+
+    private Task Move(GroupState group, int delta)
+    {
+        var next = GroupOrder.Move(Order, group.Key, delta);
+        Layout.Update(l => l.WithGroupOrder(next));
+        return Task.CompletedTask;
+    }
+
+    private static Task Reveal(string path)
+    {
+        if (!OperatingSystem.IsMacOS()) return Riftway.Shell.OpenPathAsync(Path.GetDirectoryName(path) ?? path);
+        var info = new System.Diagnostics.ProcessStartInfo("open") { UseShellExecute = false };
+        info.ArgumentList.Add("-R");
+        info.ArgumentList.Add(path);
+        System.Diagnostics.Process.Start(info)?.Dispose();
+        return Task.CompletedTask;
+    }
+
+    public void Dispose() => Connections.Changed -= OnConnections;
+}

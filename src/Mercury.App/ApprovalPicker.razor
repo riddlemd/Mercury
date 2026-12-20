@@ -1,0 +1,33 @@
+@using Mercury.Core.Groups
+
+@* What members wait for the person's say-so on: ticks for the usual ones, a box for anything else (comma-separated). *@
+<span class="approval-picker" data-approvals>
+  @foreach (var item in GroupOptions.KnownApprovals)
+  {
+    <label class="inline"><input type="checkbox" data-approval="@item" checked="@Has(item)" @onchange="e => Toggle(item, On(e))" /> @item</label>
+  }
+  <input class="setting-text-input wide" data-approval-other value="@Other" placeholder="Anything else, comma-separated" aria-label="Other things that need approval" spellcheck="false"
+         @onchange="e => SetOther(e.Value?.ToString())" />
+</span>
+
+@code {
+    [Parameter] public IReadOnlyList<string> Value { get; set; } = [];
+    [Parameter] public EventCallback<IReadOnlyList<string>> ValueChanged { get; set; }
+
+    private static bool IsKnown(string item) => GroupOptions.KnownApprovals.Contains(item, StringComparer.OrdinalIgnoreCase);
+
+    private string Other => string.Join(", ", Value.Where(v => !IsKnown(v)));
+
+    private bool Has(string item) => Value.Contains(item, StringComparer.OrdinalIgnoreCase);
+
+    private static bool On(ChangeEventArgs e) => e.Value is true || (e.Value is string s && bool.TryParse(s, out var b) && b);
+
+    private Task Toggle(string item, bool on)
+    {
+        var ticked = GroupOptions.KnownApprovals.Where(k => k == item ? on : Has(k));
+        return ValueChanged.InvokeAsync([.. ticked, .. Value.Where(v => !IsKnown(v))]);
+    }
+
+    private Task SetOther(string? text) =>
+        ValueChanged.InvokeAsync([.. GroupOptions.KnownApprovals.Where(Has), .. GroupOptions.ParseList(text).Where(v => !IsKnown(v))]);
+}

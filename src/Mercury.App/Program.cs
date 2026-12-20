@@ -76,7 +76,7 @@ services.AddSingleton(sp => new ChatWindows(sp, tabs, sp.GetRequiredService<Chat
 // Collaboration groups (docs/collab-groups.md): the groups folder is a setting in layout.json; empty keeps the feature off.
 services.AddSingleton(sp => new GroupsService(sp.GetRequiredService<GatewayPool>(), layout, tabs, sp.GetRequiredService<ChatHub>(), sp.GetRequiredService<ChatWindows>()));
 // Peer links between a group's machines (docs/peer-links-protocol.md): read when a group's Connections section shows.
-services.AddSingleton(sp => new GroupConnectionsService(sp.GetRequiredService<GatewayPool>()));
+services.AddSingleton(sp => new GroupConnectionsService(sp.GetRequiredService<GatewayPool>(), layout));
 var provider = services.BuildServiceProvider();
 var gateway = provider.GetRequiredService<GatewayService>();
 var chats = provider.GetRequiredService<ChatsService>();

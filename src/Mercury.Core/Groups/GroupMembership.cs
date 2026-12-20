@@ -24,10 +24,11 @@ public static class GroupMembership
     }
 
     /// <summary>The new agent's suggested name: the group's slug, a dash, the machine's slug, cut to a profile name's length.</summary>
-    public static string DefaultName(string groupKey, string machine)
+    public static string DefaultName(string groupKey, string machine, string? pattern = null)
     {
-        var joined = string.Join('-', new[] { Slug(groupKey), Slug(machine) }.Where(p => p.Length > 0));
-        return (joined.Length > MaxName ? joined[..MaxName] : joined).TrimEnd('-', '_');
+        var shape = string.IsNullOrWhiteSpace(pattern) ? CollabDefaults.DefaultNamePattern : pattern;
+        var joined = System.Text.RegularExpressions.Regex.Replace(Slug(shape.Replace("{group}", Slug(groupKey), StringComparison.Ordinal).Replace("{machine}", Slug(machine), StringComparison.Ordinal)), "-{2,}", "-");
+        return (joined.Length > MaxName ? joined[..MaxName] : joined).Trim('-', '_');
     }
 
     /// <summary>Null when <paramref name="name"/> may be created on <paramref name="machine"/>, else why not.</summary>
@@ -36,9 +37,11 @@ public static class GroupMembership
         ?? (existingAgents.Any(a => a.Equals(name, StringComparison.OrdinalIgnoreCase)) ? $"An agent named “{name}” already exists on {machine}." : null);
 
     /// <summary>The agent a new member copies: a member's agent already on that machine, else <c>default</c>, else none (blank).</summary>
-    public static string CloneSource(IEnumerable<(string? HostId, string? Profile)> members, string hostId, IEnumerable<string> agents)
+    public static string CloneSource(IEnumerable<(string? HostId, string? Profile)> members, string hostId, IEnumerable<string> agents, CloneDefault policy = CloneDefault.SameMachineMember)
     {
         var have = agents.ToList();
+        if (policy == CloneDefault.Blank) return "";
+        if (policy == CloneDefault.DefaultAgent) return have.Contains("default") ? "default" : "";
         var own = members.Where(m => m.HostId == hostId && m.Profile is not null)
             .Select(m => have.FirstOrDefault(a => a.Equals(m.Profile, StringComparison.OrdinalIgnoreCase))).FirstOrDefault(a => a is not null);
         return own ?? (have.Contains("default") ? "default" : "");
@@ -47,18 +50,25 @@ public static class GroupMembership
     /// <summary>The group's rules: the file's body before its <c>## Board</c> (the board is the members' own notes and goes stale in an agent's instructions).</summary>
     public static string Rules(string body) => GroupFileEditor.BeforeBoard(body);
 
-    public static string Identity(string groupName, string machine) =>
-        $"You are a member of the “{groupName}” collaboration group, working on {machine}.";
+    public static string Identity(string groupName, string machine) => FillIdentity(CollabDefaults.DefaultIdentity, groupName, machine);
 
-    private static string Open(string groupKey) => $"<!-- collab-group:{Slug(groupKey)} -->";
+    /// <summary>The identity line from a template with <c>{group}</c> and <c>{machine}</c>; blank uses the default.</summary>
+    public static string FillIdentity(string? template, string groupName, string machine) =>
+        (string.IsNullOrWhiteSpace(template) ? CollabDefaults.DefaultIdentity : template).Replace("{group}", groupName, StringComparison.Ordinal).Replace("{machine}", machine, StringComparison.Ordinal);
 
-    private static string Close(string groupKey) => $"<!-- /collab-group:{Slug(groupKey)} -->";
+    public static string OpenMarker(string groupKey) => $"<!-- collab-group:{Slug(groupKey)} -->";
+
+    public static string CloseMarker(string groupKey) => $"<!-- /collab-group:{Slug(groupKey)} -->";
+
+    private static string Open(string groupKey) => OpenMarker(groupKey);
+
+    private static string Close(string groupKey) => CloseMarker(groupKey);
 
     public static string Block(string groupKey, string rules) => $"{Open(groupKey)}\n{rules}\n{Close(groupKey)}";
 
     /// <summary>A new member's instructions: the identity line, then the group's block.</summary>
-    public static string Soul(string groupName, string groupKey, string machine, string rules) =>
-        $"{Identity(groupName, machine)}\n\n{Block(groupKey, rules)}\n";
+    public static string Soul(string groupName, string groupKey, string machine, string rules, string? identityTemplate = null) =>
+        $"{FillIdentity(identityTemplate, groupName, machine)}\n\n{Block(groupKey, rules)}\n";
 
     public static bool HasBlock(string soul, string groupKey) => soul.Contains(Open(groupKey), StringComparison.Ordinal);
 
@@ -100,7 +110,7 @@ public static class GroupMembership
 public sealed record AddMemberRequest(
     string GroupKey, string GroupPath, string GroupName, string HostId, string HostLabel, string FileMachine,
     string Profile, string DisplayName, IReadOnlyList<string> Platforms,
-    bool CreateNew, string? CloneFrom, string? CloneLabel, string? Soul, string? RulesToAdd)
+    bool CreateNew, string? CloneFrom, string? CloneLabel, string? Soul, string? RulesToAdd, bool LeaderIfFirst = false)
 {
     /// <summary>The entry the group file gets.</summary>
     public GroupMember Member => new(DisplayName, Profile, FileMachine, Platforms, GroupMembership.Reach(FileMachine, Profile));
@@ -215,7 +225,7 @@ public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents
         Set("Adding to the group file…", $"Writing {member.Name} into {Request.GroupName}.");
         try
         {
-            GroupFileWriter.Edit(Request.GroupPath, text => GroupFileEditor.AddMember(text, member));
+            GroupFileWriter.Edit(Request.GroupPath, text => GroupFileEditor.AddMember(text, member, leaderIfFirst: Request.LeaderIfFirst));
         }
         catch (GroupEditException e)
         {

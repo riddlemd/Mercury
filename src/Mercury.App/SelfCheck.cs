@@ -437,7 +437,7 @@ internal static class SelfCheck
             var sp = settingsPage.Split('|');
             var footerOff = !layout.Layout.FooterShown.Contains(FooterItems.Cache);
             layout.Update(l => l with { Footer = null });
-            Check(sp.Length == 7 && sp[0] == "true" && sp[1] == "true" && sp[2] == "3" && sp[3] == "interface,appearance,agents,machines,about" && sp[4] == "1" && sp[5] == "true" && sp[6] == "true" && footerOff
+            Check(sp.Length == 7 && sp[0] == "true" && sp[1] == "true" && sp[2] == "2" && sp[3] == "interface,collab-groups,appearance,agents,machines,about" && sp[4] == "1" && sp[5] == "true" && sp[6] == "true" && footerOff
                 && layout.Layout.Section == ShellSection.Chats,
                 $"Settings opens over the chats, saves a footer switch, keeps agent settings on the agents' pages, searches by keyword, and Escape clears then closes ('{settingsPage}', footer saved {footerOff})");
             // Settings > Machines shows this device's real Hermes version from the gateway's own update check (read when the
@@ -849,6 +849,7 @@ internal static class SelfCheck
         if (pool?.Hosts[0].Chats?.Catalog?.Profiles.FirstOrDefault()?.Profile.Name is { } localAgent)
         {
             var connections = SelfCheckConnections.World(localAgent);
+            var souls = new SelfCheckCollab.RecordingSouls();
             GroupConnectionsService.CheckWorld = connections;
             var groupsDir = Path.Combine(Path.GetTempPath(), $"mercury-groups-check-{Environment.ProcessId}");
             Directory.CreateDirectory(groupsDir);
@@ -890,13 +891,15 @@ internal static class SelfCheck
                 Check(refused.Contains("not connected in Mercury", StringComparison.Ordinal) && tabs.Tabs.All(t => t.Profile != "scribe"),
                     $"a message to a member Mercury can't reach is refused and goes nowhere ('{refused}')");
                 await SelfCheckConnections.RunAsync(window, connections, localAgent, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+                GroupsService.CheckSouls = souls;
+                await SelfCheckCollab.GroupPageAsync(page, Path.Combine(groupsDir, "studio.md"), localAgent, souls, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
 
 
                 // Add member / Remove from group on this temp file. The dialog is filled in and read but never submitted:
                 // a submit would create an agent on a real machine, so the check asserts the request it WOULD send instead.
                 var groupFile = Path.Combine(groupsDir, "studio.md");
                 var original = await File.ReadAllTextAsync(groupFile).ConfigureAwait(false);
-                await page.ExecuteJavaScriptAsync("document.querySelector('.tabpane.active [data-action=add-member]').click()").ConfigureAwait(false);
+                await Js(SelfCheckConnections.Wait(".tabpane.active [data-action=add-member]"), v => v == "ok", 5).ConfigureAwait(false);
                 var machines = await Js("""
                     (() => {
                       const d = document.querySelector('[data-group-add]');
@@ -926,7 +929,7 @@ internal static class SelfCheck
                         $"the new agent's name defaults to <group>-<machine> ('{filled}')");
                     Check(soul.StartsWith("You are a member of the “Studio” collaboration group", StringComparison.Ordinal)
                         && soul.Contains("<!-- collab-group:studio -->", StringComparison.Ordinal) && soul.Contains("<!-- /collab-group:studio -->", StringComparison.Ordinal)
-                        && soul.Contains("# Studio", StringComparison.Ordinal) && !soul.Contains("Now: testing", StringComparison.Ordinal),
+                        && soul.Contains("## How to work together", StringComparison.Ordinal) && !soul.Contains("Now: testing", StringComparison.Ordinal),
                         "the instructions start with an identity line and the group's rules between markers (not the board)");
                     Check(create.ValueKind == System.Text.Json.JsonValueKind.Object && create.GetProperty("name").GetString() == wantName && create.GetProperty("soul").GetString() == soul
                         && req.GetProperty("member").GetProperty("reach").GetString() == $"{host.ToLowerInvariant()}/{wantName}",
@@ -955,22 +958,29 @@ internal static class SelfCheck
                 Check(dialogGone == "closed" && await File.ReadAllTextAsync(groupFile).ConfigureAwait(false) == original && tabs.Tabs.All(t => t.Profile != "studio-desk"),
                     "cancelling the dialog closes it and writes nothing");
 
-                await page.ExecuteJavaScriptAsync("document.querySelector('.tabpane.active [data-member=scribe] [data-action=remove-member]').click()").ConfigureAwait(false);
-                var confirm = await Js("document.querySelector('.tabpane.active [data-member=scribe] [data-role=remove-confirm]')?.textContent ?? ''", v => v.Length > 0, 50).ConfigureAwait(false);
+                // Remove from group lives in Group settings › Members now.
+                await Js(SelfCheckConnections.Wait(".tabpane.active [data-action=group-settings]"), v => v == "ok", 5).ConfigureAwait(false);
+                await Js(SelfCheckConnections.Wait(".tabpane.active [data-gs-section=members]"), v => v == "ok", 5).ConfigureAwait(false);
+                await Js("document.querySelector('.tabpane.active [data-gs-member=scribe]') ? 'ok' : ''", v => v == "ok", 100).ConfigureAwait(false);
+                await page.ExecuteJavaScriptAsync("document.querySelector('.tabpane.active [data-gs-member=scribe] [data-action=remove-member]').click()").ConfigureAwait(false);
+                var confirm = await Js("document.querySelector('.tabpane.active [data-gs-member=scribe] [data-role=remove-confirm]')?.textContent ?? ''", v => v.Length > 0, 50).ConfigureAwait(false);
                 Check(confirm.Contains("not deleted", StringComparison.Ordinal) && await File.ReadAllTextAsync(groupFile).ConfigureAwait(false) == original,
                     $"Remove from group asks first, in the page, and says the agent is not deleted ('{confirm}')");
-                await page.ExecuteJavaScriptAsync("document.querySelector('.tabpane.active [data-member=scribe] [data-action=confirm-remove]').click()").ConfigureAwait(false);
-                var left = await Js("[...document.querySelectorAll('.tabpane.active [data-group-view=studio] .group-member[data-member]')].map(m => m.dataset.member).join(',')", v => v == localAgent, 100).ConfigureAwait(false);
+                await page.ExecuteJavaScriptAsync("document.querySelector('.tabpane.active [data-gs-member=scribe] [data-action=confirm-remove]').click()").ConfigureAwait(false);
+                var left = await Js("[...document.querySelectorAll('.tabpane.active [data-gs-member]')].map(m => m.dataset.gsMember).join(',')", v => v == localAgent, 100).ConfigureAwait(false);
                 var after = await File.ReadAllTextAsync(groupFile).ConfigureAwait(false);
                 Check(left == localAgent && !after.Contains("Far Member", StringComparison.Ordinal) && after.Contains("### Local Member", StringComparison.Ordinal),
                     $"confirming removes the member from the file and the strip, keeps its board section ('{left}')");
-                var lastOne = await Js("document.querySelector('.tabpane.active [data-member=' + CSS.escape('" + localAgent + "') + '] [data-action=remove-member]')?.disabled + ''", v => v is "true" or "false", 50).ConfigureAwait(false);
+                var lastOne = await Js("document.querySelector('.tabpane.active [data-gs-member=' + CSS.escape('" + localAgent + "') + '] [data-action=remove-member]')?.disabled + ''", v => v is "true" or "false", 50).ConfigureAwait(false);
                 Check(lastOne == "true", "the last member can't be removed");
+                await page.ExecuteJavaScriptAsync("document.querySelector('.tabpane.active [data-action=settings-back]').click()").ConfigureAwait(false);
+                await SelfCheckCollab.PanelAsync(page, layout, tabs, groupsDir, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
             }
             finally
             {
                 GroupConnectionsService.CheckWorld = null;
-                layout.Update(l => l with { GroupsFolder = "" });
+                GroupsService.CheckSouls = null;
+                layout.Update(l => l with { GroupsFolder = "", GroupOrder = [] });
                 var sectionGone = await Js("document.querySelector('[data-groups]') ? 'shown' : 'hidden'", v => v == "hidden", 50).ConfigureAwait(false);
                 Check(sectionGone == "hidden", "with the groups folder cleared the Groups section is gone");
                 try { Directory.Delete(groupsDir, true); } catch (IOException) { }

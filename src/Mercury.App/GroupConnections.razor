@@ -95,9 +95,18 @@
           <ul>@foreach (var step in machine) { <li data-step-kind="@step.Kind">@step.Text</li> }</ul>
         </div>
       }
-      @if (S.Plan.Steps.Any(s => s.Kind == PeerStepKind.RestartGateway))
+      @if (S.Plan.Steps.Where(s => s.Kind == PeerStepKind.RestartGateway).Select(s => s.Machine).ToList() is { Count: > 0 } restarting)
       {
         <p class="conn-warn">A gateway restart stops whatever that machine's agents are doing right now; Mercury reconnects on its own.</p>
+        @if (Connections.Settings.RestartAuto)
+        {
+          <p class="muted" data-restart-auto>Restarting @string.Join(", ", restarting) automatically (Settings › Collab Groups › Peer links).</p>
+        }
+        else
+        {
+          <label class="inline conn-restart" data-restart-ask><input type="checkbox" data-field="restart" checked="@_restart" @onchange="e => _restart = e.Value is true" /> Restart @string.Join(", ", restarting) now</label>
+          @if (!_restart) { <p class="muted">Left out: the change takes effect when that gateway next restarts.</p> }
+        }
       }
       <div class="conn-buttons">
         <button class="btn" data-action="cancel-link" @onclick="() => Connections.CancelConfirm(Group.Key)">Cancel</button>
@@ -125,6 +134,7 @@
 @code {
     [Parameter, EditorRequired] public GroupState Group { get; set; } = default!;
 
+    private bool _restart = true;
     private ElementReference _heading;
     private bool _flash;
     private bool _focus;
@@ -179,7 +189,7 @@
 
     private Task Refresh() => Connections.RefreshAsync(Group);
 
-    private Task Link() => Connections.LinkAsync(Group);
+    private Task Link() => Connections.LinkAsync(Group, _restart);
 
     private Task Unlink(string from, string to) => Connections.UnlinkAsync(Group, from, to);
 

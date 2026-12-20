@@ -89,7 +89,7 @@ public sealed class PeerLinkExecutor(Func<string, IPeerMachineApi?> api, IPeerPr
                 keys[step.HostId] = made;
                 break;
             case PeerStepKind.OpenServer:
-                await machine.SetEnvAsync(PeerNames.ServerHost, "0.0.0.0", null, ct).ConfigureAwait(false);
+                await machine.SetEnvAsync(PeerNames.ServerHost, step.Value ?? "0.0.0.0", null, ct).ConfigureAwait(false);
                 break;
             case PeerStepKind.ShareServerKey:
                 await machine.SetEnvAsync(PeerNames.ServerKey, await KeyOfAsync(plan, step.HostId, keys, ct).ConfigureAwait(false), step.Profile, ct).ConfigureAwait(false);

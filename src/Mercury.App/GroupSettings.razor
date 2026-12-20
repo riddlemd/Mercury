@@ -1,0 +1,417 @@
+@implements IDisposable
+@using Mercury.Core.Groups
+@using Mercury.Core.Peers
+@inject GroupsService Groups
+@inject GroupConnectionsService Connections
+
+@* A group's settings, in the tab in place of the group's page (not a modal): sections down the left, rows on the right, as
+   Mercury's Settings. General and Group options are the file's front matter, Rules its body above ## Board; Members adds
+   and removes; Connections is the peer-link section. Nothing is written until a Save or a confirm. docs/collab-groups.md *@
+<section class="group-settings" data-group-settings data-section="@Section" aria-label="Group settings">
+  <header class="group-settings-head">
+    <button class="btn quiet" type="button" data-action="settings-back" @onclick="OnBack">‹ Back to @State.Entry.Name</button>
+    <h2>Group settings</h2>
+  </header>
+  <div class="settings-shell group-settings-shell">
+    <nav class="settings-rail" aria-label="Group settings sections">
+      @foreach (var (key, title, icon) in Sections)
+      {
+        <button type="button" class="settings-area-btn" data-gs-section="@key" aria-current="@(key == Section ? "true" : null)" @onclick="() => SectionChanged.InvokeAsync(key)">
+          <SettingsIcon Name="@icon" /><span class="settings-area-name">@title</span>
+        </button>
+      }
+    </nav>
+    <div class="settings-pane group-settings-pane">
+      @if (State.Entry.Group is not { } group)
+      {
+        <section class="settings-card"><div class="settings-card-body">
+          <p class="group-problem" role="alert">@State.Entry.Error</p>
+          <button class="btn" data-action="edit-group-file" @onclick="OpenFile">Open file</button>
+        </div></section>
+      }
+      else if (Section == "connections")
+      {
+        <h3 class="settings-area-title">Connections</h3>
+        <GroupConnections Group="State" />
+      }
+      else if (Section == "members")
+      {
+        <h3 class="settings-area-title">Members</h3>
+        <section class="settings-card" data-gs-panel="members">
+          <header class="settings-card-head"><h3>In this group</h3>
+            <button class="btn primary" type="button" data-action="add-member" @onclick="OnAddMember">Add member</button>
+          </header>
+          <div class="settings-card-body">
+            @if (State.Members.Count == 0) { <p class="muted gs-empty">No members yet. Add an agent from any machine Mercury is connected to.</p> }
+            @foreach (var view in State.Members)
+            {
+              <div class="setting-row gs-member" data-gs-member="@view.Member.Profile" data-state="@view.Dot">
+                <div class="setting-main">
+                  <div class="setting-text">
+                    <span class="setting-label">@view.Member.Name <span class="gs-state @view.Dot">@view.StateText</span></span>
+                    <span class="setting-note">@view.Member.Machine@(view.Member.Platforms.Count > 0 ? " · " + string.Join(", ", view.Member.Platforms) : "") · reach <code>@view.Member.Reach</code></span>
+                    <span class="setting-note gs-linked" data-linked="@LinkedText(view)">@LinkedText(view)</span>
+                  </div>
+                  <div class="setting-control">
+                    @if (_removing == MemberKey(view))
+                    {
+                      <span class="group-remove-confirm" role="group" aria-label="Remove @view.Member.Name from the group" data-role="remove-confirm">
+                        <span>Remove from this group? Only the group's file changes: the agent is not deleted and keeps its chats.</span>
+                        <span class="group-remove-actions">
+                          <button class="btn danger" type="button" data-action="confirm-remove" @onclick="() => Remove(view)">Remove</button>
+                          <button class="btn quiet" type="button" data-action="cancel-remove" @onclick="() => _removing = null">Cancel</button>
+                        </span>
+                      </span>
+                    }
+                    else
+                    {
+                      <button class="btn" type="button" data-action="remove-member" disabled="@(State.Members.Count < 2)"
+                              title="@(State.Members.Count < 2 ? "A group needs at least one member" : "Takes it out of the group's file; the agent stays")"
+                              @onclick="() => { _removing = MemberKey(view); _removeProblem = null; }">Remove from group</button>
+                    }
+                  </div>
+                </div>
+              </div>
+            }
+            @if (_removeProblem is { } why) { <p class="group-problem" role="alert">@why</p> }
+          </div>
+        </section>
+      }
+      else if (Section == "rules")
+      {
+        <h3 class="settings-area-title">Rules</h3>
+        <section class="settings-card" data-gs-panel="rules">
+          <header class="settings-card-head"><h3>Rules for the members</h3></header>
+          <div class="settings-card-body">
+            <p class="setting-note gs-note">The markdown above <code>## Board</code> in the group's file. Members' instructions carry it between <code>collab-group</code> markers. The Group options block is added after it when you save.</p>
+            <div class="gs-rules-edit">
+              <textarea data-field="rules" rows="14" spellcheck="false" aria-label="Rules" @bind="_rules" @bind:event="oninput"></textarea>
+              <div class="markdown gs-preview" data-rules-preview>@((MarkupString)MarkdownRenderer.ToHtml(GroupRules.Compose(_rules, group.Options)))</div>
+            </div>
+            <div class="gs-actions">
+              <button class="btn primary" type="button" data-action="save-rules" disabled="@(!RulesDirty(group))" @onclick="SaveRules">Save rules</button>
+              <button class="btn" type="button" data-action="reset-rules" title="Fills the box from Settings › Collab Groups › Rules template; Save to keep it" @onclick="() => ResetRules(group)">Reset to default</button>
+              <button class="btn quiet" type="button" data-action="open-file" @onclick="OpenFile">Open file</button>
+              @if (_rulesMsg is { } m) { <span class="gs-msg @(_rulesFailed ? "bad" : "ok")" role="status" data-gs-msg="rules">@m</span> }
+            </div>
+          </div>
+        </section>
+        <section class="settings-card" data-gs-panel="instructions">
+          <header class="settings-card-head"><h3>Members' instructions</h3>
+            <button class="btn quiet" type="button" data-action="check-souls" disabled="@(_checking || _pushing)" @onclick="LoadChecksAsync">@(_checking ? "Checking…" : "Check again")</button>
+          </header>
+          <div class="settings-card-body">
+            <p class="setting-note gs-note">Each agent's own instructions (SOUL.md) hold the group's block. Current means it matches the saved rules above.</p>
+            @foreach (var check in _checks ?? [])
+            {
+              <div class="setting-row gs-soul" data-gs-soul="@check.Target.Profile" data-soul-state="@check.State.ToString().ToLowerInvariant()">
+                <div class="setting-main">
+                  <div class="setting-text">
+                    <span class="setting-label">@check.Target.MemberName</span>
+                    <span class="setting-note">@check.Target.HostLabel@(check.Note is { } n ? " · " + n : "")</span>
+                  </div>
+                  <div class="setting-control"><span class="gs-soul-chip @check.State.ToString().ToLowerInvariant()">@SoulWord(check.State)</span></div>
+                </div>
+              </div>
+            }
+            @if (_checks is null && _checking) { <p class="muted gs-empty">Reading each member's instructions…</p> }
+            @if (_pushConfirm && _checks is not null)
+            {
+              var changes = RulesPush.WillChange(_checks);
+              var skipped = _checks.Where(c => !c.Target.Online).ToList();
+              <div class="conn-confirm gs-confirm" data-rules-confirm role="group" aria-label="Confirm updating instructions" data-request="@PushJson(changes)">
+                @if (changes.Count == 0) { <p class="conn-confirm-head">Nothing to change: every member that is online already carries the current rules.</p> }
+                else
+                {
+                  <p class="conn-confirm-head"><b>Update members' instructions</b> replaces (or adds) the group's block in these agents' SOUL.md. Nothing else in them is touched.</p>
+                  @foreach (var machine in changes.GroupBy(c => c.Target.HostLabel))
+                  {
+                    <div class="conn-machine" data-confirm-machine="@machine.Key">
+                      <b>@machine.Key</b>
+                      <ul>@foreach (var c in machine) { <li data-confirm-agent="@c.Target.Profile">@c.Target.Profile (@c.Target.MemberName): @(c.State == SoulBlockState.Missing ? "add the block" : "replace the block")</li> }</ul>
+                    </div>
+                  }
+                }
+                @if (skipped.Count > 0) { <p class="conn-warn" data-skipped>Skipped, offline: @string.Join(", ", skipped.Select(c => $"{c.Target.MemberName} on {c.Target.HostLabel}")).</p> }
+                <div class="conn-buttons">
+                  <button class="btn" type="button" data-action="cancel-push" @onclick="() => _pushConfirm = false">Cancel</button>
+                  @if (changes.Count > 0) { <button class="btn primary" type="button" data-action="confirm-push" @onclick="PushAsync">Update @changes.Count agent@(changes.Count == 1 ? "" : "s")</button> }
+                </div>
+              </div>
+            }
+            else
+            {
+              <div class="gs-actions">
+                <button class="btn primary" type="button" data-action="update-instructions" disabled="@(_checks is null || _checking || _pushing || RulesDirty(group))"
+                        title="@(RulesDirty(group) ? "Save the rules first" : "Lists what would change, then asks")" @onclick="() => { _pushConfirm = true; _results = null; }">Update members' instructions…</button>
+                @if (RulesDirty(group)) { <span class="muted">Save the rules first.</span> }
+              </div>
+            }
+            @if (_pushing) { <p class="muted" data-pushing>Updating…</p> }
+            @if (_results is { } results)
+            {
+              <ul class="gs-results" data-push-results>
+                @foreach (var r in results) { <li data-push-result="@r.Target.Profile" data-outcome="@r.Outcome.ToString().ToLowerInvariant()">@r.Target.MemberName on @r.Target.HostLabel: @OutcomeText(r)</li> }
+              </ul>
+            }
+          </div>
+        </section>
+      }
+      else if (Section == "options")
+      {
+        <h3 class="settings-area-title">Group options</h3>
+        <section class="settings-card" data-gs-panel="options">
+          <header class="settings-card-head"><h3>How members work</h3></header>
+          <div class="settings-card-body">
+            <p class="setting-note gs-note">Saved in the file's front matter and written into the rules as a short “Group options” block the bots read. Update members' instructions afterwards (Rules).</p>
+            <div class="setting-row"><div class="setting-main">
+              <div class="setting-text"><span class="setting-label">Leader</span><span class="setting-note">One member the others ask first about priorities. None leaves it open.</span></div>
+              <div class="setting-control">
+                <select data-field="leader" aria-label="Leader" @onchange="e => SetOpts(_opts with { Leader = string.IsNullOrEmpty(e.Value?.ToString()) ? null : e.Value!.ToString() })">
+                  <option value="" selected="@string.IsNullOrEmpty(_opts.Leader)">None</option>
+                  @foreach (var mem in group.Members) { <option value="@mem.Name" selected="@(mem.Name == _opts.Leader)">@mem.Name</option> }
+                  @if (!string.IsNullOrEmpty(_opts.Leader) && group.Members.All(mem => mem.Name != _opts.Leader)) { <option value="@_opts.Leader" selected>@_opts.Leader (not a member)</option> }
+                </select>
+              </div></div></div>
+            <div class="setting-row"><div class="setting-main">
+              <div class="setting-text"><span class="setting-label">Hand off other platforms' work</span><span class="setting-note">Members hand work on another platform to the member who owns it.</span></div>
+              <div class="setting-control"><input type="checkbox" class="setting-switch" role="switch" data-field="handoff" aria-label="Hand off other platforms' work" checked="@_opts.Handoff" @onchange="e => SetOpts(_opts with { Handoff = On(e) })" /></div>
+            </div></div>
+            <div class="setting-row"><div class="setting-main">
+              <div class="setting-text"><span class="setting-label">Messages before checking with you</span><span class="setting-note">How many messages members may trade before they check with you. Empty means no limit.</span></div>
+              <div class="setting-control"><input class="setting-text-input" data-field="max-exchanges" inputmode="numeric" aria-label="Messages before checking with you" value="@(_opts.MaxExchanges?.ToString() ?? "")"
+                     @onchange="e => SetOpts(_opts with { MaxExchanges = GroupOptions.ParseCount(e.Value?.ToString()) })" /></div>
+            </div></div>
+            <div class="setting-row below"><div class="setting-main">
+              <div class="setting-text"><span class="setting-label">Needs your approval</span><span class="setting-note">What members wait for your say-so on, whoever asks.</span></div>
+            </div>
+              <div class="setting-below"><ApprovalPicker Value="_opts.NeedsApproval" ValueChanged="a => SetOpts(_opts with { NeedsApproval = a })" /></div>
+            </div>
+            <div class="gs-actions">
+              <button class="btn primary" type="button" data-action="save-options" disabled="@_opts.Same(group.Options)" @onclick="SaveOptions">Save options</button>
+              @if (_optionsMsg is { } m) { <span class="gs-msg @(_optionsFailed ? "bad" : "ok")" role="status" data-gs-msg="options">@m</span> }
+            </div>
+            <p class="setting-note gs-note">What the members will read:</p>
+            <pre class="gs-block" data-options-block>@(GroupRules.Block(_opts) is { Length: > 0 } block ? block : "(no options set: nothing is added to the rules)")</pre>
+          </div>
+        </section>
+      }
+      else
+      {
+        <h3 class="settings-area-title">General</h3>
+        <section class="settings-card" data-gs-panel="general">
+          <header class="settings-card-head"><h3>The group</h3></header>
+          <div class="settings-card-body">
+            <div class="setting-row"><div class="setting-main">
+              <div class="setting-text"><span class="setting-label">Name</span><span class="setting-note">Shown in the panel and the tab. The file keeps its name (<code>@(State.Key + ".md")</code>).</span></div>
+              <div class="setting-control"><input class="setting-text-input wide" data-field="name" aria-label="Name" @bind="_name" @bind:event="oninput" /></div>
+            </div></div>
+            <div class="setting-row"><div class="setting-main">
+              <div class="setting-text"><span class="setting-label">Goal</span><span class="setting-note">What the group is for. Empty removes the line.</span></div>
+              <div class="setting-control"><input class="setting-text-input wide" data-field="goal" aria-label="Goal" @bind="_goal" @bind:event="oninput" /></div>
+            </div></div>
+            <div class="setting-row"><div class="setting-main">
+              <div class="setting-text"><span class="setting-label">Repo</span><span class="setting-note">owner/name on GitHub. Empty removes the line.</span></div>
+              <div class="setting-control"><input class="setting-text-input wide" data-field="repo" aria-label="Repo" @bind="_repo" @bind:event="oninput" /></div>
+            </div></div>
+            <div class="gs-actions">
+              <button class="btn primary" type="button" data-action="save-general" disabled="@(!GeneralDirty(group))" @onclick="SaveGeneral">Save</button>
+              @if (_generalMsg is { } m) { <span class="gs-msg @(_generalFailed ? "bad" : "ok")" role="status" data-gs-msg="general">@m</span> }
+            </div>
+          </div>
+        </section>
+        <section class="settings-card" data-gs-panel="file">
+          <header class="settings-card-head"><h3>The file</h3></header>
+          <div class="settings-card-body">
+            <div class="setting-row"><div class="setting-main">
+              <div class="setting-text"><span class="setting-label">@(State.Key).md</span><span class="setting-note">Changes are written into the file itself and nothing else in it moves.</span></div>
+              <div class="setting-control">
+                <button class="btn" type="button" data-action="open-file" @onclick="OpenFile">Open file</button>
+                <button class="btn" type="button" data-action="reveal-file" @onclick="RevealFile">Reveal in Finder</button>
+              </div>
+            </div></div>
+            @if (_fileProblem is { } fp) { <p class="group-problem" role="alert">@fp</p> }
+          </div>
+        </section>
+      }
+    </div>
+  </div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public GroupState State { get; set; } = default!;
+    [Parameter] public string Section { get; set; } = "general";
+    [Parameter] public EventCallback<string> SectionChanged { get; set; }
+    [Parameter] public EventCallback OnBack { get; set; }
+    [Parameter] public EventCallback OnAddMember { get; set; }
+
+    private static readonly (string Key, string Title, string Icon)[] Sections =
+    [
+        ("general", "General", "layout"), ("members", "Members", "user"), ("connections", "Connections", "server"),
+        ("rules", "Rules", "doc"), ("options", "Group options", "sliders"),
+    ];
+
+    private string _name = "", _goal = "", _repo = "", _rules = "";
+    private GroupOptions _opts = GroupOptions.None;
+    private GroupEntry? _seen;
+    private GroupFile? _seenGroup;
+    private string? _generalMsg, _rulesMsg, _optionsMsg, _removeProblem, _fileProblem, _removing;
+    private bool _generalFailed, _rulesFailed, _optionsFailed;
+    private IReadOnlyList<SoulCheck>? _checks;
+    private IReadOnlyList<PushResult>? _results;
+    private bool _checking, _pushing, _pushConfirm;
+
+    private static bool On(ChangeEventArgs e) => e.Value is true || (e.Value is string s && bool.TryParse(s, out var b) && b);
+
+    private bool GeneralDirty(GroupFile g) => _name.Trim() != g.Name || _goal.Trim() != (g.Goal ?? "") || _repo.Trim() != (g.Repo ?? "");
+
+    private bool RulesDirty(GroupFile g) => _rules.Trim() != GroupRules.Editable(g.Body);
+
+    private static string MemberKey(MemberView view) => $"{view.Member.Profile}@{view.Member.Machine}";
+
+    protected override void OnInitialized()
+    {
+        Groups.Changed += OnChanged;
+        Connections.Changed += OnChanged;
+    }
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    protected override void OnParametersSet()
+    {
+        Connections.Observe(State);
+        if (!ReferenceEquals(_seen, State.Entry))
+        {
+            var prev = _seenGroup;
+            _seen = State.Entry;
+            if (State.Entry.Group is { } g)
+            {
+                // Edits not saved yet are the person's and stay when the file is re-read; untouched fields follow the file.
+                if (prev is null || !(_name.Trim() != prev.Name || _goal.Trim() != (prev.Goal ?? "") || _repo.Trim() != (prev.Repo ?? "")))
+                    (_name, _goal, _repo) = (g.Name, g.Goal ?? "", g.Repo ?? "");
+                if (prev is null || _rules.Trim() == GroupRules.Editable(prev.Body)) _rules = GroupRules.Editable(g.Body);
+                if (prev is null || _opts.Same(prev.Options)) _opts = g.Options;
+                _seenGroup = g;
+                // The file moved: what each member's instructions are compared with did too.
+                if (prev is not null) _checks = null;
+            }
+        }
+        if (Section == "rules" && _checks is null && !_checking && State.Entry.Group is not null) _ = LoadChecksAsync();
+    }
+
+    private async Task LoadChecksAsync()
+    {
+        _checking = true;
+        _pushConfirm = false;
+        await InvokeAsync(StateHasChanged);
+        try { _checks = await Groups.CheckRulesAsync(State); }
+        finally { _checking = false; }
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private string LinkedText(MemberView view)
+    {
+        if (view.HostId is null) return "Not on a machine Mercury knows";
+        var s = Connections.Get(State.Key);
+        if (!s.Read) return "Connections not checked yet";
+        return Connections.MemberLinked(State.Key, view) ? "Linked to the other machines" : "Not linked to every other machine";
+    }
+
+    private void SaveGeneral()
+    {
+        var err = Groups.SaveHeader(State.Key, _name, _goal, _repo);
+        (_generalMsg, _generalFailed) = (err ?? "Saved.", err is not null);
+    }
+
+    private void SaveRules()
+    {
+        var err = Groups.SaveRules(State.Key, _rules);
+        (_rulesMsg, _rulesFailed) = (err ?? "Saved. Members' instructions are updated from Update members' instructions.", err is not null);
+    }
+
+    private void ResetRules(GroupFile g)
+    {
+        _rules = GroupTemplates.Render(Groups.Defaults.Template, g.Name, g.Goal, g.Repo, [.. g.Members.Select(m => m.Name)]);
+        _rulesMsg = "Reset to the default rules; Save keeps them.";
+        _rulesFailed = false;
+    }
+
+    private void SetOpts(GroupOptions next)
+    {
+        _opts = next;
+        _optionsMsg = null;
+    }
+
+    private void SaveOptions()
+    {
+        var err = Groups.SaveOptions(State.Key, _opts);
+        (_optionsMsg, _optionsFailed) = (err ?? "Saved.", err is not null);
+    }
+
+    private void Remove(MemberView view)
+    {
+        _removeProblem = Groups.RemoveMember(State.Key, view);
+        _removing = null;
+    }
+
+    // What a confirm would send, for the self-check to read: which agents on which machines change.
+    private static string PushJson(IReadOnlyList<SoulCheck> changes) => new System.Text.Json.Nodes.JsonArray([.. changes.Select(c => (System.Text.Json.Nodes.JsonNode?)new System.Text.Json.Nodes.JsonObject
+    {
+        ["machine"] = c.Target.HostLabel, ["agent"] = c.Target.Profile, ["action"] = c.State == SoulBlockState.Missing ? "add" : "replace",
+    })]).ToJsonString();
+
+    private async Task PushAsync()
+    {
+        if (_checks is not { } checks) return;
+        _pushing = true;
+        _pushConfirm = false;
+        _results = null;
+        await InvokeAsync(StateHasChanged);
+        try { _results = await Groups.PushRulesAsync(State, checks); }
+        finally { _pushing = false; }
+        await LoadChecksAsync();
+    }
+
+    private static string SoulWord(SoulBlockState s) => s switch
+    {
+        SoulBlockState.Current => "Current",
+        SoulBlockState.Outdated => "Outdated",
+        SoulBlockState.Missing => "Missing",
+        _ => "Unknown",
+    };
+
+    private static string OutcomeText(PushResult r) => r.Outcome switch
+    {
+        PushOutcome.Updated => "block replaced",
+        PushOutcome.Added => "block added",
+        PushOutcome.AlreadyCurrent => "already current",
+        PushOutcome.SkippedOffline => r.Note ?? "skipped, offline",
+        _ => $"failed: {r.Note}",
+    };
+
+    private async Task OpenFile()
+    {
+        _fileProblem = null;
+        var error = await Riftway.Shell.OpenPathAsync(State.Entry.Path);
+        if (!string.IsNullOrEmpty(error)) _fileProblem = error;
+    }
+
+    private void RevealFile()
+    {
+        _fileProblem = null;
+        try
+        {
+            var info = new System.Diagnostics.ProcessStartInfo(OperatingSystem.IsMacOS() ? "open" : "xdg-open") { UseShellExecute = false };
+            if (OperatingSystem.IsMacOS()) { info.ArgumentList.Add("-R"); info.ArgumentList.Add(State.Entry.Path); }
+            else info.ArgumentList.Add(Path.GetDirectoryName(State.Entry.Path) ?? State.Entry.Path);
+            System.Diagnostics.Process.Start(info)?.Dispose();
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { _fileProblem = e.Message; }
+    }
+
+    public void Dispose()
+    {
+        Groups.Changed -= OnChanged;
+        Connections.Changed -= OnChanged;
+    }
+}

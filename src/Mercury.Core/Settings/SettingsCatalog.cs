@@ -33,14 +33,42 @@ public static class SettingsCatalog
                 new("chats-panel-width", "Panel width", $"In pixels, {Shell.ShellLayout.MinChatsWidth}–{Shell.ShellLayout.MaxChatsWidth}. Dragging the panel's edge sets it too; double-click the edge to reset.", Keywords: "sidebar size"),
                 new("panel-order", "Hand-picked order", "Machines, agents and chats you dragged into place in the chats panel. Reset puts them back in their natural order.", Keywords: "sort drag reorder"),
             ]),
-            new("collab-groups", "Collaboration groups", "bot",
-            [
-                new("groups-folder", "Groups folder", "A folder of group files: one markdown file per group of bots working on a project from different machines. Empty keeps groups off. ~ is your home folder. Kept on this Mac.", Keywords: "collaboration group team project bots folder path"),
-            ]),
             new("footer", "Footer", "gauge",
             [
                 .. Shell.FooterItems.All.Select(i => new SettingDef($"footer-{i.Id}", i.Label, FooterNote(i.Id), Keywords: "status bar gauge meter")),
                 new("footer-reset", "Default footer", "Shows the default gauges in their default order. Drag a gauge in the footer to move it.", Keywords: "status bar reset"),
+            ]),
+        ]),
+        new("collab-groups", "Collab Groups", "bot", SettingsScope.App,
+            "Bots on several machines working on one project. These are the starting points for new groups and members; a group's own page changes that group. Kept on this Mac.",
+        [
+            new("collab-folder", "Groups folder", "bot",
+            [
+                new("groups-folder", "Groups folder", "A folder of group files: one markdown file per group of bots working on a project from different machines. Empty keeps groups off. ~ is your home folder.", Keywords: "collaboration group team project bots folder path"),
+                new("new-group", "New group", "Makes a group file in the folder from the defaults below, then opens it.", Keywords: "create collaboration group team"),
+            ]),
+            new("collab-rules", "Default rules", "doc",
+            [
+                new("collab-rules-template", "Rules template", "The rules every new group starts with, and what Reset to default in a group's Rules brings back. Use {group}, {goal}, {repo} and {members}.", Keywords: "collaboration group markdown placeholders reset", Below: true),
+            ]),
+            new("collab-identity", "Member instructions", "user",
+            [
+                new("collab-identity", "Identity line", "The first line of a new agent's instructions (SOUL.md), above the group's rules. Use {group} and {machine}.", Keywords: "collaboration group soul member agent instructions"),
+            ]),
+            new("collab-new", "New groups and members", "sliders",
+            [
+                new("collab-handoff", "Hand off other platforms' work", "New groups tell members to hand work on another platform to the member who owns it.", Keywords: "collaboration group option"),
+                new("collab-max-exchanges", "Messages before checking with you", "How many messages members may trade before they check with you. Empty means no limit.", Keywords: "collaboration group max exchanges limit"),
+                new("collab-needs-approval", "Needs your approval", "What new groups tell members to wait for your say-so on.", Keywords: "collaboration group merge push release issue delete approval", Below: true),
+                new("collab-leader", "Leader", "None, or the first member added to a new group leads it.", Keywords: "collaboration group lead"),
+                new("collab-add-rules", "Add rules to an existing agent", "Add member's box that adds the group's rules to an existing agent's instructions starts ticked.", Keywords: "collaboration group soul add member"),
+                new("collab-clone", "New agents copy", "Which agent a new member's agent is copied from.", Keywords: "collaboration group clone new agent"),
+                new("collab-name-pattern", "New agent name", "The name Add member suggests. Use {group} and {machine}.", Keywords: "collaboration group profile name pattern"),
+            ]),
+            new("collab-peers", "Peer links", "server",
+            [
+                new("collab-peer-bind", "Open a machine to the others", "Tailscale only binds a machine's API server to its own Tailscale address (100.64.0.0/10). All networks binds 0.0.0.0, reachable from anywhere that machine is.", Keywords: "collaboration group peer link tailscale tailnet bind 0.0.0.0 network api server host"),
+                new("collab-peer-restart", "Restart gateways automatically", "Off asks in Link machines' confirm, with a box to leave the restart out. On restarts a gateway when linking needs it. Running work on that machine is interrupted.", Keywords: "collaboration group peer link restart gateway"),
             ]),
         ]),
         new("appearance", "Appearance", "palette", SettingsScope.App,

@@ -4,6 +4,7 @@ using Mercury.Core;
 using Mercury.Core.Gateway;
 using Mercury.Core.Groups;
 using Mercury.Core.Peers;
+using Mercury.Core.Shell;
 
 namespace Mercury.App;
 
@@ -43,9 +44,18 @@ public sealed class PoolPeerWorld(GatewayPool pool) : IPeerWorld
     public string? FallbackHost(string hostId) => pool.Find(hostId) switch
     {
         { IsLocal: true } => TailnetAddress(),
-        { Service.Target: GatewayTarget.Remote remote } => remote.BaseUrl.Host,
+        { Service.Target: GatewayTarget.Remote remote } => TailnetOf(remote.BaseUrl.Host) ?? remote.BaseUrl.Host,
         _ => null,
     };
+
+    /// <summary>A machine's registry host as a tailnet address: itself when it is one, else the tailnet address its name resolves to.</summary>
+    internal static string? TailnetOf(string host)
+    {
+        if (PeerNames.IsTailnet(host)) return host;
+        if (System.Net.IPAddress.TryParse(host, out _)) return null;
+        try { return System.Net.Dns.GetHostAddresses(host).Select(a => a.ToString()).FirstOrDefault(PeerNames.IsTailnet); }
+        catch (Exception e) when (e is SocketException or ArgumentException) { return null; }
+    }
 
     /// <summary>This Mac's tailnet IPv4 (Tailscale's 100.64.0.0/10 range), the address other machines reach it at.</summary>
     internal static string? TailnetAddress()
@@ -95,7 +105,16 @@ public sealed class GroupConnectionsService
     private readonly Dictionary<string, HashSet<(string, string)>> _refused = [];
     private readonly Dictionary<string, string> _signatures = [];
 
-    public GroupConnectionsService(GatewayPool pool) => _real = new PoolPeerWorld(pool);
+    private readonly ShellLayoutStore _layout;
+
+    public GroupConnectionsService(GatewayPool pool, ShellLayoutStore layout)
+    {
+        _real = new PoolPeerWorld(pool);
+        _layout = layout;
+    }
+
+    /// <summary>How linking opens a machine and restarts its gateway (Settings › Collab Groups).</summary>
+    public PeerSettings Settings => _layout.Layout.Collab.Peers;
 
     private IPeerWorld World => CheckWorld ?? _real;
 
@@ -144,7 +163,7 @@ public sealed class GroupConnectionsService
     public void Observe(GroupState group)
     {
         var (machines, _) = MachinesOf(group);
-        var signature = string.Join('|', machines.Select(m => $"{m.HostId}:{m.PeerName}:{string.Join(',', m.Profiles)}:{World.Online(m.HostId)}"));
+        var signature = Settings.Bind + "|" + string.Join('|', machines.Select(m => $"{m.HostId}:{m.PeerName}:{string.Join(',', m.Profiles)}:{World.Online(m.HostId)}"));
         lock (_lock)
         {
             if (_signatures.GetValueOrDefault(group.Key) == signature) return;
@@ -160,7 +179,7 @@ public sealed class GroupConnectionsService
         Set(group.Key, s => s with { Machines = machines, Unplaced = unplaced, Reading = true });
         var states = await ReadAsync(machines, ct).ConfigureAwait(false);
         lock (_lock) _read[group.Key] = states;
-        Set(group.Key, s => s with { Plan = PeerPlanner.Plan(machines, states, Refused(group.Key)), Reading = false, Read = true });
+        Set(group.Key, s => s with { Plan = PeerPlanner.Plan(machines, states, Refused(group.Key), Settings), Reading = false, Read = true });
     }
 
     private async Task<Dictionary<string, MachinePeerState>> ReadAsync(IReadOnlyList<PeerMachine> machines, CancellationToken ct)
@@ -189,16 +208,17 @@ public sealed class GroupConnectionsService
         {
             var states = await ReadAsync(machines, ct).ConfigureAwait(false);
             lock (_lock) _read[groupKey] = states;
-            return PeerPlanner.Plan(machines, states, Refused(groupKey));
+            return PeerPlanner.Plan(machines, states, Refused(groupKey), Settings);
         });
     }
 
     /// <summary>Runs the confirmed plan with progress, then shows the read-back.</summary>
-    public async Task LinkAsync(GroupState group, CancellationToken ct = default)
+    public async Task LinkAsync(GroupState group, bool includeRestarts = true, CancellationToken ct = default)
     {
         var state = Get(group.Key);
         if (state.Running || state.Plan.Steps.Count == 0) return;
-        var plan = state.Plan;
+        // A restart the person left out of the confirm isn't run: the gateway picks the change up when it next restarts.
+        var plan = includeRestarts || Settings.RestartAuto ? state.Plan : state.Plan.WithoutRestarts();
         lock (_lock) _refused.Remove(group.Key);
         var steps = plan.Steps.Select((s, i) => new PeerProgress(i, s, StepState.Pending)).ToArray();
         Set(group.Key, s => s with { Confirming = false, Run = steps, Result = null, Problem = null, Tests = new Dictionary<string, PeerTestResult>() });
@@ -243,7 +263,7 @@ public sealed class GroupConnectionsService
         {
             Tests = new Dictionary<string, PeerTestResult>(s.Tests) { [link] = result },
             Testing = s.Testing.Where(t => t != link).ToHashSet(),
-            Plan = read is null ? s.Plan : PeerPlanner.Plan(s.Machines, read, Refused(group.Key)),
+            Plan = read is null ? s.Plan : PeerPlanner.Plan(s.Machines, read, Refused(group.Key), Settings),
         });
     }
 }

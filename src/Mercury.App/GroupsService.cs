@@ -3,11 +3,15 @@ using Mercury.Core.Agents;
 using Mercury.Core.Chat;
 using Mercury.Core.Gateway;
 using Mercury.Core.Groups;
+using Mercury.Core.Peers;
 using Mercury.Core.Sessions;
 using Mercury.Core.Shell;
 using Mercury.Core.Tabs;
 
 namespace Mercury.App;
+
+/// <summary>Where to go on a group's page: its settings section (<c>settings</c>, <c>general</c>, <c>members</c>, <c>connections</c>, <c>rules</c>, <c>options</c>), with the Add member dialog or the Link machines confirm open.</summary>
+public sealed record GroupRequest(string Section, bool AddMember = false, bool Link = false);
 
 /// <summary>A group as the panel and the group view draw it.</summary>
 public sealed record GroupState(GroupEntry Entry, IReadOnlyList<MemberView> Members, IReadOnlyList<TimelineItem> Timeline, bool Loading, string? Problem, DateTimeOffset? Newest)
@@ -303,6 +307,88 @@ public sealed class GroupsService : IDisposable
         }
         Store.Reload();
         return null;
+    }
+
+    // ---- the group's page: header, rules, options, instructions; new groups (rules in docs/collab-groups.md) ----
+
+    /// <summary>The self-check's recording souls (it never writes a real agent); null uses each machine's own soul route.</summary>
+    internal static ISoulStore? CheckSouls { get; set; }
+
+    /// <summary>The person's defaults (Settings › Collab Groups).</summary>
+    public CollabDefaults Defaults => _layout.Layout.Collab;
+
+    private ISoulStore Souls => CheckSouls ?? new PoolSouls(_pool);
+
+    private string? EditFile(string key, Func<string, string> edit)
+    {
+        if (Store.Find(key) is not { } entry) return "This group's file is gone.";
+        try { GroupFileWriter.Edit(entry.Path, edit); }
+        catch (GroupEditException e) { return e.Message; }
+        Store.Reload();
+        return null;
+    }
+
+    /// <summary>Saves the name, goal and repo into the group file's front matter. Returns why not, or null.</summary>
+    public string? SaveHeader(string key, string name, string? goal, string? repo) => EditFile(key, t => GroupFileEditor.SetHeader(t, name, goal, repo));
+
+    /// <summary>Saves the rules (the body above <c>## Board</c>); the generated options block is rewritten after them.</summary>
+    public string? SaveRules(string key, string rules) => EditFile(key, t => GroupFileEditor.SetRules(t, rules));
+
+    /// <summary>Saves the group's options into the front matter and the rules block.</summary>
+    public string? SaveOptions(string key, GroupOptions options) => EditFile(key, t => GroupFileEditor.SetOptions(t, options));
+
+    /// <summary>Makes <c>&lt;slug&gt;.md</c> in the groups folder from the defaults; refuses to overwrite.</summary>
+    public NewGroupResult CreateGroup(string name, string? goal, string? repo)
+    {
+        var made = GroupTemplates.Create(Store.Folder, name, goal, repo, Defaults);
+        if (made.Error is null) Store.Reload();
+        return made;
+    }
+
+    /// <summary>The agents a rules update would reach: one per member, offline or unplaced ones marked so.</summary>
+    public static IReadOnlyList<SoulTarget> SoulTargets(GroupState state) =>
+        [.. state.Members.Select(v => new SoulTarget($"{v.Member.Profile}@{v.Member.Machine}", v.Member.Name, v.ProfileName ?? v.Member.Profile, v.HostId ?? "", v.HostLabel ?? v.Member.Machine, v.Online && v.HostId is not null))];
+
+    public static string RulesOf(GroupState state) => GroupMembership.Rules(state.Entry.Group?.Body ?? "");
+
+    /// <summary>Reads each member's instructions (read only) and says whether its block for this group is current, outdated or missing.</summary>
+    public Task<IReadOnlyList<SoulCheck>> CheckRulesAsync(GroupState state, CancellationToken ct = default) =>
+        RulesPush.CheckAsync(SoulTargets(state), Souls, state.Key, RulesOf(state), ct);
+
+    /// <summary>Writes the current rules into the members' instructions that need them (after the person confirmed the list).</summary>
+    public Task<IReadOnlyList<PushResult>> PushRulesAsync(GroupState state, IReadOnlyList<SoulCheck> checks, Action<PushResult>? progress = null, CancellationToken ct = default) =>
+        RulesPush.ApplyAsync(checks, Souls, state.Key, RulesOf(state), r =>
+        {
+            PeerLog.Write(r.Target.HostLabel, $"rules-push {state.Key} {r.Target.Profile} {r.Outcome}");
+            progress?.Invoke(r);
+        }, ct);
+
+    private sealed class PoolSouls(GatewayPool pool) : ISoulStore
+    {
+        private AgentsClient Agents(string hostId) =>
+            pool.Find(hostId)?.Chats?.Agents ?? throw new InvalidOperationException("that machine isn't connected");
+
+        public async Task<string> ReadAsync(string hostId, string profile, CancellationToken ct) => (await Agents(hostId).GetSoulAsync(profile, ct).ConfigureAwait(false)).Content;
+
+        public Task WriteAsync(string hostId, string profile, string text, CancellationToken ct) => Agents(hostId).SaveSoulAsync(profile, text, ct);
+    }
+
+    // ---- going to a part of a group's page from outside it (the panel's menu, the composer's hint) ----
+
+    private readonly Dictionary<string, GroupRequest> _requests = [];
+
+    /// <summary>A part of a group's page was asked for (its tab may not be open yet).</summary>
+    public event Action<string>? Requested;
+
+    public void Request(string groupKey, GroupRequest request)
+    {
+        lock (_lock) _requests[groupKey] = request;
+        Requested?.Invoke(groupKey);
+    }
+
+    public GroupRequest? TakeRequest(string groupKey)
+    {
+        lock (_lock) return _requests.Remove(groupKey, out var r) ? r : null;
     }
 
     public void Dispose()

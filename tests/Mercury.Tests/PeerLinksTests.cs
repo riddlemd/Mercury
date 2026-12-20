@@ -35,6 +35,10 @@ internal static class PeerWorld
     };
 
     public static PeerMachine[] Both => [Studio, Tower];
+
+    /// <summary>The planner with peers opened on every network: these machines' addresses are not tailnet ones, so the default (Tailscale only) would block them.</summary>
+    public static PeerPlan PlanAll(IReadOnlyList<PeerMachine> machines, IReadOnlyDictionary<string, MachinePeerState> states, IReadOnlySet<(string From, string To)>? refused = null) =>
+        PeerPlanner.Plan(machines, states, refused, new PeerSettings(PeerBindMode.AllNetworks));
 }
 
 public class PeerNamesTests
@@ -100,7 +104,7 @@ public class PeerPlannerTests
     public void Given_two_machines_set_up_both_ways_When_planned_Then_both_links_are_linked_and_nothing_is_written()
     {
         // When
-        var plan = PeerPlanner.Plan(PeerWorld.Both, PeerWorld.Linked());
+        var plan = PeerWorld.PlanAll(PeerWorld.Both, PeerWorld.Linked());
 
         // Then
         Assert.Equal(LinkStatus.Linked, Link(plan, "local", "g1").Status);
@@ -115,7 +119,7 @@ public class PeerPlannerTests
     public void Given_fresh_machines_When_planned_Then_each_direction_is_missing_and_the_plan_sets_up_both_sides_then_restarts()
     {
         // When
-        var plan = PeerPlanner.Plan(PeerWorld.Both, PeerWorld.Fresh());
+        var plan = PeerWorld.PlanAll(PeerWorld.Both, PeerWorld.Fresh());
 
         // Then
         var there = Link(plan, "local", "g1");
@@ -149,7 +153,7 @@ public class PeerPlannerTests
     public void Given_a_plan_When_its_steps_are_described_Then_they_name_the_setting_and_machine_but_no_value()
     {
         // When
-        var plan = PeerPlanner.Plan(PeerWorld.Both, PeerWorld.Fresh());
+        var plan = PeerWorld.PlanAll(PeerWorld.Both, PeerWorld.Fresh());
 
         // Then
         var texts = plan.Steps.ToDictionary(s => (s.Kind, s.HostId), s => s.Text);
@@ -171,7 +175,7 @@ public class PeerPlannerTests
         states["local"] = states["local"] with { Peers = new Dictionary<string, PeerEntry> { ["tower"] = new("http://old-addr:8642") } };
 
         // When
-        var plan = PeerPlanner.Plan(PeerWorld.Both, states);
+        var plan = PeerWorld.PlanAll(PeerWorld.Both, states);
 
         // Then
         var link = Link(plan, "local", "g1");
@@ -190,7 +194,7 @@ public class PeerPlannerTests
         states["local"] = states["local"] with { Peers = new Dictionary<string, PeerEntry> { ["tower"] = new("HTTP://Tower-Addr:8642/") } };
 
         // When
-        var plan = PeerPlanner.Plan(PeerWorld.Both, states);
+        var plan = PeerWorld.PlanAll(PeerWorld.Both, states);
 
         // Then
         Assert.Equal(LinkStatus.Linked, Link(plan, "local", "g1").Status);
@@ -204,7 +208,7 @@ public class PeerPlannerTests
         states["local"] = states["local"] with { KeysSet = new HashSet<string> { "API_SERVER_KEY", "API_SERVER_HOST" } };
 
         // When
-        var plan = PeerPlanner.Plan(PeerWorld.Both, states);
+        var plan = PeerWorld.PlanAll(PeerWorld.Both, states);
 
         // Then
         var link = Link(plan, "local", "g1");
@@ -217,7 +221,7 @@ public class PeerPlannerTests
     public void Given_a_key_the_target_refused_in_a_test_When_planned_Then_it_is_key_refused_and_the_key_is_stored_again()
     {
         // When
-        var plan = PeerPlanner.Plan(PeerWorld.Both, PeerWorld.Linked(), new HashSet<(string, string)> { ("local", "g1") });
+        var plan = PeerWorld.PlanAll(PeerWorld.Both, PeerWorld.Linked(), new HashSet<(string, string)> { ("local", "g1") });
 
         // Then
         var link = Link(plan, "local", "g1");
@@ -235,7 +239,7 @@ public class PeerPlannerTests
         states["g1"] = MachinePeerState.Offline("g1");
 
         // When
-        var plan = PeerPlanner.Plan(PeerWorld.Both, states);
+        var plan = PeerWorld.PlanAll(PeerWorld.Both, states);
 
         // Then
         Assert.Equal(LinkStatus.Offline, Link(plan, "local", "g1").Status);
@@ -254,7 +258,7 @@ public class PeerPlannerTests
         states.Remove("g1");
 
         // When
-        var plan = PeerPlanner.Plan(PeerWorld.Both, states);
+        var plan = PeerWorld.PlanAll(PeerWorld.Both, states);
 
         // Then
         Assert.Equal(LinkStatus.Offline, Link(plan, "g1", "local").Status);
@@ -269,7 +273,7 @@ public class PeerPlannerTests
         states["g1"] = MachinePeerState.Offline("g1", "couldn't read its settings (timeout)");
 
         // When
-        var plan = PeerPlanner.Plan(PeerWorld.Both, states);
+        var plan = PeerWorld.PlanAll(PeerWorld.Both, states);
 
         // Then
         Assert.Equal("Tower: couldn't read its settings (timeout)", Link(plan, "local", "g1").Reasons[0]);
@@ -283,7 +287,7 @@ public class PeerPlannerTests
         states["g1"] = states["g1"] with { Address = null };
 
         // When
-        var plan = PeerPlanner.Plan(PeerWorld.Both, states);
+        var plan = PeerWorld.PlanAll(PeerWorld.Both, states);
 
         // Then
         Assert.Contains("Tower's address is unknown", Link(plan, "local", "g1").Reasons);
@@ -300,7 +304,7 @@ public class PeerPlannerTests
         states["g1"] = states["g1"] with { Reachable = false };
 
         // When
-        var plan = PeerPlanner.Plan(PeerWorld.Both, states);
+        var plan = PeerWorld.PlanAll(PeerWorld.Both, states);
 
         // Then
         var link = Link(plan, "local", "g1");
@@ -318,7 +322,7 @@ public class PeerPlannerTests
         states["g1"] = states["g1"] with { Bind = ApiBind.Loopback, Reachable = false };
 
         // When
-        var plan = PeerPlanner.Plan(PeerWorld.Both, states);
+        var plan = PeerWorld.PlanAll(PeerWorld.Both, states);
 
         // Then
         Assert.Equal(LinkStatus.NotReady, Link(plan, "local", "g1").Status);
@@ -334,7 +338,7 @@ public class PeerPlannerTests
         states["g1"] = states["g1"] with { KeysSet = new HashSet<string> { "API_SERVER_HOST", "HERMES_PEER_STUDIO_KEY" }, Reachable = false };
 
         // When
-        var plan = PeerPlanner.Plan(PeerWorld.Both, states);
+        var plan = PeerWorld.PlanAll(PeerWorld.Both, states);
 
         // Then
         Assert.Equal(LinkStatus.NotReady, Link(plan, "local", "g1").Status);
@@ -354,7 +358,7 @@ public class PeerPlannerTests
         states["g1"] = states["g1"] with { ProfileKeys = new Dictionary<string, bool>() };
 
         // When
-        var plan = PeerPlanner.Plan([PeerWorld.Studio, tower], states);
+        var plan = PeerWorld.PlanAll([PeerWorld.Studio, tower], states);
 
         // Then
         Assert.Equal(LinkStatus.Linked, Link(plan, "local", "g1").Status);
@@ -365,7 +369,7 @@ public class PeerPlannerTests
     public void Given_one_machine_When_planned_Then_there_is_nothing_to_link()
     {
         // When
-        var plan = PeerPlanner.Plan([PeerWorld.Studio], PeerWorld.Linked());
+        var plan = PeerWorld.PlanAll([PeerWorld.Studio], PeerWorld.Linked());
 
         // Then
         Assert.Empty(plan.Links);
@@ -383,7 +387,7 @@ public class PeerPlannerTests
         states["g2"] = PeerWorld.State("g2", "http://lab-addr:8642", keys: ["API_SERVER_KEY", "API_SERVER_HOST"], profileKeys: new Dictionary<string, bool> { ["scribe-lin"] = true });
 
         // When
-        var plan = PeerPlanner.Plan([PeerWorld.Studio, PeerWorld.Tower, lab], states);
+        var plan = PeerWorld.PlanAll([PeerWorld.Studio, PeerWorld.Tower, lab], states);
 
         // Then
         Assert.Equal(6, plan.Links.Count);
@@ -401,7 +405,7 @@ public class PeerPlannerTests
         states["g2"] = PeerWorld.State("g2", "http://lab-addr:8642", keys: ["API_SERVER_KEY", "API_SERVER_HOST"], profileKeys: new Dictionary<string, bool> { ["scribe-lin"] = false });
 
         // When
-        var plan = PeerPlanner.Plan([PeerWorld.Studio, PeerWorld.Tower, lab], states);
+        var plan = PeerWorld.PlanAll([PeerWorld.Studio, PeerWorld.Tower, lab], states);
 
         // Then
         Assert.Single(plan.Steps, s => s.Kind == PeerStepKind.ShareServerKey);
@@ -818,7 +822,7 @@ public class PeerLinkExecutorTests
         {
             var studio = await PeerStateReader.ReadAsync(PeerWorld.Studio, Studio, true, "studio-addr", Net, NoWait);
             var tower = await PeerStateReader.ReadAsync(PeerWorld.Tower, Tower, true, "tower-addr", Net, NoWait);
-            return PeerPlanner.Plan(PeerWorld.Both, new Dictionary<string, MachinePeerState> { ["local"] = studio, ["g1"] = tower }, refused);
+            return PeerWorld.PlanAll(PeerWorld.Both, new Dictionary<string, MachinePeerState> { ["local"] = studio, ["g1"] = tower }, refused);
         }
 
         public PeerLinkExecutor Executor() => new(Api, Net, ct => PlanAsync(), () => $"new-key-{++_keys:D2}-0123456789abcdef",

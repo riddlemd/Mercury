@@ -1,0 +1,61 @@
+using Mercury.Core.Peers;
+
+namespace Mercury.Core.Groups;
+
+/// <summary>Who leads a new group.</summary>
+public enum LeaderPolicy { None, FirstMember }
+
+/// <summary>Which agent a new member copies by default.</summary>
+public enum CloneDefault { SameMachineMember, DefaultAgent, Blank }
+
+/// <summary>
+/// The person's defaults for collaboration groups, kept in Mercury's own <c>layout.json</c> (Settings › Collab Groups):
+/// the rules template, the identity line, what new groups and members start with, and how peer links open a machine.
+/// An empty text means the built-in one.
+/// </summary>
+public sealed record CollabDefaults
+{
+    public const string DefaultIdentity = "You are a member of the “{group}” collaboration group, working on {machine}.";
+    public const string DefaultNamePattern = "{group}-{machine}";
+
+    /// <summary>The markdown template for a new group's rules; blank uses <see cref="GroupTemplates.DefaultRules"/>.</summary>
+    public string RulesTemplate { get; init; } = "";
+
+    public string Identity { get; init; } = DefaultIdentity;
+
+    public bool Handoff { get; init; } = true;
+
+    /// <summary>A whole number of messages, or blank for no limit.</summary>
+    public string MaxExchanges { get; init; } = "";
+
+    /// <summary>Comma-separated things that need the user's approval.</summary>
+    public string NeedsApproval { get; init; } = "merge, push, release, issue";
+
+    public LeaderPolicy Leader { get; init; } = LeaderPolicy.None;
+
+    /// <summary>The Add member dialog's box "add the group's rules to its instructions" starts ticked.</summary>
+    public bool AddRulesToExisting { get; init; } = true;
+
+    public CloneDefault CloneFrom { get; init; } = CloneDefault.SameMachineMember;
+
+    public string AgentNamePattern { get; init; } = DefaultNamePattern;
+
+    /// <summary>How linking opens a machine's API server to the others.</summary>
+    public PeerBindMode PeerBind { get; init; } = PeerBindMode.Tailscale;
+
+    /// <summary>Restart a gateway when linking needs it, without the confirm's checkbox.</summary>
+    public bool RestartAuto { get; init; }
+
+    public string Template => string.IsNullOrWhiteSpace(RulesTemplate) ? GroupTemplates.DefaultRules : RulesTemplate;
+
+    public bool LeaderIfFirst => Leader == LeaderPolicy.FirstMember;
+
+    public PeerSettings Peers => new(PeerBind, RestartAuto);
+
+    /// <summary>The options a new group starts with.</summary>
+    public GroupOptions NewOptions() => new(null, Handoff, GroupOptions.ParseCount(MaxExchanges), GroupOptions.ParseList(NeedsApproval));
+
+    public string IdentityLine(string group, string machine) => GroupMembership.FillIdentity(Identity, group, machine);
+
+    public string AgentName(string group, string machine) => GroupMembership.DefaultName(group, machine, AgentNamePattern);
+}

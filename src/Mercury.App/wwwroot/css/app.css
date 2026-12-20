@@ -1533,3 +1533,59 @@ span.group-repo { color: var(--muted-foreground); }
 .group-not-linked { grid-column: 1 / -1; margin: 0; font-size: 12px; }
 .group-not-linked button { padding: 0; border: 0; background: none; color: var(--warning); font: inherit; cursor: pointer; }
 .group-not-linked button:hover { text-decoration: underline; }
+
+/* ---- Collab settings ---- */
+/* Collab Groups rows in the chats panel: the + in the header, a row's ⋯ in its end slot, a dragged row's list. */
+.groups-new { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--muted-foreground); cursor: pointer; opacity: 0; }
+.groups-header:hover .groups-new, .groups-new:focus-visible { opacity: 1; }
+.groups-new:hover { background: var(--muted); color: var(--foreground); }
+.groups-new svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.groups-rows { display: block; }
+.group-row .group-end { min-width: 22px; }
+.group-row:hover .row-actions, .group-row:focus-within .row-actions, .group-row.menu-open .row-actions { display: inline-flex; }
+.group-row.sort-dragging { z-index: 5; box-shadow: 0 6px 18px rgba(0, 0, 0, .25); background: var(--accent); }
+/* The group page's header: the name and the gear. */
+.group-title-row { display: flex; align-items: center; gap: 8px; }
+.group-title-row h2 { margin: 0 0 4px; }
+.group-gear { margin-left: auto; width: 28px; height: 28px; border-radius: 6px; }
+.group-gear svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.group-member-unlinked { display: block; padding: 0; border: 0; background: none; color: var(--warning); font: inherit; font-size: 12px; cursor: pointer; text-align: left; }
+.group-member-unlinked:hover { text-decoration: underline; }
+/* Group settings: the Settings layout inside the group's tab. */
+.group-settings-scroll > * { max-width: 1040px; }
+.group-settings { display: flex; flex-direction: column; min-height: 0; }
+.group-settings-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.group-settings-head h2 { margin: 0; font-size: 18px; font-weight: 700; }
+.group-settings-shell { flex: none; min-height: 420px; }
+.group-settings-pane { overflow: visible; }
+.group-settings select, .gs-rules-edit textarea, .collab-template textarea, .approval-picker input, .settings-page select { max-width: 100%; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--input); color: var(--foreground); font: inherit; font-size: 13px; outline: none; }
+.group-settings select:focus, .gs-rules-edit textarea:focus, .collab-template textarea:focus { border-color: var(--ring); }
+.group-settings .settings-card-head { display: flex; align-items: center; gap: 10px; }
+.group-settings .settings-card-head .btn { margin-left: auto; }
+.gs-note { display: block; margin: 0 0 10px; }
+.gs-empty { margin: 6px 0; }
+.gs-state { margin-left: 6px; font-size: 11.5px; font-weight: 500; color: var(--muted-foreground); }
+.gs-state.online { color: var(--success); }
+.gs-state.working { color: var(--warning); }
+.gs-linked { color: var(--muted-foreground); }
+.gs-member .group-remove-confirm { display: flex; flex-direction: column; gap: 6px; max-width: 340px; font-size: 12.5px; }
+.gs-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.gs-msg { font-size: 12.5px; }
+.gs-msg.ok { color: var(--success); }
+.gs-msg.bad { color: var(--destructive); }
+.gs-rules-edit { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.gs-rules-edit textarea, .collab-template textarea { width: 100%; min-height: 260px; resize: vertical; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12.5px; line-height: 1.45; box-sizing: border-box; }
+.gs-preview { min-width: 0; max-height: 360px; overflow: auto; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); }
+.collab-template { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.collab-template .gs-actions { grid-column: 1 / -1; margin-top: 0; }
+.gs-soul-chip { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: var(--muted); color: var(--muted-foreground); }
+.gs-soul-chip.current { color: var(--success); }
+.gs-soul-chip.outdated, .gs-soul-chip.missing { color: var(--warning); }
+.gs-confirm { margin-top: 10px; }
+.gs-results { margin: 10px 0 0; padding-left: 18px; font-size: 12.5px; }
+.gs-results li[data-outcome=failed] { color: var(--destructive); }
+.gs-block { margin: 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); font-size: 12px; white-space: pre-wrap; }
+.approval-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.approval-picker label.inline { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
+.conn-restart { display: flex; align-items: center; gap: 6px; margin: 6px 0; font-size: 13px; }
+@media (max-width: 900px) { .gs-rules-edit, .collab-template { grid-template-columns: minmax(0, 1fr); } }

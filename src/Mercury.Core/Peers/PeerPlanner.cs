@@ -42,12 +42,15 @@ public enum PeerStepKind
 
 /// <summary>One write on one machine. Holds no secret value: keys are read or made when the step runs.</summary>
 public sealed record PeerStep(PeerStepKind Kind, string HostId, string Machine, string Text, string? Peer = null, string? PeerHostId = null,
-    string? Url = null, string? Profile = null);
+    string? Url = null, string? Profile = null, string? Value = null);
 
 /// <summary>The links of a group's machines and the writes that link every pair both ways.</summary>
 public sealed record PeerPlan(IReadOnlyList<PeerMachine> Machines, IReadOnlyList<PeerLink> Links, IReadOnlyList<PeerStep> Steps, IReadOnlyList<string> Blocked)
 {
     public static PeerPlan Empty { get; } = new([], [], [], []);
+
+    /// <summary>The plan without its gateway restarts (the person ticked them off).</summary>
+    public PeerPlan WithoutRestarts() => this with { Steps = [.. Steps.Where(s => s.Kind != PeerStepKind.RestartGateway)] };
 
     public bool AllLinked => Links.Count > 0 && Links.All(l => l.Status == LinkStatus.Linked);
 
@@ -67,8 +70,9 @@ public sealed record PeerPlan(IReadOnlyList<PeerMachine> Machines, IReadOnlyList
 public static class PeerPlanner
 {
     public static PeerPlan Plan(IReadOnlyList<PeerMachine> machines, IReadOnlyDictionary<string, MachinePeerState> states,
-        IReadOnlySet<(string From, string To)>? refused = null)
+        IReadOnlySet<(string From, string To)>? refused = null, PeerSettings? settings = null)
     {
+        settings ??= new PeerSettings();
         MachinePeerState StateOf(PeerMachine m) => states.TryGetValue(m.HostId, out var s) ? s : MachinePeerState.Offline(m.HostId);
         var links = new List<PeerLink>();
         var blocked = new List<string>();
@@ -107,7 +111,7 @@ public static class PeerPlanner
                 // A linked direction has no problem on either side, so nothing below adds a step for it.
 
                 if (!prepared.TryGetValue(to.HostId, out var target))
-                    prepared[to.HostId] = target = Prepare(to, b, prep, restarts, blocked);
+                    prepared[to.HostId] = target = Prepare(to, b, prep, restarts, blocked, settings);
                 if (target.Blocked) continue;
                 var stale = entry is null || problems.Any(p => p.Kind == LinkStatus.WrongUrl);
                 if (stale)
@@ -136,7 +140,7 @@ public static class PeerPlanner
 
     // The target's own writes, once per target: a key and an open bind when missing (both need a restart), its key copied to
     // member profiles that have none. A target nothing can point at, or that is set up but silent, is blocked instead.
-    private static (bool Blocked, bool NewKey) Prepare(PeerMachine to, MachinePeerState b, List<PeerStep> prep, List<PeerStep> restarts, List<string> blocked)
+    private static (bool Blocked, bool NewKey) Prepare(PeerMachine to, MachinePeerState b, List<PeerStep> prep, List<PeerStep> restarts, List<string> blocked, PeerSettings settings)
     {
         if (b.Address is null)
         {
@@ -150,8 +154,22 @@ public static class PeerPlanner
             blocked.Add($"{to.Label}'s API server doesn't answer at {b.Address} although it is set to listen; check that machine (gateway running, firewall)");
             return (true, false);
         }
+        // Opened to the tailnet only, a machine binds its own Tailscale address (the host Mercury reaches it at); that must be one.
+        var bindHost = "0.0.0.0";
+        if (open && settings.Bind == PeerBindMode.Tailscale)
+        {
+            if (PeerNames.TailnetHost(b.Address) is not { } tailnet)
+            {
+                blocked.Add($"{to.Label} can't be opened to Tailscale only: Mercury reaches it at {b.Address}, which isn't a Tailscale address (100.64.0.0/10). Set peer links to all networks in Settings › Collab Groups, or open its API server yourself.");
+                return (true, false);
+            }
+            bindHost = tailnet;
+        }
         if (newKey) prep.Add(new PeerStep(PeerStepKind.CreateServerKey, to.HostId, to.Label, "Create an API server key (API_SERVER_KEY in .env)"));
-        if (open) prep.Add(new PeerStep(PeerStepKind.OpenServer, to.HostId, to.Label, "Let other machines reach its API server (API_SERVER_HOST=0.0.0.0 in .env)"));
+        if (open) prep.Add(new PeerStep(PeerStepKind.OpenServer, to.HostId, to.Label,
+            settings.Bind == PeerBindMode.Tailscale
+                ? $"Let machines on the tailnet reach its API server (API_SERVER_HOST={bindHost} in .env)"
+                : "Let other machines reach its API server (API_SERVER_HOST=0.0.0.0 in .env)", Value: bindHost));
         foreach (var profile in to.Profiles.Where(p => !PeerNames.IsRootProfile(p)))
             if (!(b.ProfileKeys.TryGetValue(profile, out var set) && set))
                 prep.Add(new PeerStep(PeerStepKind.ShareServerKey, to.HostId, to.Label,

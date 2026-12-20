@@ -72,6 +72,19 @@ public sealed record ShellLayout
     /// <c>layout.json</c> under <c>GroupsFolder</c>, never in Hermes's config.</summary>
     public string GroupsFolder { get; init; } = "";
 
+    /// <summary>The person's collaboration-group defaults (Settings › Collab Groups).</summary>
+    public Groups.CollabDefaults Collab { get; init; } = new();
+
+    /// <summary>The list name of the chats panel's Collab Groups rows (a drag saves under it).</summary>
+    public const string GroupsList = "groups";
+
+    /// <summary>Group file keys (the file's name without <c>.md</c>) in the order the person dragged them; a group not in it
+    /// goes after them.</summary>
+    public System.Collections.Immutable.ImmutableList<string> GroupOrder { get; init; } = [];
+
+    /// <summary>Saves a drag's result: exactly these keys, once each, so a group that no longer exists drops out.</summary>
+    public ShellLayout WithGroupOrder(IEnumerable<string> keys) => this with { GroupOrder = [.. keys.Distinct(StringComparer.Ordinal)] };
+
     public ShellLayout WithChatsWidth(int width) => this with { ChatsWidth = Math.Clamp(width, MinChatsWidth, MaxChatsWidth) };
 
     /// <summary>Hand-picked orders from dragging in the chats panel, one per list: <see cref="DevicesList"/>, a machine's

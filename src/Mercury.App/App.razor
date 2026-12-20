@@ -98,6 +98,7 @@ else
     public void Reorder(string list, string[] ids)
     {
         if (list == ShellLayout.FooterList) Layout.Update(l => l.WithFooterOrder(ids));
+        else if (list == ShellLayout.GroupsList) Layout.Update(l => l.WithGroupOrder(ids));
         else if (list.Length > 0 && ids.Length > 0) Layout.Update(l => l.WithOrder(list, ids));
     }
 

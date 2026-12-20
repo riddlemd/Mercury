@@ -1,0 +1,57 @@
+@using Mercury.Core.Groups
+@inject GroupsService Groups
+@inject TabStore Tabs
+@inject ShellLayoutStore Layout
+
+@* "New group": a name, a goal and a repo. Creates <slug>.md in the groups folder from the defaults (Settings › Collab Groups)
+   and opens the group; it never overwrites a file. The group starts with no members: Add member is in its settings. *@
+<div class="agents-dialog-backdrop" @onclick="OnClose"></div>
+<form class="agents-dialog group-new-dialog" role="dialog" aria-label="New group" data-group-new data-request="@RequestJson()" @onsubmit="SubmitAsync" @onsubmit:preventDefault>
+  <h2>New group</h2>
+  @if (Groups.Store.Folder is null || Groups.Store.Problem is not null)
+  {
+    <p class="agents-error" data-role="no-folder" role="alert">@(Groups.Store.Problem ?? "Set the groups folder first: Settings › Collab Groups › Groups folder.")</p>
+  }
+  else
+  {
+    <p class="muted">Makes <code>@(Key.Length > 0 ? Key : "name").md</code> in the groups folder from your defaults. Add members from the group's settings afterwards.</p>
+  }
+  <label>Name
+    <input id="new-group-name" data-field="name" value="@_name" placeholder="Studio" autocomplete="off" @oninput="e => { _name = e.Value?.ToString() ?? string.Empty; _error = null; }" />
+  </label>
+  <label>Goal
+    <input data-field="goal" value="@_goal" placeholder="What the group is for (optional)" autocomplete="off" @oninput="e => _goal = e.Value?.ToString() ?? string.Empty" />
+  </label>
+  <label>Repo
+    <input data-field="repo" value="@_repo" placeholder="owner/name (optional)" autocomplete="off" @oninput="e => _repo = e.Value?.ToString() ?? string.Empty" />
+  </label>
+  @if (_error is { } error) { <p class="agents-error" data-role="new-error" role="alert">@error</p> }
+  <div class="agents-dialog-actions">
+    <button type="button" class="btn" data-action="cancel-new-group" @onclick="OnClose">Cancel</button>
+    <button type="submit" class="btn primary" data-action="submit-new-group" disabled="@(Key.Length == 0 || Groups.Store.Folder is null || Groups.Store.Problem is not null)">Create group</button>
+  </div>
+</form>
+
+@code {
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private string _name = "", _goal = "", _repo = "";
+    private string? _error;
+
+    private string Key => GroupMembership.Slug(_name);
+
+    // What a submit would do, for the self-check to read: it never submits (that writes a file).
+    private string RequestJson() => new System.Text.Json.Nodes.JsonObject
+    {
+        ["file"] = Key.Length > 0 ? Key + ".md" : null, ["group"] = _name.Trim(), ["goal"] = _goal.Trim(), ["repo"] = _repo.Trim(),
+    }.ToJsonString();
+
+    private async Task SubmitAsync()
+    {
+        var made = Groups.CreateGroup(_name, _goal, _repo);
+        if (made.Error is { } why) { _error = why; return; }
+        Tabs.OpenGroup(made.Key!, _name.Trim());
+        Layout.Update(l => l with { Section = ShellSection.Chats });
+        await OnClose.InvokeAsync();
+    }
+}

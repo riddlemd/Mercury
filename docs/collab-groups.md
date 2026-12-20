@@ -12,7 +12,8 @@ place it changes Hermes settings is **Connections** (below), and only after an i
 
 ## The setting
 
-**Settings › Interface › Collaboration groups › Groups folder.** A path to a folder; `~` is your home folder. Empty (the
+**Settings › Collab Groups › Groups folder** (moved from Interface; the category also holds the defaults, see
+*Settings › Collab Groups* below). A path to a folder; `~` is your home folder. Empty (the
 default) keeps the feature off: no section in the chats panel, nothing is read. The value lives in Mercury's own
 `layout.json` (key `GroupsFolder`, in Mercury's data folder), never in Hermes's config. The row shows how many groups the
 folder holds, or why it can't be read.
@@ -166,7 +167,63 @@ can't be removed (a group needs one).
 * **Composer hint**: when the chosen member's machine isn't linked to every other machine, a small **Not linked — Set up
   connections** link under the box brings the Connections section into view.
 
+## Group settings (the gear)
+
+The gear in a group's header opens **Group settings** in the same tab (a view with *Back to <group>*, not a modal),
+laid out like Mercury's Settings: sections on the left, grouped rows on the right.
+
+* **General**: name (`group`), `goal`, `repo`, saved into the front matter by `GroupFileEditor.SetHeader` (atomic
+  write; every other byte stays; a value that already reads the same is left as written). Open file, Reveal in Finder.
+* **Members**: machine, platform, reach, state and linked state per member; Add member and Remove from group (the
+  same dialog and confirm as before).
+* **Connections**: the peer-link section (`GroupConnections`), moved here. The composer hint and the chips' **Not linked
+  — Set up connections** button (new on every member chip whose machine isn't linked to all the others) open it.
+* **Rules**: the markdown above `## Board`, in a box with a live preview. **Save rules** writes the file
+  (`SetRules`; the generated options block is re-appended). **Reset to default** fills the box from the default
+  template. Each member shows whether its SOUL block (text between `<!-- collab-group:<slug> -->` markers) is
+  **Current / Outdated / Missing** (line endings and edge blanks ignored; unreadable or offline = Unknown).
+  **Update members' instructions…** asks in the page first, listing which agents on which machines change; then
+  replaces or appends the block through the machine's soul route, one member at a time, re-reading each SOUL
+  first; offline members are skipped and named; a block with no closing marker is refused for that member; one
+  failure never stops the others.
+* **Group options**: new front-matter keys, all optional, unknown keys are kept:
+
+| Key | Values | Meaning |
+|---|---|---|
+| `leader` | a member's name | the others ask them first about priorities |
+| `handoff` | `on`/`true`/`yes`/`1`, else off | work on another platform goes to the member who owns it |
+| `max_exchanges` | positive whole number, blank = none | messages traded before checking with the user |
+| `needs_approval` | `[merge, push]`, a dash list or `merge, push` | waits for the user's say-so (merge, push, release, issue, delete, free text) |
+
+On save they are also written into the rules as a short `## Group options` paragraph between
+`<!-- collab-options -->` and `<!-- /collab-options -->` (regenerated each time; removed when no option is set), so the
+bots read them. `members: []` is allowed: a new group has no members until one is added.
+
+## Settings › Collab Groups
+
+Its own category (app-level, kept in `layout.json` under `Collab`, found by Settings search): Groups folder; **New
+group…**; **Rules template** (markdown + preview; `{group}`, `{goal}`, `{repo}`, `{members}`; blank = the built-in
+text); **Identity line** for new agents (`{group}`, `{machine}`); defaults for new groups (hand-off, max exchanges,
+needs-approval, leader: none / first member) and members (add rules to an existing agent's instructions, clone source:
+same-machine member / default agent / none, name pattern `{group}-{machine}`); **Peer links**: *Tailscale address only*
+(default) or *All networks (0.0.0.0)*, and *Restart gateways automatically* (off = the confirm has a box).
+The template lives in Mercury's settings, not in a file in the groups folder: it is a per-person preference like the
+other defaults, needs no file the group store would have to skip, and never travels with the shared groups folder.
+**New group** (here and the + on the panel's Collab Groups header): name, goal, repo; writes `<slug>.md` from the
+template and defaults, refuses an existing file, then opens the group.
+
+## The panel's rows
+
+Rows reorder by dragging (the machines'/agents' mechanism and threshold); the order is `GroupOrder` (file keys) in
+`layout.json`: unlisted groups go last, vanished keys drop on the next save. Right-click, Shift+F10 or the hover ⋯ opens
+the row menu: Open, Group settings, Members, Connections, Rules, Group options, Add member…, Link machines… (only when
+something is unlinked), Open group file, Reveal in Finder, Move up / Move down, New group…. Nothing destructive.
+
 ## Where the code is
+
+New: `GroupOptions.cs` (options, rules block), `GroupTemplates.cs`, `CollabDefaults.cs`, `RulesPush.cs` (SOUL blocks,
+check/push), `GroupMenu.cs` (menu items, order); App: `GroupSettings.razor`, `GroupActionsMenu.razor`,
+`NewGroupDialog.razor`, `ApprovalPicker.razor`, `SelfCheckCollab.cs`.
 
 `Mercury.Core/Groups/`: `GroupFile.cs` (parser), `GroupStore.cs` (folder + watcher, debounced, no polling),
 `GroupResolver.cs` (member ↔ machine/agent, composer rule, unread watch), `GroupTimeline.cs` (merge + transcript read),

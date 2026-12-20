@@ -2,6 +2,7 @@
 @using Mercury.Core.Agents
 @using Mercury.Core.Groups
 @inject GroupsService Groups
+@inject GroupConnectionsService Connections
 @inject TabStore Tabs
 @inject IJSRuntime JS
 
@@ -27,9 +28,23 @@ else if (state.Entry.Group is not { } group)
 else
 {
   <div class="group-view" data-group-view="@Key">
+    @if (_settings)
+    {
+      <div class="group-scroll group-settings-scroll" id="group-settings-@TabId">
+        @Additions(state)
+        <GroupSettings State="state" Section="@_section" SectionChanged="s => _section = s" OnBack="CloseSettings" OnAddMember="() => _adding = true" />
+      </div>
+    }
+    else
+    {
     <div class="group-scroll" id="group-scroll-@TabId">
       <header class="group-header">
-        <h2>@group.Name</h2>
+        <div class="group-title-row">
+          <h2>@group.Name</h2>
+          <button class="icon-button group-gear" type="button" data-action="group-settings" title="Group settings" aria-label="Group settings" @onclick='() => OpenSettings("general")'>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0M14 4v4M6 10v4M16 16v4"/></svg>
+          </button>
+        </div>
         @if (group.Goal is { } goal) { <p class="group-goal">@goal</p> }
         @if (group.Repo is { } repo)
         {
@@ -47,21 +62,11 @@ else
               <span class="group-member-name">@view.Member.Name</span>
               <span class="group-member-where">@view.Member.Machine@(view.Member.Platforms.Count > 0 ? " · " + string.Join(", ", view.Member.Platforms) : "")</span>
               <span class="group-member-state @view.Dot">@view.StateText</span>
-              @if (_removing == MemberKey(view))
+              @if (view.HostId is not null && !Connections.MemberLinked(state.Key, view))
               {
-                <span class="group-remove-confirm" role="group" aria-label="Remove @view.Member.Name from the group" data-role="remove-confirm">
-                  <span>Remove from this group? Only the group's file changes: the agent is not deleted and keeps its chats@(view.HostLabel is { } where ? " on " + where : "").</span>
-                  <span class="group-remove-actions">
-                    <button class="btn danger" type="button" data-action="confirm-remove" @onclick="() => RemoveMember(state, view)">Remove</button>
-                    <button class="btn quiet" type="button" data-action="cancel-remove" @onclick="() => _removing = null">Cancel</button>
-                  </span>
-                </span>
-              }
-              else
-              {
-                <button class="link group-member-remove" type="button" data-action="remove-member" disabled="@(state.Members.Count < 2)"
-                        title="@(state.Members.Count < 2 ? "A group needs at least one member" : "Takes it out of the group's file; the agent stays")"
-                        @onclick="() => { _removing = MemberKey(view); _removeProblem = null; }">Remove from group</button>
+                <button class="link group-member-unlinked" type="button" data-action="chip-show-connections" data-chip-not-linked
+                        title="@($"{view.Member.Machine} isn't linked to every other machine of the group: members there can't all message each other")"
+                        @onclick='() => OpenSettings("connections")'>Not linked — Set up connections</button>
               }
             </span>
             <button class="btn group-open-chat" data-action="open-bot-chat" disabled="@(!view.Online || _opening.Contains(view.Member.Profile))"
@@ -72,25 +77,8 @@ else
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Add member
         </button>
       </section>
-      @foreach (var addition in Groups.AdditionsFor(state.Key).Where(a => !(_adding && a == _dialogRun)))
-      {
-        <p @key="addition" class="group-adding @(addition.State == CreationState.Failed ? "failed" : "")" data-adding="@addition.Request.Profile" role="status">
-          @if (addition.State == CreationState.Running)
-          {
-            <span class="agent-create-spinner" aria-hidden="true"></span>
-            <span><b>@addition.Request.Profile</b> on @addition.Request.HostLabel: @addition.Step <Elapsed Since="addition.Started" /></span>
-            <button class="link" data-action="stop-adding" @onclick="addition.Stop">Stop waiting</button>
-          }
-          else
-          {
-            <span>@(addition.State == CreationState.Failed ? $"Adding “{addition.Request.Profile}” failed. " : "")<span class="muted">@addition.Error</span></span>
-            <button class="link" data-action="dismiss-adding" @onclick="() => Groups.Dismiss(addition)">Dismiss</button>
-          }
-        </p>
-      }
-      @if (_removeProblem is { } removeProblem) { <p class="group-problem" role="alert">@removeProblem</p> }
+      @Additions(state)
       @if (_chatProblem is { } chatProblem) { <p class="group-problem" role="alert">@chatProblem</p> }
-      <GroupConnections Group="state" />
 
       <section class="group-board" aria-label="Board">
         <div class="group-section-head">
@@ -114,11 +102,12 @@ else
         <GroupConversation Items="state.Timeline" Members="state.Members" OnOpen="OpenSource" />
         @if (state.Timeline.Count == 0 && !state.Loading)
         {
-          <p class="muted group-empty">Nothing between members yet. When one member messages another (<code>message_agent</code>), the exchange shows here, oldest first.</p>
+          <p class="muted group-empty">@(state.Members.Count == 0 ? "No members yet: open Group settings › Members to add one." : "Nothing between members yet. When one member messages another (message_agent), the exchange shows here, oldest first.")</p>
         }
       </section>
     </div>
     <GroupComposerView Members="state.Members" GroupTabId="TabId" />
+    }
     @if (_adding)
     {
       <GroupAddMember State="state" OnClose="() => _adding = false" OnStarted="run => _dialogRun = run" />
@@ -132,8 +121,9 @@ else
     private readonly HashSet<string> _opening = [];
     private string? _chatProblem;
     private string? _fileProblem;
-    private string? _removeProblem;
-    private string? _removing;
+    private bool _settings;
+    private string _section = "general";
+    private bool _linkWhenRead;
     private bool _adding;
     private MemberAddition? _dialogRun;
     private bool _boardAll;
@@ -154,7 +144,18 @@ else
     {
         Groups.Changed += OnChanged;
         Tabs.Changed += OnTabs;
+        Groups.Requested += OnRequested;
+        Connections.Changed += OnConnections;
+        Connections.ShowRequested += OnShowConnections;
+        ApplyRequest();
     }
+
+    private void OnRequested(string key) => InvokeAsync(() => { if (key == Key) { ApplyRequest(); StateHasChanged(); } });
+
+    private void OnConnections() => InvokeAsync(() => { TryLink(); StateHasChanged(); });
+
+    // The composer's "Not linked" hint: Connections lives in Group settings now.
+    private void OnShowConnections(string key) => InvokeAsync(() => { if (key == Key) { OpenSettings("connections"); StateHasChanged(); } });
 
     // Coming to the front shows the newest end (a pane drawn while hidden has no height to scroll).
     private void OnTabs()
@@ -172,11 +173,12 @@ else
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (State is not { } state) return;
+        if (state.Entry.Group is not null) Connections.Observe(state);
         // A tab on screen has its news read, whether or not the panel is.
         if (Tabs.ActiveId == TabId) Groups.Watch.IsUnread(state.Key, state.Newest, viewing: true);
         // New conversation: the pane follows to the newest end when the person was at the end (or the tab just opened).
         var shown = Tabs.ActiveId == TabId;
-        if (!ReferenceEquals(_shownTimeline, state.Timeline) || (shown && !_wasShown))
+        if (!_settings && (!ReferenceEquals(_shownTimeline, state.Timeline) || (shown && !_wasShown)))
         {
             _shownTimeline = state.Timeline;
             await JS.InvokeVoidAsync("mercuryGroups.followEnd", $"group-scroll-{TabId}");
@@ -184,13 +186,52 @@ else
         _wasShown = shown;
     }
 
-    private static string MemberKey(MemberView view) => $"{view.Member.Profile}@{view.Member.Machine}";
+    // The additions in progress (or failed), shown above the page in both views.
+    private RenderFragment Additions(GroupState state) => @<text>
+      @foreach (var addition in Groups.AdditionsFor(state.Key).Where(a => !(_adding && a == _dialogRun)))
+      {
+        <p @key="addition" class="group-adding @(addition.State == CreationState.Failed ? "failed" : "")" data-adding="@addition.Request.Profile" role="status">
+          @if (addition.State == CreationState.Running)
+          {
+            <span class="agent-create-spinner" aria-hidden="true"></span>
+            <span><b>@addition.Request.Profile</b> on @addition.Request.HostLabel: @addition.Step <Elapsed Since="addition.Started" /></span>
+            <button class="link" data-action="stop-adding" @onclick="addition.Stop">Stop waiting</button>
+          }
+          else
+          {
+            <span>@(addition.State == CreationState.Failed ? $"Adding “{addition.Request.Profile}” failed. " : "")<span class="muted">@addition.Error</span></span>
+            <button class="link" data-action="dismiss-adding" @onclick="() => Groups.Dismiss(addition)">Dismiss</button>
+          }
+        </p>
+      }
+    </text>;
 
-    // Out of the group's file only: the agent stays on its machine.
-    private void RemoveMember(GroupState state, MemberView view)
+    private void OpenSettings(string section)
     {
-        _removeProblem = Groups.RemoveMember(state.Key, view);
-        _removing = null;
+        _settings = true;
+        _section = section;
+    }
+
+    private void CloseSettings() => _settings = false;
+
+    // A part of the page asked for from the panel's menu (or the composer's hint): its settings section, a dialog, a confirm.
+    private void ApplyRequest()
+    {
+        if (Key is not { } key || Groups.TakeRequest(key) is not { } request) return;
+        OpenSettings(request.Section is "settings" or "" ? "general" : request.Section);
+        if (request.AddMember) _adding = true;
+        if (request.Link) _linkWhenRead = true;
+        TryLink();
+    }
+
+    // Link machines… opens the confirm once the machines were read (and only if something is unlinked).
+    private void TryLink()
+    {
+        if (!_linkWhenRead || Key is not { } key) return;
+        var s = Connections.Get(key);
+        if (!s.Read) return;
+        _linkWhenRead = false;
+        if (s.Plan.Steps.Count > 0 && !s.Confirming) Connections.AskConfirm(key);
     }
 
     private async Task EditFile(string path)
@@ -232,5 +273,8 @@ else
     {
         Groups.Changed -= OnChanged;
         Tabs.Changed -= OnTabs;
+        Groups.Requested -= OnRequested;
+        Connections.Changed -= OnConnections;
+        Connections.ShowRequested -= OnShowConnections;
     }
 }

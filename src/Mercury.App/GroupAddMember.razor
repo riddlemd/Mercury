@@ -115,7 +115,7 @@
     private string _clone = "";
     private string _soul = "";
     private string _platforms = "";
-    private bool _addRules = true;
+    private bool _addRules;
     private bool _nameTouched, _cloneTouched, _soulTouched, _platformsTouched, _submitted;
     private string? _error, _loadError;
     private MemberAddition? _run;
@@ -137,6 +137,7 @@
     {
         Pool.Changed += OnPool;
         Groups.Changed += OnPool;
+        _addRules = Groups.Defaults.AddRulesToExisting;
         _hostId = Pool.Hosts.FirstOrDefault(Online)?.Id ?? Pool.Hosts.FirstOrDefault()?.Id ?? "";
         _ = LoadAsync();
     }
@@ -186,10 +187,10 @@
         var names = dir.Agents.Select(a => a.Name).ToList();
         if (!Available.Any(a => a.Name == _existing)) _existing = Available.FirstOrDefault()?.Name ?? "";
         if (!_newAgent && Available.Count == 0 && !_nameTouched) _newAgent = true;
-        if (!_nameTouched) _name = GroupMembership.DefaultName(State.Key, machine);
-        if (!_cloneTouched) _clone = GroupMembership.CloneSource(State.Members.Select(v => (v.HostId, v.ProfileName)), host.Id, names);
+        if (!_nameTouched) _name = Groups.Defaults.AgentName(State.Key, machine);
+        if (!_cloneTouched) _clone = GroupMembership.CloneSource(State.Members.Select(v => (v.HostId, v.ProfileName)), host.Id, names, Groups.Defaults.CloneFrom);
         if (!_platformsTouched) _platforms = host.IsLocal ? LocalPlatform() : "";
-        if (!_soulTouched) _soul = GroupMembership.Soul(State.Entry.Name, State.Key, machine, Rules);
+        if (!_soulTouched) _soul = GroupMembership.Soul(State.Entry.Name, State.Key, machine, Rules, Groups.Defaults.Identity);
     }
 
     // What Mercury knows of a machine's system: only this Mac's own (a remote's isn't reported to it).
@@ -212,12 +213,12 @@
             if (NameProblem() is not null) return null;
             var label = dir.Agents.FirstOrDefault(a => a.Name == _clone)?.Label;
             return new AddMemberRequest(State.Key, entry.Path, entry.Name, host.Id, host.Label, machine, _name, _name, platforms,
-                CreateNew: true, _clone.Length == 0 ? null : _clone, label, _soul, null);
+                CreateNew: true, _clone.Length == 0 ? null : _clone, label, _soul, null, Groups.Defaults.LeaderIfFirst);
         }
         if (Available.FirstOrDefault(a => a.Name == _existing) is not { } agent) return null;
         var rules = Rules;
         return new AddMemberRequest(State.Key, entry.Path, entry.Name, host.Id, host.Label, machine, agent.Name, agent.Label, platforms,
-            CreateNew: false, null, null, null, _addRules && rules.Length > 0 ? rules : null);
+            CreateNew: false, null, null, null, _addRules && rules.Length > 0 ? rules : null, Groups.Defaults.LeaderIfFirst);
     }
 
     private string RequestJson() => Build()?.Preview().ToJsonString() ?? "";

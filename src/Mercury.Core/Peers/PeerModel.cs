@@ -43,6 +43,20 @@ public static partial class PeerNames
         return list.Select(m => m.Machine.Trim().ToLowerInvariant()).FirstOrDefault(IsValid);
     }
 
+    /// <summary>Is this host an IPv4 address in Tailscale's range, 100.64.0.0/10?</summary>
+    public static bool IsTailnet(string? host) =>
+        System.Net.IPAddress.TryParse(host?.Trim(), out var ip) && ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork
+        && ip.GetAddressBytes() is var b && b[0] == 100 && (b[1] & 0xC0) == 64;
+
+    /// <summary>The host of a URL (or a bare host) when it is a tailnet address, else null.</summary>
+    public static string? TailnetHost(string? urlOrHost)
+    {
+        if (string.IsNullOrWhiteSpace(urlOrHost)) return null;
+        var t = urlOrHost.Trim();
+        var host = Uri.TryCreate(t, UriKind.Absolute, out var uri) && uri.Host.Length > 0 ? uri.Host : t;
+        return IsTailnet(host) ? host : null;
+    }
+
     /// <summary><c>HERMES_PEER_&lt;NAME&gt;_KEY</c> (<c>hermes_cli/subcommands/peer.py</c> <c>_peer_key_env</c>).</summary>
     public static string KeyVar(string peer) => $"HERMES_PEER_{peer.ToUpperInvariant().Replace('-', '_')}_KEY";
 
@@ -78,6 +92,12 @@ public static partial class PeerNames
         return $"http://{h}:{port}";
     }
 }
+
+/// <summary>How linking opens a machine's API server: on its Tailscale address only (the default), or on every network.</summary>
+public enum PeerBindMode { Tailscale, AllNetworks }
+
+/// <summary>The person's peer-link settings: how a machine is opened, and whether a gateway restart needs no extra tick in the confirm.</summary>
+public sealed record PeerSettings(PeerBindMode Bind = PeerBindMode.Tailscale, bool RestartAuto = false);
 
 /// <summary>How a machine's api_server listens (<c>API_SERVER_HOST</c>).</summary>
 public enum ApiBind

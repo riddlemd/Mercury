@@ -17,7 +17,11 @@ public sealed record GroupMember(string Name, string Profile, string Machine, IR
 }
 
 /// <summary>A parsed group file: the header, the members and the markdown body (rules, board, hand-offs).</summary>
-public sealed record GroupFile(string Key, string Path, string Name, string? Goal, string? Repo, IReadOnlyList<GroupMember> Members, string Body);
+public sealed record GroupFile(string Key, string Path, string Name, string? Goal, string? Repo, IReadOnlyList<GroupMember> Members, string Body)
+{
+    /// <summary>The group's options (<c>leader</c>, <c>handoff</c>, <c>max_exchanges</c>, <c>needs_approval</c>); none set when the keys are absent.</summary>
+    public GroupOptions Options { get; init; } = GroupOptions.None;
+}
 
 /// <summary>A parse's outcome: the group, or the one-line reason the file can't be read.</summary>
 public sealed record GroupParseResult(GroupFile? Group, string? Error);
@@ -67,10 +71,24 @@ public static class GroupFileParser
             if (raws is not List<object?> list) throw new GroupFormatException("'members' must be a list (one - name: … entry per member).");
             for (var i = 0; i < list.Count; i++) members.Add(ReadMember(list[i], i + 1));
         }
-        if (members.Count == 0) throw new GroupFormatException("The group has no members: add a members: list.");
+        // An empty list (members: []) is a group still waiting for its first member; a missing or blank key is a mistake.
+        if (members.Count == 0 && !(root.TryGetValue("members", out var declared) && declared is List<object?>))
+            throw new GroupFormatException("The group has no members: add a members: list.");
 
         var body = string.Join("\n", all[(end + 1)..]).Trim('\n', ' ', '\t');
-        return new GroupFile(key, path, name, Scalar(root, "goal"), Scalar(root, "repo"), members, body);
+        return new GroupFile(key, path, name, Scalar(root, "goal"), Scalar(root, "repo"), members, body) { Options = ReadOptions(root) };
+    }
+
+    private static GroupOptions ReadOptions(Dictionary<string, object?> root)
+    {
+        var handoff = Scalar(root, "handoff")?.ToLowerInvariant() is "on" or "true" or "yes" or "1";
+        IReadOnlyList<string> needs = root.GetValueOrDefault("needs_approval") switch
+        {
+            List<object?> items => [.. items.OfType<string>().Select(i => i.Trim()).Where(i => i.Length > 0)],
+            string text => GroupOptions.ParseList(text),
+            _ => [],
+        };
+        return new GroupOptions(Scalar(root, "leader"), handoff, GroupOptions.ParseCount(Scalar(root, "max_exchanges")), needs);
     }
 
     private static GroupMember ReadMember(object? node, int number)

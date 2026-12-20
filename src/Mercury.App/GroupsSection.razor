@@ -3,12 +3,13 @@
 @inject GroupsService Groups
 @inject TabStore Tabs
 @inject ShellLayoutStore Layout
+@inject GroupConnectionsService Connections
 
 @* Collaboration groups: bots on several machines working on one project. The section sits ABOVE the machines because a
    group spans them (a machine's section would claim members that live elsewhere); it is absent until a groups folder is
    set and holds a group file. Each row: the group, its members' faces with a status dot, and a dot when a new
    member-to-member exchange arrived since the group was last shown. *@
-@if (Shown.Count > 0)
+@if (Visible)
 {
   var open = Filter.Length > 0 || !Layout.Layout.IsDeviceCollapsed(CollapseKey);
   <section class="device-group groups-section" data-groups>
@@ -17,16 +18,23 @@
       <svg class="groups-glyph" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.4"/><path d="M16 14.2c3 0 5 2.2 5 5.2"/></svg>
       <span class="device-name">Collab Groups</span>
       <span class="count">@Shown.Count</span>
+      <button class="groups-new" type="button" data-action="new-group" title="New group" aria-label="New group" @onclick:stopPropagation @onclick="() => _newGroup = true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
       <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
     </div>
     @if (open)
     {
+      @* The rows reorder by dragging (mercury.js, the same drag as machines and agents); the saved order is the file keys. *@
+      <div class="groups-rows" data-sort="@ShellLayout.GroupsList">
       @foreach (var group in Shown)
       {
         var active = Tabs.Active?.Group == group.Key;
         var unread = Groups.Watch.IsUnread(group.Key, group.Newest, active);
-        <div @key="group.Key" class="group-row @(active ? "active" : "") @(unread ? "unread" : "") @(group.Entry.Error is not null ? "broken" : "")" role="button" tabindex="0"
-             data-group="@group.Key" title="@Tip(group)" @onclick="() => Open(group)" @onkeydown="e => Key(e, group)">
+        var menuOpen = _menu?.Key == group.Key;
+        <div @key="group.Key" class="group-row @(active ? "active" : "") @(unread ? "unread" : "") @(group.Entry.Error is not null ? "broken" : "") @(menuOpen ? "menu-open" : "")" role="button" tabindex="0"
+             data-group="@group.Key" data-sort-item="@group.Key" data-sort-handle data-context-menu aria-haspopup="menu" title="@Tip(group)"
+             @onclick="() => Open(group)" @onkeydown="e => Key(e, group)" @oncontextmenu="e => ShowMenu(group, e.ClientX, e.ClientY)" @oncontextmenu:preventDefault>
           <span class="group-name">@group.Entry.Name</span>
           @if (group.Entry.Error is { } error)
           {
@@ -45,10 +53,27 @@
           {
             <span class="group-unread" aria-label="New messages between members"></span>
           }
+          @* The ⋯ sits in the row's end slot, shown while the row is hovered, focused or its menu is open. *@
+          <span class="row-end group-end">
+            <button class="row-actions" data-popup-anchor="@(menuOpen ? "" : null)" title="Group actions" aria-label="Group actions: @group.Entry.Name" aria-haspopup="menu"
+                    @onclick:stopPropagation @onclick="e => ShowMenu(group, e.ClientX, e.ClientY)">
+              <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+            </button>
+          </span>
         </div>
       }
+      </div>
     }
   </section>
+}
+<GroupActionsMenu Target="_menu" X="_menuX" Y="_menuY" Order="@Shown.Select(g => g.Key).ToList()" OnClose="() => _menu = null" OnNewGroup="() => _newGroup = true" OnNotice="Notice" />
+@if (_notice is { } notice)
+{
+  <div class="panel-notice @(notice.Failed ? "failed" : "")" role="status">@notice.Text</div>
+}
+@if (_newGroup)
+{
+  <NewGroupDialog OnClose="() => _newGroup = false" />
 }
 
 @code {
@@ -57,7 +82,27 @@
     /// <summary>The panel's search text: a group shows when its name or a member's name matches.</summary>
     [Parameter] public string Filter { get; set; } = "";
 
-    private IReadOnlyList<GroupState> Shown => [.. Groups.Groups.Where(Matches)];
+    private GroupState? _menu;
+    private double _menuX, _menuY;
+    private bool _newGroup;
+    private (string Text, bool Failed)? _notice;
+
+    // The section shows when there is a group to list, or the folder is set and readable (so a first group can be made with the +).
+    private bool Visible => Shown.Count > 0 || (Filter.Length == 0 && Groups.Store.Enabled && Groups.Store.Problem is null);
+
+    // The person's dragged order first; groups not in it follow in the folder's order.
+    private IReadOnlyList<GroupState> Shown => GroupOrder.Apply([.. Groups.Groups.Where(Matches)], g => g.Key, Layout.Layout.GroupOrder);
+
+    private void ShowMenu(GroupState group, double x, double y) => (_menu, _menuX, _menuY) = (group, x, y);
+
+    private async Task Notice((string Text, bool Failed) notice)
+    {
+        _notice = notice;
+        StateHasChanged();
+        await Task.Delay(3500);
+        _notice = null;
+        StateHasChanged();
+    }
 
     private bool Matches(GroupState g) => Filter.Length == 0
         || g.Entry.Name.Contains(Filter, StringComparison.CurrentCultureIgnoreCase)

@@ -16,7 +16,7 @@ public static partial class GroupFileEditor
 {
     /// <summary>The text with <paramref name="member"/> appended to <c>members:</c> and, when the file has a
     /// <c>## Board</c> and <paramref name="addBoardSection"/>, an empty <c>### name</c> under it.</summary>
-    public static string AddMember(string text, GroupMember member, bool addBoardSection = true)
+    public static string AddMember(string text, GroupMember member, bool addBoardSection = true, bool leaderIfFirst = false)
     {
         // What the file can hold: one line per value, no padding.
         member = new GroupMember(SingleLine(member.Name), SingleLine(member.Profile), SingleLine(member.Machine),
@@ -26,7 +26,7 @@ public static partial class GroupFileEditor
             throw new GroupEditException($"“{member.Profile}” on {member.Machine} is already in the group.");
 
         var doc = new Doc(text);
-        var list = doc.MembersList();
+        var list = doc.MembersList(allowEmpty: before.Members.Count == 0);
         var eol = doc.Eol;
         var entry = new List<string>();
         var dash = new string(' ', list.DashIndent);
@@ -45,6 +45,9 @@ public static partial class GroupFileEditor
         var parsed = Parse(result);
         if (parsed.Members.Count != before.Members.Count + 1 || !Equal(parsed.Members[^1], member))
             throw new GroupEditException("The group file couldn't be updated safely; edit it by hand.");
+        // The first member of a group that has no leader leads it, when the person's defaults say so.
+        if (leaderIfFirst && before.Members.Count == 0 && string.IsNullOrWhiteSpace(ReadFile(text).Options.Leader))
+            result = SetOptions(result, ReadFile(result).Options with { Leader = member.Name });
         return result;
     }
 
@@ -78,10 +81,92 @@ public static partial class GroupFileEditor
 
     private static (List<GroupMember> Members, string Name) Read(string text)
     {
-        var result = GroupFileParser.Parse(text, "group.md");
-        if (result.Group is not { } group) throw new GroupEditException(result.Error ?? "The group file can't be read.");
+        var group = ReadFile(text);
         return ([.. group.Members], group.Name);
     }
+
+    private static GroupFile ReadFile(string text)
+    {
+        var result = GroupFileParser.Parse(text, "group.md");
+        return result.Group ?? throw new GroupEditException(result.Error ?? "The group file can't be read.");
+    }
+
+    // ---- the header, the options and the rules ----
+
+    /// <summary>The text with the group's name, goal and repo set (a blank goal or repo removes its line). A value that
+    /// already reads the same is left exactly as written.</summary>
+    public static string SetHeader(string text, string name, string? goal, string? repo)
+    {
+        var clean = SingleLine(name);
+        if (clean.Length == 0) throw new GroupEditException("A group needs a name.");
+        var before = ReadFile(text);
+        var (g, r) = (Blank(goal), Blank(repo));
+        var doc = new Doc(text);
+        if (before.Name != clean) doc.SetKey("group", Scalar(clean));
+        if (before.Goal != g) doc.SetKey("goal", g is null ? null : Scalar(g));
+        if (before.Repo != r) doc.SetKey("repo", r is null ? null : Scalar(r));
+        var result = doc.Text();
+        var after = ReadFile(result);
+        if (after.Name != clean || after.Goal != g || after.Repo != r || after.Members.Count != before.Members.Count)
+            throw new GroupEditException("The group file couldn't be updated safely; edit it by hand.");
+        return result;
+    }
+
+    private static string? Blank(string? v) => string.IsNullOrWhiteSpace(v) ? null : SingleLine(v);
+
+    /// <summary>The text with the group's options set in the front matter (unset ones removed) and the generated
+    /// options block in the rules rewritten to match.</summary>
+    public static string SetOptions(string text, GroupOptions options)
+    {
+        var before = ReadFile(text);
+        var o = Normalize(options);
+        var doc = new Doc(text);
+        foreach (var (key, value) in OptionValues(o)) doc.SetKey(key, value);
+        var result = ReplaceRules(doc.Text(), GroupRules.Compose(GroupRules.Editable(before.Body), o));
+        var after = ReadFile(result);
+        if (!after.Options.Same(o) || after.Members.Count != before.Members.Count)
+            throw new GroupEditException("The group file couldn't be updated safely; edit it by hand.");
+        return result;
+    }
+
+    /// <summary>The text with the rules (the body above <c>## Board</c>) replaced by <paramref name="editable"/> followed by the
+    /// generated options block for the file's own options. The board and hand-offs stay.</summary>
+    public static string SetRules(string text, string editable)
+    {
+        var before = ReadFile(text);
+        var result = ReplaceRules(text, GroupRules.Compose(editable, before.Options));
+        var after = ReadFile(result);
+        if (!after.Options.Same(before.Options) || after.Members.Count != before.Members.Count)
+            throw new GroupEditException("The group file couldn't be updated safely; edit it by hand.");
+        return result;
+    }
+
+    private static string ReplaceRules(string text, string rules)
+    {
+        static string Norm(string s) => s.Replace("\r\n", "\n").Trim();
+        if (Norm(BeforeBoard(ReadFile(text).Body)) == Norm(rules)) return text;
+        var doc = new Doc(text);
+        doc.ReplaceBody(Norm(rules));
+        return doc.Text();
+    }
+
+    private static GroupOptions Normalize(GroupOptions o) => new(Blank(o.Leader), o.Handoff, o.MaxExchanges is > 0 ? o.MaxExchanges : null,
+        [.. o.NeedsApproval.Select(SingleLine).Where(i => i.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)]);
+
+    private static IEnumerable<(string Key, string? Value)> OptionValues(GroupOptions o)
+    {
+        yield return ("leader", o.Leader is null ? null : Scalar(o.Leader));
+        yield return ("handoff", o.Handoff ? "on" : null);
+        yield return ("max_exchanges", o.MaxExchanges?.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        yield return ("needs_approval", o.NeedsApproval.Count == 0 ? null : $"[{string.Join(", ", o.NeedsApproval.Select(Flow))}]");
+    }
+
+    /// <summary>The front-matter lines for these options (a new file's), in file order.</summary>
+    public static IEnumerable<string> OptionLines(GroupOptions options) =>
+        OptionValues(Normalize(options)).Where(p => p.Value is not null).Select(p => $"{p.Key}: {p.Value}");
+
+    /// <summary>A value as one line of YAML the parser reads back unchanged.</summary>
+    public static string ScalarText(string value) => Scalar(value);
 
     private static ParsedMembers Parse(string text) => new(Read(text).Members);
 
@@ -162,11 +247,58 @@ public static partial class GroupFileEditor
 
         private static bool Dash(string line) => Content(line).TrimStart() is var t && (t == "-" || t.StartsWith("- ", StringComparison.Ordinal));
 
-        public MemberList MembersList()
+        // Sets a top-level front-matter key to a value already written as YAML (null removes it). The key's own lines (a list
+        // or block under it) are replaced; a new key goes in just above members:.
+        public void SetKey(string key, string? value)
+        {
+            var at = -1;
+            for (var i = Open + 1; i < Close && at < 0; i++)
+                if (Indent(Lines[i]) == 0 && Regex.IsMatch(Content(Lines[i]), $@"^{Regex.Escape(key)}\s*:", RegexOptions.IgnoreCase)) at = i;
+            if (at >= 0)
+            {
+                var end = at;
+                for (var j = at + 1; j < Close; j++)
+                {
+                    if (Blank(Lines[j]) || CommentOnly(Lines[j])) continue;
+                    if (Indent(Lines[j]) > 0 || Dash(Lines[j])) end = j; else break;
+                }
+                Lines.RemoveRange(at, end - at + 1);
+                if (value is not null) Lines.Insert(at, $"{key}: {value}{Eol}");
+                return;
+            }
+            if (value is null) return;
+            var members = -1;
+            for (var i = Open + 1; i < Close && members < 0; i++)
+                if (Indent(Lines[i]) == 0 && Regex.IsMatch(Content(Lines[i]), @"^members\s*:", RegexOptions.IgnoreCase)) members = i;
+            Lines.Insert(members >= 0 ? members : Close, $"{key}: {value}{Eol}");
+        }
+
+        // The lines between the front matter and ## Board (or the end) become one blank line, the rules and, before a board, one blank line.
+        public void ReplaceBody(string rules)
+        {
+            var (board, _) = BoardSection();
+            var to = board >= 0 ? board : Lines.Count;
+            var fresh = new List<string> { Eol };
+            if (rules.Length > 0) fresh.AddRange(rules.Split('\n').Select(l => l + Eol));
+            if (board >= 0 && rules.Length > 0) fresh.Add(Eol);
+            if (!Terminated(Close)) Lines[Close] += Eol;
+            Lines.RemoveRange(Close + 1, to - Close - 1);
+            Lines.InsertRange(Close + 1, fresh);
+        }
+
+        public MemberList MembersList(bool allowEmpty = false)
         {
             var key = -1;
             for (var i = Open + 1; i < Close && key < 0; i++)
-                if (MembersKey().IsMatch(Content(Lines[i]))) key = i;
+            {
+                if (allowEmpty && MembersEmpty().Match(Content(Lines[i])) is { Success: true } flow)
+                {
+                    // "members: []" opens into a block list: the brackets go, the line keeps its ending.
+                    Lines[i] = flow.Groups[1].Value + Lines[i][Content(Lines[i]).Length..];
+                    key = i;
+                }
+                else if (MembersKey().IsMatch(Content(Lines[i]))) key = i;
+            }
             if (key < 0) throw new GroupEditException("The group file has no members: list to edit.");
             var keyIndent = Indent(Lines[key]);
 
@@ -197,6 +329,7 @@ public static partial class GroupFileEditor
                 lastContent = i;
             }
             if (entryStart >= 0) entries.Add((entryStart, lastContent));
+            if (entries.Count == 0 && allowEmpty) return new MemberList(keyIndent + 2, keyIndent + 4, key, []);
             if (entries.Count == 0) throw new GroupEditException("The group file has no members to edit.");
             return new MemberList(dashIndent, fieldIndent, lastContent, entries);
         }
@@ -237,6 +370,9 @@ public static partial class GroupFileEditor
 
         [GeneratedRegex(@"^\s*members\s*:\s*(#.*)?$")]
         private static partial Regex MembersKey();
+
+        [GeneratedRegex(@"^(\s*members\s*:)\s*\[\s*\]\s*(#.*)?$")]
+        private static partial Regex MembersEmpty();
 
         [GeneratedRegex(@"^##\s+Board\s*$", RegexOptions.IgnoreCase)]
         private static partial Regex BoardHeading();

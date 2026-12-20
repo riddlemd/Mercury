@@ -75,9 +75,15 @@ no `/api/peer`), key = the target's root `API_SERVER_KEY`. One-time settings on 
 | On the target | Why | How (existing route) | Restart |
 |---|---|---|---|
 | `API_SERVER_KEY` in the root `.env` (if missing: Mercury generates 32 random bytes, hex) | the api_server won't start without it | `PUT /api/env` | yes |
-| `API_SERVER_HOST=0.0.0.0` in the root `.env` (when unset or loopback) | default bind is loopback | `PUT /api/env` | yes |
+| `API_SERVER_HOST=<bind>` in the root `.env` (when unset or loopback): the target's tailnet address (default) or `0.0.0.0` | default bind is loopback | `PUT /api/env` | yes |
 | each member profile's `API_SERVER_KEY` = the root's (when that profile has none) | `/p/<profile>/` checks the profile's own key | `PUT /api/env?profile=<p>` | no |
 | restart the gateway | picks up the root key and bind | `POST /api/gateway/restart` (`hermes_cli/web_routers/actions.py:174-180`, `hermes gateway restart --interrupt`: running turns are interrupted) | — |
+
+**Bind mode** (Settings › Collab Groups › Peer links): *Tailscale only* (default) writes the machine's own tailnet
+address, which is the host of its URL in Mercury's machine registry when that is in 100.64.0.0/10 (a hostname is
+resolved to a tailnet address); if it isn't one, the machine is *blocked* with the reason and nothing is written for it.
+*All networks* writes `0.0.0.0`. The step carries the value (`PeerStep.Value`). *Restart automatically* off leaves a
+box in the confirm to leave the restart out (the change then applies at the gateway's next restart).
 
 An `API_SERVER_HOST` that names a specific address (a tailnet IP) is kept: Mercury uses that address in the peer URL.
 `0.0.0.0` listens on every interface; the strong key is the only gate, as Hermes requires for any bind.
