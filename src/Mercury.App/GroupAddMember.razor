@@ -1,0 +1,242 @@
+@implements IDisposable
+@using Mercury.Core.Agents
+@using Mercury.Core.Groups
+@inject GatewayPool Pool
+@inject GroupsService Groups
+
+@* "Add member" on a group's tab: pick a connected machine, then an agent that already exists there or a new one made
+   there (the machine's own create route, as the Agents page does). The member is written into the group file when the
+   agent is ready. The create is slow, so it runs in GroupsService and outlives this dialog (Hide). *@
+<div class="agents-dialog-backdrop" @onclick="OnClose"></div>
+<form class="agents-dialog group-add-dialog" role="dialog" aria-label="Add member" data-group-add data-request="@RequestJson()"
+      @onsubmit="SubmitAsync" @onsubmit:preventDefault>
+  <h2>Add member</h2>
+  @if (_run is { State: CreationState.Running } run)
+  {
+    <CreationProgress Step="@run.Step" Detail="@run.Detail" Name="@run.Request.Profile" Machine="@run.Request.HostLabel" Started="run.Started"
+                      Hint="the member joins the group when it is ready." OnStop="() => run.Stop()" OnHide="OnClose" />
+  }
+  else
+  {
+    <p class="muted">A member is an agent on one of your machines. It is written into the group's file, and the other members find it there.</p>
+    <label>Machine
+      <select data-field="machine" value="@_hostId" @onchange="e => ChooseHost(e.Value?.ToString() ?? string.Empty)">
+        @foreach (var host in Pool.Hosts)
+        {
+          <option value="@host.Id" disabled="@(!Online(host))" selected="@(host.Id == _hostId)">@host.Label@(Online(host) ? "" : " — Offline")</option>
+        }
+      </select>
+    </label>
+    @if (Host is { } machine && Online(machine))
+    {
+      <div class="group-add-mode" role="radiogroup" aria-label="Which agent">
+        <label class="inline"><input type="radio" name="add-mode" data-mode="existing" checked="@(!_newAgent)" @onchange="() => SetMode(false)" /> Existing agent</label>
+        <label class="inline"><input type="radio" name="add-mode" data-mode="new" checked="@_newAgent" @onchange="() => SetMode(true)" /> New agent</label>
+      </div>
+      @if (Directory is null)
+      {
+        <p class="muted" data-role="loading">@(_loadError ?? "Reading the agents on " + machine.Label + "…")</p>
+      }
+      else if (!_newAgent)
+      {
+        @if (Available.Count == 0)
+        {
+          <p class="muted" data-role="none-left">Every agent on @machine.Label is already in this group. Choose New agent to make one.</p>
+        }
+        else
+        {
+          <label>Agent
+            <select data-field="existing" value="@_existing" @onchange="e => _existing = e.Value?.ToString() ?? string.Empty">
+              @foreach (var a in Available)
+              {
+                <option value="@a.Name" selected="@(a.Name == _existing)">@a.Label@(a.Label == a.Name ? "" : $" ({a.Name})")</option>
+              }
+            </select>
+          </label>
+          <label>Platforms
+            <input data-field="platforms" value="@_platforms" placeholder="macOS, linux-arm64 (Docker)" autocomplete="off" @oninput="e => { _platforms = e.Value?.ToString() ?? string.Empty; _platformsTouched = true; }" />
+          </label>
+          <label class="inline"><input type="checkbox" data-field="add-rules" checked="@_addRules" @onchange="e => _addRules = (bool)(e.Value ?? false)" /> Add the group's rules to its instructions (SOUL.md)</label>
+          <p class="muted hint">Skipped when its instructions already carry this group's block.</p>
+        }
+      }
+      else
+      {
+        <label>Name
+          <input id="new-member-name" data-field="name" value="@_name" placeholder="my-agent" autocomplete="off" @oninput="e => { _name = AgentNames.Slug(e.Value?.ToString() ?? string.Empty); _nameTouched = true; }" />
+        </label>
+        @if (NameProblem() is { } nameProblem && (_name.Length > 0 || _submitted))
+        {
+          <p class="agents-error" data-role="name-problem" role="alert">@nameProblem</p>
+        }
+        else
+        {
+          <p class="muted hint">@AgentNames.Hint</p>
+        }
+        <label>Clone from
+          <select data-field="clone" value="@_clone" @onchange="e => { _clone = e.Value?.ToString() ?? string.Empty; _cloneTouched = true; }">
+            <option value="" selected="@(_clone.Length == 0)">None (blank)</option>
+            @foreach (var a in Directory.Agents)
+            {
+              <option value="@a.Name" selected="@(a.Name == _clone)">@a.Label</option>
+            }
+          </select>
+        </label>
+        <p class="muted hint">Copies settings, skills, and SOUL.md instructions from the selected agent. A blank agent installs its own starter skills, which takes longer.</p>
+        <label>Platforms
+          <input data-field="platforms" value="@_platforms" placeholder="macOS, linux-arm64 (Docker)" autocomplete="off" @oninput="e => { _platforms = e.Value?.ToString() ?? string.Empty; _platformsTouched = true; }" />
+        </label>
+        <label>Instructions (SOUL.md)
+          <textarea rows="7" data-field="soul" @bind="_soul" @bind:after="() => _soulTouched = true"></textarea>
+        </label>
+        <p class="muted hint">Starts with who it is, then the group's rules between <code>collab-group</code> markers. Edit freely.</p>
+      }
+    }
+    @if ((_error ?? _run?.Error) is { } err)
+    {
+      <p class="agents-error" data-role="add-error" role="alert">@err</p>
+    }
+    <div class="agents-dialog-actions">
+      <button type="button" class="btn" data-action="cancel-add" @onclick="OnClose">Cancel</button>
+      <button type="submit" class="btn primary" data-action="submit-add" disabled="@(!CanSubmit)">@(_newAgent ? "Create and add" : "Add member")</button>
+    </div>
+  }
+</form>
+
+@code {
+    [Parameter, EditorRequired] public GroupState State { get; set; } = default!;
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<MemberAddition> OnStarted { get; set; }
+
+    private string _hostId = "";
+    private bool _newAgent;
+    private string _existing = "";
+    private string _name = "";
+    private string _clone = "";
+    private string _soul = "";
+    private string _platforms = "";
+    private bool _addRules = true;
+    private bool _nameTouched, _cloneTouched, _soulTouched, _platformsTouched, _submitted;
+    private string? _error, _loadError;
+    private MemberAddition? _run;
+    private readonly Dictionary<string, AgentDirectory> _directories = [];
+    private readonly HashSet<string> _loading = [];
+
+    private static bool Online(GatewayHost host) => host.Service?.State == GatewayState.Connected && host.Chats?.Agents is not null;
+
+    private GatewayHost? Host => Pool.Find(_hostId);
+
+    private AgentDirectory? Directory => _directories.GetValueOrDefault(_hostId);
+
+    private IReadOnlyList<AgentRow> Available => Directory is null ? [] :
+        [.. Directory.Agents.Where(a => !State.Members.Any(v => v.HostId == _hostId && v.Member.Profile.Equals(a.Name, StringComparison.OrdinalIgnoreCase)))];
+
+    private string Rules => GroupMembership.Rules(State.Entry.Group?.Body ?? "");
+
+    protected override void OnInitialized()
+    {
+        Pool.Changed += OnPool;
+        Groups.Changed += OnPool;
+        _hostId = Pool.Hosts.FirstOrDefault(Online)?.Id ?? Pool.Hosts.FirstOrDefault()?.Id ?? "";
+        _ = LoadAsync();
+    }
+
+    private void OnPool() => InvokeAsync(() =>
+    {
+        // A run that finished while the dialog was in front: the member is in the file now.
+        if (_run is { State: CreationState.Done }) { _ = OnClose.InvokeAsync(); return; }
+        if (Host is { } host && Online(host) && !_directories.ContainsKey(host.Id)) _ = LoadAsync();
+        StateHasChanged();
+    });
+
+    private void ChooseHost(string id)
+    {
+        _hostId = id;
+        _error = null;
+        _ = LoadAsync();
+    }
+
+    private void SetMode(bool isNew)
+    {
+        _newAgent = isNew;
+        _error = null;
+        Refill();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loadError = null;
+        if (Host is not { } host || !Online(host) || host.Chats?.Agents is not { } agents) return;
+        if (_directories.ContainsKey(host.Id)) { Refill(); return; }
+        if (!_loading.Add(host.Id)) return;
+        try { _directories[host.Id] = await agents.ListAsync(); }
+        catch (Exception e) when (e is GatewayRpcException or GatewayConnectException or HttpRequestException or TaskCanceledException)
+        {
+            _loadError = $"Couldn't read the agents on {host.Label}: {e.Message}";
+        }
+        finally { _loading.Remove(host.Id); }
+        await InvokeAsync(() => { Refill(); StateHasChanged(); });
+    }
+
+    // What the form starts with for the machine in front; a field the person has typed in is theirs and stays.
+    private void Refill()
+    {
+        if (Host is not { } host || Directory is not { } dir) return;
+        var machine = GroupsService.FileMachine(host);
+        var names = dir.Agents.Select(a => a.Name).ToList();
+        if (!Available.Any(a => a.Name == _existing)) _existing = Available.FirstOrDefault()?.Name ?? "";
+        if (!_newAgent && Available.Count == 0 && !_nameTouched) _newAgent = true;
+        if (!_nameTouched) _name = GroupMembership.DefaultName(State.Key, machine);
+        if (!_cloneTouched) _clone = GroupMembership.CloneSource(State.Members.Select(v => (v.HostId, v.ProfileName)), host.Id, names);
+        if (!_platformsTouched) _platforms = host.IsLocal ? LocalPlatform() : "";
+        if (!_soulTouched) _soul = GroupMembership.Soul(State.Entry.Name, State.Key, machine, Rules);
+    }
+
+    // What Mercury knows of a machine's system: only this Mac's own (a remote's isn't reported to it).
+    private static string LocalPlatform() =>
+        OperatingSystem.IsMacOS() ? "macOS" : OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsLinux() ? "Linux" : "";
+
+    private string? NameProblem() =>
+        Directory is null ? null : GroupMembership.NameProblem(_name, Directory.Agents.Select(a => a.Name), Host?.Label ?? "");
+
+    private bool CanSubmit => Host is { } h && Online(h) && Directory is not null && (_newAgent || Available.Count > 0);
+
+    // The request the form would send, or null while it can't be made yet.
+    private AddMemberRequest? Build()
+    {
+        if (Host is not { } host || !Online(host) || Directory is not { } dir || State.Entry is not { Group: not null } entry) return null;
+        var machine = GroupsService.FileMachine(host);
+        var platforms = GroupMembership.ParsePlatforms(_platforms);
+        if (_newAgent)
+        {
+            if (NameProblem() is not null) return null;
+            var label = dir.Agents.FirstOrDefault(a => a.Name == _clone)?.Label;
+            return new AddMemberRequest(State.Key, entry.Path, entry.Name, host.Id, host.Label, machine, _name, _name, platforms,
+                CreateNew: true, _clone.Length == 0 ? null : _clone, label, _soul, null);
+        }
+        if (Available.FirstOrDefault(a => a.Name == _existing) is not { } agent) return null;
+        var rules = Rules;
+        return new AddMemberRequest(State.Key, entry.Path, entry.Name, host.Id, host.Label, machine, agent.Name, agent.Label, platforms,
+            CreateNew: false, null, null, null, _addRules && rules.Length > 0 ? rules : null);
+    }
+
+    private string RequestJson() => Build()?.Preview().ToJsonString() ?? "";
+
+    private async Task SubmitAsync()
+    {
+        if (_run is { State: CreationState.Running }) return;
+        _submitted = true;
+        _error = null;
+        if (_newAgent && NameProblem() is { } problem) { _error = problem; return; }
+        if (Build() is not { } request) { _error = "Pick a connected machine and an agent first."; return; }
+        _run = Groups.StartAdd(request);
+        if (_run is null) { _error = $"“{request.Profile}” is already being added on {request.HostLabel}."; return; }
+        await OnStarted.InvokeAsync(_run);
+    }
+
+    public void Dispose()
+    {
+        Pool.Changed -= OnPool;
+        Groups.Changed -= OnPool;
+    }
+}

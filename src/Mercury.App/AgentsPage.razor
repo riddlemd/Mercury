@@ -111,19 +111,8 @@
       <h2>@(create.CloneFrom is null ? "New agent" : "Duplicate agent")</h2>
       @if (create.Run is { State: CreationState.Running } run)
       {
-        <div class="agent-create-progress" data-role="progress" role="status" aria-live="polite">
-          <span class="agent-create-spinner" aria-hidden="true"></span>
-          <div class="agent-create-text">
-            <strong>@run.Step</strong>
-            <span class="muted">@run.Detail</span>
-            <span class="muted">“@run.Name” on @run.Machine · <Elapsed Since="run.Started" /></span>
-          </div>
-        </div>
-        <p class="muted hint">You can hide this and keep working; the new agent appears in the list when it is ready.</p>
-        <div class="agents-dialog-actions">
-          <button type="button" class="btn" data-action="stop-creating" @onclick="() => StopWaiting(run)">Stop waiting</button>
-          <button type="button" class="btn primary" data-action="hide-create" @onclick="CloseCreate">Hide</button>
-        </div>
+        <CreationProgress Step="@run.Step" Detail="@run.Detail" Name="@run.Name" Machine="@run.Machine" Started="run.Started"
+                          Hint="the new agent appears in the list when it is ready." OnStop="() => StopWaiting(run)" OnHide="CloseCreate" />
       }
       else
       {

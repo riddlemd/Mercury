@@ -1,4 +1,5 @@
 using Mercury.Core;
+using Mercury.Core.Agents;
 using Mercury.Core.Chat;
 using Mercury.Core.Gateway;
 using Mercury.Core.Groups;
@@ -229,6 +230,79 @@ public sealed class GroupsService : IDisposable
         {
             if (backTo is { } id) _tabs.Activate(id);
         }
+    }
+
+    // ---- members: add and remove (the group file's front matter; rules in docs/collab-groups.md) ----
+
+    private readonly List<MemberAddition> _additions = [];
+
+    /// <summary>Members being added to a group (or whose add ended badly and wasn't dismissed), oldest first.</summary>
+    public IReadOnlyList<MemberAddition> AdditionsFor(string groupKey)
+    {
+        lock (_lock) return [.. _additions.Where(a => a.Request.GroupKey == groupKey)];
+    }
+
+    /// <summary>The machine as the group file writes it: its label, and for this Mac its short host name (the label "This
+    /// device" means a different machine to every other reader of the file; the resolver matches this Mac by host name).</summary>
+    public static string FileMachine(GatewayHost host) => host.IsLocal && LocalNames.Count > 0 ? GroupMembership.ShortHost(LocalNames[0]) : host.Label;
+
+    /// <summary>Starts adding a member: it runs on without any dialog (creating an agent is slow). Null when that machine isn't
+    /// connected or the same member is already being added.</summary>
+    public MemberAddition? StartAdd(AddMemberRequest request)
+    {
+        if (_pool.Find(request.HostId) is not { Chats.Agents: { } agents } host) return null;
+        var addition = new MemberAddition(request, agents, () =>
+        {
+            _ = host.Chats?.ReloadAgentsAsync();
+            return Task.CompletedTask;
+        });
+        lock (_lock)
+        {
+            if (_additions.Any(a => a.State == CreationState.Running && a.Request.GroupKey == request.GroupKey && a.Request.HostId == request.HostId
+                    && a.Request.Profile.Equals(request.Profile, StringComparison.OrdinalIgnoreCase))) return null;
+            _additions.RemoveAll(a => a.Request.GroupKey == request.GroupKey && a.Request.HostId == request.HostId
+                && a.Request.Profile.Equals(request.Profile, StringComparison.OrdinalIgnoreCase));
+            _additions.Add(addition);
+        }
+        addition.Changed += () => Changed?.Invoke();
+        Changed?.Invoke();
+        _ = Task.Run(async () =>
+        {
+            try { await addition.RunAsync().ConfigureAwait(false); }
+            finally
+            {
+                if (addition.State == CreationState.Done)
+                {
+                    lock (_lock) _additions.Remove(addition);
+                    Store.Reload();
+                }
+                Changed?.Invoke();
+            }
+        });
+        return addition;
+    }
+
+    /// <summary>Drops a failed or stopped add's note.</summary>
+    public void Dismiss(MemberAddition addition)
+    {
+        lock (_lock) _additions.Remove(addition);
+        Changed?.Invoke();
+    }
+
+    /// <summary>Takes the member out of the group file's front matter (the agent itself is never touched). Returns why not, or null.</summary>
+    public string? RemoveMember(string groupKey, MemberView view)
+    {
+        if (Store.Find(groupKey) is not { } entry) return "This group's file is gone.";
+        try
+        {
+            GroupFileWriter.Edit(entry.Path, text => GroupFileEditor.RemoveMember(text, view.Member.Profile, view.Member.Machine));
+        }
+        catch (GroupEditException e)
+        {
+            return e.Message;
+        }
+        Store.Reload();
+        return null;
     }
 
     public void Dispose()

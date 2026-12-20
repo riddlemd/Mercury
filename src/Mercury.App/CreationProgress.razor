@@ -1,0 +1,26 @@
+@* The progress card of a slow create (an agent on a machine): what is happening, how long it has run, and the two ways out.
+   Shared by the Agents page's create dialog and the group view's Add member dialog. *@
+<div class="agent-create-progress" data-role="progress" role="status" aria-live="polite">
+  <span class="agent-create-spinner" aria-hidden="true"></span>
+  <div class="agent-create-text">
+    <strong>@Step</strong>
+    <span class="muted">@Detail</span>
+    <span class="muted">“@Name” on @Machine · <Elapsed Since="Started" /></span>
+  </div>
+</div>
+<p class="muted hint">You can hide this and keep working; @Hint</p>
+<div class="agents-dialog-actions">
+  <button type="button" class="btn" data-action="stop-creating" @onclick="OnStop">Stop waiting</button>
+  <button type="button" class="btn primary" data-action="hide-create" @onclick="OnHide">Hide</button>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Step { get; set; } = "";
+    [Parameter] public string Detail { get; set; } = "";
+    [Parameter, EditorRequired] public string Name { get; set; } = "";
+    [Parameter, EditorRequired] public string Machine { get; set; } = "";
+    [Parameter, EditorRequired] public DateTimeOffset Started { get; set; }
+    [Parameter] public string Hint { get; set; } = "";
+    [Parameter] public EventCallback OnStop { get; set; }
+    [Parameter] public EventCallback OnHide { get; set; }
+}

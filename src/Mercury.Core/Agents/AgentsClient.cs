@@ -27,12 +27,18 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
         return directory;
     }
 
-    /// <summary>Creates (or, with <paramref name="cloneFrom"/>, duplicates) an agent. Slow: the gateway seeds skills.</summary>
-    public async Task<string?> CreateAsync(string name, string? cloneFrom, string? soul, CancellationToken ct = default, Action<string>? step = null)
+    /// <summary>The body of <c>POST /api/profiles</c> for a create: the name, the agent to copy (null = blank) and the instructions when given.</summary>
+    public static JsonObject CreateBody(string name, string? cloneFrom, string? soul)
     {
         var body = new JsonObject { ["name"] = name, ["clone_from"] = cloneFrom };
         if (!string.IsNullOrWhiteSpace(soul)) body["soul"] = soul;
-        var result = await http.SendAsync(HttpMethod.Post, "/api/profiles", body, null, ct).ConfigureAwait(false);
+        return body;
+    }
+
+    /// <summary>Creates (or, with <paramref name="cloneFrom"/>, duplicates) an agent. Slow: the gateway seeds skills.</summary>
+    public async Task<string?> CreateAsync(string name, string? cloneFrom, string? soul, CancellationToken ct = default, Action<string>? step = null)
+    {
+        var result = await http.SendAsync(HttpMethod.Post, "/api/profiles", CreateBody(name, cloneFrom, soul), null, ct).ConfigureAwait(false);
         // An older gateway ignores "soul" on create (and doesn't report soul_set); the reference client then writes it separately.
         var soulSet = result?["soul_set"] is JsonValue set && set.GetValueKind() == System.Text.Json.JsonValueKind.True;
         if (!string.IsNullOrWhiteSpace(soul) && !soulSet)

@@ -15,7 +15,7 @@
     <div class="device-header groups-header @(open ? "open" : "")" role="button" tabindex="0" aria-expanded="@(open ? "true" : "false")"
          title="@(open ? "Minimize" : "Expand")" @onclick="() => Layout.Update(l => l.ToggleDevice(CollapseKey))">
       <svg class="groups-glyph" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.4"/><path d="M16 14.2c3 0 5 2.2 5 5.2"/></svg>
-      <span class="device-name">Groups</span>
+      <span class="device-name">Collab Groups</span>
       <span class="count">@Shown.Count</span>
       <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
     </div>

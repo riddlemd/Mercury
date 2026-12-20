@@ -6,8 +6,8 @@ message lands in the target's Bot Chat). Mercury's part is to make the group vis
 each member is doing, the shared board, what the members said to each other, and a box to talk to one of them.
 
 Nothing here talks to Hermes except what Mercury already does: it reads each member's Bot Chat through the normal
-transcript call and sends through the normal Bot Chat send. It never writes group files except through the person's own
-editor.
+transcript call and sends through the normal Bot Chat send. It writes a group file in exactly two cases, both a click of
+the person's: **Add member** and **Remove from group** (below). Everything else in the file is left byte for byte.
 
 ## The setting
 
@@ -102,10 +102,54 @@ agent of that profile shows *no agent … on …*.
   an instant and the group tab returns. A member that isn't online refuses with the reason; nothing is sent.
   *Broadcast to every member is a later step:* the selector shows **All members** disabled.
 
+## Adding and removing members
+
+**Add member** is the dashed chip at the end of the member strip. The dialog is the Agents page's create dialog in the same
+style:
+
+1. **Machine**: every machine Mercury lists; one that isn't connected is shown disabled with "Offline".
+2. **Existing agent** or **New agent**.
+   * *Existing agent*: a drop-down of that machine's agents that aren't already members (same profile on the same machine),
+     a **Platforms** line, and a box, ticked by default, **Add the group's rules to its instructions (SOUL.md)**. Ticked,
+     the group's block (below) is appended to the agent's SOUL through the machine's own soul route, unless its SOUL already
+     holds that group's opening marker.
+   * *New agent*: created on that machine through its own `POST /api/profiles` (the call the Agents page makes, so it clones
+     settings, skills and SOUL from the source agent, or installs the starter skills when blank). Fields: **Name** (default
+     `<group>-<machine>`, both slugged; the group part is the file's name without `.md`; this Mac's machine part is its short
+     host name), validated like the Agents page plus "already exists on <machine>"; **Clone from** (the machine's agents;
+     default: an existing member's agent on the same machine, else `default`); **Platforms** (this Mac's own system is
+     prefilled; Mercury isn't told a remote's, so that stays empty); **Instructions (SOUL.md)**, prefilled with
+     `You are a member of the “<group>” collaboration group, working on <machine>.` and the group block, editable.
+3. The create is slow, so it runs on after the dialog is hidden (**Hide**; **Stop waiting** as on the Agents page). A line
+   under the member strip shows a hidden one's step and elapsed time, and a failure with **Dismiss**.
+
+The group block is `<!-- collab-group:<slug> -->` + the group file's **rules** + `<!-- /collab-group:<slug> -->`. The rules
+are the body up to its `## Board` heading (the board is the members' own notes and would go stale inside an agent's
+instructions); a body without a Board is all rules. The marker is how Mercury knows an agent already carries the group's block.
+
+When the agent is ready (or at once for an existing one whose instructions are saved), the member is **written into the
+file**: `name` (the agent's display name; a new agent's profile name), `profile`, `machine`, `platforms`, `reach`
+(`<machine lower-case>/<profile>`), at the end of `members:`, plus an empty `### <name>` at the end of the `## Board`
+section when the file has one. `machine` is the machine's label as the chats panel shows it, except for this Mac, which is
+written as its short host name: the label "This device" would mean a different machine to every other reader of the file
+(the resolver matches this Mac by host name). The write is atomic (a temp file beside it, then a rename); the rest of the
+file, including line endings, byte order mark, comments and keys Mercury doesn't know, stays as it was. It is refused, with
+the file untouched, when the file changed while the edit was prepared, or already has that member (same profile on the same
+machine). The file is checked before an agent is created, so nothing is made for a member the file would refuse. If the
+create succeeds but the write fails, the agent exists and the message says to add it with *Existing agent*.
+
+**Remove from group** is on each member chip. It asks inline (no modal): "Only the group's file changes: the agent is not
+deleted and keeps its chats." Confirming deletes that member's lines from `members:` and nothing else: its `### name` board
+section stays for the people to tidy, and the agent, its SOUL (and any group block in it) are untouched. The last member
+can't be removed (a group needs one).
+
 ## Where the code is
 
 `Mercury.Core/Groups/`: `GroupFile.cs` (parser), `GroupStore.cs` (folder + watcher, debounced, no polling),
-`GroupResolver.cs` (member ↔ machine/agent, composer rule, unread watch), `GroupTimeline.cs` (merge + transcript read).
+`GroupResolver.cs` (member ↔ machine/agent, composer rule, unread watch), `GroupTimeline.cs` (merge + transcript read),
+`GroupFileEditor.cs` (add/remove a member in the file's text, atomic `GroupFileWriter`), `GroupMembership.cs` (names, clone source,
+instructions block, `MemberAddition` = create/save instructions then write).
 `Mercury.App`: `GroupsService.cs` (state, reads, sends), `GroupsSection.razor` (panel), `GroupView.razor`,
-`GroupConversation.razor`, `GroupComposerView.razor` (the tab). The tab is a `ChatTab` with `Group` set and no session
+`GroupConversation.razor`, `GroupComposerView.razor`, `GroupAddMember.razor` (the Add member dialog; its progress card is
+the shared `CreationProgress.razor` the Agents page also uses) (the tab). The tab is a `ChatTab` with `Group` set and no session
 (`TabStore.OpenGroup`); `ChatHub` never makes a chat session for it.

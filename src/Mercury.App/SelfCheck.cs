@@ -887,6 +887,81 @@ internal static class SelfCheck
                 var refused = await Js("document.querySelector('.tabpane.active .group-composer-problem')?.textContent ?? ''", v => v.Length > 0, 50).ConfigureAwait(false);
                 Check(refused.Contains("not connected in Mercury", StringComparison.Ordinal) && tabs.Tabs.All(t => t.Profile != "scribe"),
                     $"a message to a member Mercury can't reach is refused and goes nowhere ('{refused}')");
+
+                // Add member / Remove from group on this temp file. The dialog is filled in and read but never submitted:
+                // a submit would create an agent on a real machine, so the check asserts the request it WOULD send instead.
+                var groupFile = Path.Combine(groupsDir, "studio.md");
+                var original = await File.ReadAllTextAsync(groupFile).ConfigureAwait(false);
+                await page.ExecuteJavaScriptAsync("document.querySelector('.tabpane.active [data-action=add-member]').click()").ConfigureAwait(false);
+                var machines = await Js("""
+                    (() => {
+                      const d = document.querySelector('[data-group-add]');
+                      const s = d?.querySelector('[data-field=machine]');
+                      return s ? [...s.options].map(o => o.disabled ? 'x' : 'o').join('') + '|' + (d.querySelector('[data-mode=existing]') ? 'modes' : '') : '';
+                    })()
+                    """, v => v.Length > 0, 100).ConfigureAwait(false);
+                Check(machines.StartsWith('o') && machines.EndsWith("|modes", StringComparison.Ordinal), $"Add member opens with the connected machine selectable and the two choices ('{machines}')");
+                await page.ExecuteJavaScriptAsync("document.querySelector('[data-group-add] [data-mode=new]').click()").ConfigureAwait(false);
+                var filled = await Js("""
+                    (() => {
+                      const d = document.querySelector('[data-group-add]');
+                      const f = n => d.querySelector('[data-field=' + n + ']');
+                      if (!f('name') || !f('soul')) return '';
+                      let req = null; try { req = JSON.parse(d.dataset.request); } catch { }
+                      return JSON.stringify({ name: f('name').value, clone: f('clone').value, soul: f('soul').value, platforms: f('platforms').value, req });
+                    })()
+                    """, v => v.Length > 0, 100).ConfigureAwait(false);
+                using (var form = System.Text.Json.JsonDocument.Parse(filled.Length > 0 ? filled : "{}"))
+                {
+                    var root = form.RootElement;
+                    var host = Mercury.Core.Groups.GroupMembership.ShortHost(GroupsService.LocalNames[0]);
+                    var wantName = Mercury.Core.Groups.GroupMembership.DefaultName("studio", host);
+                    var soul = root.TryGetProperty("soul", out var soulText) ? soulText.GetString() ?? "" : "";
+                    var create = root.TryGetProperty("req", out var req) && req.ValueKind == System.Text.Json.JsonValueKind.Object ? req.GetProperty("create") : default;
+                    Check(root.TryGetProperty("name", out var nameText) && nameText.GetString() == wantName && wantName.StartsWith("studio-", StringComparison.Ordinal),
+                        $"the new agent's name defaults to <group>-<machine> ('{filled}')");
+                    Check(soul.StartsWith("You are a member of the “Studio” collaboration group", StringComparison.Ordinal)
+                        && soul.Contains("<!-- collab-group:studio -->", StringComparison.Ordinal) && soul.Contains("<!-- /collab-group:studio -->", StringComparison.Ordinal)
+                        && soul.Contains("# Studio", StringComparison.Ordinal) && !soul.Contains("Now: testing", StringComparison.Ordinal),
+                        "the instructions start with an identity line and the group's rules between markers (not the board)");
+                    Check(create.ValueKind == System.Text.Json.JsonValueKind.Object && create.GetProperty("name").GetString() == wantName && create.GetProperty("soul").GetString() == soul
+                        && req.GetProperty("member").GetProperty("reach").GetString() == $"{host.ToLowerInvariant()}/{wantName}",
+                        "the request it would send names the agent, carries the instructions, and writes reach machine/profile");
+                }
+                await page.ExecuteJavaScriptAsync("""
+                    (() => {
+                      const n = document.querySelector('[data-group-add] [data-field=name]');
+                      n.value = 'default'; n.dispatchEvent(new Event('input', { bubbles: true }));
+                    })()
+                    """).ConfigureAwait(false);
+                var bad = await Js("document.querySelector('[data-group-add] [data-role=name-problem]')?.textContent ?? ''", v => v.Length > 0, 50).ConfigureAwait(false);
+                Check(bad.Contains("reserved", StringComparison.Ordinal) && (await Js("document.querySelector('[data-group-add]').dataset.request", _ => true, 1).ConfigureAwait(false)).Length == 0,
+                    $"an invalid name shows its reason and there is no request to send ('{bad}')");
+                await page.ExecuteJavaScriptAsync("document.querySelector('[data-group-add] [data-mode=existing]').click()").ConfigureAwait(false);
+                var existing = await Js("""
+                    (() => {
+                      const d = document.querySelector('[data-group-add]');
+                      const s = d?.querySelector('[data-field=existing]');
+                      return s ? [...s.options].map(o => o.value).join(',') : (d?.querySelector('[data-role=none-left]') ? 'none' : '');
+                    })()
+                    """, v => v.Length > 0, 100).ConfigureAwait(false);
+                Check(!existing.Split(',').Contains(localAgent), $"the Existing agent list leaves out agents already in the group ('{existing}')");
+                await page.ExecuteJavaScriptAsync("document.querySelector('[data-group-add] [data-action=cancel-add]').click()").ConfigureAwait(false);
+                var dialogGone = await Js("document.querySelector('[data-group-add]') ? 'open' : 'closed'", v => v == "closed", 50).ConfigureAwait(false);
+                Check(dialogGone == "closed" && await File.ReadAllTextAsync(groupFile).ConfigureAwait(false) == original && tabs.Tabs.All(t => t.Profile != "studio-desk"),
+                    "cancelling the dialog closes it and writes nothing");
+
+                await page.ExecuteJavaScriptAsync("document.querySelector('.tabpane.active [data-member=scribe] [data-action=remove-member]').click()").ConfigureAwait(false);
+                var confirm = await Js("document.querySelector('.tabpane.active [data-member=scribe] [data-role=remove-confirm]')?.textContent ?? ''", v => v.Length > 0, 50).ConfigureAwait(false);
+                Check(confirm.Contains("not deleted", StringComparison.Ordinal) && await File.ReadAllTextAsync(groupFile).ConfigureAwait(false) == original,
+                    $"Remove from group asks first, in the page, and says the agent is not deleted ('{confirm}')");
+                await page.ExecuteJavaScriptAsync("document.querySelector('.tabpane.active [data-member=scribe] [data-action=confirm-remove]').click()").ConfigureAwait(false);
+                var left = await Js("[...document.querySelectorAll('.tabpane.active [data-group-view=studio] .group-member[data-member]')].map(m => m.dataset.member).join(',')", v => v == localAgent, 100).ConfigureAwait(false);
+                var after = await File.ReadAllTextAsync(groupFile).ConfigureAwait(false);
+                Check(left == localAgent && !after.Contains("Far Member", StringComparison.Ordinal) && after.Contains("### Local Member", StringComparison.Ordinal),
+                    $"confirming removes the member from the file and the strip, keeps its board section ('{left}')");
+                var lastOne = await Js("document.querySelector('.tabpane.active [data-member=' + CSS.escape('" + localAgent + "') + '] [data-action=remove-member]')?.disabled + ''", v => v is "true" or "false", 50).ConfigureAwait(false);
+                Check(lastOne == "true", "the last member can't be removed");
             }
             finally
             {

@@ -1,4 +1,5 @@
 @implements IDisposable
+@using Mercury.Core.Agents
 @using Mercury.Core.Groups
 @inject GroupsService Groups
 @inject TabStore Tabs
@@ -46,12 +47,48 @@ else
               <span class="group-member-name">@view.Member.Name</span>
               <span class="group-member-where">@view.Member.Machine@(view.Member.Platforms.Count > 0 ? " · " + string.Join(", ", view.Member.Platforms) : "")</span>
               <span class="group-member-state @view.Dot">@view.StateText</span>
+              @if (_removing == MemberKey(view))
+              {
+                <span class="group-remove-confirm" role="group" aria-label="Remove @view.Member.Name from the group" data-role="remove-confirm">
+                  <span>Remove from this group? Only the group's file changes: the agent is not deleted and keeps its chats@(view.HostLabel is { } where ? " on " + where : "").</span>
+                  <span class="group-remove-actions">
+                    <button class="btn danger" type="button" data-action="confirm-remove" @onclick="() => RemoveMember(state, view)">Remove</button>
+                    <button class="btn quiet" type="button" data-action="cancel-remove" @onclick="() => _removing = null">Cancel</button>
+                  </span>
+                </span>
+              }
+              else
+              {
+                <button class="link group-member-remove" type="button" data-action="remove-member" disabled="@(state.Members.Count < 2)"
+                        title="@(state.Members.Count < 2 ? "A group needs at least one member" : "Takes it out of the group's file; the agent stays")"
+                        @onclick="() => { _removing = MemberKey(view); _removeProblem = null; }">Remove from group</button>
+              }
             </span>
             <button class="btn group-open-chat" data-action="open-bot-chat" disabled="@(!view.Online || _opening.Contains(view.Member.Profile))"
                     title="@(view.Online ? $"Open {view.Member.Name}'s Bot Chat" : view.StateText)" @onclick="() => OpenChat(view)">Open Bot Chat</button>
           </div>
         }
+        <button class="group-add-chip" type="button" data-action="add-member" @onclick="() => _adding = true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Add member
+        </button>
       </section>
+      @foreach (var addition in Groups.AdditionsFor(state.Key).Where(a => !(_adding && a == _dialogRun)))
+      {
+        <p @key="addition" class="group-adding @(addition.State == CreationState.Failed ? "failed" : "")" data-adding="@addition.Request.Profile" role="status">
+          @if (addition.State == CreationState.Running)
+          {
+            <span class="agent-create-spinner" aria-hidden="true"></span>
+            <span><b>@addition.Request.Profile</b> on @addition.Request.HostLabel: @addition.Step <Elapsed Since="addition.Started" /></span>
+            <button class="link" data-action="stop-adding" @onclick="addition.Stop">Stop waiting</button>
+          }
+          else
+          {
+            <span>@(addition.State == CreationState.Failed ? $"Adding “{addition.Request.Profile}” failed. " : "")<span class="muted">@addition.Error</span></span>
+            <button class="link" data-action="dismiss-adding" @onclick="() => Groups.Dismiss(addition)">Dismiss</button>
+          }
+        </p>
+      }
+      @if (_removeProblem is { } removeProblem) { <p class="group-problem" role="alert">@removeProblem</p> }
       @if (_chatProblem is { } chatProblem) { <p class="group-problem" role="alert">@chatProblem</p> }
 
       <section class="group-board" aria-label="Board">
@@ -81,6 +118,10 @@ else
       </section>
     </div>
     <GroupComposerView Members="state.Members" GroupTabId="TabId" />
+    @if (_adding)
+    {
+      <GroupAddMember State="state" OnClose="() => _adding = false" OnStarted="run => _dialogRun = run" />
+    }
   </div>
 }
 
@@ -90,6 +131,10 @@ else
     private readonly HashSet<string> _opening = [];
     private string? _chatProblem;
     private string? _fileProblem;
+    private string? _removeProblem;
+    private string? _removing;
+    private bool _adding;
+    private MemberAddition? _dialogRun;
     private bool _boardAll;
     private object? _shownTimeline;
     private bool _wasShown;
@@ -136,6 +181,15 @@ else
             await JS.InvokeVoidAsync("mercuryGroups.followEnd", $"group-scroll-{TabId}");
         }
         _wasShown = shown;
+    }
+
+    private static string MemberKey(MemberView view) => $"{view.Member.Profile}@{view.Member.Machine}";
+
+    // Out of the group's file only: the agent stays on its machine.
+    private void RemoveMember(GroupState state, MemberView view)
+    {
+        _removeProblem = Groups.RemoveMember(state.Key, view);
+        _removing = null;
     }
 
     private async Task EditFile(string path)
