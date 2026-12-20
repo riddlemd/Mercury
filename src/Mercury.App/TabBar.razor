@@ -11,7 +11,7 @@
     {
       var active = tab.Id == _active;
       <div @key="tab.Id" class="tab @(active ? "active" : "") @(tab.Id == _dragging ? "dragging" : "")" role="tab"
-           aria-selected="@(active ? "true" : "false")" data-tab="@tab.Id" title="@BotChat.TabTooltip(tab.Title, Agent(tab))" draggable="true"
+           aria-selected="@(active ? "true" : "false")" data-tab="@tab.Id" title="@Tooltip(tab)" draggable="true"
            @onclick="() => Tabs.Activate(tab.Id)" @onauxclick="e => Aux(e, tab.Id)"
            @oncontextmenu="e => ShowMenu(e, tab)" @oncontextmenu:preventDefault
            @ondragstart="() => _dragging = tab.Id" @ondragend="() => _dragging = null"
@@ -20,8 +20,8 @@
         <TabSourceBadge TabId="tab.Id" />
         @if (Face(tab) is { } face)
         {
-          @* A bot's Bot Chat tab shows the bot's face, the same orb as its card. *@
-          <span class="avatar tab-face" style="--avatar: @face.Color" aria-hidden="true">@face.Initial</span>
+          @* Every chat of an agent shows the agent's face, the same orb as its card. *@
+          <span class="avatar tab-face" data-owner="@face.Initial" style="--avatar: @face.Color" aria-hidden="true">@face.Initial</span>
         }
         <span class="tab-title">@BotChat.TabLabel(tab.Title, Agent(tab))</span>
         <button class="tab-close" title="Close (⌘W)" aria-label="Close tab" @onclick:stopPropagation @onclick="() => Tabs.Close(tab.Id)">
@@ -93,7 +93,7 @@
 
     private string _faceKey = "";
 
-    private string FaceKey() => string.Join('|', _tabs.Where(t => BotChat.IsTitle(t.Title)).Select(t => $"{Face(t)}{Agent(t)}"));
+    private string FaceKey() => string.Join('|', _tabs.Select(t => $"{Face(t)}{Agent(t)}{Pool.OwnerOf(t.Session)?.IsRemote}"));
 
     private void OnCatalog() => InvokeAsync(() =>
     {
@@ -103,13 +103,19 @@
         StateHasChanged();
     });
 
+    // The agent's orb: its roster colour and initial. A Bot Chat tab keeps the profile-name fallback before the roster
+    // loads (its label shows the agent already); an ordinary chat shows no orb until its agent is known.
     private (string Color, string Initial)? Face(ChatTab tab)
     {
+        if (Pool.OwnerOf(tab.Session) is { } owner) return (owner.Color, owner.Initial);
         if (!BotChat.IsTitle(tab.Title) || tab.Session is not { } s) return null;
-        var profile = Pool.ChatsFor(s.Gateway)?.Catalog?.Find(s.Profile)?.Profile;
-        var label = profile?.Label ?? s.Profile;
-        return (profile?.Color ?? ProfileInfo.FallbackColor(s.Profile), label.Length > 0 ? char.ToUpperInvariant(label[0]).ToString() : "?");
+        return (ProfileInfo.FallbackColor(s.Profile), s.Profile.Length > 0 ? char.ToUpperInvariant(s.Profile[0]).ToString() : "?");
     }
+
+    // "<chat> — <agent> on <machine>" (machine when remote); a Bot Chat keeps "<agent> · Bot Chat".
+    private string Tooltip(ChatTab tab) => BotChat.IsTitle(tab.Title)
+        ? BotChat.TabTooltip(tab.Title, Agent(tab))
+        : ChatOwner.TabTooltip(tab.Title, Pool.OwnerOf(tab.Session));
 
     // The agent a Bot Chat tab belongs to, by its display name; null for other tabs.
     private string? Agent(ChatTab tab) =>
@@ -126,8 +132,8 @@
     private void OnChanged() => InvokeAsync(() =>
     {
         var snap = Tabs.Snapshot();
-        var shown = snap.Tabs.Select(t => (t.Id, t.Title));
-        if (snap.ActiveId == _active && shown.SequenceEqual(_tabs.Select(t => (t.Id, t.Title)))) return;
+        var shown = snap.Tabs.Select(t => (t.Id, t.Title, t.Session));
+        if (snap.ActiveId == _active && shown.SequenceEqual(_tabs.Select(t => (t.Id, t.Title, t.Session)))) return;
         _tabs = snap.Tabs;
         _active = snap.ActiveId;
         StateHasChanged();

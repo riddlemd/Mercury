@@ -1375,3 +1375,12 @@ body.resizing .preview-pane { pointer-events: none; }
 .device-empty.offline-line { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .offline-line .link-button { padding: 0; border: 0; background: none; color: var(--primary); font: inherit; cursor: pointer; }
 .offline-line .link-button:hover { text-decoration: underline; }
+
+/* ---- Chat owner ---- */
+.tab-face[data-owner] { margin-right: -2px; }
+.footer-owner { display: inline-flex; align-items: center; gap: 5px; min-width: 0; padding: 0 4px; margin: 0 -4px; border: 0; border-radius: 5px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.footer-owner:hover:not(:disabled) { background: var(--accent); color: var(--foreground); }
+.footer-owner:disabled { opacity: .6; cursor: progress; }
+.owner-orb { width: 14px; height: 14px; font-size: 8px; }
+.owner-name { max-width: 160px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.owner-sep { color: var(--muted-foreground); }

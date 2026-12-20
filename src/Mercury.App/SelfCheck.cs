@@ -233,6 +233,20 @@ internal static class SelfCheck
         var title = await Js("document.querySelector('.tab.active .tab-title')?.textContent ?? ''", v => v == "Session A").ConfigureAwait(false);
         Check(title == "Session A", $"the session's tab is active with its title ('{title}')");
 
+        // An ordinary chat of a non-default local agent shows that agent's orb on its tab and names it in the tooltip.
+        var owned = pool?.Find(GatewayRegistry.LocalId)?.Chats?.Catalog?.Profiles.Select(p => p.Profile).FirstOrDefault(p => !p.IsDefault);
+        if (owned is not null)
+        {
+            var ownedRef = new SessionRef(owned.Name, "self-check-owner");
+            tabs.OpenSession(ownedRef, "Owner check");
+            var ownedTab = tabs.FindBySession(ownedRef)!.Id;
+            var orb = await Js($"(() => {{ const t = document.querySelector('.tab[data-tab=\"{ownedTab}\"]'); const o = t?.querySelector('.tab-face'); return o ? o.textContent + '|' + t.title : ''; }})()", v => v.Length > 0).ConfigureAwait(false);
+            var expectInitial = owned.Label.Length > 0 ? char.ToUpperInvariant(owned.Label[0]).ToString() : "?";
+            Check(orb == $"{expectInitial}|Owner check — {owned.Label}", $"an ordinary chat tab of a non-default local agent shows its orb and 'title — agent' tooltip ('{orb}')");
+            tabs.Close(ownedTab);
+        }
+        else Check(true, "no non-default local agent here: the owner orb check is skipped");
+
         // Closing the active middle tab activates its right neighbour.
         var sessionTab = tabs.FindBySession(session)!.Id;
         await page.ExecuteJavaScriptAsync($"document.querySelector('.tab[data-tab=\"{sessionTab}\"] .tab-close').click()").ConfigureAwait(false);
@@ -349,7 +363,7 @@ internal static class SelfCheck
                 (() => {
                   const bar = document.querySelector('.statusbar'), m = bar?.querySelector('.footer-item.machine');
                   if (!m) return 'none';
-                  return m.textContent.trim() + '|' + (m.getBoundingClientRect().left - bar.getBoundingClientRect().left < 40) + '|' + m.title;
+                  return (m.querySelector('.machine-name')?.textContent.trim() ?? '') + '|' + (m.getBoundingClientRect().left - bar.getBoundingClientRect().left < 40) + '|' + m.title;
                 })()
                 """, v => v.StartsWith("This device|", StringComparison.Ordinal)).ConfigureAwait(false);
             Check(machine.StartsWith("This device|true|This device · ", StringComparison.Ordinal),

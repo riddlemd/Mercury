@@ -4,6 +4,7 @@
 @inject ShellLayoutStore Layout
 @inject UsageMonitor Usage
 @inject GatewayPool Pool
+@inject ChatWindows Windows
 @inject IJSRuntime JS
 
 @* Spans the whole window, under the panel and the chat. The gauges are the active chat's (the plan limits its
@@ -14,9 +15,17 @@
     {
       @if (id == FooterItems.Machine && _session is not null && MachineBadge.For(Pool.Find(_gateway), _profile) is { } machine)
       {
-        @* Which machine this chat is on, named as the chats panel's group header; first, it sits at the far left. *@
+        @* Which agent owns this chat and which machine it is on (named as the chats panel's group header); first, it
+           sits at the far left. The agent opens its Bot Chat, as its orb does on its card. *@
         <span @key="id" class="footer-item machine" data-sort-item="@id" data-sort-handle data-machine="@_gateway" title="@machine.Tooltip">
-          <span class="machine-dot @machine.State"></span>@machine.Name
+          @if (Pool.OwnerOf(new SessionRef(_profile, "", _gateway)) is { } owner)
+          {
+            <button class="footer-owner" data-sort-grab data-owner="@owner.Profile" title="@(_ownerNote ?? $"Open {owner.Label}'s Bot Chat")" disabled="@_ownerBusy" @onclick="() => OpenOwnerBotChat(owner)">
+              <span class="avatar owner-orb" style="--avatar: @owner.Color" aria-hidden="true">@owner.Initial</span><span class="owner-name">@owner.Label</span>
+            </button>
+            <span class="owner-sep" aria-hidden="true">·</span>
+          }
+          <span class="machine-dot @machine.State"></span><span class="machine-name">@machine.Name</span>
         </span>
       }
       else if (id == FooterItems.Context && _meter?.ContextPercent is { } pct)
@@ -142,6 +151,8 @@
     private SessionMeter? _meter;
     private string _profile = "";
     private string _gateway = GatewayRegistry.LocalId;
+    private bool _ownerBusy;
+    private string? _ownerNote;
     private bool _menu;
     private bool _contextPanel;
     private bool _turnLive;
@@ -168,6 +179,22 @@
         _clock = new Timer(_ => { if (_meter?.CacheSecondsLeft(DateTimeOffset.Now) > 0) InvokeAsync(StateHasChanged); }, null, 1000, 1000);
         // Once a minute: the limits' "resets in" moves, and a read older than five minutes is renewed.
         _minute = new Timer(_ => { _ = Usage.RefreshAsync(_gateway); InvokeAsync(StateHasChanged); }, null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
+    }
+
+    // The owner's Bot Chat: the card's open path (focus its tab or window, else look it up and create it). Never sends.
+    private async Task OpenOwnerBotChat(ChatOwner owner)
+    {
+        var gateway = _gateway;
+        if (Pool.Find(gateway) is not { Chats.BotChats: { } client } host) { _ownerNote = "Not connected to that machine"; return; }
+        _ownerBusy = true;
+        _ownerNote = null;
+        try
+        {
+            var hint = host.Chats?.Catalog?.Find(owner.Profile)?.Profile.BotChat;
+            await new BotChatOpener(client, Tabs, Windows.TryFocus, Hub.ReloadAsync).OpenAsync(gateway, owner.Profile, hint);
+        }
+        catch (Exception e) when (e is not OperationCanceledException) { _ownerNote = e.Message; }
+        finally { _ownerBusy = false; await InvokeAsync(StateHasChanged); }
     }
 
     private void OnTabs() => InvokeAsync(() => { if (Bind()) StateHasChanged(); });

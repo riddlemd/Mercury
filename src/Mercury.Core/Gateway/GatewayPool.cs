@@ -64,6 +64,11 @@ public sealed class GatewayPool : IAsyncDisposable
     /// <summary>The display name of the chat's agent (its card label), else the profile name before the agent list loads.</summary>
     public string AgentLabel(Tabs.SessionRef chat) => ChatsFor(chat.Gateway)?.Catalog?.Find(chat.Profile)?.Profile?.Label ?? chat.Profile;
 
+    /// <summary>The agent <paramref name="chat"/> belongs to, from its machine's last roster (kept while the machine is offline).</summary>
+    public Sessions.ChatOwner? OwnerOf(Tabs.SessionRef? chat) =>
+        chat is null || Find(chat.Gateway) is not { } host ? null
+            : Sessions.ChatOwner.Resolve(chat, host.Chats?.Catalog?.Profiles.Select(p => p.Profile).ToList(), host.Label, !host.IsLocal);
+
     /// <summary>Raised on any thread when a remote's connection or chat list changes.</summary>
     public event Action? Changed;
 
