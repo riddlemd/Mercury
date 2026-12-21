@@ -19,6 +19,80 @@ public class BoardConfigTests
 
     // ---- reading ----
 
+    [Theory]
+    [InlineData("tasks.example.com", "https://tasks.example.com")]
+    [InlineData("  tasks.example.com:3456/  ", "https://tasks.example.com:3456")]
+    [InlineData("http://10.0.0.5:3456", "http://10.0.0.5:3456")]
+    [InlineData("https://tasks.example.com/", "https://tasks.example.com")]
+    [InlineData("", "")]
+    public void Given_an_address_with_or_without_a_scheme_When_cleaned_Then_it_gets_https_only_when_it_had_none(string typed, string expected)
+    {
+        // When
+        var cleaned = BoardConfig.CleanUrl(typed);
+
+        // Then
+        Assert.Equal(expected, cleaned);
+    }
+
+    [Fact]
+    public void Given_valid_fields_When_checked_Then_no_field_has_an_error()
+    {
+        // When
+        var errors = BoardConfig.Check(BoardKind.Vikunja, "tasks.example.com", "12", "2");
+
+        // Then
+        Assert.Equal((null, null, null), (errors.Url, errors.Project, errors.Every));
+        Assert.False(errors.Any);
+    }
+
+    [Fact]
+    public void Given_no_address_When_checked_Then_only_the_address_has_an_error()
+    {
+        // When
+        var errors = BoardConfig.Check(BoardKind.Vikunja, "  ", "", "2");
+
+        // Then
+        Assert.NotNull(errors.Url);
+        Assert.Equal((null, null), (errors.Project, errors.Every));
+        Assert.True(errors.Any);
+    }
+
+    [Fact]
+    public void Given_a_project_name_instead_of_an_id_When_checked_Then_only_the_project_has_an_error()
+    {
+        // When
+        var errors = BoardConfig.Check(BoardKind.Vikunja, "https://tasks.example.com", "kHost", "2");
+
+        // Then
+        Assert.NotNull(errors.Project);
+        Assert.Equal((null, null), (errors.Url, errors.Every));
+        Assert.True(errors.Any);
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("1441")]
+    [InlineData("two")]
+    public void Given_an_interval_out_of_range_When_checked_Then_only_the_interval_has_an_error(string every)
+    {
+        // When
+        var errors = BoardConfig.Check(BoardKind.Vikunja, "https://tasks.example.com", "", every);
+
+        // Then
+        Assert.NotNull(errors.Every);
+        Assert.Equal((null, null), (errors.Url, errors.Project));
+    }
+
+    [Fact]
+    public void Given_no_board_kind_When_checked_Then_nothing_is_an_error()
+    {
+        // When
+        var errors = BoardConfig.Check(BoardKind.None, "", "kHost", "zero");
+
+        // Then
+        Assert.False(errors.Any);
+    }
+
     [Fact]
     public void Given_a_file_without_a_task_board_When_parsed_Then_the_board_is_none()
     {

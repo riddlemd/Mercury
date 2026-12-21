@@ -22,15 +22,15 @@
     {
       <div class="setting-row"><div class="setting-main">
         <div class="setting-text"><span class="setting-label">Address</span><span class="setting-note">The board's web address, e.g. https://tasks.example.com</span></div>
-        <div class="setting-control"><input class="setting-text-input wide" data-field="board-url" aria-label="Board address" spellcheck="false" @bind="_url" @bind:event="oninput" /></div>
+        <div class="setting-control board-field"><input class="setting-text-input wide @(Errors.Url is null ? "" : "invalid")" data-field="board-url" aria-label="Board address" spellcheck="false" @bind="_url" @bind:event="oninput" />@if (Errors.Url is { } urlError) { <span class="board-field-error" data-board-error="url">@urlError</span> }</div>
       </div></div>
       <div class="setting-row"><div class="setting-main">
         <div class="setting-text"><span class="setting-label">Project</span><span class="setting-note">A project id (number) to watch only that project. Empty watches every project.</span></div>
-        <div class="setting-control"><input class="setting-text-input" data-field="board-project" inputmode="numeric" aria-label="Project" @bind="_project" @bind:event="oninput" /></div>
+        <div class="setting-control board-field"><input class="setting-text-input @(Errors.Project is null ? "" : "invalid")" data-field="board-project" inputmode="numeric" aria-label="Project" @bind="_project" @bind:event="oninput" />@if (Errors.Project is { } projectError) { <span class="board-field-error" data-board-error="project">@projectError</span> }</div>
       </div></div>
       <div class="setting-row"><div class="setting-main">
         <div class="setting-text"><span class="setting-label">Check every</span><span class="setting-note">Minutes between checks (1 to 1440). A quiet check costs no model tokens.</span></div>
-        <div class="setting-control"><span class="board-every"><input class="setting-text-input narrow" data-field="board-every" inputmode="numeric" aria-label="Check every (minutes)" @bind="_every" @bind:event="oninput" /><span class="muted">min</span></span></div>
+        <div class="setting-control board-field"><span class="board-every"><input class="setting-text-input narrow @(Errors.Every is null ? "" : "invalid")" data-field="board-every" inputmode="numeric" aria-label="Check every (minutes)" @bind="_every" @bind:event="oninput" /><span class="muted">min</span></span>@if (Errors.Every is { } everyError) { <span class="board-field-error" data-board-error="every">@everyError</span> }</div>
       </div></div>
       <div class="setting-row below"><div class="setting-main">
         <div class="setting-text"><span class="setting-label">Members' board usernames</span><span class="setting-note">Each member's own account on the board: its tasks are the ones assigned to that user.</span></div>
@@ -46,8 +46,7 @@
       </div>
     }
     <div class="gs-actions">
-      <button class="btn primary" type="button" data-action="save-board" disabled="@(!Dirty || Invalid is not null)" title="@(Invalid ?? "Saves the board in the group")" @onclick="SaveAsync">Save board</button>
-      @if (Dirty && Invalid is { } why) { <span class="muted" data-board-invalid>@why</span> }
+      <button class="btn primary" type="button" data-action="save-board" disabled="@(!Dirty || Errors.Any)" title="@(Errors.Any ? "Fix the field marked in red first" : !Dirty ? "Nothing to save" : "Saves the board in the group")" @onclick="SaveAsync">Save board</button>
       @if (_msg is { } boardMsg) { <span class="gs-msg @(_failed ? "bad" : "ok")" role="status" data-gs-msg="board">@boardMsg</span> }
     </div>
   </div>
@@ -167,12 +166,7 @@
 
     private bool Dirty => !Draft.Normalized().Same(Saved);
 
-    private string? Invalid =>
-        _kind == BoardKind.None ? null
-        : !Uri.TryCreate(BoardConfig.CleanUrl(_url), UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https") ? "Enter the board's address (https://…)."
-        : BoardConfig.ParseEvery(_every) is null ? "Check every: whole minutes from 1 to 1440."
-        : _project.Trim() is { Length: > 0 } p && !p.All(char.IsAsciiDigit) ? "Project: a number (the project's id), or empty."
-        : null;
+    private BoardFieldErrors Errors => BoardConfig.Check(_kind, _url, _project, _every);
 
     protected override void OnInitialized() => Groups.Changed += OnChanged;
 

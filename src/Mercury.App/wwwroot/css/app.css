@@ -1749,3 +1749,7 @@ span.group-repo { color: var(--muted-foreground); }
 .board-status.failing, .board-status.unknown { color: var(--destructive); }
 .board-status.outdated, .board-status.paused { color: var(--warning); }
 .board-confirm-agent { margin-top: 4px; }
+.board-field { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.board-field .setting-text-input.invalid { border-color: var(--destructive, #e5484d); }
+.board-field-error { color: var(--destructive, #e5484d); font-size: 12px; text-align: right; max-width: 320px; }
+.gs-actions .btn:disabled { opacity: .5; cursor: default; }
