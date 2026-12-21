@@ -75,6 +75,8 @@ services.AddSingleton(sp => new Mercury.Core.CommandCenter.CommandPaletteState(
 services.AddSingleton(sp => new ChatWindows(sp, tabs, sp.GetRequiredService<ChatHub>(), options.Headless));
 // Collaboration groups (docs/collab-groups.md): the groups folder is a setting in layout.json; empty keeps the feature off.
 services.AddSingleton(sp => new GroupsService(sp.GetRequiredService<GatewayPool>(), layout, tabs, sp.GetRequiredService<ChatHub>(), sp.GetRequiredService<ChatWindows>()));
+// A self-check's group store sees no real machine (it never reads, let alone writes, a real store); its steps use in-memory machines.
+if (options.SelfCheck) GroupStoreService.CheckMachines = () => [];
 // Peer links between a group's machines (docs/peer-links-protocol.md): read when a group's Connections section shows.
 services.AddSingleton(sp => new GroupConnectionsService(sp.GetRequiredService<GatewayPool>(), layout));
 var provider = services.BuildServiceProvider();

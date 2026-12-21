@@ -1679,6 +1679,30 @@ span.group-repo { color: var(--muted-foreground); }
 .th-collapsed:hover, .th-collapse:hover { color: var(--foreground); }
 .th-link { color: var(--primary); }
 
+/* ---- Group store ---- */
+.gstore-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; margin: 4px 0 0; font-size: 12px; color: var(--muted-foreground); }
+.gstore-line b { color: var(--foreground); font-weight: 600; }
+.gstore-line.legacy { font-style: italic; }
+.gstore-sep { opacity: .6; }
+.gstore-banner { display: flex; align-items: center; gap: 10px; margin: 8px 0 0; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 12.5px; }
+.gstore-banner > span { flex: 1; min-width: 0; }
+.gstore-banner.readonly { border-color: color-mix(in srgb, var(--warning) 45%, var(--border)); background: color-mix(in srgb, var(--warning) 9%, transparent); }
+.gstore-banner.split, .gstore-banner.conflict { border-color: color-mix(in srgb, var(--destructive) 45%, var(--border)); background: color-mix(in srgb, var(--destructive) 8%, transparent); }
+.group-settings > .gstore-line, .group-settings > .gstore-banner { margin-left: 16px; margin-right: 16px; }
+.group-legacy { flex: none; padding: 0 6px; border: 1px solid var(--border); border-radius: 999px; font-size: 10px; color: var(--muted-foreground); white-space: nowrap; }
+.gstore-activity { list-style: none; margin: 0; padding: 0; }
+.gstore-activity li { display: grid; grid-template-columns: 84px 1fr auto; gap: 10px; padding: 6px 0; border-top: 1px solid var(--border); font-size: 12.5px; }
+.gstore-activity li:first-child { border-top: 0; }
+.gstore-act-when { color: var(--muted-foreground); white-space: nowrap; }
+.gstore-act-who { font-size: 11.5px; white-space: nowrap; }
+.gstore-status { display: flex; flex-direction: column; gap: 8px; }
+.gstore-machines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+.gstore-machines li { display: flex; align-items: center; gap: 8px; }
+.gstore-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted-foreground); flex: none; }
+.gstore-dot.ok { background: var(--success); }
+.gstore-dot.none { background: transparent; border: 1px solid var(--muted-foreground); }
+.gstore-dot.error { background: var(--destructive); }
+.gstore-status code, .gs-confirm code { font-size: 11.5px; word-break: break-all; }
 /* ---- Chatter tracker ---- */
 .th-kind { display: inline-flex; align-items: center; padding: 0 7px; border: 1px solid var(--border); border-radius: 6px; font-size: 10.5px; line-height: 17px; color: var(--muted-foreground); cursor: help; }
 .th-kind.k-req { border-color: color-mix(in srgb, var(--primary) 45%, transparent); color: var(--primary); }

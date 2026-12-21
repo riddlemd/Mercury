@@ -10,7 +10,8 @@
    machine and chat menus; which rows show comes from Core's GroupActions. Plain actions only: nothing here deletes. *@
 @if (Target is { } target)
 {
-  var items = GroupActions.Items(Context(target));
+  @* A store group has no file on this Mac: Open group file / Reveal in Finder are left out. *@
+  var items = GroupActions.Items(Context(target)).Where(i => !(Groups.IsStoreGroup(target.Key) && i.Action is GroupAction.OpenFile or GroupAction.Reveal)).ToList();
   <div class="chat-actions-menu group-actions-menu" data-popup-open="" role="menu" aria-label="@(target.Entry.Name) actions"
        style="left: @(X)px; top: @(Y)px" @ref="_el">
     <button class="popup-close" data-popup-close hidden @onclick="Cancel"></button>

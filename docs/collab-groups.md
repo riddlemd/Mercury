@@ -372,6 +372,79 @@ Rows reorder by dragging (the machines'/agents' mechanism and threshold); the or
 the row menu: Open, Group settings, Members, Connections, Rules, Group options, Add member…, Link machines… (only when
 something is unlinked), Open group file, Reveal in Finder, Move up / Move down, New group…. Nothing destructive.
 
+## Group store (on the Hermes machines)
+
+The groups folder was a shared folder (a synced cloud drive) that every Mercury had to point at; two Mercury instances
+could each hold a competing copy. The **group store** keeps each group ON the Hermes machines themselves, reached through
+each machine's dashboard file API with the connection Mercury already has (no Hermes patch, no shared folder, no extra
+service). Every Mercury that reaches the same machines sees the same groups, once. Routes: `docs/group-store-protocol.md`.
+
+**Layout**, under each machine's root Hermes home (the shortest profile path in `GET /api/profiles`; backslashes on Windows):
+
+```
+<home>/mercury/groups/<id>/group.md        the group file (same format, front matter gains id: and home:)
+<home>/mercury/groups/<id>/meta.json       {id, rev, updated_by:{instance_id, instance_name}, updated_at,
+                                            stamp_of_group_md, boards:{<profile@machine>: <section hash>},
+                                            home_since_rev, imported_from?}
+<home>/mercury/groups/<id>/activity.jsonl  one JSON line per action {at, instance, action, detail} (home only, newest 400)
+<home>/mercury/groups/<id>/lease.json      reserved (not used yet)
+<home>/mercury/settings.json               {rev, updated_by, updated_at, collab:{…}}: the shared Collab defaults
+```
+
+`id` is the name's slug plus 6 random hex digits (`riftway-3fa9c1`), so two instances never collide. `home:` names the
+machine as group files name machines (a remote's label, this Mac's short host name). The **instance identity** is a guid
+kept in `layout.json` (`InstanceId`) and a name, `Mercury on <this machine>` (`InstanceName`, blank = that default).
+
+**Home and mirrors.** Each group has one home (default: the leader member's machine, else the first member's, else this
+Mac). A write is compare-and-swap against what this Mercury read: stat the home `group.md` (its Hermes `stamp`) and read
+`meta.json` (its `rev`); if either moved, the write is refused with `Changed by <instance> <when>: reload` (an edit on the
+home outside Mercury says so instead) and nothing is overwritten; the group's header shows the notice with **Reload**.
+Otherwise `group.md` is written, every other member machine that answers gets the same `group.md` + `meta.json` (a
+mirror; the folder is made first, `mkdir` makes parents), and the home's `meta.json` is written last with `rev + 1`. Hermes
+has no atomic compare-and-swap: the window between the stat and the write is small but real (documented, not hidden).
+A mirror whose `rev` is below the home's is stale and is brought up to date on the next sync (no new revision). An edit
+made straight in the home's `group.md` (the home member's bot updating its section) shows as a stamp that no longer
+matches `stamp_of_group_md`; the next sync copies it to the mirrors as a new revision.
+
+**Board sections.** Each member's bot edits only its own `### <name>` section under `## Board`, in the copy on ITS OWN
+machine. On every sync and before every write, Mercury reads each member's mirror and takes that member's section when its
+hash differs from the one `meta.boards` recorded when Mercury last put a copy on that machine (and from the home's); nothing
+else of a mirror is ever taken. Hashes, not timestamps: the machines' clocks differ. A machine whose copy failed keeps its
+old hash, so its stale text is never mistaken for its bot's edit; a member with no recorded hash is left alone.
+`BoardMerge.Merge` is pure and tested. The rules pushed to a store group's members end with one line per member:
+``Your board is `<group.md path on your machine>` (on your own machine). Edit only your own section there (`### <name>`)…``.
+
+**Sync.** Every 15 s (and ~1.5 s after a machine connects) Mercury lists `<home>/mercury/groups` on every connected machine,
+stats each `group.md`/`meta.json` and reads text only when a stamp moved. Copies are unioned by id: a group on three
+machines is listed once. Settings › Collab Groups › Group store shows each machine as `store ok · N groups`, `no store yet`,
+`offline` or the error.
+
+**Home offline, failover, split brain.** When the home doesn't answer, the freshest copy (highest rev) is shown read-only
+with `Home (<machine>) offline: read-only…` and **Choose a new home…**. Group settings › General › Home machine › **Make
+home…** (behind a confirm) writes the freshest copy (with members' own board sections) to the chosen machine with `home:`
+set and a revision above every copy's (`home_since_rev` = that revision), then mirrors it. The old home, when back, holds a
+lower revision that predates the move: it is a stale mirror and is overwritten on the next sync. Two copies that each claim
+to be home (each on the machine its `home:` names) with the losing one edited after the move are a split brain: the higher
+revision wins, a tie goes to the lower `instance_id`; a banner names both and the loser is never overwritten by an ordinary
+write, only by **Make home** (the person settles it).
+
+**Activity.** Writes (settings, rules, options, tags, members, board merges, make-home, import), rules pushes (who got
+them), peer links/unlinks and sends from the group (to whom, first line) are appended to the home's `activity.jsonl` (a
+read-modify-write that starts over when the file's stamp moved, so two instances' lines both stay). Group settings ›
+**Activity** lists it newest first.
+
+**Shared Collab settings.** `settings.json` sits on every machine that holds a store; the highest `rev` wins. A Collab
+setting changed here is saved as `rev + 1` to every store machine, refused when a copy moved past the revision this Mercury
+last read. Machines without a store are never written.
+
+**Import (migration).** Settings › Collab Groups › Group store › **Import from folder…** reads the groups folder (the old
+setting stays as is) and shows a confirm listing, per group, its new id, its home and every file it would write on every
+machine; groups already imported, unreadable or whose home is offline are listed as skipped. Import writes the home
+(`rev 1`, `imported_from: <file key>`) then the mirrors. The old folder's files are never changed. Until a group is
+imported it is still listed from the folder, marked **Legacy folder** (panel row and group header); afterwards the store
+copy replaces it under the same key, so its open tab, panel order and the `collab-group:<key>` block in the members'
+instructions carry over. Folder groups stay editable in place until imported (making them read-only would strand them).
+
 ## Where the code is
 
 New: `GroupOptions.cs` (options, rules block), `GroupTemplates.cs`, `CollabDefaults.cs`, `RulesPush.cs` (SOUL blocks,
@@ -393,3 +466,9 @@ Peer links: `Mercury.Core/Peers/` (`PeerModel.cs` names and settings, `PeerPlann
 `PeerStateReader.cs` reads + the HTTP probe, `PeerMachineApi.cs` dashboard routes, `PeerLinkExecutor.cs` link / unlink /
 test, `PeerConfigText.cs` raw config edit, `MemoryPeerMachine.cs` memory machines for tests and the self-check);
 `Mercury.App/GroupConnectionsService.cs` and `GroupConnections.razor`.
+Group store: `Mercury.Core/Groups/Store/` (`MachineFiles.cs` `IMachineFiles` + `RestMachineFiles`, `MemoryMachineFiles.cs`,
+`StorePaths.cs`, `StoreMeta.cs` meta + instance identity, `BoardMerge.cs`, `ActivityLog.cs`, `SharedSettings.cs`,
+`StoreRules.cs` board line, `HermesGroupStore.cs` discovery/resolution/CAS writes/make-home/import),
+`GroupFileEditor.Store.cs` (`id:`/`home:`); App: `GroupStoreService.cs` (machines, sync loop, shared settings),
+`GroupsService.Store.cs` (the seam), `GroupStoreLine.razor`, `GroupStoreSettings.razor`, `GroupStoreStatus.razor`,
+`SelfCheckStore.cs`.

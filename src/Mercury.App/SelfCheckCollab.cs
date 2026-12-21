@@ -434,7 +434,7 @@ internal static class SelfCheckCollab
         await Q(Click("[data-area=collab-groups]"), null, 1).ConfigureAwait(false);
         var rows = await Q("[...document.querySelectorAll('.settings-area[data-area=collab-groups] [data-row]')].map(r => r.dataset.row).join(',')", v => v.Contains("collab-peer-bind", StringComparison.Ordinal), 100).ConfigureAwait(false);
         var inInterface = await Q("document.querySelector('[data-row=groups-folder]') ? 'there' : ''", null, 1).ConfigureAwait(false);
-        check(rows.StartsWith("groups-folder,new-group,collab-rules-template,collab-identity,collab-handoff", StringComparison.Ordinal) && rows.EndsWith("collab-peer-bind,collab-peer-restart", StringComparison.Ordinal),
+        check(rows.StartsWith("groups-folder,new-group,group-store,collab-rules-template,collab-identity,collab-handoff", StringComparison.Ordinal) && rows.EndsWith("collab-peer-bind,collab-peer-restart", StringComparison.Ordinal),
             $"Settings has a Collab Groups area with the groups folder and the defaults ('{rows}')");
         var bind = await Q("document.querySelector('[data-row=collab-peer-bind] select')?.value ?? ''", v => v.Length > 0, 50).ConfigureAwait(false);
         var template = await Q("document.querySelector('[data-template] textarea')?.value ?? ''", v => v.Length > 0, 50).ConfigureAwait(false);

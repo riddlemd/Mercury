@@ -75,6 +75,12 @@ public sealed record ShellLayout
     /// <summary>The person's collaboration-group defaults (Settings › Collab Groups).</summary>
     public Groups.CollabDefaults Collab { get; init; } = new();
 
+    /// <summary>This Mercury's lasting id in the group store (a guid made on first need; see <see cref="Groups.Store.InstanceIdentity"/>).</summary>
+    public string InstanceId { get; init; } = "";
+
+    /// <summary>The name other Mercury instances see for this one; blank means <c>Mercury on &lt;this machine&gt;</c>.</summary>
+    public string InstanceName { get; init; } = "";
+
     /// <summary>The list name of the chats panel's Collab Groups rows (a drag saves under it).</summary>
     public const string GroupsList = "groups";
 

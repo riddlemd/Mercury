@@ -128,7 +128,8 @@
     private IReadOnlyList<AgentRow> Available => Directory is null ? [] :
         [.. Directory.Agents.Where(a => !State.Members.Any(v => v.HostId == _hostId && v.Member.Profile.Equals(a.Name, StringComparison.OrdinalIgnoreCase)))];
 
-    private string Rules => GroupMembership.Rules(State.Entry.Group?.Body ?? "");
+    // A store group's rules also tell the member where its board is on its own machine.
+    private string RulesFor(string memberName) => Groups.RulesForMember(State, _hostId, memberName);
 
     protected override void OnInitialized()
     {
@@ -188,7 +189,7 @@
         if (!_nameTouched) _name = Groups.Defaults.AgentName(State.Key, machine);
         if (!_cloneTouched) _clone = GroupMembership.CloneSource(State.Members.Select(v => (v.HostId, v.ProfileName)), host.Id, names, Groups.Defaults.CloneFrom);
         _ = SuggestAsync(host.Id);
-        if (!_soulTouched) _soul = GroupMembership.Soul(State.Entry.Name, State.Key, machine, Rules, Groups.Defaults.Identity);
+        if (!_soulTouched) _soul = GroupMembership.Soul(State.Entry.Name, State.Key, machine, RulesFor(_name), Groups.Defaults.Identity);
     }
 
     // The tags the machine's own report supports (this Mac from the runtime, a remote from its gateway's system stats), offered as chips.
@@ -224,7 +225,7 @@
                 CreateNew: true, _clone.Length == 0 ? null : _clone, label, _soul, null, Groups.Defaults.LeaderIfFirst);
         }
         if (Available.FirstOrDefault(a => a.Name == _existing) is not { } agent) return null;
-        var rules = Rules;
+        var rules = RulesFor(agent.Label);
         return new AddMemberRequest(State.Key, entry.Path, entry.Name, host.Id, host.Label, machine, agent.Name, agent.Label, _tags,
             CreateNew: false, null, null, null, _addRules && rules.Length > 0 ? rules : null, Groups.Defaults.LeaderIfFirst);
     }

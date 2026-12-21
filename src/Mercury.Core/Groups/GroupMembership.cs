@@ -121,6 +121,9 @@ public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents
 
     public AddMemberRequest Request { get; } = request;
 
+    /// <summary>The group's text when it is a store group (null: the file at <see cref="AddMemberRequest.GroupPath"/>).</summary>
+    public IGroupText? Text { get; init; }
+
     public CreationState State { get; private set; }
 
     public string Step { get; private set; } = "Checking the group file…";
@@ -157,9 +160,9 @@ public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents
         try
         {
             // Would the file take this member? Nothing is created or saved for one it refuses.
-            GroupFileEditor.AddMember(File.ReadAllText(Request.GroupPath), member);
+            GroupFileEditor.AddMember(Text is { } store ? await store.ReadAsync(_stop.Token).ConfigureAwait(false) : File.ReadAllText(Request.GroupPath), member);
         }
-        catch (Exception e) when (e is GroupEditException or IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is GroupEditException or IOException or UnauthorizedAccessException or Store.MachineFilesException)
         {
             Finish(CreationState.Failed, e is GroupEditException ? e.Message : $"Couldn't read the group file: {e.Message}");
             return;
@@ -205,7 +208,12 @@ public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents
         Set("Adding to the group file…", $"Writing {member.Name} into {Request.GroupName}.");
         try
         {
-            GroupFileWriter.Edit(Request.GroupPath, text => GroupFileEditor.AddMember(text, member, leaderIfFirst: Request.LeaderIfFirst));
+            if (Text is { } store)
+            {
+                if (await store.EditAsync(text => GroupFileEditor.AddMember(text, member, leaderIfFirst: Request.LeaderIfFirst), "add-member", $"Added {member.Name} ({member.Profile} on {member.Machine})").ConfigureAwait(false) is { } refused)
+                    throw new GroupEditException(refused);
+            }
+            else GroupFileWriter.Edit(Request.GroupPath, text => GroupFileEditor.AddMember(text, member, leaderIfFirst: Request.LeaderIfFirst));
         }
         catch (GroupEditException e)
         {

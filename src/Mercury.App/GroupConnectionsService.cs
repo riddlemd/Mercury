@@ -228,7 +228,11 @@ public sealed class GroupConnectionsService
             Set(group.Key, s => s with { Run = [.. steps] });
         }, ct).ConfigureAwait(false);
         Set(group.Key, s => s with { Run = result.Steps, Result = result, Plan = result.Verified ?? s.Plan, Problem = result.Problem });
+        Activity?.Invoke(group.Key, "link", result.Problem is null ? "Linked the group's machines" : $"Linking stopped: {result.Problem}");
     }
+
+    /// <summary>A link or unlink ran for a group (key, action, detail): the group store's activity log records it.</summary>
+    public static event Action<string, string, string>? Activity;
 
     public async Task UnlinkAsync(GroupState group, string from, string to, CancellationToken ct = default)
     {
@@ -241,6 +245,7 @@ public sealed class GroupConnectionsService
             Plan = result.Verified ?? s.Plan, Problem = result.Problem,
             Tests = s.Tests.Where(t => t.Key != ConnectionsState.LinkKey(from, to)).ToDictionary(),
         });
+        Activity?.Invoke(group.Key, "unlink", result.Problem is null ? $"Unlinked {from} → {to}" : $"Unlinking {from} → {to} stopped: {result.Problem}");
     }
 
     /// <summary>Tests one direction; a refused key marks it so the plan stores the key again.</summary>

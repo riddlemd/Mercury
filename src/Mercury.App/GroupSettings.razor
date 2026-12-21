@@ -12,9 +12,10 @@
     <button class="btn quiet" type="button" data-action="settings-back" @onclick="OnBack">‹ Back to @State.Entry.Name</button>
     <h2>Group settings</h2>
   </header>
+  <GroupStoreLine Key="@State.Key" OnMakeHome='() => SectionChanged.InvokeAsync("general")' />
   <div class="settings-shell group-settings-shell">
     <nav class="settings-rail" aria-label="Group settings sections">
-      @foreach (var (key, title, icon) in Sections)
+      @foreach (var (key, title, icon) in ShownSections)
       {
         <button type="button" class="settings-area-btn" data-gs-section="@key" aria-current="@(key == Section ? "true" : null)" @onclick="() => SectionChanged.InvokeAsync(key)">
           <SettingsIcon Name="@icon" /><span class="settings-area-name">@title</span>
@@ -33,6 +34,11 @@
       {
         <h3 class="settings-area-title">Connections</h3>
         <GroupConnections Group="State" />
+      }
+      else if (Section == "activity" && Groups.IsStoreGroup(State.Key))
+      {
+        <h3 class="settings-area-title">Activity</h3>
+        <GroupStoreSettings State="State" Mode="activity" />
       }
       else if (Section == "members")
       {
@@ -223,6 +229,12 @@
             </div>
           </div>
         </section>
+        @if (Groups.IsStoreGroup(State.Key))
+        {
+          <GroupStoreSettings State="State" Mode="general" />
+        }
+        else
+        {
         <section class="settings-card" data-gs-panel="file">
           <header class="settings-card-head"><h3>The file</h3></header>
           <div class="settings-card-body">
@@ -236,6 +248,7 @@
             @if (_fileProblem is { } fp) { <p class="group-problem" role="alert">@fp</p> }
           </div>
         </section>
+        }
       }
     </div>
   </div>
@@ -253,6 +266,10 @@
         ("general", "General", "layout"), ("members", "Members", "user"), ("connections", "Connections", "server"),
         ("rules", "Rules", "doc"), ("options", "Group options", "sliders"),
     ];
+
+    // A store group also has its Activity (the folder's groups keep no log).
+    private IEnumerable<(string Key, string Title, string Icon)> ShownSections =>
+        Groups.IsStoreGroup(State.Key) ? [.. Sections, ("activity", "Activity", "clock")] : Sections;
 
     private string _name = "", _goal = "", _repo = "", _rules = "";
     private GroupOptions _opts = GroupOptions.None;
@@ -290,10 +307,10 @@
         return [];
     }
 
-    // Writes the member's tags into the group file at once: its own lines only.
-    private void SaveTags(MemberView view, IReadOnlyList<string> tags)
+    // Writes the member's tags into the group at once: its own lines only (a store group through its home).
+    private async Task SaveTags(MemberView view, IReadOnlyList<string> tags)
     {
-        var err = Groups.SetMemberTags(State.Key, view, tags);
+        var err = await Groups.SetMemberTagsAsync(State.Key, view, tags);
         (_tagProblem, _tagMember) = (err, err is null ? null : MemberKey(view));
         if (err is not null) _tagNonce++;
     }
@@ -348,15 +365,15 @@
         return Connections.MemberLinked(State.Key, view) ? "Linked to the other machines" : "Not linked to every other machine";
     }
 
-    private void SaveGeneral()
+    private async Task SaveGeneral()
     {
-        var err = Groups.SaveHeader(State.Key, _name, _goal, _repo);
+        var err = await Groups.SaveHeaderAsync(State.Key, _name, _goal, _repo);
         (_generalMsg, _generalFailed) = (err ?? "Saved.", err is not null);
     }
 
-    private void SaveRules()
+    private async Task SaveRules()
     {
-        var err = Groups.SaveRules(State.Key, _rules);
+        var err = await Groups.SaveRulesAsync(State.Key, _rules);
         (_rulesMsg, _rulesFailed) = (err ?? "Saved. Members' instructions are updated from Update members' instructions.", err is not null);
     }
 
@@ -373,15 +390,15 @@
         _optionsMsg = null;
     }
 
-    private void SaveOptions()
+    private async Task SaveOptions()
     {
-        var err = Groups.SaveOptions(State.Key, _opts);
+        var err = await Groups.SaveOptionsAsync(State.Key, _opts);
         (_optionsMsg, _optionsFailed) = (err ?? "Saved.", err is not null);
     }
 
-    private void Remove(MemberView view)
+    private async Task Remove(MemberView view)
     {
-        _removeProblem = Groups.RemoveMember(State.Key, view);
+        _removeProblem = await Groups.RemoveMemberAsync(State.Key, view);
         _removing = null;
     }
 

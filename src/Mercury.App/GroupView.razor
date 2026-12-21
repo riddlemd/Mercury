@@ -20,7 +20,7 @@ else if (state.Entry.Group is not { } group)
     <div class="group-scroll">
       <header class="group-header"><h2>@state.Entry.Name</h2></header>
       <p class="group-problem" role="alert">@state.Entry.Error</p>
-      <button class="btn" data-action="edit-group-file" @onclick="() => EditFile(state.Entry.Path)">Edit file</button>
+      @if (!Groups.IsStoreGroup(state.Key)) { <button class="btn" data-action="edit-group-file" @onclick="() => EditFile(state.Entry.Path)">Edit file</button> }
       @if (_fileProblem is { } problem) { <p class="group-problem">@problem</p> }
     </div>
   </div>
@@ -57,6 +57,7 @@ else
           @if (RepoUrl(repo) is { } url) { <a class="group-repo ext-link" href="@url">@repo</a> }
           else { <span class="group-repo">@repo</span> }
         }
+        <GroupStoreLine Key="@Key" OnMakeHome='() => OpenSettings("general")' />
       </header>
 
       <section class="group-members" aria-label="Members">
@@ -90,7 +91,10 @@ else
       <section class="group-board" aria-label="Board">
         <div class="group-section-head">
           <h3>Board</h3>
-          <button class="btn quiet" data-action="edit-group-file" title="Opens the group's file in its default app" @onclick="() => EditFile(group.Path)">Edit file</button>
+          @if (!Groups.IsStoreGroup(state.Key))
+          {
+            <button class="btn quiet" data-action="edit-group-file" title="Opens the group's file in its default app" @onclick="() => EditFile(group.Path)">Edit file</button>
+          }
         </div>
         @if (_fileProblem is { } problem) { <p class="group-problem">@problem</p> }
         <div class="markdown group-board-body @(_boardAll || !LongBoard(group.Body) ? "" : "clamp")" data-board>@((MarkupString)MarkdownRenderer.ToHtml(group.Body))</div>

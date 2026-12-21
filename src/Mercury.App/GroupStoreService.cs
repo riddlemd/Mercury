@@ -1,0 +1,242 @@
+using Mercury.Core.Gateway;
+using Mercury.Core.Groups;
+using Mercury.Core.Groups.Store;
+using Mercury.Core.Peers;
+using Mercury.Core.Shell;
+
+namespace Mercury.App;
+
+/// <summary>
+/// The group store for the window: one <see cref="HermesGroupStore"/> over every machine Mercury is connected to (each one's
+/// dashboard file API through the REST client Mercury already holds), a sync loop (every <see cref="Interval"/>, and soon after a
+/// machine connects), the shared Collab settings, and this Mercury's identity. Store groups reach the rest of the app as
+/// <see cref="GroupEntry"/> rows with no local path. Rules: <c>docs/collab-groups.md</c> § Group store.
+/// </summary>
+public sealed class GroupStoreService : IDisposable
+{
+    private readonly GatewayPool _pool;
+    private readonly ShellLayoutStore _layout;
+    private readonly Lock _lock = new();
+    private readonly Dictionary<string, (IRestClient Client, RestMachineFiles Files)> _files = [];
+    private readonly CancellationTokenSource _stop = new();
+    private readonly SemaphoreSlim _nudge = new(0, 1);
+    private InstanceIdentity? _identity;
+    private int _settingsRev;
+    private CollabDefaults _syncedCollab;
+    private bool _applyingSettings;
+
+    /// <summary>How often the store is read again.</summary>
+    public static TimeSpan Interval { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>The self-check's machines (in memory); null uses the connected machines.</summary>
+    internal static Func<IReadOnlyList<StoreMachine>>? CheckMachines { get; set; }
+
+    /// <summary>The self-check pauses the loop so its own steps decide when a sync tick happens.</summary>
+    internal static bool Paused { get; set; }
+
+    public GroupStoreService(GatewayPool pool, ShellLayoutStore layout)
+    {
+        (_pool, _layout) = (pool, layout);
+        _syncedCollab = layout.Layout.Collab;
+        Engine = new HermesGroupStore(Machines, () => Identity);
+        Engine.Changed += () => Changed?.Invoke();
+        layout.Changed += OnLayout;
+        pool.Changed += Nudge;
+        _ = Task.Run(LoopAsync);
+    }
+
+    public HermesGroupStore Engine { get; }
+
+    /// <summary>Raised on any thread when a store group, a machine's store or a conflict changed.</summary>
+    public event Action? Changed;
+
+    /// <summary>This Mercury as the store names it: <c>Mercury on &lt;this Mac&gt;</c>, with a lasting id in <c>layout.json</c>.</summary>
+    public InstanceIdentity Identity
+    {
+        get
+        {
+            lock (_lock)
+                return _identity ??= InstanceIdentity.Ensure(_layout, GroupsService.LocalNames.Count > 0 ? GroupMembership.ShortHost(GroupsService.LocalNames[0]) : "this Mac");
+        }
+    }
+
+    public IReadOnlyList<StoreMachine> Machines()
+    {
+        if (CheckMachines is { } check) return check();
+        var list = new List<StoreMachine>();
+        foreach (var host in _pool.Hosts)
+        {
+            var rest = host.Chats?.Rest;
+            var online = rest is not null && host.Service?.State == GatewayState.Connected;
+            IMachineFiles files = rest is null ? new MemoryMachineFiles("/") { Offline = true } : FilesFor(host.Id, rest);
+            list.Add(new StoreMachine(host.Id, host.Label, GroupsService.FileMachine(host), host.IsLocal, online, files, host.IsLocal ? GroupsService.LocalNames : null));
+        }
+        return list;
+    }
+
+    // One files client per machine, made again when its REST client is (a reconnect).
+    private RestMachineFiles FilesFor(string hostId, IRestClient rest)
+    {
+        lock (_lock)
+        {
+            if (_files.TryGetValue(hostId, out var known) && ReferenceEquals(known.Client, rest)) return known.Files;
+            var files = new RestMachineFiles(rest);
+            _files[hostId] = (rest, files);
+            return files;
+        }
+    }
+
+    /// <summary>Reads the store now (and the shared settings).</summary>
+    public async Task RefreshAsync()
+    {
+        try
+        {
+            await Engine.RefreshAsync(_stop.Token).ConfigureAwait(false);
+            await SyncSettingsAsync().ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            PeerLog.Write("group-store", $"refresh failed: {e.GetType().Name}: {e.Message}");
+        }
+    }
+
+    private void Nudge()
+    {
+        try { _nudge.Release(); } catch (SemaphoreFullException) { }
+    }
+
+    private async Task LoopAsync()
+    {
+        while (!_stop.IsCancellationRequested)
+        {
+            if (!Paused) await RefreshAsync().ConfigureAwait(false);
+            try
+            {
+                // A machine connecting reads the store a moment later; otherwise every Interval.
+                if (await _nudge.WaitAsync(Interval, _stop.Token).ConfigureAwait(false)) await Task.Delay(1500, _stop.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { return; }
+        }
+    }
+
+    // ---- what the rest of the app sees ----
+
+    /// <summary>Each store group as a group entry (no local path: <see cref="GroupEntry.Path"/> is empty). An entry is kept (same
+    /// object) while its group's text is unchanged, so the groups service doesn't redraw on every sync tick.</summary>
+    public IReadOnlyList<GroupEntry> Entries
+    {
+        get
+        {
+            var groups = Engine.Groups;
+            lock (_lock)
+            {
+                var next = new Dictionary<string, (string Text, GroupEntry Entry)>();
+                foreach (var g in groups)
+                    next[g.Key] = _entries.TryGetValue(g.Key, out var known) && known.Text == g.Text ? known : (g.Text, new GroupEntry(g.Key, "", g.Group?.Name ?? g.Key, g.Group, g.Error));
+                _entries.Clear();
+                foreach (var (k, v) in next) _entries[k] = v;
+                return [.. groups.Select(g => next[g.Key].Entry)];
+            }
+        }
+    }
+
+    private readonly Dictionary<string, (string Text, GroupEntry Entry)> _entries = [];
+
+    public IReadOnlySet<string> ImportedKeys => Engine.ImportedKeys;
+
+    public StoreGroup? Find(string key) => Engine.Groups.FirstOrDefault(g => g.Key == key);
+
+    public bool IsStore(string key) => Find(key) is not null;
+
+    /// <summary>Writes an edit through the group's home. Returns why it was refused, or null.</summary>
+    public async Task<string?> EditAsync(string key, Func<string, string> edit, string action, string detail)
+    {
+        if (Find(key) is not { } g) return "This group is no longer in the store.";
+        var result = await Engine.EditAsync(g.Id, edit, action, detail, _stop.Token).ConfigureAwait(false);
+        PeerLog.Write(g.Home, $"store-write {g.Id} {action} {(result.Ok ? "ok" : "refused: " + result.Refusal)}");
+        return result.Refusal;
+    }
+
+    public StoreConflict? Conflict(string key) => Find(key) is { } g ? Engine.Conflict(g.Id) : null;
+
+    public Task ReloadAsync(string key) => Find(key) is { } g ? Engine.ReloadAsync(g.Id, _stop.Token) : RefreshAsync();
+
+    public async Task<string?> MakeHomeAsync(string key, string machineId)
+    {
+        if (Find(key) is not { } g) return "This group is no longer in the store.";
+        var result = await Engine.MakeHomeAsync(g.Id, machineId, _stop.Token).ConfigureAwait(false);
+        PeerLog.Write(machineId, $"store-make-home {g.Id} {(result.Ok ? "ok" : "refused: " + result.Refusal)}");
+        return result.Refusal;
+    }
+
+    public Task<IReadOnlyList<ActivityEntry>> ActivityAsync(string key) =>
+        Find(key) is { } g ? Engine.ActivityAsync(g.Id, _stop.Token) : Task.FromResult<IReadOnlyList<ActivityEntry>>([]);
+
+    /// <summary>Adds an activity line to a store group (nothing for a folder group, or when its home is offline).</summary>
+    public void Log(string key, string action, string detail)
+    {
+        if (Find(key) is not { } g) return;
+        _ = Task.Run(async () =>
+        {
+            if (await Engine.LogAsync(g.Id, action, detail, _stop.Token).ConfigureAwait(false) is { } why) PeerLog.Write(g.Home, $"store-activity {g.Id} {action} not logged: {why}");
+        });
+    }
+
+    /// <summary>The group's board file on a member's machine, or null when that machine's home isn't known yet.</summary>
+    public string? BoardPath(string key, string? hostId) => Find(key) is { } g && hostId is not null ? Engine.BoardPath(g.Id, hostId) : null;
+
+    /// <summary>A store group's text for the Add member run.</summary>
+    public IGroupText? TextOf(string key) => Find(key) is { } ? new StoreText(this, key) : null;
+
+    private sealed class StoreText(GroupStoreService service, string key) : IGroupText
+    {
+        public Task<string> ReadAsync(CancellationToken ct = default) =>
+            Task.FromResult(service.Find(key)?.Text ?? throw new MachineFilesException("this group is no longer in the store"));
+
+        public Task<string?> EditAsync(Func<string, string> edit, string action, string detail, CancellationToken ct = default) =>
+            service.EditAsync(key, edit, action, detail);
+    }
+
+    // ---- shared Collab settings ----
+
+    private async Task SyncSettingsAsync()
+    {
+        var read = await SharedSettings.LoadAsync(Machines(), _stop.Token).ConfigureAwait(false);
+        if (read.Best is not { } best || best.Rev <= _settingsRev) return;
+        _settingsRev = best.Rev;
+        if (best.Collab == _layout.Layout.Collab) { _syncedCollab = best.Collab; return; }
+        _applyingSettings = true;
+        try
+        {
+            _syncedCollab = best.Collab;
+            _layout.Update(l => l with { Collab = best.Collab });
+        }
+        finally { _applyingSettings = false; }
+        PeerLog.Write("group-store", $"collab settings rev {best.Rev} from {read.Machine}");
+    }
+
+    // A Collab setting the person changed here goes to every machine that holds a store (none: nothing is written).
+    private void OnLayout()
+    {
+        var collab = _layout.Layout.Collab;
+        if (_applyingSettings || collab == _syncedCollab) return;
+        _syncedCollab = collab;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var problem = await SharedSettings.SaveAsync(Machines(), collab, _settingsRev, Identity, DateTimeOffset.UtcNow, _stop.Token).ConfigureAwait(false);
+                if (problem is null) _settingsRev++;
+                else PeerLog.Write("group-store", $"collab settings not shared: {problem}");
+            }
+            catch (Exception e) when (e is not OperationCanceledException) { PeerLog.Write("group-store", $"collab settings not shared: {e.Message}"); }
+        });
+    }
+
+    public void Dispose()
+    {
+        _layout.Changed -= OnLayout;
+        _pool.Changed -= Nudge;
+        _stop.Cancel();
+    }
+}

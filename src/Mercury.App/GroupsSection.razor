@@ -36,6 +36,7 @@
              data-group="@group.Key" data-sort-item="@group.Key" data-sort-handle data-context-menu aria-haspopup="menu" title="@Tip(group)"
              @onclick="() => Open(group)" @onkeydown="e => Key(e, group)" @oncontextmenu="e => ShowMenu(group, e.ClientX, e.ClientY)" @oncontextmenu:preventDefault>
           <span class="group-name">@group.Entry.Name</span>
+          @if (Groups.IsLegacy(group.Key)) { <span class="group-legacy" data-legacy title="Read from the old groups folder, not kept in sync by the group store: import it from Settings › Collab Groups">Legacy folder</span> }
           @if (group.Entry.Error is { } error)
           {
             <span class="group-error">can't read this file</span>

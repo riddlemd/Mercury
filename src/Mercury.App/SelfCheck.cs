@@ -1108,6 +1108,10 @@ internal static class SelfCheck
             }
         }
 
+        // The group store, on in-memory machines only (never a real machine's files).
+        if (groups is not null)
+            await SelfCheckStore.RunAsync(window, groups, tabs, layout, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+
         Console.WriteLine(failures == 0 ? "SELF-CHECK PASS" : $"SELF-CHECK FAIL ({failures})");
         return failures == 0 ? 0 : 1;
     }

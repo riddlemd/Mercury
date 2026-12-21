@@ -1,0 +1,145 @@
+@implements IDisposable
+@using Mercury.Core.Groups.Store
+@inject GroupsService Groups
+
+@* A store group's own settings: General › Home machine (where the authoritative copy lives, with Make home behind a confirm)
+   and the Activity section (activity.jsonl, newest first). docs/collab-groups.md § Group store *@
+@if (Groups.Shared.Find(State.Key) is { } g)
+{
+  @if (Mode == "activity")
+  {
+    <section class="settings-card" data-gs-panel="activity">
+      <header class="settings-card-head"><h3>What happened</h3>
+        <button class="btn quiet" type="button" data-action="activity-reload" disabled="@_loading" @onclick="LoadAsync">@(_loading ? "Reading…" : "Reload")</button>
+      </header>
+      <div class="settings-card-body">
+        <p class="setting-note gs-note">Every change written through the home, rules pushes, links and sends from the group, by which Mercury. Kept on the home machine (<code>activity.jsonl</code>), newest first.</p>
+        @if (_activity is null) { <p class="muted gs-empty">Reading…</p> }
+        else if (_activity.Count == 0) { <p class="muted gs-empty">Nothing recorded yet.</p> }
+        else
+        {
+          <ul class="gstore-activity" data-activity>
+            @foreach (var a in _activity)
+            {
+              <li data-activity-entry="@a.Action">
+                <span class="gstore-act-when" title="@a.At.ToLocalTime().ToString("f")">@StoreText.Ago(a.At, DateTimeOffset.UtcNow)</span>
+                <span class="gstore-act-what"><b>@a.Action</b> @a.Detail</span>
+                <span class="gstore-act-who muted">@a.Instance</span>
+              </li>
+            }
+          </ul>
+        }
+      </div>
+    </section>
+  }
+  else
+  {
+    var choices = Choices(g);
+    <section class="settings-card" data-gs-panel="home">
+      <header class="settings-card-head"><h3>Where the group lives</h3></header>
+      <div class="settings-card-body">
+        <div class="setting-row"><div class="setting-main">
+          <div class="setting-text">
+            <span class="setting-label">Home machine</span>
+            <span class="setting-note">Holds the group's authoritative copy (now <b data-home-now>@g.Home</b>, rev @g.Rev). Every other member machine keeps a mirror; each bot edits only its own board section, in the copy on its own machine.</span>
+          </div>
+          <div class="setting-control">
+            <select data-field="home-machine" aria-label="Home machine" @onchange="e => { _pick = e.Value?.ToString() ?? string.Empty; _confirm = false; _msg = null; }">
+              @foreach (var c in choices)
+              {
+                <option value="@c.Id" selected="@(c.Id == Pick(g, choices))" disabled="@(!c.Online)">@c.Label@(c.Id == g.HomeMachineId ? " (home)" : c.Online ? "" : " (offline)")</option>
+              }
+            </select>
+            <button class="btn" type="button" data-action="make-home" disabled="@(_busy || Pick(g, choices) == g.HomeMachineId || !choices.Any(c => c.Id == Pick(g, choices) && c.Online))" @onclick="() => _confirm = true">Make home…</button>
+          </div>
+        </div></div>
+        @if (_confirm && choices.FirstOrDefault(c => c.Id == Pick(g, choices)) is { } target)
+        {
+          <div class="conn-confirm gs-confirm" role="group" aria-label="Confirm the new home" data-home-confirm="@target.Label">
+            <p class="conn-confirm-head"><b>Make @target.Label home?</b> The freshest copy (with each member's own board section) is written there as a new revision (above every copy's) and then copied to every other member machine that answers. @(g.Editable ? $"{g.Home} becomes a mirror." : $"{g.Home} is offline: it becomes a mirror when it is back.")</p>
+            <div class="conn-buttons">
+              <button class="btn" type="button" data-action="cancel-make-home" @onclick="() => _confirm = false">Cancel</button>
+              <button class="btn primary" type="button" data-action="confirm-make-home" @onclick="() => MakeHome(target.Id)">Make @target.Label home</button>
+            </div>
+          </div>
+        }
+        @if (_msg is { } m) { <p class="gs-msg @(_failed ? "bad" : "ok")" role="status" data-gs-msg="home">@m</p> }
+        <div class="setting-row"><div class="setting-main">
+          <div class="setting-text">
+            <span class="setting-label">Copies</span>
+            <span class="setting-note" data-store-copies>@string.Join(" · ", CopyText(g))</span>
+          </div>
+        </div></div>
+      </div>
+    </section>
+  }
+}
+
+@code {
+    [Parameter, EditorRequired] public GroupState State { get; set; } = default!;
+
+    /// <summary><c>general</c> (Home machine) or <c>activity</c>.</summary>
+    [Parameter] public string Mode { get; set; } = "general";
+
+    private IReadOnlyList<ActivityEntry>? _activity;
+    private bool _loading, _confirm, _busy, _failed;
+    private string _pick = "";
+    private string? _msg;
+    private string? _loadedFor;
+
+    private sealed record Choice(string Id, string Label, bool Online);
+
+    // The machines the group's members run on (and the current home), as the store names them.
+    private List<Choice> Choices(StoreGroup g)
+    {
+        var machines = Groups.Shared.Machines();
+        var ids = (g.Group?.Members ?? []).Select(m => machines.FirstOrDefault(x => x.Is(m.Machine))).OfType<StoreMachine>()
+            .Concat(machines.Where(x => x.Id == g.HomeMachineId)).DistinctBy(x => x.Id);
+        return [.. ids.Select(m => new Choice(m.Id, m.FileName, m.Online))];
+    }
+
+    private string Pick(StoreGroup g, List<Choice> choices) =>
+        _pick.Length > 0 && choices.Any(c => c.Id == _pick) ? _pick : g.HomeMachineId ?? choices.FirstOrDefault(c => c.Online)?.Id ?? "";
+
+    private IEnumerable<string> CopyText(StoreGroup g)
+    {
+        var machines = Groups.Shared.Machines();
+        string Label(string id) => machines.FirstOrDefault(m => m.Id == id)?.FileName ?? id;
+        foreach (var id in g.CopyMachines)
+            yield return Label(id) + (id == g.HomeMachineId ? " (home)" : g.StaleMachines.Contains(id) ? " (behind, catching up)" : " (mirror)");
+        foreach (var id in g.StaleMachines.Where(s => !g.CopyMachines.Contains(s))) yield return $"{Label(id)} (no copy yet)";
+    }
+
+    protected override void OnInitialized() => Groups.Shared.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    protected override void OnParametersSet()
+    {
+        if (Mode == "activity" && _loadedFor != State.Key) { _loadedFor = State.Key; _ = LoadAsync(); }
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        await InvokeAsync(StateHasChanged);
+        try { _activity = await Groups.Shared.ActivityAsync(State.Key); }
+        finally { _loading = false; }
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task MakeHome(string machineId)
+    {
+        _busy = true;
+        _confirm = false;
+        try
+        {
+            var why = await Groups.Shared.MakeHomeAsync(State.Key, machineId);
+            (_msg, _failed) = (why ?? "Moved. The other member machines got a copy.", why is not null);
+            _pick = "";
+        }
+        finally { _busy = false; }
+    }
+
+    public void Dispose() => Groups.Shared.Changed -= OnChanged;
+}

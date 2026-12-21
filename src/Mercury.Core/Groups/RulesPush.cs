@@ -55,13 +55,17 @@ public static class SoulBlocks
 /// <summary>Checks and pushes a group's rules into its members' instructions, one member at a time.</summary>
 public static class RulesPush
 {
-    public static async Task<IReadOnlyList<SoulCheck>> CheckAsync(IReadOnlyList<SoulTarget> targets, ISoulStore store, string groupKey, string rules, CancellationToken ct = default)
+    public static Task<IReadOnlyList<SoulCheck>> CheckAsync(IReadOnlyList<SoulTarget> targets, ISoulStore store, string groupKey, string rules, CancellationToken ct = default) =>
+        CheckAsync(targets, store, groupKey, _ => rules, ct);
+
+    /// <summary>Checks each member against the rules rendered for it (a store group tells each bot where its board is on its own machine).</summary>
+    public static async Task<IReadOnlyList<SoulCheck>> CheckAsync(IReadOnlyList<SoulTarget> targets, ISoulStore store, string groupKey, Func<SoulTarget, string> rulesFor, CancellationToken ct = default)
     {
         var checks = new List<SoulCheck>();
         foreach (var t in targets)
         {
             if (!t.Online) { checks.Add(new SoulCheck(t, SoulBlockState.Unknown, $"{t.HostLabel} is offline")); continue; }
-            try { checks.Add(new SoulCheck(t, SoulBlocks.State(await store.ReadAsync(t.HostId, t.Profile, ct).ConfigureAwait(false), groupKey, rules), null)); }
+            try { checks.Add(new SoulCheck(t, SoulBlocks.State(await store.ReadAsync(t.HostId, t.Profile, ct).ConfigureAwait(false), groupKey, rulesFor(t)), null)); }
             catch (Exception e) when (e is not OperationCanceledException) { checks.Add(new SoulCheck(t, SoulBlockState.Unknown, $"couldn't read its instructions: {e.Message}")); }
         }
         return checks;
@@ -73,13 +77,19 @@ public static class RulesPush
 
     /// <summary>Writes the rules into each member that needs them, reading its instructions again first. Offline members are skipped
     /// and named; one failing member never stops the others.</summary>
-    public static async Task<IReadOnlyList<PushResult>> ApplyAsync(IReadOnlyList<SoulCheck> checks, ISoulStore store, string groupKey, string rules,
+    public static Task<IReadOnlyList<PushResult>> ApplyAsync(IReadOnlyList<SoulCheck> checks, ISoulStore store, string groupKey, string rules,
+        Action<PushResult>? progress = null, CancellationToken ct = default) =>
+        ApplyAsync(checks, store, groupKey, _ => rules, progress, ct);
+
+    /// <summary>As above, with the rules rendered for each member.</summary>
+    public static async Task<IReadOnlyList<PushResult>> ApplyAsync(IReadOnlyList<SoulCheck> checks, ISoulStore store, string groupKey, Func<SoulTarget, string> rulesFor,
         Action<PushResult>? progress = null, CancellationToken ct = default)
     {
         var results = new List<PushResult>();
         foreach (var check in checks)
         {
             var t = check.Target;
+            var rules = rulesFor(t);
             PushResult result;
             if (!t.Online) result = new(t, PushOutcome.SkippedOffline, $"Skipped {t.MemberName}: {t.HostLabel} is offline.");
             else if (check.State == SoulBlockState.Current) result = new(t, PushOutcome.AlreadyCurrent, null);

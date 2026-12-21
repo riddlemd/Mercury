@@ -123,6 +123,7 @@
                 <span class="muted groups-folder-state" data-groups-state>@GroupsState()</span>
               </span>,
             "new-group" => @<button class="btn" data-action="new-group" disabled="@(!Groups.Store.Enabled || Groups.Store.Problem is not null)" title="@(Groups.Store.Enabled ? null : "Set the groups folder first")" @onclick="() => _newGroup = true">New group…</button>,
+            "group-store" => @<GroupStoreStatus />,
             "collab-rules-template" => RulesTemplate(layout.Collab),
             "collab-identity" => @<input @key="Rev(row.Key)" class="setting-text-input wide" value="@(layout.Collab.Identity)" data-committed="@(layout.Collab.Identity)" aria-label="@row.Label" spellcheck="false"
                        @onchange="e => SaveAppText(row.Key, Text(e) ?? string.Empty, t => l => l with { Collab = l.Collab with { Identity = string.IsNullOrWhiteSpace(t) ? CollabDefaults.DefaultIdentity : t } })" />,

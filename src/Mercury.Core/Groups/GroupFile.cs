@@ -21,6 +21,12 @@ public sealed record GroupFile(string Key, string Path, string Name, string? Goa
 {
     /// <summary>The group's options (<c>leader</c>, <c>handoff</c>, <c>max_exchanges</c>, <c>needs_approval</c>); none set when the keys are absent.</summary>
     public GroupOptions Options { get; init; } = GroupOptions.None;
+
+    /// <summary>The group's stable id in the group store (<c>id:</c>); null for a file that never entered the store.</summary>
+    public string? Id { get; init; }
+
+    /// <summary>The machine holding the group's home copy in the group store (<c>home:</c>, a member machine's name); null outside the store.</summary>
+    public string? Home { get; init; }
 }
 
 /// <summary>A parse's outcome: the group, or the one-line reason the file can't be read.</summary>
@@ -76,7 +82,10 @@ public static class GroupFileParser
             throw new GroupFormatException("The group has no members: add a members: list.");
 
         var body = string.Join("\n", all[(end + 1)..]).Trim('\n', ' ', '\t');
-        return new GroupFile(key, path, name, Scalar(root, "goal"), Scalar(root, "repo"), members, body) { Options = ReadOptions(root) };
+        return new GroupFile(key, path, name, Scalar(root, "goal"), Scalar(root, "repo"), members, body)
+        {
+            Options = ReadOptions(root), Id = Scalar(root, "id"), Home = Scalar(root, "home"),
+        };
     }
 
     private static GroupOptions ReadOptions(Dictionary<string, object?> root)

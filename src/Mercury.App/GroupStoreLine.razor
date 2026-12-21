@@ -1,0 +1,68 @@
+@implements IDisposable
+@using Mercury.Core.Groups.Store
+@inject GroupsService Groups
+
+@* Under a group's title: where the group lives. A store group: its home, revision and last writer, plus a banner when it is
+   read-only (home offline), when two machines claim to be home, or when this Mercury's write was refused (with Reload). A folder
+   group: the Legacy folder line. docs/collab-groups.md § Group store *@
+@if (Key is { } key && Groups.Shared.Find(key) is { } g)
+{
+  var conflict = Groups.Shared.Conflict(key);
+  <p class="gstore-line" data-store-line="store" data-store-home="@g.Home" data-store-rev="@g.Rev">
+    <span>Home: <b>@g.Home</b></span><span class="gstore-sep"> · </span><span>rev @g.Rev</span>
+    @if (g.UpdatedBy is { } by) { <span class="gstore-sep"> · </span><span title="@g.UpdatedAt?.ToLocalTime().ToString("f")">edited by @by @StoreText.Ago(g.UpdatedAt, DateTimeOffset.UtcNow)</span> }
+  </p>
+  @if (conflict is not null)
+  {
+    <div class="gstore-banner conflict" role="alert" data-store-conflict>
+      <span>@conflict.Message</span>
+      <button class="btn" type="button" data-action="store-reload" disabled="@_reloading" @onclick="Reload">@(_reloading ? "Reloading…" : "Reload")</button>
+    </div>
+  }
+  @if (g.ReadOnly is { } why)
+  {
+    <div class="gstore-banner readonly" role="status" data-store-readonly>
+      <span>@why</span>
+      @if (OnMakeHome.HasDelegate) { <button class="btn" type="button" data-action="store-choose-home" @onclick="OnMakeHome">Choose a new home…</button> }
+    </div>
+  }
+  @if (g.SplitBrain is { } split)
+  {
+    <div class="gstore-banner split" role="alert" data-store-split><span>@split</span></div>
+  }
+}
+else if (Key is { } legacy && Groups.IsLegacy(legacy))
+{
+  <p class="gstore-line legacy" data-store-line="legacy" title="@Groups.Store.Find(legacy)?.Path">Legacy folder · not kept in sync by the group store. Import it from Settings › Collab Groups.</p>
+}
+
+@code {
+    [Parameter, EditorRequired] public string? Key { get; set; }
+
+    /// <summary>The read-only banner's "Choose a new home…" (opens Group settings › General).</summary>
+    [Parameter] public EventCallback OnMakeHome { get; set; }
+
+    private bool _reloading;
+
+    protected override void OnInitialized()
+    {
+        Groups.Changed += OnChanged;
+        Groups.Shared.Changed += OnChanged;
+    }
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    private async Task Reload()
+    {
+        if (Key is not { } key) return;
+        _reloading = true;
+        try { await Groups.Shared.ReloadAsync(key); }
+        finally { _reloading = false; }
+    }
+
+    public void Dispose()
+    {
+        Groups.Changed -= OnChanged;
+        Groups.Shared.Changed -= OnChanged;
+    }
+}

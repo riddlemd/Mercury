@@ -28,7 +28,7 @@ public sealed record GroupState(GroupEntry Entry, IReadOnlyList<MemberView> Memb
 /// own Bot Chats are read, and only when one of them moved (its last-active time or tip changed), one coalesced read
 /// after a short pause; nothing polls. Rules: <c>docs/collab-groups.md</c>.
 /// </summary>
-public sealed class GroupsService : IDisposable
+public sealed partial class GroupsService : IDisposable
 {
     private static readonly TimeSpan ReloadPause = TimeSpan.FromMilliseconds(700);
 
@@ -66,6 +66,7 @@ public sealed class GroupsService : IDisposable
         pool.Changed += Rebuild;
         foreach (var host in pool.Hosts)
             if (host.Chats is { } chats) chats.Changed += Rebuild;
+        InitStore();
         Rebuild();
     }
 
@@ -130,7 +131,7 @@ public sealed class GroupsService : IDisposable
         lock (_lock)
         {
             var next = new List<GroupState>();
-            foreach (var entry in Store.Entries)
+            foreach (var entry in AllEntries())
             {
                 var views = entry.Group is null ? [] : entry.Group.Members.Select(m => GroupResolver.Resolve(m, hosts, LocalNames)).ToList();
                 var signature = string.Join('|', views.Select(v => $"{v.HostId}/{v.ProfileName}/{v.BotChat?.OpenId}/{v.BotChat?.LastActive.ToUnixTimeMilliseconds()}/{v.BotChat?.MessageCount}"));
@@ -265,6 +266,7 @@ public sealed class GroupsService : IDisposable
             Put(groupKey, record);
             RefreshTimeline(groupKey);
             ScheduleReload(groupKey);
+            LogSend(groupKey, view.Member.Name, text);
             return record.Outcomes[index] is { Kind: OutcomeKind.Failed } failed ? failed.Reason : null;
         }
         finally
@@ -382,6 +384,7 @@ public sealed class GroupsService : IDisposable
             Put(groupKey, record);
             RefreshTimeline(groupKey);
             ScheduleReload(groupKey);
+            LogSend(groupKey, "all members", text);
             return new BroadcastResult(null, record);
         }
         finally
@@ -413,7 +416,7 @@ public sealed class GroupsService : IDisposable
         {
             _ = host.Chats?.ReloadAgentsAsync();
             return Task.CompletedTask;
-        });
+        }) { Text = _shared?.TextOf(request.GroupKey) };
         lock (_lock)
         {
             if (_additions.Any(a => a.State == CreationState.Running && a.Request.GroupKey == request.GroupKey && a.Request.HostId == request.HostId
@@ -530,15 +533,19 @@ public sealed class GroupsService : IDisposable
 
     /// <summary>Reads each member's instructions (read only) and says whether its block for this group is current, outdated or missing.</summary>
     public Task<IReadOnlyList<SoulCheck>> CheckRulesAsync(GroupState state, CancellationToken ct = default) =>
-        RulesPush.CheckAsync(SoulTargets(state), Souls, state.Key, RulesOf(state), ct);
+        RulesPush.CheckAsync(SoulTargets(state), Souls, state.Key, t => RulesFor(state, t), ct);
 
     /// <summary>Writes the current rules into the members' instructions that need them (after the person confirmed the list).</summary>
-    public Task<IReadOnlyList<PushResult>> PushRulesAsync(GroupState state, IReadOnlyList<SoulCheck> checks, Action<PushResult>? progress = null, CancellationToken ct = default) =>
-        RulesPush.ApplyAsync(checks, Souls, state.Key, RulesOf(state), r =>
+    public async Task<IReadOnlyList<PushResult>> PushRulesAsync(GroupState state, IReadOnlyList<SoulCheck> checks, Action<PushResult>? progress = null, CancellationToken ct = default)
+    {
+        var results = await RulesPush.ApplyAsync(checks, Souls, state.Key, t => RulesFor(state, t), r =>
         {
             PeerLog.Write(r.Target.HostLabel, $"rules-push {state.Key} {r.Target.Profile} {r.Outcome}");
             progress?.Invoke(r);
-        }, ct);
+        }, ct).ConfigureAwait(false);
+        LogPush(state, results);
+        return results;
+    }
 
     private sealed class PoolSouls(GatewayPool pool) : ISoulStore
     {
@@ -576,6 +583,7 @@ public sealed class GroupsService : IDisposable
         foreach (var host in _pool.Hosts)
             if (host.Chats is { } chats) chats.Changed -= Rebuild;
         lock (_lock) foreach (var cts in _pending.Values) cts.Cancel();
+        DisposeStore();
         Store.Dispose();
     }
 }
