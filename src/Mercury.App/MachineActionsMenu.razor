@@ -42,6 +42,7 @@
     [Parameter] public EventCallback<(string Text, bool Failed)> OnNotice { get; set; }
 
     [Inject] private GatewayPool Pool { get; set; } = null!;
+    [Inject] private MercuryPluginService Plugins { get; set; } = null!;
 
     private ElementReference _el;
     private GatewayHost? _shownFor;
@@ -67,7 +68,9 @@
         var online = service?.State == GatewayState.Connected && host.Chats is not null;
         return new MachineMenuContext(host.Label, online, service is not null && host.Problem is null,
             service?.State == GatewayState.Connecting, DefaultAgent(host) is not null,
-            update?.Version ?? MachineVersionStatus.None, update?.Flow ?? UpdateFlowState.Idle);
+            update?.Version ?? MachineVersionStatus.None, update?.Flow ?? UpdateFlowState.Idle)
+        { Plugin = Plugins.Find(host.Id) is { } plugin ? Mercury.Core.Plugin.PluginWording.MenuItem(plugin) : null,
+          Gated = online && Plugins.Blocks(host.Id) ? Mercury.Core.Plugin.PluginWording.GateTitle(host.Label) + "." : null };
     }
 
     // A new chat on a machine starts with its default agent (the first one when none is marked).
@@ -87,6 +90,7 @@
         MachineAction.CopyUpdateCommand => "copy-update-command",
         MachineAction.CheckForUpdates => "check-updates",
         MachineAction.Reconnect => "reconnect",
+        MachineAction.MercuryPlugin => "mercury-plugin",
         _ => "settings",
     };
 
@@ -100,6 +104,7 @@
         MachineAction.CopyUpdateCommand => "M8 8h12v12H8zM16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3",
         MachineAction.CheckForUpdates => "M21 12a9 9 0 1 1-3-6.7M21 4v5h-5",
         MachineAction.Reconnect => "M4 12a8 8 0 0 1 14-5.3M20 4v4h-4M20 12a8 8 0 0 1-14 5.3M4 20v-4h4",
+        MachineAction.MercuryPlugin => "M9 4h6v3a2 2 0 1 0 4 0V4h1v6h-3a2 2 0 1 0 0 4h3v6h-6v-3a2 2 0 1 0-4 0v3H4v-6h3a2 2 0 1 0 0-4H4V4z",
         _ => "M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0M14 4v4M6 10v4M16 16v4",
     };
 
@@ -154,6 +159,9 @@
                     host.Service?.Nudge();
                     await OnNotice.InvokeAsync(($"Reconnecting to {host.Label}…", false));
                 });
+            case MachineAction.MercuryPlugin:
+                // Writes to the machine, so it only asks here: the confirm card is in Settings > Machines beside the version row.
+                return Run(() => { Plugins.Find(host.Id)?.RequestInstall(); OpenSettings(host); return Task.CompletedTask; });
             default:
                 return Run(() => { OpenSettings(host); return Task.CompletedTask; });
         }

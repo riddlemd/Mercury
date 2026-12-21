@@ -87,11 +87,34 @@ public sealed class ChatHub : IDisposable
     /// <summary>The gateway serving <paramref name="gateway"/>'s tabs, if Mercury knows it.</summary>
     public GatewayService? GatewayFor(string gateway) => _gateways.GetValueOrDefault(gateway);
 
-    /// <summary>The tab's session, created (not yet opened) on first ask; null until its gateway is connected.</summary>
+    /// <summary>Machines whose chats must not get sessions (the Mercury plugin gate); their tabs wait until <see cref="Reopen"/>.</summary>
+    public Func<string, bool>? Blocked { get; set; }
+
+    /// <summary>The gate on <paramref name="gateway"/> opened: its chats follow the connection again (the same steps a new
+    /// connection takes, skipped while the gate was shut).</summary>
+    public void Reopen(string gateway)
+    {
+        if (Blocked?.Invoke(gateway) == true || !_channels.TryGetValue(gateway, out var channel)) return;
+        Follow(gateway, channel);
+    }
+
+    private void Follow(string id, GatewayChannel channel)
+    {
+        // Open tabs follow the connection: sends go out on it, and each chat resumes its gateway session.
+        foreach (var (_, entry) in _byTab)
+            if (entry.Gateway == id && entry.Session.Rebind(channel)) _ = entry.Session.OpenAsync();
+        foreach (var store in Stores)
+        {
+            if (store.Active is { } active && active.Gateway == id) EnsureOpen(active.Id);
+            foreach (var tab in store.Tabs.Where(t => t.Gateway == id)) SessionReady?.Invoke(tab.Id);
+        }
+    }
+
+    /// <summary>The tab's session, created (not yet opened) on first ask; null until its gateway is connected, and while it is gated.</summary>
     public ChatSession? Get(Guid tabId)
     {
         if (_byTab.TryGetValue(tabId, out var existing)) return existing.Session;
-        if (FindTab(tabId) is not var (store, tab) || tab.Group is not null || !_channels.TryGetValue(tab.Gateway, out var channel)) return null;
+        if (FindTab(tabId) is not var (store, tab) || tab.Group is not null || Blocked?.Invoke(tab.Gateway) == true || !_channels.TryGetValue(tab.Gateway, out var channel)) return null;
         var session = new ChatSession(channel, tab.Profile, tab.Session?.SessionId, tab.Profile == LaunchProfile, _hiddenSessions)
         {
             GatewayReadsLocalFiles = tab.Gateway == GatewayRegistry.LocalId,
@@ -193,14 +216,9 @@ public sealed class ChatHub : IDisposable
         _channelHandlers[channel] = (route, claim);
         channel.EventReceived += route;
         channel.ServerRequestReceived = claim;
-        // Open tabs follow the new connection: sends go out on it, and each chat resumes its gateway session.
-        foreach (var (_, entry) in _byTab)
-            if (entry.Gateway == id && entry.Session.Rebind(channel)) _ = entry.Session.OpenAsync();
-        foreach (var store in Stores)
-        {
-            if (store.Active is { } active && active.Gateway == id) EnsureOpen(active.Id);
-            foreach (var tab in store.Tabs.Where(t => t.Gateway == id)) SessionReady?.Invoke(tab.Id);
-        }
+        // A gated machine's chats stay as they are until its gate opens (Reopen).
+        if (Blocked?.Invoke(id) == true) return;
+        Follow(id, channel);
     }
 
     private void Route(string gateway, GatewayEvent e)

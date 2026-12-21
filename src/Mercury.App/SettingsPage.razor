@@ -9,6 +9,7 @@
 @inject ShellLayoutStore Layout
 @inject SettingsPageState Page
 @inject GroupsService Groups
+@inject MercuryPluginService Plugins
 @inject IJSRuntime JS
 
 @* Settings: a full-window page over the chats panel and the chat, as the Agents page. Mercury's own settings, kept on
@@ -131,7 +132,6 @@
                 <option value="@LeaderPolicy.None" selected="@(layout.Collab.Leader == LeaderPolicy.None)">None</option>
                 <option value="@LeaderPolicy.FirstMember" selected="@(layout.Collab.Leader == LeaderPolicy.FirstMember)">The first member added</option>
               </select>,
-            "collab-add-rules" => Toggle(row.Key, layout.Collab.AddRulesToExisting, on => SaveCollab(row.Key, c => c with { AddRulesToExisting = on })),
             "collab-broadcast-mark" => Toggle(row.Key, layout.Collab.MarkBroadcast, on => SaveCollab(row.Key, c => c with { MarkBroadcast = on })),
             "collab-clone" => @<select @key="Rev(row.Key)" aria-label="@row.Label" @onchange="e => SaveCollab(row.Key, c => c with { CloneFrom = Pick(e, c.CloneFrom) })">
                 <option value="@CloneDefault.SameMachineMember" selected="@(layout.Collab.CloneFrom == CloneDefault.SameMachineMember)">A member's agent on that machine, else default</option>
@@ -213,6 +213,10 @@
             @if (Pool.Updates.Find(host.Id) is { } update)
             {
               <MachineVersionRow @key="host.Id" Update="update" Host="host" />
+            }
+            @if (Plugins.Find(host.Id) is { } plugin)
+            {
+              <MachinePluginRow @key="@($"{host.Id}:plugin")" Plugin="plugin" />
             }
           }
         </ul>;

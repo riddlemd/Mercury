@@ -97,7 +97,7 @@
         <section class="settings-card" data-gs-panel="rules">
           <header class="settings-card-head"><h3>Rules for the members</h3></header>
           <div class="settings-card-body">
-            <p class="setting-note gs-note">The markdown above <code>## Board</code> in the group's file. Members' instructions carry it between <code>collab-group</code> markers. The Group options block is added after it when you save.</p>
+            <p class="setting-note gs-note">The markdown above <code>## Board</code> in the group's file. Mercury writes it into each member's rules file on its own machine, and the Mercury plugin serves it. The Group options block is added after it when you save.</p>
             <div class="gs-rules-edit">
               <textarea data-field="rules" rows="14" spellcheck="false" aria-label="Rules" @bind="_rules" @bind:event="oninput"></textarea>
             </div>
@@ -108,63 +108,17 @@
             </div>
           </div>
         </section>
-        <section class="settings-card" data-gs-panel="instructions">
-          <header class="settings-card-head"><h3>Members' instructions</h3>
-            <button class="btn quiet" type="button" data-action="check-souls" disabled="@(_checking || _pushing)" @onclick="LoadChecksAsync">@(_checking ? "Checking…" : "Check again")</button>
-          </header>
+        <section class="settings-card" data-gs-panel="member-rules">
+          <header class="settings-card-head"><h3>Members' rules</h3></header>
           <div class="settings-card-body">
-            <p class="setting-note gs-note">Each agent's own instructions (SOUL.md) hold the group's block. Current means it matches the saved rules above.</p>
-            @foreach (var check in _checks ?? [])
+            <p class="setting-note gs-note" data-rules-follow>Every save writes each member's rules file on its own machine; bots get the new rules in their next sessions. Nothing to push.</p>
+            @foreach (var w in Groups.RulesWarnings(State))
             {
-              <div class="setting-row gs-soul" data-gs-soul="@check.Target.Profile" data-soul-state="@check.State.ToString().ToLowerInvariant()">
-                <div class="setting-main">
-                  <div class="setting-text">
-                    <span class="setting-label">@check.Target.MemberName</span>
-                    <span class="setting-note">@check.Target.HostLabel@(check.Note is { } n ? " · " + n : "")</span>
-                  </div>
-                  <div class="setting-control"><span class="gs-soul-chip @check.State.ToString().ToLowerInvariant()">@SoulWord(check.State)</span></div>
-                </div>
-              </div>
+              <p class="conn-warn gs-rules-warn" data-rules-warning="@w.Member" role="alert">@w.Text</p>
             }
-            @if (_checks is null && _checking) { <p class="muted gs-empty">Reading each member's instructions…</p> }
-            @if (_pushConfirm && _checks is not null)
+            @foreach (var v in State.Members.Where(v => v.State == MemberState.PluginMissing))
             {
-              var changes = RulesPush.WillChange(_checks);
-              var skipped = _checks.Where(c => !c.Target.Online).ToList();
-              <div class="conn-confirm gs-confirm" data-rules-confirm role="group" aria-label="Confirm updating instructions" data-request="@PushJson(changes)">
-                @if (changes.Count == 0) { <p class="conn-confirm-head">Nothing to change: every member that is online already carries the current rules.</p> }
-                else
-                {
-                  <p class="conn-confirm-head"><b>Update members' instructions</b> replaces (or adds) the group's block in these agents' SOUL.md. Nothing else in them is touched.</p>
-                  @foreach (var machine in changes.GroupBy(c => c.Target.HostLabel))
-                  {
-                    <div class="conn-machine" data-confirm-machine="@machine.Key">
-                      <b>@machine.Key</b>
-                      <ul>@foreach (var c in machine) { <li data-confirm-agent="@c.Target.Profile">@c.Target.Profile (@c.Target.MemberName): @(c.State == SoulBlockState.Missing ? "add the block" : "replace the block")</li> }</ul>
-                    </div>
-                  }
-                }
-                @if (skipped.Count > 0) { <p class="conn-warn" data-skipped>Skipped, offline: @string.Join(", ", skipped.Select(c => $"{c.Target.MemberName} on {c.Target.HostLabel}")).</p> }
-                <div class="conn-buttons">
-                  <button class="btn" type="button" data-action="cancel-push" @onclick="() => _pushConfirm = false">Cancel</button>
-                  @if (changes.Count > 0) { <button class="btn primary" type="button" data-action="confirm-push" @onclick="PushAsync">Update @changes.Count agent@(changes.Count == 1 ? "" : "s")</button> }
-                </div>
-              </div>
-            }
-            else
-            {
-              <div class="gs-actions">
-                <button class="btn primary" type="button" data-action="update-instructions" disabled="@(_checks is null || _checking || _pushing || RulesDirty(group))"
-                        title="@(RulesDirty(group) ? "Save the rules first" : "Lists what would change, then asks")" @onclick="() => { _pushConfirm = true; _results = null; }">Update members' instructions…</button>
-                @if (RulesDirty(group)) { <span class="muted">Save the rules first.</span> }
-              </div>
-            }
-            @if (_pushing) { <p class="muted" data-pushing>Updating…</p> }
-            @if (_results is { } results)
-            {
-              <ul class="gs-results" data-push-results>
-                @foreach (var r in results) { <li data-push-result="@r.Target.Profile" data-outcome="@r.Outcome.ToString().ToLowerInvariant()">@r.Target.MemberName on @r.Target.HostLabel: @OutcomeText(r)</li> }
-              </ul>
+              <p class="conn-warn" data-rules-missing="@v.Member.Profile">@v.Member.Name on @v.HostLabel: no rules: plugin missing. Install it from that machine's card in the chats panel.</p>
             }
           </div>
         </section>
@@ -175,7 +129,7 @@
         <section class="settings-card" data-gs-panel="options">
           <header class="settings-card-head"><h3>How members work</h3></header>
           <div class="settings-card-body">
-            <p class="setting-note gs-note">Saved in the file's front matter and written into the rules as a short “Group options” block the bots read. Update members' instructions afterwards (Rules).</p>
+            <p class="setting-note gs-note">Saved in the file's front matter and written into the rules as a short “Group options” block the bots read. Members' rules files follow on save.</p>
             <div class="setting-row"><div class="setting-main">
               <div class="setting-text"><span class="setting-label">Leader</span><span class="setting-note">One member the others ask first about priorities. None leaves it open.</span></div>
               <div class="setting-control">
@@ -260,9 +214,6 @@
     private GroupFile? _seenGroup;
     private string? _generalMsg, _rulesMsg, _optionsMsg, _removeProblem, _removing;
     private bool _generalFailed, _rulesFailed, _optionsFailed;
-    private IReadOnlyList<SoulCheck>? _checks;
-    private IReadOnlyList<PushResult>? _results;
-    private bool _checking, _pushing, _pushConfirm;
 
     private static bool On(ChangeEventArgs e) => e.Value is true || (e.Value is string s && bool.TryParse(s, out var b) && b);
 
@@ -323,22 +274,8 @@
                 if (prev is null || _rules.Trim() == GroupRules.Editable(prev.Body)) _rules = GroupRules.Editable(g.Body);
                 if (prev is null || _opts.Same(prev.Options)) _opts = g.Options;
                 _seenGroup = g;
-                // The content moved: what each member's instructions are compared with did too. A re-read of the same content
-                // (the watcher firing late after our own save, a store refresh) keeps the checks and an open confirm.
-                if (prev is not null && !prev.SameContent(g)) { _checks = null; }
             }
         }
-        if (Section == "rules" && _checks is null && !_checking && State.Entry.Group is not null) _ = LoadChecksAsync();
-    }
-
-    private async Task LoadChecksAsync()
-    {
-        _checking = true;
-        _pushConfirm = false;
-        await InvokeAsync(StateHasChanged);
-        try { _checks = await Groups.CheckRulesAsync(State); }
-        finally { _checking = false; }
-        await InvokeAsync(StateHasChanged);
     }
 
     private string LinkedText(MemberView view)
@@ -358,7 +295,7 @@
     private async Task SaveRules()
     {
         var err = await Groups.SaveRulesAsync(State.Key, _rules);
-        (_rulesMsg, _rulesFailed) = (err ?? "Saved. Members' instructions are updated from Update members' instructions.", err is not null);
+        (_rulesMsg, _rulesFailed) = (err ?? "Saved. Each member's rules file follows; bots get the new rules in their next sessions.", err is not null);
     }
 
     private void ResetRules(GroupFile g)
@@ -385,41 +322,6 @@
         _removeProblem = await Groups.RemoveMemberAsync(State.Key, view);
         _removing = null;
     }
-
-    // What a confirm would send, for the self-check to read: which agents on which machines change.
-    private static string PushJson(IReadOnlyList<SoulCheck> changes) => new System.Text.Json.Nodes.JsonArray([.. changes.Select(c => (System.Text.Json.Nodes.JsonNode?)new System.Text.Json.Nodes.JsonObject
-    {
-        ["machine"] = c.Target.HostLabel, ["agent"] = c.Target.Profile, ["action"] = c.State == SoulBlockState.Missing ? "add" : "replace",
-    })]).ToJsonString();
-
-    private async Task PushAsync()
-    {
-        if (_checks is not { } checks) return;
-        _pushing = true;
-        _pushConfirm = false;
-        _results = null;
-        await InvokeAsync(StateHasChanged);
-        try { _results = await Groups.PushRulesAsync(State, checks); }
-        finally { _pushing = false; }
-        await LoadChecksAsync();
-    }
-
-    private static string SoulWord(SoulBlockState s) => s switch
-    {
-        SoulBlockState.Current => "Current",
-        SoulBlockState.Outdated => "Outdated",
-        SoulBlockState.Missing => "Missing",
-        _ => "Unknown",
-    };
-
-    private static string OutcomeText(PushResult r) => r.Outcome switch
-    {
-        PushOutcome.Updated => "block replaced",
-        PushOutcome.Added => "block added",
-        PushOutcome.AlreadyCurrent => "already current",
-        PushOutcome.SkippedOffline => r.Note ?? "skipped, offline",
-        _ => $"failed: {r.Note}",
-    };
 
     public void Dispose()
     {

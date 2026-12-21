@@ -3,6 +3,7 @@
 @using Mercury.Core.Groups
 @inject GatewayPool Pool
 @inject GroupsService Groups
+@inject MercuryPluginService Plugins
 
 @* "Add member" on a group's tab: pick a connected machine, then an agent that already exists there or a new one made
    there (the machine's own create route, as the Agents page does). The member is written into the group file when the
@@ -23,7 +24,7 @@
       <select data-field="machine" value="@_hostId" @onchange="e => ChooseHost(e.Value?.ToString() ?? string.Empty)">
         @foreach (var host in Pool.Hosts)
         {
-          <option value="@host.Id" disabled="@(!Online(host))" selected="@(host.Id == _hostId)">@host.Label@(Online(host) ? "" : " — Offline")</option>
+          <option value="@host.Id" disabled="@(!Online(host))" selected="@(host.Id == _hostId)">@host.Label@(Online(host) ? "" : Plugins.Blocks(host.Id) && host.Service?.State == GatewayState.Connected ? " — needs the Mercury plugin" : " — Offline")</option>
         }
       </select>
     </label>
@@ -54,8 +55,7 @@
             </select>
           </label>
           @TagsField
-          <label class="inline"><input type="checkbox" data-field="add-rules" checked="@_addRules" @onchange="e => _addRules = (bool)(e.Value ?? false)" /> Add the group's rules to its instructions (SOUL.md)</label>
-          <p class="muted hint">Skipped when its instructions already carry this group's block.</p>
+          <p class="muted hint" data-rules-file-hint>Its instructions stay as they are: the group's rules go to its rules file for the Mercury plugin.</p>
         }
       }
       else
@@ -85,7 +85,7 @@
         <label>Instructions (SOUL.md)
           <textarea rows="7" data-field="soul" @bind="_soul" @bind:after="() => _soulTouched = true"></textarea>
         </label>
-        <p class="muted hint">Starts with who it is, then the group's rules between <code>collab-group</code> markers. Edit freely.</p>
+        <p class="muted hint">Starts with who it is. The group's rules go to its rules file for the Mercury plugin, not here. Edit freely.</p>
       }
     }
     @if ((_error ?? _run?.Error) is { } err)
@@ -112,14 +112,14 @@
     private string _soul = "";
     private IReadOnlyList<string> _tags = [];
     private IReadOnlyList<string> _suggested = [];
-    private bool _addRules;
     private bool _nameTouched, _cloneTouched, _soulTouched, _submitted;
     private string? _error, _loadError;
     private MemberAddition? _run;
     private readonly Dictionary<string, AgentDirectory> _directories = [];
     private readonly HashSet<string> _loading = [];
 
-    private static bool Online(GatewayHost host) => host.Service?.State == GatewayState.Connected && host.Chats?.Agents is not null;
+    // A gated machine (the Mercury plugin missing, old or off) takes no new member: it would get no rules.
+    private bool Online(GatewayHost host) => host.Service?.State == GatewayState.Connected && host.Chats?.Agents is not null && !Plugins.Blocks(host.Id);
 
     private GatewayHost? Host => Pool.Find(_hostId);
 
@@ -128,14 +128,10 @@
     private IReadOnlyList<AgentRow> Available => Directory is null ? [] :
         [.. Directory.Agents.Where(a => !State.Members.Any(v => v.HostId == _hostId && v.Member.Profile.Equals(a.Name, StringComparison.OrdinalIgnoreCase)))];
 
-    // A store group's rules also tell the member where its board is on its own machine.
-    private string RulesFor(string memberName) => Groups.RulesForMember(State, _hostId, memberName);
-
     protected override void OnInitialized()
     {
         Pool.Changed += OnPool;
         Groups.Changed += OnPool;
-        _addRules = Groups.Defaults.AddRulesToExisting;
         _hostId = Pool.Hosts.FirstOrDefault(Online)?.Id ?? Pool.Hosts.FirstOrDefault()?.Id ?? "";
         _ = LoadAsync();
     }
@@ -189,7 +185,7 @@
         if (!_nameTouched) _name = Groups.Defaults.AgentName(State.Key, machine);
         if (!_cloneTouched) _clone = GroupMembership.CloneSource(State.Members.Select(v => (v.HostId, v.ProfileName)), host.Id, names, Groups.Defaults.CloneFrom);
         _ = SuggestAsync(host.Id);
-        if (!_soulTouched) _soul = GroupMembership.Soul(State.Entry.Name, State.Key, machine, RulesFor(_name), Groups.Defaults.Identity);
+        if (!_soulTouched) _soul = GroupMembership.Soul(State.Entry.Name, machine, Groups.Defaults.Identity);
     }
 
     // The tags the machine's own report supports (this Mac from the runtime, a remote from its gateway's system stats), offered as chips.
@@ -222,12 +218,11 @@
             if (NameProblem() is not null) return null;
             var label = dir.Agents.FirstOrDefault(a => a.Name == _clone)?.Label;
             return new AddMemberRequest(State.Key, entry.Name, host.Id, host.Label, machine, _name, _name, _tags,
-                CreateNew: true, _clone.Length == 0 ? null : _clone, label, _soul, null, Groups.Defaults.LeaderIfFirst);
+                CreateNew: true, _clone.Length == 0 ? null : _clone, label, _soul, Groups.Defaults.LeaderIfFirst);
         }
         if (Available.FirstOrDefault(a => a.Name == _existing) is not { } agent) return null;
-        var rules = RulesFor(agent.Label);
         return new AddMemberRequest(State.Key, entry.Name, host.Id, host.Label, machine, agent.Name, agent.Label, _tags,
-            CreateNew: false, null, null, null, _addRules && rules.Length > 0 ? rules : null, Groups.Defaults.LeaderIfFirst);
+            CreateNew: false, null, null, null, Groups.Defaults.LeaderIfFirst);
     }
 
     private string RequestJson() => Build()?.Preview().ToJsonString() ?? "";

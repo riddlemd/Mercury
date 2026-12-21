@@ -1,6 +1,7 @@
 @implements IDisposable
 @inject TabStore Tabs
 @inject ChatHub Hub
+@inject MercuryPluginService Plugins
 
 <div class="tabhost" id="tabhost">
   @if (_tabs.Count == 0)
@@ -18,6 +19,11 @@
       {
         <GroupView TabId="tab.Id" />
       }
+      else if (Plugins.Blocks(tab.Gateway) && Plugins.Find(tab.Gateway) is { } gated)
+      {
+        @* A chat on a gated machine shows its setup card and gets no session until the plugin is ready there. *@
+        <div class="plugin-gate-pane" data-gated-chat="@tab.Gateway"><PluginGateCard Plugin="gated" /></div>
+      }
       else
       {
         <ChatView TabId="tab.Id" />
@@ -29,14 +35,29 @@
 @code {
     private IReadOnlyList<ChatTab> _tabs = [];
     private Guid? _active;
+    private string _gated = "";
 
     protected override void OnInitialized()
     {
         var snap = Tabs.Snapshot();
         (_tabs, _active) = (snap.Tabs, snap.ActiveId);
+        _gated = Gated();
         Tabs.Changed += OnChanged;
+        Plugins.Changed += OnPlugins;
         if (_active is { } id) Hub.EnsureOpen(id);
     }
+
+    // Which open tabs' machines are gated now: a change swaps those panes between the card and the chat.
+    private string Gated() => string.Join(",", _tabs.Select(t => t.Gateway).Distinct().Where(Plugins.Blocks));
+
+    private void OnPlugins() => InvokeAsync(() =>
+    {
+        var gated = Gated();
+        if (gated == _gated) return;
+        _gated = gated;
+        if (_active is { } id) Hub.EnsureOpen(id);
+        StateHasChanged();
+    });
 
     // A tab's session opens the first time the tab is shown, then stays open while the tab does.
     private void OnChanged() => InvokeAsync(() =>
@@ -44,9 +65,14 @@
         var snap = Tabs.Snapshot();
         if (snap.ActiveId == _active && snap.Tabs.Select(t => t.Id).SequenceEqual(_tabs.Select(t => t.Id))) return;
         (_tabs, _active) = (snap.Tabs, snap.ActiveId);
+        _gated = Gated();
         if (_active is { } id) Hub.EnsureOpen(id);
         StateHasChanged();
     });
 
-    public void Dispose() => Tabs.Changed -= OnChanged;
+    public void Dispose()
+    {
+        Tabs.Changed -= OnChanged;
+        Plugins.Changed -= OnPlugins;
+    }
 }

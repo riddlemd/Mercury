@@ -1,0 +1,57 @@
+@implements IDisposable
+@using Mercury.Core.Plugin
+
+@* The Mercury plugin on one machine in Settings > Machines, under its Hermes version: which version its agents have, the
+   Install/Update/Turn on button and the shared install flow (PluginFlow). Rules: docs/mercury-plugin.md. *@
+<li class="mver mplugin" data-machine-plugin="@Plugin.Id" data-state="@Plugin.State.ToString().ToLowerInvariant()" data-phase="@Plugin.Phase.ToString().ToLowerInvariant()">
+  <div class="mver-main">
+    <span class="machine-name">Mercury plugin</span>
+    <span class="mver-line setting-value" data-plugin-line>@Line()</span>
+    <span class="mver-actions">
+      @if (Plugin.Phase is PluginPhase.None or PluginPhase.Done or PluginPhase.Failed)
+      {
+        @if (Plugin.State is PluginState.NotInstalled or PluginState.Outdated or PluginState.TurnedOff)
+        {
+          <button class="btn" data-action="install-plugin" @onclick="Plugin.RequestInstall">@PluginWording.Action(Plugin)</button>
+        }
+        @if (Plugin.State is not (PluginState.Unknown or PluginState.Checking))
+        {
+          <button class="btn quiet" data-action="check-plugin" @onclick="() => _ = Plugin.CheckAsync()">Check now</button>
+        }
+      }
+    </span>
+  </div>
+  <PluginFlow Plugin="Plugin" />
+</li>
+
+@code {
+    [Parameter, EditorRequired] public MachinePlugin Plugin { get; set; } = null!;
+
+    private MachinePlugin? _bound;
+
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(_bound, Plugin)) return;
+        if (_bound is not null) _bound.Changed -= OnChanged;
+        _bound = Plugin;
+        Plugin.Changed += OnChanged;
+    }
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        if (_bound is not null) _bound.Changed -= OnChanged;
+    }
+
+    private string Line() => Plugin.State switch
+    {
+        PluginState.Unknown => "Not checked (machine not connected)",
+        PluginState.Checking => "Checking…",
+        PluginState.NotInstalled => $"Not installed · v{Plugin.Bundled} available",
+        PluginState.Outdated => $"v{Plugin.Installed} · v{Plugin.Bundled} available" + (Plugin.Pending.Any(c => c.Version is null) ? " (some agents don't have it)" : ""),
+        PluginState.TurnedOff => $"v{Plugin.Installed} · turned off for some agents",
+        PluginState.Current => $"v{Plugin.Installed} · up to date",
+        _ => Plugin.Error ?? "Couldn't check",
+    };
+}

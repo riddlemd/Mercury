@@ -1769,3 +1769,18 @@ span.group-repo { color: var(--muted-foreground); }
 .process-exit.failed { color: var(--destructive); }
 .process-item .subagent-line .elapsed { margin-left: 2px; }
 .process-confirm { flex-basis: 100%; }
+
+/* ---- Mercury plugin gate (setup card in the chats panel and gated chats; the group view's rules move and warnings) ---- */
+.plugin-gate { display: flex; flex-direction: column; gap: 6px; margin: 4px 8px 8px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border)); border-radius: 8px; background: color-mix(in srgb, var(--warning) 6%, transparent); font-size: 12.5px; }
+.plugin-gate[data-gate="checking"] { border-color: var(--border); background: none; }
+.plugin-gate-after { border-color: var(--border); background: none; }
+.plugin-gate-title { font-size: 13px; color: var(--foreground); }
+.plugin-gate-body, .plugin-gate-checking { margin: 0; line-height: 1.4; }
+.plugin-gate-checking { display: flex; align-items: center; gap: 6px; }
+.plugin-gate-agents { margin: 0; padding-left: 16px; display: grid; gap: 2px; }
+.plugin-gate-agent { font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; }
+.plugin-gate-actions { display: flex; gap: 6px; }
+.plugin-gate-pane { max-width: 520px; margin: 48px auto; }
+.plugin-gate-pane .plugin-gate { margin: 0; }
+.group-rules-move, .group-rules-warn { margin: 8px 0; }
+.group-member[data-plugin-missing] .group-member-state { color: var(--warning); }

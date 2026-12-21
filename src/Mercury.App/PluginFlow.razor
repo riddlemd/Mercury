@@ -1,0 +1,71 @@
+@using Mercury.Core.Plugin
+
+@* The Mercury plugin's install flow for one machine, shared by its gate card (chats panel, gated chats) and its row in Settings >
+   Machines: the inline confirm listing each agent it changes, progress, the result, and the gateway restart when one is needed
+   (asks again: it interrupts running chats). The parent re-renders on the plugin's Changed. Rules: docs/mercury-plugin.md. *@
+@switch (Plugin.Phase)
+{
+  case PluginPhase.Confirm:
+    <div class="mver-confirm" data-confirm="plugin" role="group" aria-label="@Title()">
+      <strong>@Title()</strong>
+      <p>@PluginWording.ConfirmBody</p>
+      <ul class="mver-wait-units" data-plugin-plan>
+        @foreach (var line in PluginWording.PlanLines(Plugin))
+        {
+          <li data-plan-line>@line</li>
+        }
+      </ul>
+      <div class="mver-confirm-actions">
+        <button class="btn" data-action="cancel-plugin" @onclick="Plugin.Dismiss">Cancel</button>
+        <button class="btn primary" data-action="confirm-plugin" @onclick="() => _ = Plugin.ConfirmAsync()">@PluginWording.Action(Plugin)</button>
+      </div>
+    </div>
+    break;
+  case PluginPhase.Installing or PluginPhase.Restarting:
+    <div class="mver-progress" data-progress role="status">
+      <span class="mver-spinner" aria-hidden="true"></span>
+      <span class="mver-progress-text">@(Plugin.Phase == PluginPhase.Restarting ? $"Restarting the gateway on {Plugin.Label}…" : Plugin.Progress ?? "Installing…")</span>
+    </div>
+    break;
+  case PluginPhase.ConfirmRestart:
+    <div class="mver-confirm" data-confirm="plugin-restart" role="group" aria-label="Restart the gateway on @Plugin.Label?">
+      <strong>Restart the gateway on @Plugin.Label?</strong>
+      <p>@PluginWording.RestartBody</p>
+      <div class="mver-confirm-actions">
+        <button class="btn" data-action="keep-gateway" @onclick="Plugin.Dismiss">Not now</button>
+        <button class="btn primary" data-action="confirm-restart" @onclick="() => _ = Plugin.ConfirmRestartAsync()">Restart gateway</button>
+      </div>
+    </div>
+    break;
+  case PluginPhase.Done:
+    <div class="mver-result done" data-result="plugin-done" role="status">
+      <span>@(Plugin.Written.Count == 0 ? "Nothing to install" : $"Mercury plugin v{Plugin.Bundled} ready for {string.Join(", ", Plugin.Written)}")</span>
+      <button class="btn quiet" data-action="dismiss-plugin" @onclick="Plugin.Dismiss">Dismiss</button>
+    </div>
+    @if (Plugin.RestartNeeded)
+    {
+      <p class="mver-note warn" data-plugin-restart>@PluginWording.RestartNote(Plugin.Label) <button class="btn" data-action="restart-gateway" @onclick="Plugin.RequestRestart">Restart gateway…</button></p>
+    }
+    else
+    {
+      <p class="mver-note muted">New sessions on @Plugin.Label get the group rules and board tools.</p>
+    }
+    break;
+  case PluginPhase.Failed:
+    <div class="mver-result failed" data-result="plugin-failed" role="alert">
+      <span>@(Plugin.Error ?? "The install failed.")</span>
+      <button class="btn quiet" data-action="dismiss-plugin" @onclick="Plugin.Dismiss">Dismiss</button>
+    </div>
+    break;
+}
+
+@code {
+    [Parameter, EditorRequired] public MachinePlugin Plugin { get; set; } = null!;
+
+    private string Title() => PluginWording.Action(Plugin) switch
+    {
+        "Install" => $"Install the Mercury plugin on {Plugin.Label}?",
+        "Update" => $"Update the Mercury plugin on {Plugin.Label} to v{Plugin.Bundled}?",
+        _ => $"Turn the Mercury plugin on for these agents on {Plugin.Label}?",
+    };
+}

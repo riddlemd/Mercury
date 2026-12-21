@@ -107,7 +107,7 @@ public sealed partial class GroupsService : IDisposable
                 .. catalog.Profiles.Select(p => new AgentFacts(p.Profile.Name, p.Profile.Label,
                     p.Profile.Color is { Length: > 0 } color ? color : ProfileInfo.FallbackColor(p.Profile.Name), p.WorkingCount > 0, p.Profile.BotChat)),
             ];
-            return new HostFacts(h.Id, h.Label, h.IsLocal, connected, agents);
+            return new HostFacts(h.Id, h.Label, h.IsLocal, connected, agents) { PluginMissing = connected && _plugins?.Blocks(h.Id) == true };
         }),
     ];
 
@@ -134,6 +134,7 @@ public sealed partial class GroupsService : IDisposable
             _groups = next;
         }
         foreach (var key in reload) ScheduleReload(key);
+        ScheduleRulesFiles();
         if (changed) Changed?.Invoke();
     }
 
@@ -406,7 +407,7 @@ public sealed partial class GroupsService : IDisposable
         {
             _ = host.Chats?.ReloadAgentsAsync();
             return Task.CompletedTask;
-        }, text);
+        }, text, ct => WriteRulesAfterAddAsync(request, ct));
         lock (_lock)
         {
             if (_additions.Any(a => a.State == CreationState.Running && a.Request.GroupKey == request.GroupKey && a.Request.HostId == request.HostId
@@ -466,25 +467,44 @@ public sealed partial class GroupsService : IDisposable
 
     private ISoulStore Souls => CheckSouls ?? new PoolSouls(_pool);
 
-    /// <summary>The agents a rules update would reach: one per member, offline or unplaced ones marked so.</summary>
+    /// <summary>The agents the move out of SOUL.md would reach: members on machines that are connected and plugin-ready.</summary>
     public static IReadOnlyList<SoulTarget> SoulTargets(GroupState state) =>
         [.. state.Members.Select(v => new SoulTarget($"{v.Member.Profile}@{v.Member.Machine}", v.Member.Name, v.ProfileName ?? v.Member.Profile, v.HostId ?? "", v.HostLabel ?? v.Member.Machine, v.Online && v.HostId is not null))];
 
     public static string RulesOf(GroupState state) => GroupMembership.Rules(state.Entry.Group?.Body ?? "");
 
-    /// <summary>Reads each member's instructions (read only) and says whether its block for this group is current, outdated or missing.</summary>
-    public Task<IReadOnlyList<SoulCheck>> CheckRulesAsync(GroupState state, CancellationToken ct = default) =>
-        RulesPush.CheckAsync(SoulTargets(state), Souls, state.Key, t => RulesFor(state, t), ct);
+    // ---- the one-time move of rules out of SOUL.md (docs/mercury-plugin.md § Migration) ----
 
-    /// <summary>Writes the current rules into the members' instructions that need them (after the person confirmed the list).</summary>
-    public async Task<IReadOnlyList<PushResult>> PushRulesAsync(GroupState state, IReadOnlyList<SoulCheck> checks, Action<PushResult>? progress = null, CancellationToken ct = default)
+    private readonly Dictionary<string, IReadOnlyList<SoulTarget>> _leftovers = [];
+
+    /// <summary>Members whose SOUL.md still carries this group's block (found on first contact with their plugin-ready machine).</summary>
+    public IReadOnlyList<SoulTarget> SoulLeftovers(string key) { lock (_lock) return _leftovers.GetValueOrDefault(key) ?? []; }
+
+    /// <summary>Reads the members' instructions (read only) and lists those still carrying the group's block.</summary>
+    public async Task ScanLeftoversAsync(string key, CancellationToken ct = default)
     {
-        var results = await RulesPush.ApplyAsync(checks, Souls, state.Key, t => RulesFor(state, t), r =>
+        if (Find(key) is not { } state) return;
+        var found = await SoulMigration.FindAsync(SoulTargets(state), Souls, key, ct).ConfigureAwait(false);
+        bool moved;
+        lock (_lock)
         {
-            PeerLog.Write(r.Target.HostLabel, $"rules-push {state.Key} {r.Target.Profile} {r.Outcome}");
-            progress?.Invoke(r);
-        }, ct).ConfigureAwait(false);
-        LogPush(state, results);
+            moved = !(_leftovers.GetValueOrDefault(key) ?? []).SequenceEqual(found);
+            _leftovers[key] = found;
+        }
+        if (moved) Changed?.Invoke();
+    }
+
+    /// <summary>The confirm's Move: each listed member's rules file first, then its SOUL.md block out; the list is read again after.</summary>
+    public async Task<IReadOnlyList<MoveResult>> MoveLeftoversAsync(string key, CancellationToken ct = default)
+    {
+        if (Find(key) is not { } state || RulesFiles(state) is not { } files) return [];
+        var results = await SoulMigration.MoveAsync(SoulLeftovers(key), Souls, key, t => RulesFor(state, t), files,
+            r => PeerLog.Write(r.Target.HostLabel, $"rules-move {key} {r.Target.Profile} {r.Outcome}{(r.Note is { } n ? ": " + n : "")}"), ct).ConfigureAwait(false);
+        var moved = results.Where(r => r.Outcome == MoveOutcome.Moved).Select(r => $"{r.Target.MemberName} on {r.Target.HostLabel}").ToList();
+        var missed = results.Where(r => r.Outcome != MoveOutcome.Moved).Select(r => r.Target.MemberName).ToList();
+        Log(key, "rules-move", (moved.Count == 0 ? "Rules moved to the plugin: nobody" : $"Rules moved from SOUL.md to the plugin for {string.Join(", ", moved)}")
+            + (missed.Count > 0 ? $"; not moved: {string.Join(", ", missed)}" : ""));
+        await ScanLeftoversAsync(key, ct).ConfigureAwait(false);
         return results;
     }
 

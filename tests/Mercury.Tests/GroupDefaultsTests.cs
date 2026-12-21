@@ -84,13 +84,13 @@ public class GroupDefaultsTests
     }
 
     [Fact]
-    public void Given_a_custom_identity_When_a_new_agents_instructions_are_made_Then_it_leads_the_block()
+    public void Given_a_custom_identity_When_a_new_agents_instructions_are_made_Then_they_are_the_identity_line_only()
     {
         // When
-        var soul = GroupMembership.Soul("Studio", "studio", "Laptop", "rules", "Hi from {group} on {machine}.");
+        var soul = GroupMembership.Soul("Studio", "Laptop", "Hi from {group} on {machine}.");
 
         // Then
-        Assert.Equal("Hi from Studio on Laptop.\n\n<!-- collab-group:studio -->\nrules\n<!-- /collab-group:studio -->\n", soul);
+        Assert.Equal("Hi from Studio on Laptop.\n", soul);
     }
 
     [Theory]
@@ -143,7 +143,6 @@ public class GroupDefaultsTests
         var store = new ShellLayoutStore(path);
         Assert.Equal(PeerBindMode.Tailscale, store.Layout.Collab.PeerBind);
         Assert.False(store.Layout.Collab.RestartAuto);
-        Assert.True(store.Layout.Collab.AddRulesToExisting);
         Assert.Equal("{group}-{machine}", store.Layout.Collab.AgentNamePattern);
 
         // When

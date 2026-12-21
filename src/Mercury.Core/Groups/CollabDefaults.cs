@@ -33,9 +33,6 @@ public sealed record CollabDefaults
 
     public LeaderPolicy Leader { get; init; } = LeaderPolicy.None;
 
-    /// <summary>The Add member dialog's box "add the group's rules to its instructions" starts ticked.</summary>
-    public bool AddRulesToExisting { get; init; } = true;
-
     public CloneDefault CloneFrom { get; init; } = CloneDefault.SameMachineMember;
 
     public string AgentNamePattern { get; init; } = DefaultNamePattern;

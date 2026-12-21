@@ -465,38 +465,26 @@ public class HermesGroupStoreTests
     }
 
     [Fact]
-    public async Task Given_a_store_group_When_its_rules_are_pushed_Then_each_member_is_told_the_board_path_on_its_own_machine()
+    public async Task Given_a_store_group_When_its_rules_files_are_written_Then_each_member_is_told_the_board_path_on_its_own_machine()
     {
         // Given
         var w = new StoreWorld();
         var store = await w.SeededAsync();
-        var souls = new Dictionary<(string, string), string>();
-        var soulStore = new MemorySouls(souls);
         var group = store.Find(StoreWorld.Id)!.Group!;
-        var targets = group.Members.Select(m => new SoulTarget($"{m.Profile}@{m.Machine}", m.Name, m.Profile, m.Machine == "mac" ? "local" : m.Machine, m.Machine, true)).ToList();
-        string RulesFor(SoulTarget t) => StoreRules.For("Be brief.", store.BoardPath(StoreWorld.Id, t.HostId), t.MemberName);
+        string HostOf(string machine) => machine == "mac" ? "local" : machine;
+        var items = group.Members.Select(m => new MemberRulesItem(HostOf(m.Machine), m.Profile,
+            StoreRules.For("Be brief.", store.BoardPath(StoreWorld.Id, HostOf(m.Machine)), m.Name), "{}\n")).ToList();
 
         // When
-        var checks = await RulesPush.CheckAsync(targets, soulStore, "studio", RulesFor);
-        await RulesPush.ApplyAsync(checks, soulStore, "studio", RulesFor);
+        await MemberRulesSync.RefreshAsync(StoreWorld.Id, items, w.Machines, [], CancellationToken.None);
 
         // Then
-        Assert.Contains("Your board is `/Users/person/.hermes/mercury/groups/studio-abc123/group.md` (on your own machine). Edit only your own section there (`### Ann`)", souls[("local", "ann")], StringComparison.Ordinal);
-        Assert.Contains(@"Your board is `C:\Users\person\AppData\Local\hermes\mercury\groups\studio-abc123\group.md`", souls[("win", "bo")], StringComparison.Ordinal);
-        Assert.Contains("`### Bo`", souls[("win", "bo")], StringComparison.Ordinal);
-        Assert.Contains("/home/person/.hermes/mercury/groups/studio-abc123/group.md", souls[("lin", "cy")], StringComparison.Ordinal);
-        Assert.All(await RulesPush.CheckAsync(targets, soulStore, "studio", RulesFor), c => Assert.Equal(SoulBlockState.Current, c.State));
-    }
-
-    private sealed class MemorySouls(Dictionary<(string, string), string> souls) : ISoulStore
-    {
-        public Task<string> ReadAsync(string hostId, string profile, CancellationToken ct) => Task.FromResult(souls.GetValueOrDefault((hostId, profile), "I am a bot.\n"));
-
-        public Task WriteAsync(string hostId, string profile, string text, CancellationToken ct)
-        {
-            souls[(hostId, profile)] = text;
-            return Task.CompletedTask;
-        }
+        string Rules(MemoryMachineFiles m, string profile) => m.Read(MemberRulesFiles.Rules(m.Home, StoreWorld.Id, profile))!;
+        Assert.Contains("Your board is `/Users/person/.hermes/mercury/groups/studio-abc123/group.md` (on your own machine). Edit only your own section there (`### Ann`)", Rules(w.Mac, "ann"), StringComparison.Ordinal);
+        Assert.Contains(@"Your board is `C:\Users\person\AppData\Local\hermes\mercury\groups\studio-abc123\group.md`", Rules(w.Win, "bo"), StringComparison.Ordinal);
+        Assert.Contains("`### Bo`", Rules(w.Win, "bo"), StringComparison.Ordinal);
+        Assert.Contains("/home/person/.hermes/mercury/groups/studio-abc123/group.md", Rules(w.Lin, "cy"), StringComparison.Ordinal);
+        Assert.Null(w.Mac.Read(MemberRulesFiles.Rules(w.Mac.Home, StoreWorld.Id, "bo")));
     }
 
     [Fact]

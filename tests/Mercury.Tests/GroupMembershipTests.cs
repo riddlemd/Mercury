@@ -150,19 +150,19 @@ public class GroupMembershipTests
     }
 
     [Fact]
-    public void Given_a_group_and_rules_When_the_block_is_made_Then_markers_wrap_the_rules()
+    public void Given_a_group_When_its_markers_are_made_Then_they_name_the_groups_slug()
     {
-        Assert.Equal("<!-- collab-group:riftway -->\nBe kind.\n<!-- /collab-group:riftway -->", GroupMembership.Block("Riftway", "Be kind."));
+        Assert.Equal(("<!-- collab-group:riftway -->", "<!-- /collab-group:riftway -->"), (GroupMembership.OpenMarker("Riftway"), GroupMembership.CloseMarker("Riftway")));
     }
 
     [Fact]
-    public void Given_a_group_When_the_new_agents_instructions_are_made_Then_an_identity_line_comes_before_the_block()
+    public void Given_a_group_When_the_new_agents_instructions_are_made_Then_they_are_the_identity_line_without_a_rules_block()
     {
         // When
-        var soul = GroupMembership.Soul("Riftway Crew", "riftway", "Desk", "Be kind.");
+        var soul = GroupMembership.Soul("Riftway Crew", "Desk");
 
         // Then
-        Assert.Equal("You are a member of the “Riftway Crew” collaboration group, working on Desk.\n\n<!-- collab-group:riftway -->\nBe kind.\n<!-- /collab-group:riftway -->\n", soul);
+        Assert.Equal("You are a member of the “Riftway Crew” collaboration group, working on Desk.\n", soul);
     }
 
     [Fact]
@@ -174,24 +174,6 @@ public class GroupMembershipTests
         // Then
         Assert.True(GroupMembership.HasBlock(soul, "riftway"));
         Assert.False(GroupMembership.HasBlock(soul, "studio"));
-    }
-
-    [Fact]
-    public void Given_instructions_without_the_block_When_appended_Then_it_follows_after_a_blank_line()
-    {
-        Assert.Equal("Be brief.\n\n<!-- collab-group:g -->\nR\n<!-- /collab-group:g -->\n", GroupMembership.AppendBlock("Be brief.\n", "g", "R"));
-    }
-
-    [Fact]
-    public void Given_empty_instructions_When_appended_Then_the_block_is_the_whole_text()
-    {
-        Assert.Equal("<!-- collab-group:g -->\nR\n<!-- /collab-group:g -->\n", GroupMembership.AppendBlock("", "g", "R"));
-    }
-
-    [Fact]
-    public void Given_instructions_that_already_have_the_block_When_appended_Then_nothing_changes()
-    {
-        Assert.Null(GroupMembership.AppendBlock("<!-- collab-group:g -->\nold\n<!-- /collab-group:g -->", "g", "new"));
     }
 
     [Fact]
@@ -235,14 +217,12 @@ public class MemberAdditionTests
     {
         public readonly List<(string Method, string Path, JsonNode? Body)> Calls = [];
         public readonly Dictionary<string, JsonNode?> Gets = [];
-        public Func<string, CancellationToken, Task>? OnGet;
         public Func<HttpMethod, string, CancellationToken, Task<JsonNode?>> Answer = (_, _, _) => Task.FromResult<JsonNode?>(new JsonObject { ["path"] = "/h/x", ["soul_set"] = true });
 
-        public async Task<RestResponse> GetAsync(string path, string? profileHome, string? etag = null, CancellationToken ct = default)
+        public Task<RestResponse> GetAsync(string path, string? profileHome, string? etag = null, CancellationToken ct = default)
         {
             Calls.Add(("GET", path, null));
-            if (OnGet is not null) await OnGet(path, ct);
-            return new RestResponse(Gets.GetValueOrDefault(path) ?? new JsonObject(), null, false);
+            return Task.FromResult(new RestResponse(Gets.GetValueOrDefault(path) ?? new JsonObject(), null, false));
         }
 
         public Task<JsonNode?> SendAsync(HttpMethod method, string path, JsonNode? body, string? profileHome, CancellationToken ct = default)
@@ -262,12 +242,10 @@ public class MemberAdditionTests
     private (AgentsClient Client, Rest Http) Make() { var rest = new Rest(); return (new AgentsClient(rest, new NoRpc(), local: false), rest); }
 
     private AddMemberRequest NewAgent(string profile = "studio-desk") =>
-        new("studio", "Studio", "tower", "Tower", "Desk", profile, profile, ["Windows"], CreateNew: true, "default", "Main agent", "Be kind.", null);
+        new("studio", "Studio", "tower", "Tower", "Desk", profile, profile, ["Windows"], CreateNew: true, "default", "Main agent", "Be kind.");
 
-    private AddMemberRequest Existing(string profile = "helper", string? rules = "Be kind.") =>
-        new("studio", "Studio", "tower", "Tower", "Desk", profile, "Helper", ["Windows"], CreateNew: false, null, null, null, rules);
-
-    private static string SoulPath(string profile) => $"/api/profiles/{profile}/soul";
+    private AddMemberRequest Existing(string profile = "helper") =>
+        new("studio", "Studio", "tower", "Tower", "Desk", profile, "Helper", ["Windows"], CreateNew: false, null, null, null);
 
     private static string Fields(GroupMember m) => $"{m.Name}|{m.Profile}|{m.Machine}|{string.Join(',', m.Tags)}|{m.Reach}";
 
@@ -296,15 +274,15 @@ public class MemberAdditionTests
     }
 
     [Fact]
-    public void Given_an_existing_agent_request_When_previewed_Then_there_is_no_create_and_the_soul_edit_is_named()
+    public void Given_an_existing_agent_request_When_previewed_Then_there_is_no_create_and_no_instructions_edit()
     {
         // When
         var preview = Existing().Preview();
 
         // Then
         Assert.Null(preview["create"]);
-        Assert.True(preview["addRulesToInstructions"]!.GetValue<bool>());
-        Assert.False(Existing(rules: null).Preview()["addRulesToInstructions"]!.GetValue<bool>());
+        Assert.False(preview.ContainsKey("addRulesToInstructions"));
+        Assert.True(preview["rulesFile"]!.GetValue<bool>());
     }
 
     [Fact]
@@ -383,11 +361,10 @@ public class MemberAdditionTests
     }
 
     [Fact]
-    public async Task Given_an_existing_agent_When_run_Then_the_block_is_appended_to_its_instructions_and_the_member_is_written()
+    public async Task Given_an_existing_agent_When_run_Then_its_instructions_are_never_touched_and_the_member_is_written()
     {
         // Given
         var (client, rest) = Make();
-        rest.Gets[SoulPath("helper")] = new JsonObject { ["content"] = "Be brief.", ["exists"] = true };
         var addition = new MemberAddition(Existing(), client, () => Task.CompletedTask, _text);
 
         // When
@@ -395,62 +372,63 @@ public class MemberAdditionTests
 
         // Then
         Assert.Equal(CreationState.Done, addition.State);
-        Assert.Equal([("GET", SoulPath("helper")), ("PUT", SoulPath("helper"))], rest.Calls.Select(c => (c.Method, c.Path)));
-        Assert.Equal("Be brief.\n\n<!-- collab-group:studio -->\nBe kind.\n<!-- /collab-group:studio -->\n", rest.Calls[1].Body!["content"]!.GetValue<string>());
+        Assert.Empty(rest.Calls);
         Assert.Equal("Helper|helper|Desk|windows|desk/helper", Fields(Members()[1]));
     }
 
     [Fact]
-    public async Task Given_an_existing_agent_that_already_has_the_block_When_run_Then_its_instructions_are_not_saved_again()
+    public async Task Given_a_rules_writer_When_run_Then_the_rules_file_is_written_after_the_member_is_in_the_group_file()
     {
         // Given
-        var (client, rest) = Make();
-        rest.Gets[SoulPath("helper")] = new JsonObject { ["content"] = "<!-- collab-group:studio -->\nold\n<!-- /collab-group:studio -->", ["exists"] = true };
-        var addition = new MemberAddition(Existing(), client, () => Task.CompletedTask, _text);
+        var (client, _) = Make();
+        var membersWhenWritten = -1;
+        var addition = new MemberAddition(Existing(), client, () => Task.CompletedTask, _text, _ => { membersWhenWritten = Members().Count; return Task.CompletedTask; });
+        var steps = new List<string>();
+        addition.Changed += () => steps.Add(addition.Step);
 
         // When
         await addition.RunAsync();
 
         // Then
+        Assert.Equal(2, membersWhenWritten);
+        Assert.Contains("Writing its rules file…", steps);
         Assert.Equal(CreationState.Done, addition.State);
-        Assert.DoesNotContain(rest.Calls, c => c.Method == "PUT");
-        Assert.Equal(2, Members().Count);
     }
 
     [Fact]
-    public async Task Given_an_existing_agent_and_the_box_unticked_When_run_Then_its_instructions_are_never_read()
+    public async Task Given_the_rules_file_cannot_be_written_When_run_Then_the_member_is_still_added_and_the_detail_says_it_follows_later()
     {
         // Given
-        var (client, rest) = Make();
-        var addition = new MemberAddition(Existing(rules: null), client, () => Task.CompletedTask, _text);
+        var (client, _) = Make();
+        var addition = new MemberAddition(Existing(), client, () => Task.CompletedTask, _text, _ => throw new MachineFilesException("disk full"));
 
         // When
         await addition.RunAsync();
 
         // Then
-        Assert.Empty(rest.Calls);
+        Assert.Equal((CreationState.Done, (string?)null), (addition.State, addition.Error));
+        Assert.Contains("disk full", addition.Detail);
         Assert.Equal(2, Members().Count);
     }
 
     [Fact]
-    public async Task Given_the_instructions_cannot_be_saved_When_run_Then_it_fails_and_the_file_is_untouched()
+    public async Task Given_the_group_file_refuses_the_member_When_run_Then_no_rules_file_is_written()
     {
         // Given
-        var (client, rest) = Make();
-        rest.Answer = (_, path, _) => throw new GatewayRpcException("PUT " + path, 500, "disk full");
-        var addition = new MemberAddition(Existing(), client, () => Task.CompletedTask, _text);
+        var (client, _) = Make();
+        var wrote = false;
+        var addition = new MemberAddition(Existing("scribe") with { FileMachine = "laptop" }, client, () => Task.CompletedTask, _text, _ => { wrote = true; return Task.CompletedTask; });
 
         // When
         await addition.RunAsync();
 
         // Then
         Assert.Equal(CreationState.Failed, addition.State);
-        Assert.Contains("disk full", addition.Error);
-        Assert.Equal(Group, _text.Text);
+        Assert.False(wrote);
     }
 
     [Fact]
-    public async Task Given_the_agent_is_already_a_member_When_run_Then_it_fails_before_touching_its_instructions()
+    public async Task Given_the_agent_is_already_a_member_When_run_Then_it_fails_before_calling_the_machine()
     {
         // Given
         var (client, rest) = Make();
@@ -484,43 +462,6 @@ public class MemberAdditionTests
     }
 
     [Fact]
-    public async Task Given_the_person_stops_waiting_while_instructions_are_read_When_run_Then_it_ends_stopped_and_the_file_is_untouched()
-    {
-        // Given
-        var (client, rest) = Make();
-        var reading = new TaskCompletionSource();
-        rest.OnGet = async (_, ct) => { reading.TrySetResult(); await Task.Delay(Timeout.Infinite, ct); };
-        var addition = new MemberAddition(Existing(), client, () => Task.CompletedTask, _text);
-        var run = addition.RunAsync();
-        await reading.Task;
-
-        // When
-        addition.Stop();
-        await run;
-
-        // Then
-        Assert.Equal(CreationState.Stopped, addition.State);
-        Assert.Contains("isn't in the group yet", addition.Error);
-        Assert.Equal(Group, _text.Text);
-    }
-
-    [Fact]
-    public async Task Given_the_machine_cannot_be_reached_for_the_instructions_When_run_Then_it_fails_in_plain_words_naming_the_machine()
-    {
-        // Given
-        var (client, rest) = Make();
-        rest.OnGet = (_, _) => throw new HttpRequestException("down");
-        var addition = new MemberAddition(Existing(), client, () => Task.CompletedTask, _text);
-
-        // When
-        await addition.RunAsync();
-
-        // Then
-        Assert.Equal((CreationState.Failed, "Couldn't save Helper's instructions on Tower."), (addition.State, addition.Error));
-        Assert.Equal(Group, _text.Text);
-    }
-
-    [Fact]
     public async Task Given_the_group_is_gone_before_anything_is_done_When_run_Then_it_fails_without_calling_the_machine()
     {
         // Given
@@ -535,29 +476,6 @@ public class MemberAdditionTests
         Assert.Equal(CreationState.Failed, addition.State);
         Assert.StartsWith("Couldn't read the group file", addition.Error);
         Assert.Empty(rest.Calls);
-    }
-
-    [Fact]
-    public async Task Given_an_existing_agent_and_the_file_vanishes_after_its_instructions_are_saved_When_run_Then_it_fails_without_claiming_a_create()
-    {
-        // Given
-        var (client, rest) = Make();
-        rest.OnGet = (_, _) => { _text.Gone = true; return Task.CompletedTask; };
-        var addition = new MemberAddition(Existing(), client, () => Task.CompletedTask, _text);
-
-        // When
-        await addition.RunAsync();
-
-        // Then
-        Assert.Equal(CreationState.Failed, addition.State);
-        Assert.DoesNotContain("was created", addition.Error);
-        Assert.StartsWith("This group is no longer in the store", addition.Error);
-    }
-
-    [Fact]
-    public void Given_a_new_agent_request_that_also_carries_rules_When_previewed_Then_no_instructions_edit_is_announced()
-    {
-        Assert.False((NewAgent() with { RulesToAdd = "x" }).Preview()["addRulesToInstructions"]!.GetValue<bool>());
     }
 
     [Fact]

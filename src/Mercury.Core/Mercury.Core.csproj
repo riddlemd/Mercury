@@ -15,4 +15,12 @@
     <EmbeddedResource Include="Groups/Board/board_watch.py" LogicalName="Mercury.Core.Groups.Board.board_watch.py" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Embedded so Mercury installs the plugin over the gateway with no download; the plugin's tests stay out. -->
+    <EmbeddedResource Include="../../plugins/mercury/plugin.yaml" LogicalName="Mercury.Core.Plugin.plugin.yaml" />
+    <EmbeddedResource Include="../../plugins/mercury/__init__.py" LogicalName="Mercury.Core.Plugin.__init__.py" />
+    <EmbeddedResource Include="../../plugins/mercury/rules.py" LogicalName="Mercury.Core.Plugin.rules.py" />
+    <EmbeddedResource Include="../../plugins/mercury/board.py" LogicalName="Mercury.Core.Plugin.board.py" />
+  </ItemGroup>
+
 </Project>

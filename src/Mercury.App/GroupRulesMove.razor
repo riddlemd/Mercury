@@ -1,0 +1,56 @@
+@implements IDisposable
+@using Mercury.Core.Groups
+@inject GroupsService Groups
+
+@* The one-time move of this group's rules out of members' SOUL.md, shown in the group view when a plugin-ready machine's members
+   still carry the group's block: one confirm listing the agents, then each one's rules file is written and its block removed.
+   Nothing is written before Move. Rules: docs/mercury-plugin.md § Migration. *@
+@if (_results is { } results)
+{
+  <div class="conn-confirm group-rules-move" data-rules-move-results role="status">
+    <ul class="gs-results">
+      @foreach (var r in results)
+      {
+        <li data-move-result="@r.Target.Profile" data-outcome="@r.Outcome.ToString().ToLowerInvariant()">@r.Target.MemberName on @r.Target.HostLabel: @(r.Outcome switch { MoveOutcome.Moved => "moved to its rules file (block removed from SOUL.md)", MoveOutcome.Skipped => r.Note, _ => $"not moved: {r.Note}" })</li>
+      }
+    </ul>
+    <div class="conn-buttons"><button class="btn quiet" type="button" data-action="dismiss-rules-move" @onclick="() => _results = null">Dismiss</button></div>
+  </div>
+}
+else if (Groups.SoulLeftovers(Key) is { Count: > 0 } leftovers)
+{
+  <div class="conn-confirm group-rules-move" data-rules-move role="group" aria-label="Move group rules out of SOUL.md">
+    <p class="conn-confirm-head"><b>@(leftovers.Count == 1 ? "1 agent still carries" : $"{leftovers.Count} agents still carry") this group's rules in SOUL.md.</b>
+      Mercury now serves group rules through its plugin. Moving writes each agent's rules file first, then removes the group's block from its SOUL.md; nothing else there is touched. Until then the plugin leaves this group's rules to SOUL.md, so no bot reads them twice.</p>
+    @foreach (var machine in leftovers.GroupBy(t => t.HostLabel))
+    {
+      <div class="conn-machine" data-move-machine="@machine.Key">
+        <b>@machine.Key</b>
+        <ul>@foreach (var t in machine) { <li data-move-agent="@t.Profile">@t.Profile (@t.MemberName)</li> }</ul>
+      </div>
+    }
+    <div class="conn-buttons">
+      <button class="btn primary" type="button" data-action="confirm-rules-move" disabled="@_moving" @onclick="MoveAsync">@(_moving ? "Moving…" : $"Move {leftovers.Count} agent{(leftovers.Count == 1 ? "" : "s")}")</button>
+    </div>
+  </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public string Key { get; set; } = "";
+
+    private IReadOnlyList<MoveResult>? _results;
+    private bool _moving;
+
+    protected override void OnInitialized() => Groups.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    private async Task MoveAsync()
+    {
+        _moving = true;
+        try { _results = await Groups.MoveLeftoversAsync(Key); }
+        finally { _moving = false; }
+    }
+
+    public void Dispose() => Groups.Changed -= OnChanged;
+}
