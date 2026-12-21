@@ -39,6 +39,11 @@
         <h3 class="settings-area-title">Activity</h3>
         <GroupStoreSettings State="State" Mode="activity" />
       }
+      else if (Section == "board")
+      {
+        <h3 class="settings-area-title">Board</h3>
+        <GroupBoardSettings State="State" />
+      }
       else if (Section == "members")
       {
         <h3 class="settings-area-title">Members</h3>
@@ -243,7 +248,7 @@
     private static readonly (string Key, string Title, string Icon)[] Sections =
     [
         ("general", "General", "layout"), ("members", "Members", "user"), ("connections", "Connections", "server"),
-        ("rules", "Rules", "doc"), ("options", "Group options", "sliders"),
+        ("rules", "Rules", "doc"), ("options", "Group options", "sliders"), ("board", "Board", "layers"),
     ];
 
     // A group also has its Activity (kept on its home).

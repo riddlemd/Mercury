@@ -48,6 +48,10 @@ else
               @(loops == 1 ? "1 thread looping" : $"{loops} threads looping") <span class="th-link">· jump to it</span>
             </button>
           }
+          @if (Groups.BoardChip(state) is { } boardChip)
+          {
+            <button class="group-board-chip" type="button" data-board-chip data-action="open-board-settings" title="The group's task board and each member's board watch" @onclick='() => OpenSettings("board")'>@boardChip</button>
+          }
         </div>
         @if (group.Goal is { } goal) { <p class="group-goal">@goal</p> }
         @if (group.Repo is { } repo)

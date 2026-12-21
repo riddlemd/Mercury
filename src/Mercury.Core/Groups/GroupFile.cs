@@ -28,13 +28,16 @@ public sealed record GroupFile(string Key, string Path, string Name, string? Goa
     /// <summary>The machine holding the group's home copy in the group store (<c>home:</c>, a member machine's name); null outside the store.</summary>
     public string? Home { get; init; }
 
+    /// <summary>The group's external task board (<c>task_board:</c>); none when the key is absent. Tokens are never in it.</summary>
+    public global::Mercury.Core.Groups.Board.BoardConfig Board { get; init; } = global::Mercury.Core.Groups.Board.BoardConfig.None;
+
     /// <summary>Is <paramref name="other"/> the same group content (header, members and their tags, options, body, id, home)?
     /// A re-read of an unchanged file is a new object (the member list compares by reference), so a page that resets
     /// state when "the file changed" must ask this, not <c>ReferenceEquals</c>.</summary>
     public bool SameContent(GroupFile? other) =>
         other is not null
         && Key == other.Key && Name == other.Name && Goal == other.Goal && Repo == other.Repo && Body == other.Body
-        && Id == other.Id && Home == other.Home && Options.Same(other.Options)
+        && Id == other.Id && Home == other.Home && Options.Same(other.Options) && Board.Same(other.Board)
         && Members.Count == other.Members.Count
         && Members.Zip(other.Members).All(p => p.First.Name == p.Second.Name && p.First.Profile == p.Second.Profile
             && p.First.Machine == p.Second.Machine && p.First.Reach == p.Second.Reach && p.First.Tags.SequenceEqual(p.Second.Tags));
@@ -95,8 +98,22 @@ public static class GroupFileParser
         var body = string.Join("\n", all[(end + 1)..]).Trim('\n', ' ', '\t');
         return new GroupFile(key, path, name, Scalar(root, "goal"), Scalar(root, "repo"), members, body)
         {
-            Options = ReadOptions(root), Id = Scalar(root, "id"), Home = Scalar(root, "home"),
+            Options = ReadOptions(root), Id = Scalar(root, "id"), Home = Scalar(root, "home"), Board = ReadBoard(root),
         };
+    }
+
+    // task_board: { kind, url, project, every, users: { profile@machine: name } }; anything unreadable is no board.
+    private static Board.BoardConfig ReadBoard(Dictionary<string, object?> root)
+    {
+        if (root.GetValueOrDefault("task_board") is not Dictionary<string, object?> map) return Board.BoardConfig.None;
+        var kind = Board.BoardConfig.ParseKind(Scalar(map, "kind"));
+        if (kind == Board.BoardKind.None) return Board.BoardConfig.None;
+        var users = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (map.GetValueOrDefault("users") is Dictionary<string, object?> named)
+            foreach (var (member, user) in named)
+                if (user is string u && u.Trim().Length > 0 && member.Trim().Length > 0) users[member.Trim()] = u.Trim();
+        return new Board.BoardConfig(kind, Board.BoardConfig.CleanUrl(Scalar(map, "url")), Scalar(map, "project"),
+            Board.BoardConfig.ParseEvery(Scalar(map, "every")) ?? Board.BoardConfig.DefaultEvery, users);
     }
 
     private static GroupOptions ReadOptions(Dictionary<string, object?> root)

@@ -1732,3 +1732,20 @@ span.group-repo { color: var(--muted-foreground); }
 .group-loop-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--destructive); }
 .group-loop-pill { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; padding: 1px 9px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--destructive) 18%, transparent); color: var(--destructive); font: inherit; font-size: 11.5px; cursor: pointer; }
 .group-loop-pill .th-link { color: var(--primary); }
+
+/* ---- Board watch (Group settings › Board, the group header's board chip) ---- */
+.group-board-chip { display: inline-flex; align-items: center; margin-left: 8px; padding: 1px 9px; border: 0; border-radius: 999px; background: var(--muted); color: var(--muted-foreground); font: inherit; font-size: 11.5px; cursor: pointer; }
+.group-board-chip:hover { color: var(--foreground); }
+.setting-text-input.narrow { width: 64px; }
+.board-every { display: inline-flex; align-items: center; gap: 6px; }
+.board-users { display: grid; gap: 6px; }
+.board-user { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.board-user .setting-text-input { width: 220px; }
+.board-member-controls { display: flex; align-items: center; gap: 8px; }
+.board-member-controls .setting-text-input { width: 200px; }
+.board-token-chip { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: var(--muted); color: var(--warning); }
+.board-token-chip.set { color: var(--success); }
+.board-status.watching { color: var(--success); }
+.board-status.failing, .board-status.unknown { color: var(--destructive); }
+.board-status.outdated, .board-status.paused { color: var(--warning); }
+.board-confirm-agent { margin-top: 4px; }

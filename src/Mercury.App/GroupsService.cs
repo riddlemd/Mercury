@@ -10,7 +10,7 @@ using Mercury.Core.Tabs;
 
 namespace Mercury.App;
 
-/// <summary>Where to go on a group's page: its settings section (<c>settings</c>, <c>general</c>, <c>members</c>, <c>connections</c>, <c>rules</c>, <c>options</c>), with the Add member dialog or the Link machines confirm open.</summary>
+/// <summary>Where to go on a group's page: its settings section (<c>settings</c>, <c>general</c>, <c>members</c>, <c>connections</c>, <c>rules</c>, <c>options</c>, <c>board</c>), with the Add member dialog or the Link machines confirm open.</summary>
 public sealed record GroupRequest(string Section, bool AddMember = false, bool Link = false);
 
 /// <summary>The outcome of a send to all members: why nothing was sent, or what was.</summary>

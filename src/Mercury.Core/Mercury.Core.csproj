@@ -10,4 +10,9 @@
     <PackageReference Include="Markdig" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The board watch's check script template (Python, stdlib only), rendered per member by BoardScript. -->
+    <EmbeddedResource Include="Groups/Board/board_watch.py" LogicalName="Mercury.Core.Groups.Board.board_watch.py" />
+  </ItemGroup>
+
 </Project>

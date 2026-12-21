@@ -12,4 +12,8 @@ public static class StoreRules
     /// <summary>The rules as pushed to one member of a store group: the group's rules, then that member's board line.</summary>
     public static string For(string rules, string? boardPath, string memberName) =>
         rules.TrimEnd() + "\n\n" + BoardLine(boardPath, memberName);
+
+    /// <summary>As above, with the group's task-board line (<see cref="Board.BoardRules.Line"/>) last when a board is set.</summary>
+    public static string For(string rules, string? boardPath, string memberName, string? taskBoardLine) =>
+        taskBoardLine is { Length: > 0 } line ? For(rules, boardPath, memberName) + "\n\n" + line : For(rules, boardPath, memberName);
 }

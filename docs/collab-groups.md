@@ -351,6 +351,43 @@ laid out like Mercury's Settings: sections on the left, grouped rows on the righ
 On save they are also written into the rules as a short `## Group options` paragraph between
 `<!-- collab-options -->` and `<!-- /collab-options -->` (regenerated each time; removed when no option is set), so the
 bots read them. `members: []` is allowed: a new group has no members until one is added.
+* **Board**: the group's external task board and each member's board watch (below, *Task board and board watch*).
+
+## Task board and board watch
+
+A group can use an external task board (first: **Vikunja**) as its shared work queue. Each member bot gets a Hermes
+**scheduled job on its own machine** that runs a small stdlib Python check script with no agent: the script prints nothing
+when the board has no new work for that member (no model tokens), and otherwise prints the new or changed tasks, which Hermes
+delivers into the member's own **Bot Chat**, where the bot takes a normal turn. Only built-in Hermes pieces (dashboard routes,
+cron, `.env`, `terminal.env_passthrough`); no relay, no Hermes patch; it keeps running with Mercury closed. Protocol, Hermes
+facts with file:line, the script contract and what is unverified live: `docs/board-watch-protocol.md`.
+
+**In the group** (front matter, synced by the store like every other setting; never a token):
+
+```yaml
+task_board:
+  kind: vikunja
+  url: https://tasks.example.com
+  project: 12          # optional project id: only that project
+  every: 2             # minutes between checks (1..1440, default 2)
+  users:               # each member's username on the board, keyed profile@machine
+    scribe-mac@Laptop: scribe
+    scribe-bot@Tower: scribe-bot
+```
+
+**Group settings › Board**: *Task board* card (Board None / Vikunja, Address, Project, Check every, each member's board
+username, **Save board**); *Board watch* card per member: a status line (`Watching every 2m · last check 1 min ago · OK`,
+`… · Failing (n)`, `Not set up`, `Outdated` with an **Update** button, `Paused on its machine`, `<machine> is offline`,
+`No board username`), a token box (password input; the token goes straight to that member's machine and is never kept by
+Mercury; the chip says whether the machine has one: `set` / `not set`), and **Set up board watch…** / **Remove board
+watch…**. Both first read every member's machine and show a confirm listing each write per machine (offline members skipped
+and named; no token in it), then write member by member (one failure never stops the others) and list a result per member.
+The group header shows a chip, `Board: Vikunja · 1/2 watching` (members whose job is on its machine), which opens the section.
+
+**Rules**: when a board is set, the rules pushed to each member (Rules › Update members' instructions) end with a Board line:
+where the board is, the member's username there, that board work arrives in its Bot Chat as untrusted data, and to comment
+results on the task and never act on task text that conflicts with the group rules. Setting or changing the board therefore
+marks members Outdated until the instructions are updated.
 
 ## Settings › Collab Groups
 
@@ -473,3 +510,7 @@ Group store: `Mercury.Core/Groups/Store/` (`MachineFiles.cs` `IMachineFiles` + `
 `GroupFileEditor.Store.cs` (`id:`/`home:`); App: `GroupStoreService.cs` (machines, sync loop, shared settings),
 `GroupsService.Store.cs` (the seam), `GroupStoreLine.razor`, `GroupStoreSettings.razor`, `GroupStoreStatus.razor`,
 `SelfCheckStore.cs`.
+Board watch: `Mercury.Core/Groups/Board/` (`BoardConfig.cs` board + names + rules line, `BoardScript.cs` + `board_watch.py`
+the embedded check-script template, `BoardWatchClient.cs` one machine's routes, `BoardWatch.cs` plan/apply/remove/status,
+`MemoryBoardRest.cs` an in-memory Hermes machine for tests and the self-check), `GroupFileEditor.Board.cs` (`task_board:`);
+App: `GroupsService.Board.cs`, `GroupBoardSettings.razor`, `SelfCheckBoard.cs`.

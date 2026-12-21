@@ -1,0 +1,258 @@
+@implements IDisposable
+@using Mercury.Core.Groups
+@using Mercury.Core.Groups.Board
+@inject GroupsService Groups
+
+@* Group settings › Board: the group's external task board (saved in the group, synced like its other settings) and the board
+   watch on each member's machine (a Hermes scheduled job running a silent check script). Tokens typed here go straight to that
+   member's machine and are never kept by Mercury. Every write is listed in a confirm first. docs/board-watch-protocol.md *@
+<section class="settings-card" data-gs-panel="board">
+  <header class="settings-card-head"><h3>Task board</h3></header>
+  <div class="settings-card-body">
+    <p class="setting-note gs-note">Saved in the group, so every member's machine and every Mercury sees it. Members check the board on a schedule; new or changed tasks assigned to them arrive in their Bot Chat. Tokens are never saved here.</p>
+    <div class="setting-row"><div class="setting-main">
+      <div class="setting-text"><span class="setting-label">Board</span><span class="setting-note">None turns the board off (members' watches stay until you remove them below).</span></div>
+      <div class="setting-control">
+        <select data-field="board-kind" aria-label="Board" @onchange="e => { _kind = BoardConfig.ParseKind(e.Value?.ToString()); _msg = null; }">
+          <option value="none" selected="@(_kind == BoardKind.None)">None</option>
+          <option value="vikunja" selected="@(_kind == BoardKind.Vikunja)">Vikunja</option>
+        </select>
+      </div></div></div>
+    @if (_kind != BoardKind.None)
+    {
+      <div class="setting-row"><div class="setting-main">
+        <div class="setting-text"><span class="setting-label">Address</span><span class="setting-note">The board's web address, e.g. https://tasks.example.com</span></div>
+        <div class="setting-control"><input class="setting-text-input wide" data-field="board-url" aria-label="Board address" spellcheck="false" @bind="_url" @bind:event="oninput" /></div>
+      </div></div>
+      <div class="setting-row"><div class="setting-main">
+        <div class="setting-text"><span class="setting-label">Project</span><span class="setting-note">A project id (number) to watch only that project. Empty watches every project.</span></div>
+        <div class="setting-control"><input class="setting-text-input" data-field="board-project" inputmode="numeric" aria-label="Project" @bind="_project" @bind:event="oninput" /></div>
+      </div></div>
+      <div class="setting-row"><div class="setting-main">
+        <div class="setting-text"><span class="setting-label">Check every</span><span class="setting-note">Minutes between checks (1 to 1440). A quiet check costs no model tokens.</span></div>
+        <div class="setting-control"><span class="board-every"><input class="setting-text-input narrow" data-field="board-every" inputmode="numeric" aria-label="Check every (minutes)" @bind="_every" @bind:event="oninput" /><span class="muted">min</span></span></div>
+      </div></div>
+      <div class="setting-row below"><div class="setting-main">
+        <div class="setting-text"><span class="setting-label">Members' board usernames</span><span class="setting-note">Each member's own account on the board: its tasks are the ones assigned to that user.</span></div>
+      </div>
+        <div class="setting-below board-users">
+          @foreach (var t in Targets)
+          {
+            <label class="board-user" data-board-user="@t.Key"><span>@t.MemberName <span class="muted">· @t.HostLabel</span></span>
+              <input class="setting-text-input" data-field="board-user" spellcheck="false" aria-label="@($"{t.MemberName}'s board username")" value="@UserOf(t.Key)" @oninput="e => SetUser(t.Key, e.Value?.ToString())" />
+            </label>
+          }
+        </div>
+      </div>
+    }
+    <div class="gs-actions">
+      <button class="btn primary" type="button" data-action="save-board" disabled="@(!Dirty || Invalid is not null)" title="@(Invalid ?? "Saves the board in the group")" @onclick="SaveAsync">Save board</button>
+      @if (Dirty && Invalid is { } why) { <span class="muted" data-board-invalid>@why</span> }
+      @if (_msg is { } boardMsg) { <span class="gs-msg @(_failed ? "bad" : "ok")" role="status" data-gs-msg="board">@boardMsg</span> }
+    </div>
+  </div>
+</section>
+
+@if (Saved.IsSet || Groups.BoardStatuses(State.Key).Any(s => s.Active))
+{
+  <section class="settings-card" data-gs-panel="board-watch">
+    <header class="settings-card-head"><h3>Board watch</h3>
+      <button class="btn quiet" type="button" data-action="board-refresh" disabled="@_busy" @onclick="RefreshAsync">Check again</button>
+    </header>
+    <div class="settings-card-body">
+      <p class="setting-note gs-note">Each member's machine runs a Hermes scheduled job @(Saved.IsSet ? Saved.Schedule : "") with a small check script. It stays silent until the board has new work for that member, then posts it into the member's Bot Chat. A token goes straight to that machine's agent and is never kept by Mercury.</p>
+      @foreach (var t in Targets)
+      {
+        var status = StatusOf(t.Key);
+        <div class="setting-row board-member" data-board-member="@t.Key" data-board-state="@(status?.State.ToString().ToLowerInvariant() ?? "unread")">
+          <div class="setting-main">
+            <div class="setting-text">
+              <span class="setting-label">@t.MemberName <span class="muted">· @t.HostLabel</span></span>
+              <span class="setting-note board-status @(status?.State.ToString().ToLowerInvariant())" data-board-status>@(status?.Text(DateTimeOffset.UtcNow) ?? (_busy ? "Reading…" : "Not checked yet"))</span>
+            </div>
+            <div class="setting-control board-member-controls">
+              <input class="setting-text-input" type="password" autocomplete="off" data-field="board-token" aria-label="@($"Board token for {t.MemberName}")"
+                     placeholder="@(status?.TokenSet == true ? "Token set: type to replace" : "Board token")" value="@(_tokens.GetValueOrDefault(t.Key) ?? "")"
+                     @oninput="e => SetToken(t.Key, e.Value?.ToString())" />
+              @if (status is { State: not (BoardWatchState.Offline or BoardWatchState.Unknown) })
+              {
+                <span class="board-token-chip @(status.TokenSet ? "set" : "")" data-board-token-state="@(status.TokenSet ? "set" : "not set")">@(status.TokenSet ? "set" : "not set")</span>
+              }
+              @if (status?.State == BoardWatchState.Outdated)
+              {
+                <button class="btn" type="button" data-action="board-update-member" disabled="@(_busy || Dirty)" @onclick="() => PlanSetupAsync([t.Key])">Update</button>
+              }
+            </div>
+          </div>
+        </div>
+      }
+      @if (_plan is { } plan)
+      {
+        var writes = plan.Members.Where(m => m.Skipped is null && m.Steps.Count > 0).ToList();
+        <div class="conn-confirm gs-confirm" data-board-confirm="@(plan.Removal ? "remove" : "setup")" role="group" aria-label="Confirm board watch changes" data-request="@plan.Json()">
+          @if (writes.Count == 0) { <p class="conn-confirm-head">Nothing to change: every member that can be reached is already @(plan.Removal ? "clear" : "set up").</p> }
+          else
+          {
+            <p class="conn-confirm-head"><b>@(plan.Removal ? "Remove board watch" : "Set up board watch")</b> makes these changes on each member's machine. Nothing else there is touched.</p>
+            @foreach (var machine in writes.GroupBy(m => m.Target.HostLabel))
+            {
+              <div class="conn-machine" data-confirm-machine="@machine.Key">
+                <b>@machine.Key</b>
+                @foreach (var m in machine)
+                {
+                  <div class="board-confirm-agent" data-confirm-agent="@m.Target.Profile">@m.Target.Profile (@m.Target.MemberName)</div>
+                  <ul>@foreach (var s in m.Steps) { <li data-confirm-step="@s.Kind">@s.Text</li> }</ul>
+                }
+              </div>
+            }
+          }
+          @if (plan.SkippedNames.Count > 0) { <p class="conn-warn" data-skipped>Skipped: @string.Join("; ", plan.SkippedNames).</p> }
+          <div class="conn-buttons">
+            <button class="btn" type="button" data-action="cancel-board" @onclick="() => _plan = null">Cancel</button>
+            @if (writes.Count > 0)
+            {
+              <button class="btn @(plan.Removal ? "danger" : "primary")" type="button" data-action="confirm-board" @onclick="ApplyAsync">@(plan.Removal ? "Remove from" : "Set up") @writes.Count member@(writes.Count == 1 ? "" : "s")</button>
+            }
+          </div>
+        </div>
+      }
+      else
+      {
+        <div class="gs-actions">
+          <button class="btn primary" type="button" data-action="board-setup" disabled="@(_busy || Dirty || !Saved.IsSet)" title="@(Dirty ? "Save the board first" : "Lists what would change on each machine, then asks")" @onclick="() => PlanSetupAsync(null)">Set up board watch…</button>
+          <button class="btn" type="button" data-action="board-remove" disabled="@_busy" title="Lists what would be removed on each machine, then asks" @onclick="PlanRemovalAsync">Remove board watch…</button>
+          @if (Dirty) { <span class="muted">Save the board first.</span> }
+        </div>
+      }
+      @if (_busy) { <p class="muted" data-board-busy>@_busyText</p> }
+      @if (_results is { } results)
+      {
+        <ul class="gs-results" data-board-results>
+          @foreach (var r in results) { <li data-board-result="@r.Target.Key" data-outcome="@r.Outcome.ToString().ToLowerInvariant()">@r.Target.MemberName on @r.Target.HostLabel: @OutcomeText(r)</li> }
+        </ul>
+      }
+    </div>
+  </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public GroupState State { get; set; } = default!;
+
+    private BoardKind _kind;
+    private string _url = "", _project = "", _every = "";
+    private Dictionary<string, string> _users = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _tokens = [];
+    private BoardConfig? _seen;
+    private string? _msg, _busyText;
+    private bool _failed, _busy;
+    private BoardPlan? _plan;
+    private IReadOnlyList<BoardResult>? _results;
+
+    private BoardConfig Saved => State.Entry.Group?.Board ?? BoardConfig.None;
+
+    private IReadOnlyList<BoardTarget> Targets => GroupsService.BoardTargets(State);
+
+    private BoardMemberStatus? StatusOf(string key) => Groups.BoardStatuses(State.Key).FirstOrDefault(s => s.Target.Key == key);
+
+    private string UserOf(string key) => _users.GetValueOrDefault(key) ?? "";
+
+    private void SetUser(string key, string? value) { _users[key] = value ?? ""; _msg = null; }
+
+    private void SetToken(string key, string? value) => _tokens[key] = value ?? "";
+
+    // The board as typed now.
+    private BoardConfig Draft => _kind == BoardKind.None ? BoardConfig.None
+        : new BoardConfig(_kind, BoardConfig.CleanUrl(_url), string.IsNullOrWhiteSpace(_project) ? null : _project.Trim(), BoardConfig.ParseEvery(_every) ?? BoardConfig.DefaultEvery,
+            _users.Where(kv => kv.Value.Trim().Length > 0).ToDictionary(kv => kv.Key, kv => kv.Value.Trim(), StringComparer.OrdinalIgnoreCase));
+
+    private bool Dirty => !Draft.Normalized().Same(Saved);
+
+    private string? Invalid =>
+        _kind == BoardKind.None ? null
+        : !Uri.TryCreate(BoardConfig.CleanUrl(_url), UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https") ? "Enter the board's address (https://…)."
+        : BoardConfig.ParseEvery(_every) is null ? "Check every: whole minutes from 1 to 1440."
+        : _project.Trim() is { Length: > 0 } p && !p.All(char.IsAsciiDigit) ? "Project: a number (the project's id), or empty."
+        : null;
+
+    protected override void OnInitialized() => Groups.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    protected override void OnParametersSet()
+    {
+        var saved = Saved;
+        // Fields the person hasn't touched follow the group (a sync from another Mercury); typed edits stay.
+        if (_seen is null || Draft.Normalized().Same(_seen))
+        {
+            _kind = saved.Kind;
+            _url = saved.Url;
+            _project = saved.Project ?? "";
+            _every = saved.EveryMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            _users = new Dictionary<string, string>(saved.Users, StringComparer.OrdinalIgnoreCase);
+        }
+        _seen = saved;
+        Groups.EnsureBoardStatus(State.Key);
+    }
+
+    private async Task SaveAsync()
+    {
+        var err = await Groups.SaveBoardAsync(State.Key, Draft.Normalized());
+        (_msg, _failed) = (err ?? (Draft.IsSet ? "Saved. Set up board watch to apply it on the members' machines, and update members' instructions (Rules)." : "Saved."), err is not null);
+    }
+
+    private async Task RefreshAsync()
+    {
+        _busy = true;
+        _busyText = "Reading each member's machine…";
+        try { await Groups.RefreshBoardAsync(State.Key); }
+        finally { _busy = false; }
+    }
+
+    private async Task PlanSetupAsync(IReadOnlyCollection<string>? only)
+    {
+        _busy = true;
+        _busyText = "Reading each member's machine…";
+        _results = null;
+        await InvokeAsync(StateHasChanged);
+        try { _plan = await Groups.PlanBoardSetupAsync(State, Typed(), only); }
+        finally { _busy = false; }
+    }
+
+    private async Task PlanRemovalAsync()
+    {
+        _busy = true;
+        _busyText = "Reading each member's machine…";
+        _results = null;
+        await InvokeAsync(StateHasChanged);
+        try { _plan = await Groups.PlanBoardRemovalAsync(State); }
+        finally { _busy = false; }
+    }
+
+    private Dictionary<string, string> Typed() => _tokens.Where(kv => kv.Value.Trim().Length > 0).ToDictionary(kv => kv.Key, kv => kv.Value.Trim());
+
+    private async Task ApplyAsync()
+    {
+        if (_plan is not { } plan) return;
+        _plan = null;
+        _busy = true;
+        _busyText = plan.Removal ? "Removing…" : "Setting up…";
+        await InvokeAsync(StateHasChanged);
+        try { _results = await Groups.ApplyBoardAsync(State, plan, Typed()); }
+        finally
+        {
+            _busy = false;
+            // Tokens leave the page once sent (or the attempt ended): nothing keeps them.
+            _tokens.Clear();
+        }
+    }
+
+    private static string OutcomeText(BoardResult r) => r.Outcome switch
+    {
+        BoardOutcome.Done => "done",
+        BoardOutcome.NothingToDo => "already up to date",
+        BoardOutcome.Skipped => $"skipped, {r.Note}",
+        _ => $"failed: {r.Note}",
+    };
+
+    public void Dispose() => Groups.Changed -= OnChanged;
+}

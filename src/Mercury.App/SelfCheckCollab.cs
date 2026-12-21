@@ -290,7 +290,7 @@ internal static class SelfCheckCollab
         await Q(Click($"{Pane}[data-action=group-settings]"), null, 1).ConfigureAwait(false);
         var rail = await Q($"[...document.querySelectorAll('{Pane}[data-group-settings] [data-gs-section]')].map(b => b.dataset.gsSection).join(',')", v => v.Length > 0, 100).ConfigureAwait(false);
         var inTab = await Q($"document.querySelector('{Pane}[data-group-view] [data-group-settings]') && !document.querySelector('.agents-dialog-backdrop') ? 'in-tab' : ''", v => v.Length > 0, 20).ConfigureAwait(false);
-        check(rail == "general,members,connections,rules,options,activity" && inTab == "in-tab", $"the gear opens Group settings in the same tab with five sections, not a modal ('{rail}')");
+        check(rail == "general,members,connections,rules,options,board,activity" && inTab == "in-tab", $"the gear opens Group settings in the same tab with its sections (Board included), not a modal ('{rail}')");
 
         // General: edit the goal and save; only that line of the file changes.
         var before = groupText();

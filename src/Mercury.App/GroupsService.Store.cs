@@ -66,11 +66,16 @@ public sealed partial class GroupsService
 
     // ---- rules per member: each bot is told where its board is on its own machine ----
 
-    /// <summary>The rules as pushed to one member: the group's rules, plus that member's board path on its machine.</summary>
-    public string RulesForMember(GroupState state, string? hostId, string memberName) =>
-        StoreRules.For(RulesOf(state), Shared.BoardPath(state.Key, hostId), memberName);
+    /// <summary>The rules as pushed to one member: the group's rules, plus that member's board path on its machine, plus the
+    /// group's task-board line (with the member's board username) when the group has a board.</summary>
+    public string RulesForMember(GroupState state, string? hostId, string memberName, string? memberKey = null)
+    {
+        var board = state.Entry.Group?.Board ?? Core.Groups.Board.BoardConfig.None;
+        var user = memberKey is null ? null : board.Users.FirstOrDefault(kv => kv.Key.Equals(memberKey, StringComparison.OrdinalIgnoreCase)).Value;
+        return StoreRules.For(RulesOf(state), Shared.BoardPath(state.Key, hostId), memberName, Core.Groups.Board.BoardRules.Line(board, user));
+    }
 
-    private string RulesFor(GroupState state, SoulTarget target) => RulesForMember(state, target.HostId, target.MemberName);
+    private string RulesFor(GroupState state, SoulTarget target) => RulesForMember(state, target.HostId, target.MemberName, target.Key);
 
     // ---- activity ----
 

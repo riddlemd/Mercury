@@ -1104,6 +1104,11 @@ internal static class SelfCheck
             }
         }
 
+        // Group settings › Board: the board saved in the group, the board watch on memory machines only (never a real one).
+        // Runs before the store's steps, whose end state (its groups gone from the store with their tabs open) it doesn't need.
+        if (groups is not null)
+            await SelfCheckBoard.RunAsync(window, groups, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+
         // The group store, on in-memory machines only (never a real machine's files).
         if (groups is not null)
             await SelfCheckStore.RunAsync(window, groups, tabs, layout, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
