@@ -160,6 +160,14 @@ public sealed class BotChatClient(IGatewayRpc rpc, string gateway = GatewayRegis
             // Someone else won the title between our lookup and this write: adopt theirs, abandon the empty one.
             return Adopt(profile, await WinnerAsync(profile, hint, e.Message, ct).ConfigureAwait(false), created: false);
         }
+        catch (GatewayRpcException e) when (e.UnknownMethod)
+        {
+            // `hermes serve`'s session authority has no session.title; its session.create already wrote the title. Proceed
+            // only once the created row reads back live under the canonical title (UNIQUE(title) then proves it is ours).
+            var created = stored ?? runtime;
+            if (!await IsLiveBotChatAsync(profile, created, ct).ConfigureAwait(false))
+                throw new BotChatException($"Could not name {profile}'s new Bot Chat ({e.Reason}); nothing was started.", e);
+        }
         catch (GatewayRpcException e)
         {
             throw new BotChatException($"Could not name {profile}'s new Bot Chat ({e.Reason}); nothing was started.", e);

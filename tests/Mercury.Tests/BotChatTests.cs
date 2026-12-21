@@ -300,12 +300,32 @@ public class BotChatTests
         var rpc = new FakeRpc();
         rpc.Answers["session.list"] = _ => Obj("""{"sessions":[]}""");
         rpc.Answers["session.create"] = _ => Obj("""{"session_id":"r","stored_session_id":"s"}""");
+        rpc.Answers["session.info"] = _ => Obj("""{"title":null}""");
         rpc.Failures["session.title"] = new GatewayRpcException("session.title", -32601, "unknown_method");
 
         // When
         await Assert.ThrowsAsync<BotChatException>(() => Client(rpc).EnsureAsync("bot", null));
 
         // Then
+        Assert.Equal(0, Count(rpc, "prompt.submit"));
+    }
+
+    [Fact]
+    public async Task Given_a_backend_without_session_title_When_the_create_already_named_the_chat_Then_it_opens_as_created()
+    {
+        // Given
+        var rpc = new FakeRpc();
+        rpc.Answers["session.list"] = _ => Obj("""{"sessions":[]}""");
+        rpc.Answers["session.create"] = _ => Obj("""{"session_id":"r","stored_session_id":"s"}""");
+        rpc.Answers["session.info"] = p => p["session_id"]!.GetValue<string>() == "s" ? Obj("""{"title":"Bot Chat"}""") : Obj("""{"title":null}""");
+        rpc.Failures["session.title"] = new GatewayRpcException("session.title", -32601, "unknown_method");
+
+        // When
+        var open = await Client(rpc).EnsureAsync("bot", null);
+
+        // Then
+        Assert.Equal((new SessionRef("bot", "s"), true), (open.Ref, open.Created));
+        Assert.Equal("bot", rpc.Last("session.info")["profile"]!.GetValue<string>());
         Assert.Equal(0, Count(rpc, "prompt.submit"));
     }
 
