@@ -2047,3 +2047,14 @@ window.mercuryGroups = (() => {
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target instanceof Element && e.target.classList.contains('tag-input')) e.preventDefault();
 }, true);
+
+// ---- Chatter tracker ----
+// "jump to it" in a group's header: scroll to the thread (its id may hold slashes, so compare the attribute, not a selector) and flash it.
+window.mercuryGroups.scrollToThread = (id) => {
+  const el = [...document.querySelectorAll('.tabpane.active [data-thread]')].find(t => t.dataset.thread === id);
+  if (!el) return false;
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  el.classList.add('group-flash');
+  setTimeout(() => el.classList.remove('group-flash'), 1800);
+  return true;
+};

@@ -49,6 +49,11 @@
               }
             </span>
           }
+          @{ var looping = group.Entry.Error is null ? Groups.LoopingThreads(group.Key).Count : 0; }
+          @if (looping > 0)
+          {
+            <span class="group-loop-dot" data-group-loop title="@(looping == 1 ? "1 thread looping" : $"{looping} threads looping")" aria-label="@(looping == 1 ? "1 thread looping" : $"{looping} threads looping")"></span>
+          }
           @if (unread)
           {
             <span class="group-unread" aria-label="New messages between members"></span>

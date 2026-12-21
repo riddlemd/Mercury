@@ -1094,6 +1094,8 @@ internal static class SelfCheck
                     await SelfCheckCollab.BroadcastAsync(window, groups, tabs, layout, groupsDir, localAgent, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
                 if (groups is not null)
                     await SelfCheckCollab.ThreadsAsync(window, groups, tabs, groupsDir, localAgent, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+                if (groups is not null)
+                    await SelfCheckChatter.RunAsync(window, groups, tabs, layout, groupsDir, localAgent, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
             }
             finally
             {

@@ -69,6 +69,11 @@ public static class SettingsCatalog
             [
                 new("collab-broadcast-mark", "Mark messages sent from the group", "Start a message sent from the group with a line naming it, so each bot knows it is group work: \"[To all members of <group>]\" for All members, \"[Via <group> group]\" for one member. It also lets Mercury recognise your sends after a restart and keep their threads.", Keywords: "collaboration group broadcast all members prefix"),
             ]),
+            new("collab-conversation", "Conversation", "sliders",
+            [
+                new("collab-fold-acks", "Fold acknowledgements in the Conversation", "Two or more thanks, \"sounds good\" or sign-offs in a row between the same two members collapse into one line in a thread, with a count. Off lists each one.", Keywords: "collaboration group conversation chatter acknowledgements ack fold thanks"),
+                new("collab-loop-after", "Call it a loop after N acknowledgements in a row", "A thread whose last messages are this many acknowledgements between two members gets a Loop alert. From 2 to 20.", Keywords: "collaboration group conversation loop alert chatter acknowledgements"),
+            ]),
             new("collab-peers", "Peer links", "server",
             [
                 new("collab-peer-bind", "Open a machine to the others", "Tailscale only binds a machine's API server to its own Tailscale address (100.64.0.0/10). All networks binds 0.0.0.0, reachable from anywhere that machine is.", Keywords: "collaboration group peer link tailscale tailnet bind 0.0.0.0 network api server host"),

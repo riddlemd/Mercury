@@ -1,12 +1,15 @@
 @using Mercury.Core.Groups
 @using Mercury.Core.Chat
 @inject GroupsService Groups
+@inject TabStore Tabs
 @* One thread: the root (what the person sent, or the first bot-to-bot message of an exchange no send explains) with its status,
    then, open, the bot-to-bot messages and answers that followed, indented along a rail. A send to all members keeps a status row
    per member (Sending…, Waiting for answer, Answered with the reply, Skipped with why, Failed with the error). A message put
    here by time and by who was involved (not by what it says) shows "grouped by time" on hover. Closed threads show one line;
-   what the person opened or closed is kept for the session. *@
-<article class="group-thread @(Thread.AllMembers ? "group-thread-all" : "")" data-thread="@Thread.Id" data-thread-kind="@(Thread.FromPerson ? "you" : "bots")" data-thread-status="@Thread.Status.ToString().ToLowerInvariant()" data-thread-open="@(IsOpen ? "true" : "false")"
+   what the person opened or closed is kept for the session. Each bot-to-bot message wears a kind chip (Request, Result, Blocker, Ack:
+   a guess from the text, the reason on hover); runs of acknowledgements fold into one amber line, the header shows the exchange meter
+   against the group's limit, and a loop (acks in a row, or past the limit with no new work) turns the thread red with a banner and ways out. *@
+<article class="group-thread @(Thread.AllMembers ? "group-thread-all" : "") @(Looping ? "loop" : "")" data-thread="@Thread.Id" data-thread-kind="@(Thread.FromPerson ? "you" : "bots")" data-thread-status="@Thread.Status.ToString().ToLowerInvariant()" data-thread-open="@(IsOpen ? "true" : "false")" data-thread-loop="@(Looping ? "true" : "false")"
          data-from="@(Thread.FromPerson ? "you" : Member(Thread.From)?.Member.Profile)" data-broadcast-card="@(Thread.AllMembers ? Thread.Id : null)" data-broadcast-id="@(Thread.AllMembers ? Thread.Id : null)">
   <div class="th-head">
     @if (Thread.FromPerson) { <span class="th-you" aria-hidden="true">Y</span> } else { @Orb(Member(Thread.From)) }
@@ -20,6 +23,15 @@
           <time class="th-time" datetime="@at.ToString("o")" title="@MessageTime.Tooltip(at, DateTimeOffset.Now)">· @MessageTime.Label(at, DateTimeOffset.Now)</time>
         }
         <span class="th-status @StatusClass" data-thread-status-pill>@Thread.StatusLabel</span>
+        @if (Looping) { <span class="th-status fail th-loop-pill" data-loop-pill title="@_watch.Banner(Name(_watch.LoopMembers[0]), Name(_watch.LoopMembers[^1]))">Loop · @_watch.LoopReason</span> }
+        @if (Fold && _watch.Folded > 0) { <span class="th-status th-folded-pill" data-folded-pill title="Acknowledgements folded into one line each">@_watch.Folded acks folded</span> }
+        @if (_watch.Meter is { } level)
+        {
+          <span class="th-meter @LevelClass(level)" data-thread-meter data-level="@level.ToString().ToLowerInvariant()" title="Bot-to-bot messages in this thread against the group's limit of @_watch.Max exchanges">
+            <span class="th-meter-label">Exchanges</span><span class="th-bar"><i style="width: @((int)Math.Round(_watch.Fill * 100))%"></i></span><span data-meter-count>@_watch.Exchanges/@_watch.Max</span>
+          </span>
+        }
+        @if (!Thread.FromPerson && _watch.RootKind is { } rootKind) { @Chip(rootKind) }
         @if (Thread.Source.MessageId.Length > 0)
         {
           <button class="group-source" type="button" data-source="@Thread.Source.Member" data-thread-root-link title="Open in @(Name(Thread.Source.Member))'s Bot Chat at this message" @onclick="() => OnOpen.InvokeAsync(Thread.Source)">@(Thread.FromPerson ? "Bot Chat" : $"{Name(Thread.Source.Member)}'s Bot Chat") ↗</button>
@@ -76,9 +88,15 @@
             }
           </ul>
         }
-        @foreach (var kid in Thread.Children)
+        @for (var ci = 0; ci < Thread.Children.Count; ci++)
         {
+          var kid = Thread.Children[ci];
           if (Thread.AllMembers && kid.Kind == ThreadChildKind.Answer) continue;
+          var run = Fold ? _watch.RunOf(ci) : null;
+          var runOpen = run is not null && RunOpen(run);
+          if (run is not null && ci == run.Children[0]) { @FoldLine(run, runOpen) }
+          if (run is not null && !runOpen) continue;
+          if (run is null && Fold && _watch.Runs.Any(r => !RunOpen(r) && ci > r.Children[0] && ci < r.Children[^1])) continue;
           var id = $"{kid.Kind}/{kid.Source.Member}/{kid.Source.MessageId}/{kid.Item?.Letter?.ToolId}/{kid.From}";
           var from = Member(kid.From);
           var isAnswer = kid.Kind == ThreadChildKind.Answer;
@@ -93,6 +111,7 @@
                   <time class="th-time" datetime="@kidAt.ToString("o")" title="@MessageTime.Tooltip(kidAt, DateTimeOffset.Now)">@MessageTime.Label(kidAt, DateTimeOffset.Now)</time>
                 }
                 @if (isAnswer) { <span class="th-pill" data-answer-pill>Answer</span> }
+                else if (_watch.Kinds.TryGetValue(ci, out var verdict)) { @Chip(verdict) }
                 @if (kid.Inferred) { <span class="th-inferred" title="Put under this message by time and by who was involved, not by what it says">grouped by time</span> }
               </div>
               <div class="th-text al-text markdown @(Long(kid.Text) && !open ? "clamp3" : "")">@((MarkupString)MarkdownRenderer.ToHtml(kid.Text))</div>
@@ -111,7 +130,37 @@
             </div>
           </div>
         }
-        <button class="th-collapse" type="button" data-action="thread-collapse" @onclick="() => SetOpen(false)">▾ collapse</button>
+        @if (!Looping) { <button class="th-collapse" type="button" data-action="thread-collapse" @onclick="() => SetOpen(false)">▾ collapse</button> }
+      </div>
+    }
+  }
+  @if (Looping && _watch.LoopMembers.Count > 0)
+  {
+    var a = Name(_watch.LoopMembers[0]);
+    var b = Name(_watch.LoopMembers[^1]);
+    <div class="th-loop-banner" data-loop-banner role="alert">
+      <span aria-hidden="true">⚠</span>
+      <span class="th-loop-text" data-loop-text>@_watch.Banner(a, b)</span>
+      <button class="btn p" type="button" data-action="loop-stop" @onclick="() => { _confirm = true; _stopResult = null; }">Ask them to stop…</button>
+      <button class="btn" type="button" data-action="loop-open-chats" @onclick="OpenBoth">Open both chats</button>
+      <button class="btn" type="button" data-action="loop-dismiss" title="Stop alerting about this thread for this session" @onclick="Dismiss">Not a loop</button>
+    </div>
+    @if (_confirm)
+    {
+      var plan = LoopStop.Plan(GroupName, _watch, Groups.Defaults.MarkBroadcast);
+      <div class="th-loop-confirm" data-loop-confirm data-recipients="@plan.Count">
+        <p>This sends one message to each of these Bot Chats, as you:</p>
+        <ul>
+          @foreach (var send in plan)
+          {
+            <li data-stop-to="@Name(send.Member)"><b>@Name(send.Member)</b> <span class="muted">· Bot Chat</span><pre class="th-stop-text">@send.Text</pre></li>
+          }
+        </ul>
+        <div class="th-loop-confirm-actions">
+          <button class="btn" type="button" data-action="loop-stop-cancel" disabled="@_sending" @onclick="() => _confirm = false">Cancel</button>
+          <button class="btn p" type="button" data-action="loop-stop-confirm" disabled="@(_sending || plan.Count == 0)" @onclick="() => SendStop(plan)">@(_sending ? "Sending…" : $"Send to {plan.Count} members")</button>
+        </div>
+        @if (_stopResult is { } result) { <p class="th-loop-result" data-loop-result>@result</p> }
       </div>
     }
   }
@@ -123,11 +172,105 @@
     [Parameter] public string? GroupKey { get; set; }
     [Parameter] public EventCallback<TimelineSource> OnOpen { get; set; }
 
+    /// <summary>The group's <c>max_exchanges</c>, for the meter and the limit loop.</summary>
+    [Parameter] public int? Max { get; set; }
+
+    /// <summary>Settings › Collab Groups: fold runs of acknowledgements into one line.</summary>
+    [Parameter] public bool Fold { get; set; } = true;
+
+    /// <summary>Settings › Collab Groups: acknowledgements in a row that make a loop.</summary>
+    [Parameter] public int LoopAfter { get; set; } = ChatterWatch.DefaultLoopAfter;
+
+    private ThreadWatch _watch = null!;
+    private bool _confirm;
+    private bool _sending;
+    private string? _stopResult;
+
+    protected override void OnParametersSet() => _watch = ChatterWatch.Analyze(Thread, Max, LoopAfter);
+
+    private bool Dismissed => GroupKey is { } key && Groups.Alerts.IsDismissed(key, Thread.Id);
+
+    // A loop the person didn't dismiss: red, open, with the banner.
+    private bool Looping => _watch.IsLoop && !Dismissed;
+
+    private string GroupName => GroupKey is { } key ? Groups.Find(key)?.Entry.Group?.Name ?? key : "";
+
+    private void Dismiss()
+    {
+        _confirm = false;
+        if (GroupKey is { } key) Groups.DismissLoop(key, Thread.Id);
+        StateHasChanged();
+    }
+
+    private async Task OpenBoth()
+    {
+        try
+        {
+            foreach (var index in _watch.LoopMembers.Distinct())
+                if (Member(index) is { } view) await Groups.OpenBotChatAsync(view).ConfigureAwait(true);
+        }
+        catch (Exception e) when (e is BotChatException or TimeoutException)
+        {
+            _stopResult = e.Message;
+            _confirm = true;
+        }
+    }
+
+    // One message to each of the two members through the composer's own send (the mark line is added there); nothing before the confirm.
+    private async Task SendStop(IReadOnlyList<StopSend> plan)
+    {
+        if (GroupKey is not { } key || _sending) return;
+        _sending = true;
+        _stopResult = null;
+        var lines = new List<string>();
+        try
+        {
+            foreach (var send in plan)
+            {
+                var view = Member(send.Member);
+                var why = view is null ? "not in this group" : await Groups.SendAsync(key, view, LoopStop.Body, Tabs.ActiveId).ConfigureAwait(true);
+                lines.Add(why is null ? $"Sent to {Name(send.Member)}." : $"{Name(send.Member)}: {why}");
+            }
+        }
+        finally { _sending = false; }
+        _stopResult = string.Join(" ", lines);
+        StateHasChanged();
+    }
+
+    private bool RunOpen(ChatterRun run) => GroupKey is { } key && Groups.ThreadOpen(key, $"{Thread.Id}/{run.Id}") == true;
+
+    private void SetRunOpen(ChatterRun run, bool open)
+    {
+        if (GroupKey is { } key) Groups.SetThreadOpen(key, $"{Thread.Id}/{run.Id}", open);
+        StateHasChanged();
+    }
+
+    // The acknowledgements the alert is about (a loop by the limit has no run of its own).
+    private bool IsLoopRun(ChatterRun run) => Looping && !_watch.LoopByMax && run.Count == _watch.LoopMessages;
+
+    private static string LevelClass(MeterLevel level) => level switch { MeterLevel.Over => "over", MeterLevel.Warn => "warn", _ => "ok" };
+
+    private RenderFragment Chip(KindVerdict verdict) => @<span class="th-kind @verdict.Css" data-kind="@verdict.Kind.ToString().ToLowerInvariant()" title="@(verdict.Why). Worked out from the text alone, so it can be wrong.">@verdict.Label</span>;
+
+    // The folded run: how many, who said what in a few words, and that nothing new came of it.
+    private RenderFragment FoldLine(ChatterRun run, bool open) => @<div class="th-fold @(IsLoopRun(run) ? "loop" : "")" data-ack-fold data-count="@run.Count" data-open="@(open ? "true" : "false")">
+      <span class="th-fold-dots" aria-hidden="true">⋯</span>
+      <span class="th-fold-text"><b>@run.Count acknowledgements@(IsLoopRun(run) && run.Span is { } span ? $" in {GroupThreads.DurationText(span)}" : "")</b> · @Samples(run) · no new work ·</span>
+      <button class="th-link" type="button" data-action="fold-toggle" @onclick="() => SetRunOpen(run, !open)">@(open ? "hide" : "show")</button>
+    </div>;
+
+    private string Samples(ChatterRun run)
+    {
+        var shown = run.Samples.Take(3).Select(s => $"{Name(s.From)} “{s.Text}”");
+        var more = run.Samples.Count - 3;
+        return string.Join(" → ", shown) + (more > 0 ? $" +{more} more" : "");
+    }
+
     private bool _rootAll;
     private readonly HashSet<string> _open = [];
 
     // What the person chose wins; otherwise the thread's default (the newest and any unfinished one start open).
-    private bool IsOpen => GroupKey is { } key && Groups.ThreadOpen(key, Thread.Id) is { } chosen ? chosen : Thread.OpenByDefault;
+    private bool IsOpen => Looping || (GroupKey is { } key && Groups.ThreadOpen(key, Thread.Id) is { } chosen ? chosen : Thread.OpenByDefault);
 
     private void SetOpen(bool open)
     {

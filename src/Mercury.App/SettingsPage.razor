@@ -143,6 +143,9 @@
               </select>,
             "collab-name-pattern" => @<input @key="Rev(row.Key)" class="setting-text-input" value="@(layout.Collab.AgentNamePattern)" data-committed="@(layout.Collab.AgentNamePattern)" aria-label="@row.Label" spellcheck="false"
                        @onchange="e => SaveCollab(row.Key, c => c with { AgentNamePattern = string.IsNullOrWhiteSpace(Text(e)) ? CollabDefaults.DefaultNamePattern : Text(e)!.Trim() })" />,
+            "collab-fold-acks" => Toggle(row.Key, layout.Collab.FoldAcks, on => SaveCollab(row.Key, c => c with { FoldAcks = on })),
+            "collab-loop-after" => @<input @key="Rev(row.Key)" class="setting-text-input" type="number" min="2" max="20" value="@(layout.Collab.LoopAfterCount)" data-committed="@(layout.Collab.LoopAfterCount)" aria-label="@row.Label"
+                       @onchange="e => SaveCollab(row.Key, c => c with { LoopAfter = CollabDefaults.ParseLoopAfter(Text(e), c.LoopAfterCount) })" />,
             "collab-peer-bind" => @<select @key="Rev(row.Key)" aria-label="@row.Label" @onchange="e => SaveCollab(row.Key, c => c with { PeerBind = Pick(e, c.PeerBind) })">
                 <option value="@PeerBindMode.Tailscale" selected="@(layout.Collab.PeerBind == PeerBindMode.Tailscale)">Tailscale address only (recommended)</option>
                 <option value="@PeerBindMode.AllNetworks" selected="@(layout.Collab.PeerBind == PeerBindMode.AllNetworks)">All networks (0.0.0.0)</option>

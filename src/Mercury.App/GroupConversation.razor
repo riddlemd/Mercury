@@ -1,4 +1,5 @@
 @using Mercury.Core.Groups
+@inject GroupsService Groups
 @* The group's conversation as threads: each send the person made from the group (to one member or to all) is a root, with the
    bot-to-bot messages that followed from it and the members' answers nested under it; an exchange between bots that no send
    explains is a thread of its own. The threads are rebuilt only when the timeline or a member's state changes, so a status dot
@@ -6,7 +7,7 @@
 <div class="group-timeline group-threads" data-timeline-count="@Items.Count" data-thread-count="@_threads.Count">
   @foreach (var thread in _threads)
   {
-    <GroupThreadCard @key="thread.Id" Thread="thread" Members="Members" GroupKey="@GroupKey" OnOpen="OnOpen" />
+    <GroupThreadCard @key="thread.Id" Thread="thread" Members="Members" GroupKey="@GroupKey" Max="_max" Fold="_fold" LoopAfter="_loopAfter" OnOpen="OnOpen" />
   }
 </div>
 
@@ -21,11 +22,19 @@
     private string? _groupKey;
     private bool _changed = true;
     private IReadOnlyList<GroupThread> _threads = [];
+    private int? _max;
+    private bool _fold = true;
+    private int _loopAfter = ChatterWatch.DefaultLoopAfter;
 
     protected override void OnParametersSet()
     {
         var key = string.Join('|', Members.Select(m => $"{m.Member.Name}/{m.Color}/{m.HostId}/{m.State}"));
-        _changed = !ReferenceEquals(_items, Items) || key != _membersKey || GroupKey != _groupKey;
+        // The limit and the two Collab settings change what each card shows, so they are part of what makes the cards redraw.
+        var max = GroupKey is { } k ? Groups.Find(k)?.Entry.Group?.Options.MaxExchanges : null;
+        var (fold, after) = (Groups.Defaults.FoldAcks, Groups.Defaults.LoopAfterCount);
+        var settingsMoved = (max, fold, after) != (_max, _fold, _loopAfter);
+        (_max, _fold, _loopAfter) = (max, fold, after);
+        _changed = !ReferenceEquals(_items, Items) || key != _membersKey || GroupKey != _groupKey || settingsMoved;
         if (!_changed) return;
         (_items, _membersKey, _groupKey) = (Items, key, GroupKey);
         var busy = Members.Select((m, i) => (m, i)).Where(p => p.m.State == MemberState.Working).Select(p => p.i).ToList();

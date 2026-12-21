@@ -44,6 +44,12 @@ else
           <button class="icon-button group-gear" type="button" data-action="group-settings" title="Group settings" aria-label="Group settings" @onclick='() => OpenSettings("general")'>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0M14 4v4M6 10v4M16 16v4"/></svg>
           </button>
+          @if (Groups.LoopingThreads(group.Key).Count is > 0 and var loops)
+          {
+            <button class="group-loop-pill" type="button" data-group-loop-pill data-action="jump-to-loop" title="Open the thread that is looping" @onclick="JumpToLoop">
+              @(loops == 1 ? "1 thread looping" : $"{loops} threads looping") <span class="th-link">· jump to it</span>
+            </button>
+          }
         </div>
         @if (group.Goal is { } goal) { <p class="group-goal">@goal</p> }
         @if (group.Repo is { } repo)
@@ -132,6 +138,13 @@ else
     private bool _wasShown;
 
     private string? Key => Tabs.Find(TabId)?.Group;
+
+    // Scrolls to the first looping thread (it is open: a loop forces its thread open).
+    private async Task JumpToLoop()
+    {
+        if (Key is not { } key || Groups.LoopingThreads(key).FirstOrDefault() is not { Thread: { } thread }) return;
+        await JS.InvokeVoidAsync("mercuryGroups.scrollToThread", thread.Id);
+    }
 
     private GroupState? State => Key is { } key ? Groups.Find(key) : null;
 

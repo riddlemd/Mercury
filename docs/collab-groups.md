@@ -193,6 +193,42 @@ answers; its bot-to-bot messages follow.
 **Links.** Every child (and the root) keeps its link to the Bot Chat message it came from; a delivered letter also links to
 where it arrived. A message's folded reply (the teammate's answer to a `message_agent` call) shows under it.
 
+### Short conversations: kinds, chatter, loops, the meter
+
+Bots that thank each other forever waste turns, so each thread is watched (`MessageKinds.cs`, `ChatterWatch.cs`; pure, no
+model, no clock). A guess from the text alone, always shown as such.
+
+**Kinds.** Each bot-to-bot message wears a chip with the reason on hover: **Request** (a question, *please run/check/…*,
+*can you*, or an imperative sentence start: *Run the check…*), **Blocker** (*blocked*, *can't*, *waiting on/for*, *unable to*,
+*stuck*, an *error* that isn't *0 errors*), **Result** (a code block, numbers with pass/fail such as *43 PASS / 5 FAIL*, a commit
+hash, a path, a number, a list of outcomes, or a long message), **Ack** (under 200 characters once the
+`Message from 🤖 …:` stamp and a `[Via … group]` / `[To all members …]` / `[From … via … group]` line are stripped, with none of those; thanks, agreement,
+sign-offs and emoji lean Ack; or the text nearly repeats the previous message between the same two members: same words, or
+at least 80 % of them shared). Order: duplicate, strong request (*please*, *can you*, `?`), blocker, code block or pass/fail
+numbers, imperative start, short thanks/agreement, hash/path/number/list, short → Ack, long → Result. A silent turn
+(`NO_REPLY`, `[SILENT]`) is not a message: no chip, never counted.
+
+**Chatter.** A *run* is Acks in a row between the same two members (a silent turn is skipped; any other kind, another pair
+or an answer to you ends it). Two or more is chatter: with *Fold acknowledgements* on, the run is one amber line,
+*⋯ 5 acknowledgements · Ann “Thanks!” → Bo “You're welcome” → … · no new work · show* (hide again with *hide*; open runs are
+remembered per session), and the header says *N acks folded*. Chatter alone raises nothing outside the thread.
+
+**Meter.** When the group has `max_exchanges`, the header shows *Exchanges n/max* (every non-silent bot-to-bot message of the
+thread, a bot-only thread's first letter included): green under 2/3 of the limit, amber from 2/3, red past it.
+
+**Loop.** A thread loops when its *trailing* run (nothing but silent turns after it, no answer to you) has at least *N*
+Acks (Settings, default 4): *Loop · 5 acks in 4 min*; or when it has more messages than `max_exchanges` and none of the last
+half is a Request or Result: *Loop · 9 of 6 exchanges, no new work*. A Result or Request after the acks ends the loop. A loop
+turns the thread's border red, adds the *Loop* pill, keeps it open and adds a banner with: **Ask them to stop…** (an inline
+confirm lists exactly the two messages, one to each of the two members' Bot Chats, sent through the composer's own send with
+the group's mark line, `Stop this exchange: it has no new work. End your turn with NO_REPLY; don't reply to this.`; nothing goes before *Send*),
+**Open both chats**, and **Not a loop** (that thread stops alerting for the session). Outside the thread: a red dot on the
+group's row in the panel (*1 thread looping*) and a *1 thread looping · jump to it* pill in the group header. A loop has no
+clock: an old thread that ended in acks keeps alerting until dismissed or until it ages out of the Bot Chats' newest ~480 rows.
+
+Settings › Collab Groups › Conversation: *Fold acknowledgements in the Conversation* (default on) and *Call it a loop after N
+acknowledgements in a row* (default 4, kept within 2–20). Layouts saved before these keys keep the defaults.
+
 ### Per-member rows (sends to all members)
 
 A send to All members is one thread ("You → all members", time, status) with the text (clamped, Show all) and a row per
@@ -322,7 +358,7 @@ Its own category (app-level, kept in `layout.json` under `Collab`, found by Sett
 group…**; **Rules template** (markdown + preview; `{group}`, `{goal}`, `{repo}`, `{members}`; blank = the built-in
 text); **Identity line** for new agents (`{group}`, `{machine}`); defaults for new groups (hand-off, max exchanges,
 needs-approval, leader: none / first member) and members (add rules to an existing agent's instructions, clone source:
-same-machine member / default agent / none, name pattern `{group}-{machine}`); **Peer links**: *Tailscale address only*
+same-machine member / default agent / none, name pattern `{group}-{machine}`); **Conversation** (fold acknowledgements; loop after N); **Peer links**: *Tailscale address only*
 (default) or *All networks (0.0.0.0)*, and *Restart gateways automatically* (off = the confirm has a box).
 The template lives in Mercury's settings, not in a file in the groups folder: it is a per-person preference like the
 other defaults, needs no file the group store would have to skip, and never travels with the shared groups folder.
@@ -346,7 +382,7 @@ check/push), `GroupMenu.cs` (menu items, order); App: `GroupSettings.razor`, `Gr
 `GET /api/system/stats` read); App: `TagEditor.razor`, `TagPills.razor`.
 
 `Mercury.Core/Groups/`: `GroupFile.cs` (parser), `GroupStore.cs` (folder + watcher, debounced, no polling),
-`GroupResolver.cs` (member ↔ machine/agent, composer rule, unread watch), `GroupTimeline.cs` (merge + transcript read), `GroupThreads.cs` (threads: roots, children, status, defaults), `BroadcastCards.cs` / `GroupBroadcast.cs` (your sends: markers, per-member rows, rebuild from the chats),
+`GroupResolver.cs` (member ↔ machine/agent, composer rule, unread watch), `GroupTimeline.cs` (merge + transcript read), `GroupThreads.cs` (threads: roots, children, status, defaults), `MessageKinds.cs` (kind chips) / `ChatterWatch.cs` (runs, loops, meter, `LoopAlerts`, `LoopStop`), `BroadcastCards.cs` / `GroupBroadcast.cs` (your sends: markers, per-member rows, rebuild from the chats),
 `GroupFileEditor.cs` (add/remove a member in the file's text, atomic `GroupFileWriter`), `GroupMembership.cs` (names, clone source,
 instructions block, `MemberAddition` = create/save instructions then write).
 `Mercury.App`: `GroupsService.cs` (state, reads, sends), `GroupsSection.razor` (panel), `GroupView.razor`,

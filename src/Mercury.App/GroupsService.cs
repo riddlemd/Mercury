@@ -93,8 +93,13 @@ public sealed class GroupsService : IDisposable
         return [.. names.Where(n => n.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)];
     }
 
+    private (bool Fold, int After) _chatter;
+
     private void OnLayout()
     {
+        // The two Conversation settings change what every thread shows: redraw the open group views and the panel's dots.
+        var chatter = (_layout.Layout.Collab.FoldAcks, _layout.Layout.Collab.LoopAfterCount);
+        if (chatter != _chatter) { _chatter = chatter; Changed?.Invoke(); }
         var setting = _layout.Layout.GroupsFolder;
         if (setting == _folderSetting) return;
         _folderSetting = setting;
@@ -276,6 +281,40 @@ public sealed class GroupsService : IDisposable
     public bool? ThreadOpen(string groupKey, string threadId) { lock (_lock) return _threadOpen.TryGetValue((groupKey, threadId), out var open) ? open : null; }
 
     public void SetThreadOpen(string groupKey, string threadId, bool open) { lock (_lock) _threadOpen[(groupKey, threadId)] = open; }
+
+    // ---- loops: threads where members trade acknowledgements (rules in docs/collab-groups.md § Conversation) ----
+
+    /// <summary>Loops the person dismissed with "Not a loop", for this session.</summary>
+    public LoopAlerts Alerts { get; } = new();
+
+    private readonly Dictionary<string, (IReadOnlyList<TimelineItem> Items, int LoopAfter, int? Max, IReadOnlyList<(GroupThread Thread, ThreadWatch Watch)> Loops)> _loopCache = [];
+
+    /// <summary>The group's threads that loop now and weren't dismissed (the red dot, the header pill). Cached per timeline and setting.</summary>
+    public IReadOnlyList<(GroupThread Thread, ThreadWatch Watch)> LoopingThreads(string groupKey)
+    {
+        if (Find(groupKey) is not { Entry.Group: { } group } state) return [];
+        var (max, after) = (group.Options.MaxExchanges, Defaults.LoopAfterCount);
+        IReadOnlyList<(GroupThread Thread, ThreadWatch Watch)> loops;
+        lock (_lock)
+        {
+            if (_loopCache.TryGetValue(groupKey, out var hit) && ReferenceEquals(hit.Items, state.Timeline) && hit.LoopAfter == after && hit.Max == max) loops = hit.Loops;
+            else loops = null!;
+        }
+        if (loops is null)
+        {
+            var threads = GroupThreads.Build(state.Timeline);
+            loops = [.. threads.Select(t => (Thread: t, Watch: ChatterWatch.Analyze(t, max, after))).Where(p => p.Watch.IsLoop)];
+            lock (_lock) _loopCache[groupKey] = (state.Timeline, after, max, loops);
+        }
+        return [.. loops.Where(p => !Alerts.IsDismissed(groupKey, p.Thread.Id))];
+    }
+
+    /// <summary>"Not a loop": stop alerting about this thread for the session.</summary>
+    public void DismissLoop(string groupKey, string threadId)
+    {
+        Alerts.Dismiss(groupKey, threadId);
+        Changed?.Invoke();
+    }
 
     private async Task<string?> DeliverAsync(MemberView view, string text, bool activate)
     {

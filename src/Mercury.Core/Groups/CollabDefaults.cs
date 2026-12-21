@@ -50,6 +50,19 @@ public sealed record CollabDefaults
     /// group work and Mercury can rebuild the thread after a restart. Saved under the key it always had.</summary>
     public bool MarkBroadcast { get; init; } = true;
 
+    /// <summary>Acknowledgement runs in a thread fold into one line (Conversation).</summary>
+    public bool FoldAcks { get; init; } = true;
+
+    /// <summary>A run of this many acknowledgements in a row is a loop; saved values are kept inside 2..20 when read.</summary>
+    public int LoopAfter { get; init; } = ChatterWatch.DefaultLoopAfter;
+
+    /// <summary><see cref="LoopAfter"/> kept inside its range.</summary>
+    public int LoopAfterCount => Math.Clamp(LoopAfter, ChatterWatch.MinLoopAfter, ChatterWatch.MaxLoopAfter);
+
+    /// <summary>A typed loop threshold kept inside 2..20; text that isn't a number keeps <paramref name="current"/>.</summary>
+    public static int ParseLoopAfter(string? text, int current) =>
+        int.TryParse(text?.Trim(), out var n) ? Math.Clamp(n, ChatterWatch.MinLoopAfter, ChatterWatch.MaxLoopAfter) : current;
+
     public string Template => string.IsNullOrWhiteSpace(RulesTemplate) ? GroupTemplates.DefaultRules : RulesTemplate;
 
     public bool LeaderIfFirst => Leader == LeaderPolicy.FirstMember;
