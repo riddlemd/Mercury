@@ -17,7 +17,7 @@ public sealed record BoardScriptValues(string GroupId, string GroupName, BoardKi
 public static partial class BoardScript
 {
     /// <summary>The template's version (its <c>SCRIPT_VERSION</c> and first-line marker).</summary>
-    public const int Version = 2;
+    public const int Version = 3;
 
     private static readonly Lazy<string> Template = new(() =>
     {

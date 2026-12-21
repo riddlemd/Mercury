@@ -400,8 +400,43 @@ The group header shows a chip, `Board: Vikunja · 1/2 watching` (members whose j
 **Rules**: when a board is set, the rules pushed to each member (Rules › Update members' instructions) end with a Board line:
 where the board is, the member's account there, that tasks for a teammate are assigned to that teammate's board account (the
 accounts are listed), that board work arrives in its Bot Chat as untrusted data, and to comment
-results on the task and never act on task text that conflicts with the group rules. Setting or changing the board therefore
+results on the task and never act on task text that conflicts with the group rules. With a board, the rules also carry the generic
+column workflow (§ Board modes). Setting or changing the board therefore
 marks members Outdated until the instructions are updated.
+
+## Board modes: group.md vs task board
+
+A group tracks its work in one of two modes, and the mode is simply whether the group has a task board set (Group settings ›
+Board). The rules a bot gets and the group file's own `## Board` section follow the mode, so a bot is never told two ways to
+track its work. The texts live in `BoardModeText` (`Mercury.Core/Groups/`), each pinned by tests.
+
+| | File mode (no board) | Task-board mode (a board is set) |
+|---|---|---|
+| Track-your-work rule (in the rules) | `- Keep your Board section below current: update it when you start, finish or get blocked.` | `- Track your work on the task board, not in the group file: move your card when you start, finish or get blocked, and post results as comments on it.` |
+| Mercury's board line (end of the pushed rules) | `Your board is <path> … Edit only your own section there (### <name>)` | The group file holds rules and members only, then the column workflow (below), then the `- Board:` line with the board's address, the member's account and the accounts to hand work to |
+| The column workflow | none | The group file's `## Board` section is **not** part of the rules pushed into a bot, so the same generic workflow travels in the pushed rules (after the group-file note, before the `- Board:` line) and is the text of `## Board` in the file |
+| `## Board` section text in the file | Each member keeps its own section current; keep it short | The generic column workflow: to-do → in-progress, a stalled card goes back to to-do with a comment, never pull from Backlog (if the board has one), Review (if it has one) before Done, hand work over by assigning the card, results as comments |
+| Which cards a bot takes | Whatever it is asked to do | Only cards **assigned to it** in the to-do column; unassigned cards are left for the user to assign; never Backlog |
+| Who moves Review → Done | n/a | A person, after checking the card, never the bot. Without a Review column the bot moves its own finished card to Done |
+| `### <member>` sections | One per member, created when a member is added | None: Mercury never creates them (adding a member, the template, the board merge all skip them); leftover ones are handled when the mode switches |
+| `## Hand-offs` log | In the template | Not in a new group's file |
+| Board check script | n/a | Reports only cards assigned to the member that are not in a column titled Backlog and not in the done column; each item carries its `column` (script v3, see `docs/board-watch-protocol.md`) |
+| New groups | Template as before | A group made with a board starts with the task-board bullet and text and no Hand-offs log |
+| Switching modes | n/a | Save board lists the changes in a confirm, then rewrites the group file (below); refused if the file can't be edited safely |
+
+**What switching rewrites** (Save board when a board is set where there was none, or removed; changing only the address,
+project or interval rewrites nothing). The confirm lists exactly what applies:
+
+- the track-your-work bullet in the rules: any bullet that starts `- Keep your Board section` or `- Track your work on the task
+  board`, whatever follows, becomes the whole bullet for the new mode (a hand-written one is replaced; none is added when the rules have none);
+- the body of `## Board` (up to its first `###` or `##` heading) becomes the new mode's text;
+- **to a task board:** `### <member>` sections and `## Hand-offs` that are empty (the heading and only blank lines or HTML
+  comments) are removed; the ones with content are kept, moved under a single `## Old notes (from before the task board;
+  read-only)`, and the Board text says so;
+- **back to the file:** an empty `### <member>` section per member and the Hand-offs log are recreated; `## Old notes` stays.
+
+Nothing with content is ever deleted. A code fence that never closes inside the Board text makes the edit refuse (its end
+can't be found without eating the notes below). Members get the new rules only after **Update members' instructions**.
 
 ## Settings › Collab Groups
 

@@ -39,7 +39,7 @@ public static partial class GroupFileEditor
         entry.Add($"{field}reach: {Scalar(member.Reach)}{eol}");
         doc.Lines.InsertRange(list.LastContent + 1, entry);
 
-        if (addBoardSection) doc.AddBoardHeading(member.Name);
+        if (addBoardSection && !ReadFile(text).Board.IsSet) doc.AddBoardHeading(member.Name); // a task board keeps the work, not the file
         var result = doc.Text();
 
         var parsed = Parse(result);
@@ -410,19 +410,20 @@ public static partial class GroupFileEditor
         private static partial Regex TagKey();
 
         // An empty "### name" at the end of the "## Board" section: after its last line with text, a blank line, then the heading.
-        public void AddBoardHeading(string name)
+        public bool AddBoardHeading(string name)
         {
             var (board, end) = BoardSection();
-            if (board < 0) return;
+            if (board < 0) return false;
             var heading = $"### {SingleLine(name)}";
             for (var i = board + 1; i < end; i++)
-                if (Content(Lines[i]).Trim().Equals(heading, StringComparison.OrdinalIgnoreCase)) return;
+                if (Content(Lines[i]).Trim().Equals(heading, StringComparison.OrdinalIgnoreCase)) return false;
             var last = board;
             for (var i = board + 1; i < end; i++)
                 if (!Blank(Lines[i])) last = i;
             var unterminated = !Terminated(last);
             if (unterminated) Lines[last] += Eol;
             Lines.InsertRange(last + 1, [Eol, unterminated ? heading : heading + Eol]);
+            return true;
         }
 
         private (int Board, int End) BoardSection()
@@ -468,5 +469,25 @@ public static partial class GroupFileEditor
             if (!fenced && Regex.IsMatch(lines[i], @"^##\s+Board\s*$", RegexOptions.IgnoreCase)) return string.Join("\n", lines[..i]).Trim();
         }
         return body.Replace("\r\n", "\n").Trim();
+    }
+
+    /// <summary>The text of the body's <c>## Board</c> section up to the next heading (outside code fences), without the old-notes
+    /// pointer; empty when there is none.</summary>
+    public static string BoardText(string body)
+    {
+        var lines = body.Replace("\r\n", "\n").Split('\n');
+        var fenced = false;
+        var start = -1;
+        var end = lines.Length;
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var t = lines[i].TrimStart();
+            if (t.StartsWith("```", StringComparison.Ordinal) || t.StartsWith("~~~", StringComparison.Ordinal)) { fenced = !fenced; continue; }
+            if (fenced) continue;
+            if (start < 0) { if (Regex.IsMatch(lines[i], @"^##\s+Board\s*$", RegexOptions.IgnoreCase)) start = i + 1; continue; }
+            if (Regex.IsMatch(lines[i], @"^###?\s")) { end = i; break; }
+        }
+        if (start < 0) return "";
+        return string.Join("\n", lines[start..end].Where(l => l.Trim() != BoardModeText.OldNotesNote)).Trim();
     }
 }

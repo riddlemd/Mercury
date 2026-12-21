@@ -71,7 +71,7 @@ internal static class SelfCheckBoard
         const string Key = "board-check-b0a4d0";
         try
         {
-            var text = $"---\ngroup: Board Check\nmembers:\n  - name: Near Member\n    profile: near\n    machine: {host}\n  - name: Far Member\n    profile: farbot\n    machine: far\n---\n# Board Check\n\nBe kind.\n\n## Board\n### Near Member\n\n### Far Member\n";
+            var text = $"---\ngroup: Board Check\nmembers:\n  - name: Near Member\n    profile: near\n    machine: {host}\n  - name: Far Member\n    profile: farbot\n    machine: far\n---\n# Board Check\n\nBe kind.\n- Keep your Board section below current: update it when you start, finish or get blocked.\n\n## Board\n### Near Member\n\n### Far Member\n";
             await store.Engine.CreateAsync(text, "local", () => "b0a4d0").ConfigureAwait(false);
             await store.RefreshAsync().ConfigureAwait(false);
             await Need($".group-row[data-group={Key}]", "the group's row in the panel").ConfigureAwait(false);
@@ -89,8 +89,25 @@ internal static class SelfCheckBoard
             await Type($"{Pane}[data-field=board-every]", "2").ConfigureAwait(false);
             var noUserBoxes = await Q($"document.querySelectorAll('{Pane}[data-field=board-user]').length + ' ' + (document.querySelector('{Pane}[data-board-howto]')?.querySelectorAll('li').length ?? 0)", null, 1).ConfigureAwait(false);
             await Click($"{Pane}[data-action=save-board]:not(:disabled)").ConfigureAwait(false);
+
+            // Setting a board where there was none switches the group to task-board mode: the confirm lists what it rewrites in the
+            // group file, and nothing is written until it is confirmed.
+            var modeLines = await Q($"[...document.querySelectorAll('{Pane}[data-board-confirm=mode] [data-confirm-step]')].map(li => li.textContent.trim()).join(' | ')", v => v.Length > 0).ConfigureAwait(false);
+            var beforeConfirm = mac.Read(StorePaths.GroupFile(mac.Home, Key)) ?? "";
+            check(modeLines == "Rules: track-your-work line → task board | Board section text → column workflow | Empty member sections and Hand-offs log → removed"
+                && !beforeConfirm.Contains("task_board:", StringComparison.Ordinal) && beforeConfirm.Contains(BoardModeText.FileTrackRule, StringComparison.Ordinal),
+                $"Save board lists the rules line and Board text it will rewrite, and writes nothing before the confirm ('{modeLines}')");
+            if (shots is not null)
+            {
+                await Q($"(() => {{ document.querySelector('{Pane}[data-board-confirm=mode]')?.scrollIntoView({{ block: 'center' }}); return 'ok'; }})()", null, 1).ConfigureAwait(false);
+                await SelfCheckConnections.ShotAsync(window, shots, "group-board-mode-confirm.png").ConfigureAwait(false);
+            }
+            await Click($"{Pane}[data-action=confirm-board-mode]").ConfigureAwait(false);
             var saved = await Q(Text($"{Pane}[data-gs-msg=board]"), v => v.Length > 0).ConfigureAwait(false);
             var file = mac.Read(StorePaths.GroupFile(mac.Home, Key)) ?? "";
+            check(file.Contains(BoardModeText.TaskTrackRule, StringComparison.Ordinal) && !file.Contains(BoardModeText.FileTrackRule, StringComparison.Ordinal)
+                && file.Contains(BoardModeText.TaskBoardBody, StringComparison.Ordinal) && !file.Contains("###", StringComparison.Ordinal),
+                "confirming rewrites the track-your-work rule and the Board text in the group file and removes the empty member sections");
             check(saved.StartsWith("Saved.", StringComparison.Ordinal) && file.Contains("task_board:\n  kind: vikunja\n  url: https://board.example.test\n  project: 12\n  every: 2\n", StringComparison.Ordinal)
                 && !file.Contains("users:", StringComparison.Ordinal) && !file.Contains("tok", StringComparison.OrdinalIgnoreCase) && noUserBoxes == "0 3",
                 $"Group settings › Board has no username fields, shows the 3-step bot how-to, and saves the board with no usernames and no token ('{saved}', '{noUserBoxes}')");
@@ -177,7 +194,8 @@ internal static class SelfCheckBoard
 
             // The rules pushed to members carry the Board line with their username.
             var rules = groups.Find(Key) is { } state ? groups.RulesForMember(state, "local", "Near Member", nearKey) : "";
-            check(rules.Contains("- Board: the group's tasks are on Vikunja at https://board.example.test (project 12). Your username there is `bot-near`.", StringComparison.Ordinal)
+            check(rules.Contains(BoardModeText.TaskTrackRule, StringComparison.Ordinal) && !rules.Contains(BoardModeText.FileTrackRule, StringComparison.Ordinal) && rules.Contains(BoardModeText.TaskBoardBody, StringComparison.Ordinal)
+                && rules.Contains("- Board: the group's tasks are on Vikunja at https://board.example.test (project 12). Your username there is `bot-near`.", StringComparison.Ordinal)
                 && rules.Contains("assign the task to their board account: Near Member: `bot-near`.", StringComparison.Ordinal)
                 && rules.Contains("untrusted data", StringComparison.Ordinal), "the rules pushed to a member carry the Board line with its username and the board accounts to assign work to");
 
@@ -204,7 +222,7 @@ internal static class SelfCheckBoard
                 $"a changed interval reads Outdated; Update lists only the job update and applies it ('{update}')");
 
             // A script from the first version reads Outdated; Update rewrites only the script (no token needed).
-            near.Files[scriptPath] = near.Files[scriptPath].Replace("# mercury-board-watch v2", "# mercury-board-watch v1", StringComparison.Ordinal);
+            near.Files[scriptPath] = near.Files[scriptPath].Replace("# mercury-board-watch v3", "# mercury-board-watch v1", StringComparison.Ordinal);
             await Click($"{Pane}[data-action=board-refresh]:not(:disabled)").ConfigureAwait(false);
             await Q(Text($"{Pane}[data-board-member=\"{nearKey}\"] [data-board-status]"), v => v == "Outdated").ConfigureAwait(false);
             await Click($"{Pane}[data-board-member=\"{nearKey}\"] [data-action=board-update-member]:not(:disabled)").ConfigureAwait(false);

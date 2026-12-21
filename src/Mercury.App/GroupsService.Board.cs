@@ -67,11 +67,17 @@ public sealed partial class GroupsService
     /// (a new interval or username makes them Outdated). Tokens are not part of it.</summary>
     public async Task<string?> SaveBoardAsync(string key, BoardConfig board)
     {
-        var err = await EditAsync(key, t => GroupFileEditor.SetBoard(t, board), "board-settings",
+        // A board set where there was none (or removed) also rewrites the rules' track line and the file's Board text.
+        var err = await EditAsync(key, t => GroupFileEditor.SetBoardMode(t, board), "board-settings",
             board.Kind == BoardKind.None ? "Task board removed" : $"Task board: {BoardConfig.KindName(board.Kind)} at {BoardConfig.CleanUrl(board.Url)}, every {board.EveryMinutes}m").ConfigureAwait(false);
         if (err is null) _ = Task.Run(() => RefreshBoardAsync(key));
         return err;
     }
+
+    /// <summary>What saving this board would also rewrite in the group file (the track-your-work rule, the Board section's text),
+    /// worded for the confirm; empty when the mode doesn't change or there is nothing to rewrite.</summary>
+    public IReadOnlyList<string> BoardModeChangesFor(string key, BoardConfig board) =>
+        _shared?.Find(key)?.Text is { } text ? GroupFileEditor.BoardModeChanges(text, board) : [];
 
     /// <summary>What setting up (or updating) the watch would write on each of <paramref name="only"/> (all members when null); reads only.
     /// Each pasted token is asked of the board itself (who it is, whether it sees the project); the accounts found are kept for the

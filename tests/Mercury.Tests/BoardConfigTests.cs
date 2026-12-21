@@ -421,13 +421,13 @@ public class BoardConfigTests
     }
 
     [Fact]
-    public void Given_a_task_board_and_the_template_board_rule_When_the_rules_are_rendered_Then_members_are_told_to_comment_on_the_task()
+    public void Given_a_task_board_and_the_template_board_rule_When_the_rules_are_rendered_Then_members_are_told_to_move_their_card_and_comment_on_it()
     {
         // When
         var rules = StoreRules.For(StoreRules.FileBoardRule, "/p", "Ada", BoardRules.Line(Vikunja(), "ada-board"));
 
         // Then
-        Assert.StartsWith("- Track your work on the task board, not in the group file: comment on the task", rules, StringComparison.Ordinal);
+        Assert.StartsWith("- Track your work on the task board, not in the group file: move your card when you start, finish or get blocked, and post results as comments on it.", rules, StringComparison.Ordinal);
     }
 
     [Fact]

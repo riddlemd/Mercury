@@ -13,20 +13,24 @@ public static class StoreRules
     public static string For(string rules, string? boardPath, string memberName) =>
         rules.TrimEnd() + "\n\n" + BoardLine(boardPath, memberName);
 
-    /// <summary>The template's rule that sends progress to the member's section of the group file.</summary>
-    public const string FileBoardRule = "- Keep your Board section below current: update it when you start, finish or get blocked.";
+    /// <summary>The template's rule that sends progress to the member's section of the group file (file mode).</summary>
+    public const string FileBoardRule = BoardModeText.FileTrackRule;
 
-    /// <summary>What <see cref="FileBoardRule"/> becomes when the group has a task board.</summary>
-    public const string TaskBoardRule = "- Track your work on the task board, not in the group file: comment on the task when you start, finish or get blocked.";
+    /// <summary>What the track-your-work bullet is when the group has a task board (task-board mode).</summary>
+    public const string TaskBoardRule = BoardModeText.TaskTrackRule;
 
     /// <summary>Replaces the group-file board line when the group has a task board: the file is for rules and members only.</summary>
     public static string FileNotForTasksLine(string? boardPath) =>
         (boardPath is { Length: > 0 } ? $"The group file `{boardPath}` (on your own machine)" : "The group's `group.md`")
         + " holds the rules and members only: don't write tasks, progress or hand-offs there. They go on the task board below.";
 
-    /// <summary>As above, with the group's task-board line (<see cref="Board.BoardRules.Line"/>) last when a board is set.</summary>
-    public static string For(string rules, string? boardPath, string memberName, string? taskBoardLine) =>
+    /// <summary>As above, with the group's task-board line (<see cref="Board.BoardRules.Line"/>) last when a board is set, after the column
+    /// workflow: the group file's own Board text when it has one (the Board section is not part of the pushed rules, so it travels
+    /// here), else the shipped workflow. The track-your-work bullet (the template's, or any bullet that starts like it or like the
+    /// task-board one) becomes the bullet for the group's mode, board or none.</summary>
+    public static string For(string rules, string? boardPath, string memberName, string? taskBoardLine, string? boardText = null) =>
         taskBoardLine is { Length: > 0 } line
-            ? rules.Replace(FileBoardRule, TaskBoardRule, StringComparison.Ordinal).TrimEnd() + "\n\n" + FileNotForTasksLine(boardPath) + "\n\n" + line
-            : For(rules, boardPath, memberName);
+            ? BoardModeText.SwapTrackRule(rules, taskBoard: true).TrimEnd() + "\n\n" + FileNotForTasksLine(boardPath) + "\n\n"
+              + (string.IsNullOrWhiteSpace(boardText) ? BoardModeText.TaskBoardBody.Replace("\r\n", "\n") : boardText.Replace("\r\n", "\n").Trim()) + "\n\n" + line
+            : For(BoardModeText.SwapTrackRule(rules, taskBoard: false), boardPath, memberName);
 }

@@ -136,6 +136,8 @@ public static class BoardMerge
     {
         var text = homeText;
         var taken = new List<string>();
+        // A group with a task board keeps its work there: Mercury never brings member sections back into its file.
+        if (GroupFileParser.Parse(homeText, "group.md").Group?.Board.IsSet == true) return new BoardMergeResult(text, taken);
         foreach (var m in mirrors)
         {
             if (BoardSections.Section(m.MirrorText, m.MemberName) is not { } mine) continue;

@@ -22,10 +22,7 @@ public static class GroupTemplates
         - Shared work lands in {repo}; refer to commits and branches, never local paths.
         """;
 
-    private const string Board = """
-        ## Board
-        Each member keeps its own section current: update it when you start, finish or get blocked on something the others should know. Keep it short; replace stale lines rather than appending a log.
-
+    internal const string HandOffs = """
         ## Hand-offs
         <!-- Newest first. One line each: date, from → to, what, status. -->
         """;
@@ -37,17 +34,23 @@ public static class GroupTemplates
         .Replace("{repo}", string.IsNullOrWhiteSpace(repo) ? "the group's repository" : repo.Trim(), StringComparison.Ordinal)
         .Replace("{members}", members.Count == 0 ? "(none yet)" : string.Join(", ", members), StringComparison.Ordinal);
 
-    /// <summary>A new group file: front matter (no members yet), the rendered rules with the options block, the board and hand-offs.</summary>
-    public static string NewFile(string name, string? goal, string? repo, string template, GroupOptions options)
+    /// <summary>A new group file: front matter (no members yet), the rendered rules with the options block, the board and hand-offs.
+    /// With a board set it starts in task-board mode: the board in the front matter, the task-board track rule and Board text, and
+    /// no hand-offs log.</summary>
+    public static string NewFile(string name, string? goal, string? repo, string template, GroupOptions options, Board.BoardConfig? board = null)
     {
+        var taskBoard = board is { IsSet: true };
         var sb = new StringBuilder("---\n");
         sb.Append("group: ").Append(GroupFileEditor.ScalarText(name)).Append('\n');
         if (!string.IsNullOrWhiteSpace(goal)) sb.Append("goal: ").Append(GroupFileEditor.ScalarText(goal)).Append('\n');
         if (!string.IsNullOrWhiteSpace(repo)) sb.Append("repo: ").Append(GroupFileEditor.ScalarText(repo)).Append('\n');
         foreach (var line in GroupFileEditor.OptionLines(options)) sb.Append(line).Append('\n');
         sb.Append("members: []\n---\n\n");
-        var rules = GroupRules.Compose(Render(template, name, goal, repo, []), options);
-        sb.Append(rules).Append("\n\n").Append(Board.Replace("\r\n", "\n")).Append('\n');
-        return sb.ToString();
+        var rendered = Render(template, name, goal, repo, []);
+        var rules = GroupRules.Compose(taskBoard ? BoardModeText.SwapTrackRule(rendered, taskBoard: true) : rendered, options);
+        sb.Append(rules).Append("\n\n## Board\n").Append(BoardModeText.BoardBody(taskBoard, oldNotes: false)).Append('\n');
+        if (!taskBoard) sb.Append('\n').Append(HandOffs.Replace("\r\n", "\n")).Append('\n');
+        var text = sb.ToString();
+        return taskBoard ? GroupFileEditor.SetBoard(text, board!) : text;
     }
 }

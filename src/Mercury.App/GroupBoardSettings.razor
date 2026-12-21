@@ -13,7 +13,7 @@
     <div class="setting-row"><div class="setting-main">
       <div class="setting-text"><span class="setting-label">Board</span><span class="setting-note">None turns the board off (members' watches stay until you remove them below).</span></div>
       <div class="setting-control">
-        <select data-field="board-kind" aria-label="Board" @onchange="e => { _kind = BoardConfig.ParseKind(e.Value?.ToString()); _msg = null; }">
+        <select data-field="board-kind" aria-label="Board" @onchange="e => { _kind = BoardConfig.ParseKind(e.Value?.ToString()); _msg = null; _modeChanges = null; }">
           <option value="none" selected="@(_kind == BoardKind.None)">None</option>
           <option value="vikunja" selected="@(_kind == BoardKind.Vikunja)">Vikunja</option>
         </select>
@@ -43,9 +43,21 @@
       </div>
     }
     <div class="gs-actions">
-      <button class="btn primary" type="button" data-action="save-board" disabled="@(!Dirty || Errors.Any)" title="@(Errors.Any ? "Fix the field marked in red first" : !Dirty ? "Nothing to save" : "Saves the board in the group")" @onclick="SaveAsync">Save board</button>
+      <button class="btn primary" type="button" data-action="save-board" disabled="@(!Dirty || Errors.Any)" title="@(Errors.Any ? "Fix the field marked in red first" : !Dirty ? "Nothing to save" : "Saves the board in the group")" @onclick="SaveClickAsync">Save board</button>
       @if (_msg is { } boardMsg) { <span class="gs-msg @(_failed ? "bad" : "ok")" role="status" data-gs-msg="board">@boardMsg</span> }
     </div>
+    @if (_modeChanges is { } modeChanges)
+    {
+      <div class="conn-confirm gs-confirm" data-board-confirm="mode" role="group" aria-label="Confirm group file changes">
+        <p class="conn-confirm-head"><b>@(Draft.IsSet ? "Track this group's work on the task board" : "Track this group's work in the group file again")</b> rewrites these in the group file, which every member's machine and Mercury then receives:</p>
+        <ul>@foreach (var change in modeChanges) { <li data-confirm-step="mode">@change</li> }</ul>
+        <p class="setting-note">Nothing with content is deleted: notes in member sections and the Hand-offs log stay in the file (under “Old notes”, read-only, once a board is set).</p>
+        <div class="conn-buttons">
+          <button class="btn" type="button" data-action="cancel-board-mode" @onclick="() => _modeChanges = null">Cancel</button>
+          <button class="btn primary" type="button" data-action="confirm-board-mode" @onclick="SaveAsync">Save board and rewrite</button>
+        </div>
+      </div>
+    }
   </div>
 </section>
 
@@ -158,6 +170,7 @@
     private bool _failed, _busy;
     private BoardPlan? _plan;
     private IReadOnlyList<BoardResult>? _results;
+    private IReadOnlyList<string>? _modeChanges;
 
     private BoardConfig Saved => State.Entry.Group?.Board ?? BoardConfig.None;
 
@@ -203,8 +216,17 @@
         Groups.EnsureBoardStatus(State.Key);
     }
 
+    // A board set where there was none (or removed) also rewrites the group file's track-your-work rule and Board text: ask first.
+    private async Task SaveClickAsync()
+    {
+        var changes = Groups.BoardModeChangesFor(State.Key, Draft.Normalized());
+        if (changes.Count > 0) { _modeChanges = changes; _msg = null; return; }
+        await SaveAsync();
+    }
+
     private async Task SaveAsync()
     {
+        _modeChanges = null;
         var err = await Groups.SaveBoardAsync(State.Key, Draft.Normalized());
         (_msg, _failed) = (err ?? (Draft.IsSet ? "Saved. Set up board watch to apply it on the members' machines, and update members' instructions (Rules)." : "Saved."), err is not null);
     }
