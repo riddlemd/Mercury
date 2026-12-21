@@ -15,17 +15,17 @@
     {
       @if (id == FooterItems.Machine && _session is not null && MachineBadge.For(Pool.Find(_gateway), _profile) is { } machine)
       {
-        @* Which agent owns this chat and which machine it is on (named as the chats panel's group header); first, it
+        @* Which machine this chat is on and which agent owns it (named as the chats panel's group header); first, it
            sits at the far left. The agent opens its Bot Chat, as its orb does on its card. *@
         <span @key="id" class="footer-item machine" data-sort-item="@id" data-sort-handle data-machine="@_gateway" title="@machine.Tooltip">
+          <span class="machine-dot @machine.State"></span><span class="machine-name">@machine.Name</span>
           @if (Pool.OwnerOf(new SessionRef(_profile, "", _gateway)) is { } owner)
           {
+            <span class="owner-sep" aria-hidden="true">·</span>
             <button class="footer-owner" data-sort-grab data-owner="@owner.Profile" title="@(_ownerNote ?? $"Open {owner.Label}'s Bot Chat")" disabled="@_ownerBusy" @onclick="() => OpenOwnerBotChat(owner)">
               <span class="avatar owner-orb" style="--avatar: @owner.Color" aria-hidden="true">@owner.Initial</span><span class="owner-name">@owner.Label</span>
             </button>
-            <span class="owner-sep" aria-hidden="true">·</span>
           }
-          <span class="machine-dot @machine.State"></span><span class="machine-name">@machine.Name</span>
         </span>
       }
       else if (id == FooterItems.Context && _meter?.ContextPercent is { } pct)
