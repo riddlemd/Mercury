@@ -355,7 +355,7 @@ internal static class SelfCheck
                 """).ConfigureAwait(false);
             Check(slot.StartsWith("0|1|", StringComparison.Ordinal) && slot.EndsWith("same-slot", StringComparison.Ordinal),
                 $"a profile's + is hidden until wanted and then sits in the count's slot beside the chevron ('{slot}')");
-            // Dragging an agent's header down one place (past the next card, whose pinned Bot Chat row shows even collapsed) reorders the cards and saves the order; the drop opens nothing.
+            // Dragging an agent's header down one place (past the next card) reorders the cards and saves the order; the drop opens nothing.
             var dragged = await Js("""
                 (async () => {
                   const list = document.querySelector('.device-profiles[data-sort="profiles:local"]');
@@ -378,6 +378,24 @@ internal static class SelfCheck
             Check(dragParts.Length == 3 && orders.Length == 2 && orders[0] != orders[1] && savedOrder == orders[1] && dragParts[1] == "true" && dragParts[2] == "0",
                 $"dragging an agent reorders the cards, saves the order and toggles nothing ('{dragged}')");
             layout.Update(l => l with { Orders = l.Orders.Remove(ShellLayout.ProfilesList(ShellLayout.LocalDevice)) });
+            // A bot's card collapses with its Bot Chat row: the row shows only while the card is open, like its other chats.
+            var botCollapse = await Js("""
+                (async () => {
+                  const card = [...document.querySelectorAll('.device-profiles[data-sort="profiles:local"] > *')].find(c => c.querySelector('[data-bot-chat]'));
+                  if (!card) return 'no bot card';
+                  const head = card.querySelector('.profile-head');
+                  const wait = () => new Promise(z => setTimeout(z, 250));
+                  const wasOpen = head.getAttribute('aria-expanded') === 'true';
+                  if (!wasOpen) { head.click(); await wait(); }
+                  const openRow = !!card.querySelector('[data-bot-chat]');
+                  head.click(); await wait();
+                  const closedRow = !!card.querySelector('[data-bot-chat]');
+                  if (wasOpen) { head.click(); await wait(); }
+                  return 'open:' + openRow + '|closed:' + closedRow;
+                })()
+                """).ConfigureAwait(false);
+            Check(botCollapse is "open:true|closed:false" or "no bot card",
+                $"a collapsed bot card hides its Bot Chat row with its other chats ('{botCollapse}')");
             // Right-clicking the footer lists every gauge; unticking one hides it, and the choice is saved.
             var footer = await Js("""
                 (async () => {

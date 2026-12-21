@@ -21,9 +21,9 @@
     </span>
     <svg class="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
   </div>
-  @* The bot's permanent chat is the agent's main chat (Hermes desktop's agent row opens it): pinned first, outside the reorderable list, shown even collapsed and with no other chats (a search shows it only on a match). *@
+  @* The bot's permanent chat is the agent's main chat (Hermes desktop's agent row opens it): pinned first, outside the reorderable list, shown with no other chats; it collapses with the card like the rest (a search shows it only on a match). *@
   @{
-    var pinned = BotChat is { } bot && (Filter.Length == 0 || bot.Matches(Filter));
+    var pinned = Expanded && BotChat is { } bot && (Filter.Length == 0 || bot.Matches(Filter));
   }
   @if (pinned)
   {
