@@ -25,6 +25,17 @@
         </div>
       </form>
     }
+    else if (_confirmRestart)
+    {
+      <div class="confirm-delete" data-confirm="botchat-restart">
+        <p><strong>Start a new Bot Chat?</strong></p>
+        <p class="muted">The current one moves to Archived chats. The bot starts fresh with its current instructions.</p>
+        <div class="rename-actions">
+          <button class="btn" @onclick="Close">Cancel</button>
+          <button class="btn primary" data-action="confirm-botchat-restart" @onclick="() => Run(StartOver)">Start new</button>
+        </div>
+      </div>
+    }
     else if (_confirmDelete)
     {
       <div class="confirm-delete">
@@ -133,6 +144,14 @@
           Close all
         </button>
       }
+      @if (IsBotChat)
+      {
+      <hr />
+      <button role="menuitem" data-action="botchat-restart" @onclick="() => _confirmRestart = true">
+        <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.3-5.6M4 4v4h4"/></svg>
+        Start a new Bot Chat…
+      </button>
+      }
       @if (!IsBotChat)
       {
       <hr />
@@ -168,7 +187,7 @@
     private ElementReference _renameInput;
     private SessionRow? _shownFor;
     private bool _renaming;
-    private bool _confirmDelete;
+    private bool _confirmDelete, _confirmRestart;
     private bool _appearance;
     private string _title = "";
     private bool _fit;
@@ -177,7 +196,7 @@
     {
         if (ReferenceEquals(Row, _shownFor)) return;
         _shownFor = Row;
-        (_renaming, _confirmDelete, _appearance, _fit) = (false, false, false, Row is not null);
+        (_renaming, _confirmDelete, _confirmRestart, _appearance, _fit) = (false, false, false, false, Row is not null);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -209,8 +228,20 @@
     }
 
     // The Bot Chat is the agent's one permanent chat, identified by its title alone (docs/bot-chat-protocol.md): no rename, archive,
-    // delete or pin (the panel pins it by design), and no read mark (its unread state is the panel's own).
+    // delete or pin (the panel pins it by design), and no read mark (its unread state is the panel's own). Starting over archives it,
+    // which retires the title, and opens the fresh one Hermes then makes.
     private bool IsBotChat => BotChat.IsTitle(Row?.Title);
+
+    private async Task StartOver()
+    {
+        var row = Row!;
+        var chats = Chats;
+        if (chats.BotChats is not { } client) throw new GatewayDisconnectedException("Not connected to that machine");
+        var opener = new BotChatOpener(client, Tabs, Windows.TryFocus, Hub.ReloadAsync);
+        await opener.StartOverAsync(row.Gateway, row.Profile, () => chats.RunActionAsync(row.Profile, a => a.SetArchivedAsync(row.Profile, row.Id, true)));
+        if (chats.Catalog is { } catalog) _ = catalog.RefreshRosterAsync();
+        await OnNotice.InvokeAsync(("New Bot Chat started", false));
+    }
 
     private async Task OpenInTab()
     {
