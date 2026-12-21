@@ -62,8 +62,52 @@ public class AgentParseTests
 
         // Then
         Assert.Equal(("claude-x", (string?)null, "edge", "smart", false, true, (string?)null), (s.Model, s.Personality, s.Voice, s.ApprovalMode, s.MemoryEnabled, s.UserProfileEnabled, s.Workspace));
-        Assert.Equal(["concise", "pirate"], s.Personalities);
+        Assert.Equal([.. Personalities.BuiltIn], s.Personalities);
         Assert.Equal(["edge", "openai"], s.Voices);
+    }
+
+    [Fact]
+    public void Given_no_custom_personalities_When_listed_Then_the_built_ins_are_offered_in_hermes_order()
+    {
+        // Given / When
+        var names = Personalities.Available(JsonNode.Parse("""{"agent":{"personalities":{}}}"""));
+
+        // Then
+        Assert.Equal(["helpful", "concise", "technical", "creative", "teacher", "kawaii", "catgirl", "pirate", "shakespeare", "surfer", "noir", "uwu", "philosopher", "hype"], names);
+    }
+
+    [Fact]
+    public void Given_custom_personalities_in_both_blocks_When_listed_Then_they_follow_the_built_ins_folded_once_without_neutral_names()
+    {
+        // Given
+        var config = JsonNode.Parse("""
+            {"personalities":{" Grumpy ":"x","None":"y","Sage":"wise"},
+             "agent":{"personalities":{"grumpy":{"system_prompt":"z"},"Pirate":"arr","Zen":"calm","default":"d"}}}
+            """);
+
+        // When
+        var names = Personalities.Available(config);
+
+        // Then
+        Assert.Equal([.. Personalities.BuiltIn, "grumpy", "sage", "zen"], names);
+    }
+
+    [Theory]
+    [InlineData("pirate", "pirate", true)]
+    [InlineData("  Pirate ", "pirate", true)]
+    [InlineData("none", "", true)]
+    [InlineData("", "", true)]
+    [InlineData("undead librarian", "undead librarian", false)]
+    public void Given_a_saved_personality_When_matched_against_the_list_Then_it_is_folded_and_flagged_when_unknown(string saved, string folded, bool known)
+    {
+        // Given
+        var available = Personalities.Available(null);
+
+        // When
+        var (name, isKnown) = Personalities.Selected(saved, available);
+
+        // Then
+        Assert.Equal((folded, known), (name, isKnown));
     }
 
     [Fact]

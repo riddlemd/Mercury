@@ -252,11 +252,7 @@
                 }
               </div>,
             "instructions" => Instructions(),
-            "personality" => @<span class="setting-inline">
-                <input @key="Rev(row.Key)" id="agent-style" class="setting-text-input" list="agent-styles" value="@(a!.Personality ?? "")" data-committed="@(a.Personality ?? "")" placeholder="Default" aria-label="Personality"
-                       @onchange='e => { var v = (Text(e) ?? "").Trim(); if (v != (a.Personality ?? "")) SaveConfig("personality", "display.personality", v, s => s with { Personality = v.Length == 0 ? null : v }); }' />
-                <datalist id="agent-styles">@foreach (var p in a.Personalities) { <option value="@p"></option> }</datalist>
-              </span>,
+            "personality" => PersonalitySelect(row.Key, a!),
             "voice" => @<select @key="Rev(row.Key)" aria-label="Voice" value="@(a!.Voice ?? "")" @onchange='e => { var v = Text(e) ?? ""; if (v.Length > 0) SaveConfig("voice", "tts.provider", v, s => s with { Voice = v }); }'>
                 @if (a.Voice is null)
                 {
@@ -390,6 +386,25 @@
             </optgroup>
           }
         </text>;
+
+    // A dropdown, not free text: Hermes resolves only listed names, and an unknown one silently means no personality.
+    // A saved name Hermes can't resolve stays visible, marked, so picking another is a choice rather than a surprise.
+    private RenderFragment PersonalitySelect(string row, AgentSettings a)
+    {
+        var (current, known) = Personalities.Selected(a.Personality, a.Personalities);
+        return @<select @key="Rev(row)" id="agent-style" aria-label="Personality" value="@current"
+                        @onchange='e => { var v = Personalities.Fold(Text(e)); if (v != current) SaveConfig("personality", "display.personality", v, s => s with { Personality = v.Length == 0 ? null : v }); }'>
+            <option value="">None</option>
+            @if (!known)
+            {
+              <option value="@current">@current (not found, so none)</option>
+            }
+            @foreach (var p in a.Personalities)
+            {
+              <option value="@p">@p</option>
+            }
+        </select>;
+    }
 
     private RenderFragment ModelSelect(string row, HermesSettings h)
     {

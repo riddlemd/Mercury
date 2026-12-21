@@ -500,16 +500,24 @@ internal static class SelfCheck
                   const found = await wait(() => { const n = document.querySelectorAll('.agents-page .setting-row').length; return n === 4 ? n : 0; }, 3000);
                   key(search, 'Escape');
                   const cleared = !!await wait(() => !search.value && document.querySelectorAll('.agents-page .settings-area').length === 1, 3000);
+                  search.value = 'personality';
+                  search.dispatchEvent(new Event('input', { bubbles: true }));
+                  const pers = await wait(() => { const s = document.querySelector('[data-row="personality"] select'); return s && s.options.length > 1 ? s.options[0].textContent + ':' + [...s.options].some(o => o.value === 'concise') + ':' + s.options.length : null; }, 5000) || 'no select';
+                  key(search, 'Escape');
+                  await wait(() => !search.value, 3000);
                   search.blur();
                   document.querySelector('#rail-chats').click();
                   await new Promise(z => setTimeout(z, 150));
-                  return [cards, listed, areas, soul, threshold, models, jumps, failed || 'none', found, cleared, !document.querySelector('.agents-page')].join('|');
+                  return [cards, listed, areas, soul, threshold, models, jumps, failed || 'none', found, cleared, !document.querySelector('.agents-page'), pers].join('|');
                 })()
                 """).ConfigureAwait(false);
             var ap = agentsPage.Split('|');
-            Check(ap.Length == 11 && int.TryParse(ap[0], out var agentCards) && agentCards > 0 && ap[2] == "5" && ap[3] == "true" && ap[4].Length > 0 && ap[5] == "true"
+            Check(ap.Length == 12 && int.TryParse(ap[0], out var agentCards) && agentCards > 0 && ap[2] == "5" && ap[3] == "true" && ap[4].Length > 0 && ap[5] == "true"
                 && ap[6] == "6" && ap[7] == "none" && ap[8] == "4" && ap[9] == "true" && ap[10] == "true",
                 $"the Agents page lists this device's agents; an agent opens in the Settings layout, reads its rows, searches them and gives the chats back ('{agentsPage}')");
+            var persParts = ap.Length == 12 ? ap[11].Split(':') : [];
+            Check(persParts.Length == 3 && persParts[0] == "None" && persParts[1] == "true" && int.TryParse(persParts[2], out var persCount) && persCount >= 15,
+                $"the agent's Personality is a dropdown: None, then the built-ins and any custom ones ('{(ap.Length == 12 ? ap[11] : agentsPage)}')");
             // Settings: the gear opens the page over the chats; a footer switch saves to the layout at once; agent settings
             // are not here, only a pointer to the Agents page (a search for one finds it); Escape clears the search, then
             // closes the page.

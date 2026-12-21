@@ -246,7 +246,7 @@ public static class AgentParse
             _ => null,
         };
         var workspace = Str(config?["terminal"] as JsonObject, "cwd");
-        var personalities = (config?["agent"]?["personalities"] as JsonObject)?.Select(kv => kv.Key).Order(StringComparer.OrdinalIgnoreCase).ToList() ?? [];
+        var personalities = Personalities.Available(config);
         // Each configured voice provider has its own block under tts (edge, openai, …); "streaming" is a setting, not one.
         var voices = (config?["tts"] as JsonObject)?.Where(kv => kv.Value is JsonObject && kv.Key != "streaming").Select(kv => kv.Key).ToList() ?? [];
         return new AgentSettings(Blank(model), Blank(Str(config?["display"] as JsonObject, "personality")), Blank(Str(config?["tts"] as JsonObject, "provider")),

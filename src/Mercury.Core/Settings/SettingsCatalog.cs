@@ -175,7 +175,7 @@ public static class AgentSettingsCatalog
             ]),
             new("style", "Conversation style", "chat",
             [
-                new("personality", "Personality", "The personality new chats start in. Empty keeps the default.", Keywords: "style tone"),
+                new("personality", "Personality", "A tone added to this agent's instructions. Changing it applies to all of its chats from their next message.", Keywords: "style tone"),
                 new("voice", "Voice", "The text-to-speech service used when the agent speaks.", Keywords: "tts speech audio"),
             ]),
         ]),
