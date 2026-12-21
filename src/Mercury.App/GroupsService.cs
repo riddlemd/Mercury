@@ -134,6 +134,7 @@ public sealed partial class GroupsService : IDisposable
             _groups = next;
         }
         foreach (var key in reload) ScheduleReload(key);
+        ScheduleRulesFiles();
         if (changed) Changed?.Invoke();
     }
 
@@ -472,14 +473,16 @@ public sealed partial class GroupsService : IDisposable
 
     public static string RulesOf(GroupState state) => GroupMembership.Rules(state.Entry.Group?.Body ?? "");
 
-    /// <summary>Reads each member's instructions (read only) and says whether its block for this group is current, outdated or missing.</summary>
+    /// <summary>Reads each member's instructions (read only) and says whether its block for this group is current, outdated or missing,
+    /// or, for an agent the Mercury plugin serves, how its rules file stands.</summary>
     public Task<IReadOnlyList<SoulCheck>> CheckRulesAsync(GroupState state, CancellationToken ct = default) =>
-        RulesPush.CheckAsync(SoulTargets(state), Souls, state.Key, t => RulesFor(state, t), ct);
+        RulesPush.CheckAsync(SoulTargets(state), Souls, state.Key, t => RulesFor(state, t), RulesFiles(state), ct);
 
-    /// <summary>Writes the current rules into the members' instructions that need them (after the person confirmed the list).</summary>
+    /// <summary>Writes the current rules into the members' instructions that need them (after the person confirmed the list); agents the
+    /// plugin serves get their rules file, and their block is moved out.</summary>
     public async Task<IReadOnlyList<PushResult>> PushRulesAsync(GroupState state, IReadOnlyList<SoulCheck> checks, Action<PushResult>? progress = null, CancellationToken ct = default)
     {
-        var results = await RulesPush.ApplyAsync(checks, Souls, state.Key, t => RulesFor(state, t), r =>
+        var results = await RulesPush.ApplyAsync(checks, Souls, state.Key, t => RulesFor(state, t), RulesFiles(state), r =>
         {
             PeerLog.Write(r.Target.HostLabel, $"rules-push {state.Key} {r.Target.Profile} {r.Outcome}");
             progress?.Invoke(r);

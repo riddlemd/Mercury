@@ -79,13 +79,19 @@ services.AddSingleton(sp => new GroupsService(sp.GetRequiredService<GatewayPool>
 if (options.SelfCheck) GroupStoreService.CheckMachines = () => [];
 // Nor does a self-check's board watch (docs/board-watch-protocol.md): no real machine is read or written; its steps use memory machines.
 if (options.SelfCheck) GroupsService.CheckBoardClients = _ => null;
+// Nor does it ask a real gateway whether the Mercury plugin serves an agent, or keep rules files on any machine (docs/mercury-plugin.md).
+if (options.SelfCheck) { GroupsService.CheckPluginServed = _ => Task.FromResult(false); GroupsService.RulesFilesOff = true; }
 // Peer links between a group's machines (docs/peer-links-protocol.md): read when a group's Connections section shows.
 services.AddSingleton(sp => new GroupConnectionsService(sp.GetRequiredService<GatewayPool>(), layout));
+// The Mercury Hermes plugin on each machine (docs/mercury-plugin.md). A self-check reads no real machine's plugin; its step uses a fake.
+if (options.SelfCheck) MercuryPluginService.CheckMachine = _ => null;
+services.AddSingleton(sp => new MercuryPluginService(sp.GetRequiredService<GatewayPool>()));
 var provider = services.BuildServiceProvider();
 var gateway = provider.GetRequiredService<GatewayService>();
 var chats = provider.GetRequiredService<ChatsService>();
 var hub = provider.GetRequiredService<ChatHub>();
 var pool = provider.GetRequiredService<GatewayPool>();
+_ = provider.GetRequiredService<MercuryPluginService>();
 
 app.Ready += (_, _) =>
 {
@@ -113,7 +119,7 @@ app.Ready += (_, _) =>
     {
         try
         {
-            Environment.ExitCode = await SelfCheck.RunAsync(window, gateway, tabs, layout, hub, options.ExpectGateway, options.LiveTurn, options.LiveApproval, provider.GetRequiredService<ChatWindows>(), pool, previewPane, provider.GetRequiredService<GroupsService>()).ConfigureAwait(false);
+            Environment.ExitCode = await SelfCheck.RunAsync(window, gateway, tabs, layout, hub, options.ExpectGateway, options.LiveTurn, options.LiveApproval, provider.GetRequiredService<ChatWindows>(), pool, previewPane, provider.GetRequiredService<GroupsService>(), provider.GetRequiredService<MercuryPluginService>()).ConfigureAwait(false);
         }
         finally
         {

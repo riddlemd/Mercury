@@ -1,0 +1,240 @@
+"""Group rules served by the plugin: what each new session's prompt section holds for the session's profile."""
+
+import os
+import unittest
+from types import MappingProxyType
+
+from .support import Store
+
+from mercury import rules
+
+
+class RulesFilesTests(unittest.TestCase):
+    def setUp(self):
+        self.store = Store()
+
+    def tearDown(self):
+        self.store.close()
+
+    def section(self, profile, index=0):
+        render = rules.section_renderer(index, lambda: self.store.root, lambda: "fallback")
+        return render(MappingProxyType({"profile_name": profile, "session_id": "s1"}))
+
+    def test_given_no_store_when_rendered_then_the_section_is_empty(self):
+        # Given: a root home without a mercury folder
+        # When
+        text = self.section("scribe")
+        # Then
+        self.assertEqual(text, "")
+
+    def test_given_a_profile_in_no_group_when_rendered_then_nothing_is_read_for_it(self):
+        # Given
+        self.store.add("studio-1a2b3c", "other", rules="Be kind.", name="Studio")
+        # When
+        text = self.section("scribe")
+        # Then
+        self.assertEqual(text, "")
+
+    def test_given_one_group_when_rendered_then_its_rules_follow_the_group_name_as_heading(self):
+        # Given
+        self.store.add("studio-1a2b3c", "scribe", rules="Be kind.\n\nReply with NO_REPLY.", name="Studio")
+        # When
+        text = self.section("scribe")
+        # Then
+        self.assertIn("### Studio", text)
+        self.assertIn("Be kind.\n\nReply with NO_REPLY.", text)
+        self.assertLess(text.index("### Studio"), text.index("Be kind."))
+
+    def test_given_two_groups_when_rendered_then_both_appear_ordered_by_name(self):
+        # Given: ids sort the other way round from names
+        self.store.add("aaa-000001", "scribe", rules="Zeta rules.", name="Zeta")
+        self.store.add("zzz-000002", "scribe", rules="Alpha rules.", name="Alpha")
+        # When
+        text = self.section("scribe")
+        # Then
+        self.assertLess(text.index("### Alpha"), text.index("### Zeta"))
+
+    def test_given_names_with_path_pieces_when_checked_then_only_real_profile_names_pass(self):
+        # Given / When / Then
+        self.assertIsNone(rules.safe_profile("../scribe"))
+        self.assertIsNone(rules.safe_profile("a/b"))
+        self.assertIsNone(rules.safe_profile(""))
+        self.assertEqual(rules.safe_profile(" scribe-2 "), "scribe-2")
+
+    def test_given_the_session_profile_is_missing_when_rendered_then_the_plugin_profile_is_used(self):
+        # Given
+        self.store.add("studio-1a2b3c", "fallback", rules="Fallback rules.", name="Studio")
+        render = rules.section_renderer(0, lambda: self.store.root, lambda: "fallback")
+        # When
+        text = render(MappingProxyType({"session_id": "s1"}))
+        # Then
+        self.assertIn("Fallback rules.", text)
+
+    def test_given_a_profile_name_with_a_path_in_it_when_rendered_then_nothing_is_read(self):
+        # Given: a rules file reachable only by walking up out of members/
+        self.store.add("studio-1a2b3c", "scribe", rules="Secret.", name="Studio")
+        # When
+        text = self.section("../members/scribe")
+        # Then
+        self.assertEqual(text, "")
+
+    def test_given_a_profile_name_in_other_case_when_rendered_then_its_file_is_found(self):
+        # Given
+        self.store.add("studio-1a2b3c", "scribe", rules="Be kind.", name="Studio")
+        # When
+        text = self.section("Scribe")
+        # Then
+        self.assertIn("Be kind.", text)
+
+    def test_given_no_meta_file_when_rendered_then_the_group_file_name_is_the_heading(self):
+        # Given
+        self.store.add("studio-1a2b3c", "scribe", rules="Be kind.", meta=False)
+        self.store.group_md("studio-1a2b3c", "---\ngroup: \"Studio Team\"\nmembers:\n  - name: S\n---\n\nBody")
+        # When
+        text = self.section("scribe")
+        # Then
+        self.assertIn("### Studio Team", text)
+
+    def test_given_no_meta_and_no_group_file_when_rendered_then_the_folder_id_is_the_heading(self):
+        # Given
+        self.store.add("studio-1a2b3c", "scribe", rules="Be kind.", meta=False)
+        # When
+        text = self.section("scribe")
+        # Then
+        self.assertIn("### studio-1a2b3c", text)
+
+    def test_given_an_empty_rules_file_when_rendered_then_that_group_is_left_out(self):
+        # Given
+        self.store.add("studio-1a2b3c", "scribe", rules="   \n", name="Studio")
+        # When
+        text = self.section("scribe")
+        # Then
+        self.assertEqual(text, "")
+
+    def test_given_a_meta_file_but_no_rules_file_when_rendered_then_that_group_is_left_out(self):
+        # Given
+        self.store.add("studio-1a2b3c", "scribe", rules=None, name="Studio")
+        # When
+        text = self.section("scribe")
+        # Then
+        self.assertEqual(text, "")
+
+    def test_given_a_folder_whose_name_is_not_a_store_id_when_rendered_then_it_is_skipped(self):
+        # Given
+        self.store.add("Not An Id", "scribe", rules="Odd.", name="Odd")
+        # When
+        text = self.section("scribe")
+        # Then
+        self.assertEqual(text, "")
+
+    def test_given_a_broken_meta_file_when_rendered_then_the_rules_still_show(self):
+        # Given
+        self.store.add("studio-1a2b3c", "scribe", rules="Be kind.", meta=False)
+        with open(os.path.join(self.store.group_dir("studio-1a2b3c"), "members", "scribe.json"), "w") as f:
+            f.write("{not json")
+        # When
+        text = self.section("scribe")
+        # Then
+        self.assertIn("Be kind.", text)
+
+
+class BudgetTests(unittest.TestCase):
+    def setUp(self):
+        self.store = Store()
+
+    def tearDown(self):
+        self.store.close()
+
+    def sections(self, profile="scribe"):
+        return [rules.section_renderer(i, lambda: self.store.root, lambda: "x")(MappingProxyType({"profile_name": profile}))
+                for i in range(len(rules.SECTION_IDS))]
+
+    def test_given_rules_that_fit_when_rendered_then_the_second_section_is_empty(self):
+        # Given
+        self.store.add("studio-1a2b3c", "scribe", rules="Short.", name="Studio")
+        # When
+        first, second = self.sections()
+        # Then
+        self.assertIn("Short.", first)
+        self.assertEqual(second, "")
+
+    def test_given_two_groups_too_long_for_one_section_when_rendered_then_the_second_group_moves_to_the_next_section(self):
+        # Given
+        self.store.add("alpha-000001", "scribe", rules="A" * 3000, name="Alpha")
+        self.store.add("beta-000002", "scribe", rules="B" * 3000, name="Beta")
+        # When
+        first, second = self.sections()
+        # Then
+        self.assertIn("### Alpha", first)
+        self.assertNotIn("### Beta", first)
+        self.assertIn("### Beta", second)
+        self.assertLessEqual(len(first), rules.MAX_CHARS)
+        self.assertLessEqual(len(first) + len(second), rules.TOTAL_CHARS)
+
+    def test_given_one_group_longer_than_a_section_when_rendered_then_it_is_cut_with_a_note(self):
+        # Given
+        self.store.add("alpha-000001", "scribe", rules="A" * 9000, name="Alpha")
+        # When
+        first, second = self.sections()
+        # Then
+        self.assertLessEqual(len(first), rules.MAX_CHARS)
+        self.assertIn(rules.CUT_NOTE, first)
+        self.assertEqual(second, "")
+
+    def test_given_groups_with_no_room_left_when_rendered_then_the_last_section_names_them(self):
+        # Given
+        self.store.add("alpha-000001", "scribe", rules="A" * 3800, name="Alpha")
+        self.store.add("beta-000002", "scribe", rules="B" * 3500, name="Beta")
+        self.store.add("gamma-000003", "scribe", rules="C" * 3000, name="Gamma")
+        # When
+        first, second = self.sections()
+        # Then
+        self.assertNotIn("CCC", first + second)
+        self.assertIn("Gamma", second)
+        self.assertLessEqual(len(first) + len(second), rules.TOTAL_CHARS)
+
+    def test_given_a_section_index_past_the_last_when_rendered_then_it_is_empty(self):
+        # Given: enough rules to fill both sections
+        self.store.add("alpha-000001", "scribe", rules="A" * 3000, name="Alpha")
+        self.store.add("beta-000002", "scribe", rules="B" * 3000, name="Beta")
+        # When
+        text = rules.section_renderer(5, lambda: self.store.root, lambda: "x")(MappingProxyType({"profile_name": "scribe"}))
+        # Then
+        self.assertEqual(text, "")
+
+    def test_given_a_full_first_section_when_the_second_fills_then_it_shares_hermes_total_budget(self):
+        # Given: the second group would fit a section of its own, but not what the total leaves after the first
+        self.store.add("alpha-000001", "scribe", rules="A" * 3800, name="Alpha")
+        self.store.add("beta-000002", "scribe", rules="B" * 3750, name="Beta")
+        # When
+        first, second = self.sections()
+        # Then
+        self.assertIn(rules.CUT_NOTE, second)
+        self.assertLessEqual(len(first) + len(second), rules.TOTAL_CHARS)
+
+
+class RootHomeTests(unittest.TestCase):
+    def test_given_a_named_profile_home_when_the_root_is_found_then_it_is_two_levels_up(self):
+        # Given
+        home = os.path.join(os.sep, "home", "u", ".hermes", "profiles", "scribe")
+        # When
+        root = rules.root_of(home)
+        # Then
+        self.assertEqual(root, os.path.join(os.sep, "home", "u", ".hermes"))
+
+    def test_given_the_root_home_when_the_root_is_found_then_it_is_the_same_folder(self):
+        # Given
+        home = os.path.join(os.sep, "home", "u", ".hermes")
+        # When
+        root = rules.root_of(home)
+        # Then
+        self.assertEqual(root, home)
+
+    def test_given_a_profile_when_its_home_is_built_then_default_is_the_root(self):
+        # Given / When / Then
+        self.assertEqual(rules.profile_home("/r", "default"), "/r")
+        self.assertEqual(rules.profile_home("/r", "scribe"), os.path.join("/r", "profiles", "scribe"))
+
+
+if __name__ == "__main__":
+    unittest.main()

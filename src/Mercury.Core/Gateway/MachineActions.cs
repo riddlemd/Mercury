@@ -3,7 +3,7 @@ using Mercury.Core.Updates;
 namespace Mercury.Core.Gateway;
 
 /// <summary>What the menu on a machine's header in the chats panel can do.</summary>
-public enum MachineAction { Update, UpdateNow, CancelUpdate, Updating, NewChat, CopyUpdateCommand, CheckForUpdates, Reconnect, MachineSettings }
+public enum MachineAction { Update, UpdateNow, CancelUpdate, Updating, NewChat, CopyUpdateCommand, CheckForUpdates, Reconnect, MachineSettings, MercuryPlugin }
 
 /// <summary>One menu row. A row that can't run now stays listed, disabled, with <see cref="Reason"/> as its tooltip.</summary>
 public sealed record MachineMenuItem(MachineAction Action, string Label, int Group, bool Enabled = true, string? Reason = null);
@@ -15,7 +15,11 @@ public sealed record MachineMenuItem(MachineAction Action, string Label, int Gro
 /// <param name="Connecting">An attempt is running now.</param>
 /// <param name="HasAgent">The machine's agent list is in, so a new chat has an agent to start with.</param>
 public sealed record MachineMenuContext(string Label, bool Online, bool CanNudge, bool Connecting, bool HasAgent,
-    MachineVersionStatus Version, UpdateFlowState Flow);
+    MachineVersionStatus Version, UpdateFlowState Flow)
+{
+    /// <summary>The Mercury plugin's row (install, update, or the installed version); null when its state isn't known.</summary>
+    public Plugin.PluginMenuItem? Plugin { get; init; }
+}
 
 /// <summary>The machine menu's rows and which apply in which state (reference client: the machine heading's menu in
 /// <c>simplified-gateway-header.tsx</c>; the update rows are Mercury's, from <c>MachineUpdate</c>).</summary>
@@ -59,6 +63,11 @@ public static class MachineActions
         // An update's restart is the update, not a drop to repair.
         if (!c.Online && c.CanNudge && !flow.Busy)
             items.Add(new(MachineAction.Reconnect, "Reconnect", 2, !c.Connecting, c.Connecting ? "Already trying to connect." : null));
+
+        // The plugin writes to the machine, so its row asks first in Settings › Machines (the update's pattern).
+        if (c.Plugin is { } plugin)
+            items.Add(!plugin.Actionable ? new(MachineAction.MercuryPlugin, plugin.Label, 2, false, "Installed and up to date.")
+                : new(MachineAction.MercuryPlugin, plugin.Label, 2, c.Online, c.Online ? null : offline));
 
         items.Add(new(MachineAction.MachineSettings, "Machine settings", 3));
         return items;

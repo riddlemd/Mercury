@@ -339,6 +339,11 @@ laid out like Mercury's Settings: sections on the left, grouped rows on the righ
   replaces or appends the block through the machine's soul route, one member at a time, re-reading each SOUL
   first; offline members are skipped and named; a block with no closing marker is refused for that member; one
   failure never stops the others.
+  **Agents the Mercury plugin serves** (installed and on for that agent; see `docs/mercury-plugin.md`) don't get the block:
+  they show **Move to plugin**, **Plugin: file pending** or **Plugin** ("rules update automatically for new sessions"), and the
+  confirm moves them: their rules file in the group store on their own machine is written, then the group's block is removed
+  from their SOUL.md (the file is deleted again if the block can't be removed, so rules are never doubled). After that, every
+  save and store sync keeps their rules file current with no button; new sessions read it.
 * **Group options**: new front-matter keys, all optional, unknown keys are kept:
 
 | Key | Values | Meaning |
@@ -563,3 +568,8 @@ Board watch: `Mercury.Core/Groups/Board/` (`BoardConfig.cs` board + names + rule
 the embedded check-script template, `BoardWatchClient.cs` one machine's routes, `BoardWatch.cs` plan/apply/remove/status,
 `MemoryBoardRest.cs` an in-memory Hermes machine for tests and the self-check), `GroupFileEditor.Board.cs` (`task_board:`);
 App: `GroupsService.Board.cs`, `GroupBoardSettings.razor`, `SelfCheckBoard.cs`.
+Mercury plugin (`docs/mercury-plugin.md`): `plugins/mercury/` (the Hermes plugin, with its own tests), `Mercury.Core/Plugin/`
+(`MercuryPlugin.cs` embedded files + version, `MachinePlugin.cs` per-machine install flow and wording),
+`Mercury.Core/Groups/Store/MemberRules.cs` (rules files, details file, keep-in-step), the plugin path in `RulesPush.cs`
+(`IRulesFiles`); App: `MercuryPluginService.cs`, `MachinePluginRow.razor`, `GroupsService.Store.cs` (`StoreRulesFiles`,
+`ScheduleRulesFiles`), `SelfCheckPlugin.cs`.

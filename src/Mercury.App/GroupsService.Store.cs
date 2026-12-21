@@ -1,5 +1,6 @@
 using Mercury.Core.Groups;
 using Mercury.Core.Groups.Store;
+using Mercury.Core.Peers;
 
 namespace Mercury.App;
 
@@ -80,6 +81,91 @@ public sealed partial class GroupsService
     }
 
     private string RulesFor(GroupState state, SoulTarget target) => RulesForMember(state, target.HostId, target.MemberName, target.Key);
+
+    // ---- the Mercury plugin's rules files (docs/mercury-plugin.md) ----
+
+    /// <summary>The self-check's answer to "does the plugin serve this agent" (it never asks a real gateway); null asks each machine.</summary>
+    internal static Func<SoulTarget, Task<bool>>? CheckPluginServed { get; set; }
+
+    /// <summary>Off in a self-check unless a step turns it on: keeping rules files in step writes to the store machines.</summary>
+    internal static bool RulesFilesOff { get; set; }
+
+    private readonly Dictionary<string, string> _rulesFileSigs = [];
+
+    /// <summary>The member's details file beside its rules file: the group, its board and the member's board username.</summary>
+    private string MetaFor(GroupState state, string groupId, string profile, string memberKey)
+    {
+        var board = state.Entry.Group?.Board ?? Core.Groups.Board.BoardConfig.None;
+        var user = board.Users.FirstOrDefault(kv => kv.Key.Equals(memberKey, StringComparison.OrdinalIgnoreCase)).Value;
+        return MemberRulesFiles.MetaJson(state.Entry.Group?.Name ?? state.Key, groupId, profile, board, user);
+    }
+
+    private IRulesFiles? RulesFiles(GroupState state) =>
+        Shared.Find(state.Key) is { } g ? new StoreRulesFiles(this, state, g.Id) : null;
+
+    // Every member's rules as the plugin would serve them, on the machine each one resolves to.
+    private IReadOnlyList<MemberRulesItem> RulesItems(GroupState state, string groupId) =>
+    [
+        .. state.Members.Where(v => v.HostId is not null).Select(v =>
+        {
+            var key = $"{v.Member.Profile}@{v.Member.Machine}";
+            var profile = v.ProfileName ?? v.Member.Profile;
+            return new MemberRulesItem(v.HostId!, profile, RulesForMember(state, v.HostId, v.Member.Name, key), MetaFor(state, groupId, profile, key));
+        }),
+    ];
+
+    // Rules files follow every save and sync: rewritten for members already moved to the plugin, removed for members gone.
+    // Only a change to what would be written (or to which machines answer) starts a pass, so a sync tick costs nothing.
+    private void ScheduleRulesFiles()
+    {
+        if (RulesFilesOff || _shared is null) return;
+        var machines = Shared.Machines();
+        var online = string.Join(",", machines.Where(m => m.Online).Select(m => m.Id));
+        foreach (var state in Groups)
+        {
+            if (state.Entry.Group is null || Shared.Find(state.Key) is not { } g) continue;
+            var items = RulesItems(state, g.Id);
+            var sig = $"{g.Id}|{online}|" + string.Join("\n", items.Select(i => $"{i.MachineId}/{i.Profile}/{i.Rules}/{i.Meta}"));
+            lock (_lock)
+            {
+                if (_rulesFileSigs.TryGetValue(state.Key, out var old) && old == sig) continue;
+                _rulesFileSigs[state.Key] = sig;
+            }
+            var prune = g.CopyMachines.Concat(items.Select(i => i.MachineId)).Distinct().ToList();
+            var key = state.Key;
+            _ = Task.Run(async () =>
+            {
+                var results = await MemberRulesSync.RefreshAsync(g.Id, items, machines, prune, CancellationToken.None).ConfigureAwait(false);
+                foreach (var r in results.Where(r => r.Outcome is RulesFileOutcome.Written or RulesFileOutcome.Removed or RulesFileOutcome.Failed))
+                    PeerLog.Write(machines.FirstOrDefault(m => m.Id == r.MachineId)?.Label ?? r.MachineId, $"rules-file {g.Id} {r.Profile} {r.Outcome}{(r.Note is { } n ? ": " + n : "")}");
+                // A failed pass is tried again on the next change or sync tick.
+                if (results.Any(r => r.Outcome == RulesFileOutcome.Failed)) lock (_lock) _rulesFileSigs.Remove(key);
+            });
+        }
+    }
+
+    /// <summary>A store group's plugin path for one push: whether the plugin serves each agent (Hermes's plugin list for that
+    /// profile), and the agent's rules file on its own machine.</summary>
+    private sealed class StoreRulesFiles(GroupsService groups, GroupState state, string groupId) : IRulesFiles
+    {
+        private IMachineFiles Files(SoulTarget t) =>
+            groups.Shared.Machines().FirstOrDefault(m => m.Id == t.HostId) is { Online: true } m ? m.Files : throw new MachineFilesException($"{t.HostLabel} isn't connected");
+
+        public async Task<bool> ServedByPluginAsync(SoulTarget t, CancellationToken ct)
+        {
+            if (CheckPluginServed is { } check) return await check(t).ConfigureAwait(false);
+            if (groups._pool.Find(t.HostId)?.Chats?.Agents is not { } agents) return false;
+            var rows = await agents.PluginsAsync(t.Profile, ct).ConfigureAwait(false);
+            return rows.Any(r => r.Enabled && (r.Key == Core.Plugin.MercuryPluginPackage.Key || r.Name == Core.Plugin.MercuryPluginPackage.Key));
+        }
+
+        public Task<string?> ReadAsync(SoulTarget t, CancellationToken ct) => MemberRulesSync.ReadAsync(Files(t), groupId, t.Profile, ct);
+
+        public Task WriteAsync(SoulTarget t, string rules, CancellationToken ct) =>
+            MemberRulesSync.WriteAsync(Files(t), groupId, new MemberRulesItem(t.HostId, t.Profile, rules, groups.MetaFor(state, groupId, t.Profile, t.Key)), ct);
+
+        public Task DeleteAsync(SoulTarget t, CancellationToken ct) => MemberRulesSync.DeleteAsync(Files(t), groupId, t.Profile, ct);
+    }
 
     // ---- activity ----
 

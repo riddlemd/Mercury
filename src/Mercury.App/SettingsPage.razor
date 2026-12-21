@@ -9,6 +9,7 @@
 @inject ShellLayoutStore Layout
 @inject SettingsPageState Page
 @inject GroupsService Groups
+@inject MercuryPluginService Plugins
 @inject IJSRuntime JS
 
 @* Settings: a full-window page over the chats panel and the chat, as the Agents page. Mercury's own settings, kept on
@@ -213,6 +214,10 @@
             @if (Pool.Updates.Find(host.Id) is { } update)
             {
               <MachineVersionRow @key="host.Id" Update="update" Host="host" />
+            }
+            @if (Plugins.Find(host.Id) is { } plugin)
+            {
+              <MachinePluginRow @key="@($"{host.Id}:plugin")" Plugin="plugin" />
             }
           }
         </ul>;

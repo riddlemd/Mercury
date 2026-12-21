@@ -1,0 +1,185 @@
+"""Group rules for the session's profile, read from the group store Mercury keeps on this machine.
+
+Mercury renders each member's rules (C# stays the single source of the text) and writes them to
+``<root home>/mercury/groups/<id>/members/<profile>.md``, with ``<profile>.json`` beside it naming the group and its board.
+This module only reads those files and packs them into the plugin's prompt sections. Layout: docs/mercury-plugin.md.
+"""
+
+import json
+import os
+import re
+
+# Hermes renders sections in id order, skips one longer than its max_chars, and caps all plugin sections at 8000
+# characters with framing, so the second section's budget leaves room for both frames.
+SECTION_IDS = ("mercury.group-rules", "mercury.group-rules-2")
+MAX_CHARS = 4000
+TOTAL_CHARS = 7700
+
+LEAD = "Rules of the collaboration groups you belong to (kept by Mercury). Each applies to your work in that group."
+CUT_NOTE = "[Rules cut here: longer than the Mercury plugin can serve. Ask the user to shorten them.]"
+NO_ROOM = "Not shown (no room left in your instructions): "
+
+_STORE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+_PROFILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+_GROUP_LINE = re.compile(r"^group:\s*(.+?)\s*$")
+
+
+def root_of(home):
+    """The machine's root Hermes home from a profile home (``<root>/profiles/<name>`` or the root itself)."""
+    home = os.path.normpath(str(home))
+    parent = os.path.dirname(home)
+    return os.path.dirname(parent) if os.path.basename(parent) == "profiles" else home
+
+
+def profile_home(root, profile):
+    """A profile's own home: the root for ``default``, else ``<root>/profiles/<name>``."""
+    return root if profile == "default" else os.path.join(root, "profiles", profile)
+
+
+def safe_profile(name):
+    """The profile name when it is one Hermes could make (no path pieces), else None."""
+    name = str(name or "").strip()
+    return name if _PROFILE.match(name) else None
+
+
+def _read(path):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read()
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _meta(path):
+    text = _read(path)
+    if text is None:
+        return {}
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _group_file_name(group_dir):
+    """The ``group:`` key of the group file's front matter, or None."""
+    text = _read(os.path.join(group_dir, "group.md")) or ""
+    lines = text.replace("\r\n", "\n").split("\n")
+    if not lines or lines[0].strip() != "---":
+        return None
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        match = _GROUP_LINE.match(line)
+        if match:
+            value = match.group(1)
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                value = value[1:-1]
+            return value.strip() or None
+    return None
+
+
+def _member_file(members_dir, profile, suffix):
+    """``<profile><suffix>`` in the folder, matched without regard to case (Mercury matches profiles that way)."""
+    wanted = (profile + suffix).lower()
+    try:
+        names = os.listdir(members_dir)
+    except OSError:
+        return None
+    exact = profile + suffix
+    if exact in names:
+        return os.path.join(members_dir, exact)
+    found = next((n for n in sorted(names) if n.lower() == wanted), None)
+    return os.path.join(members_dir, found) if found else None
+
+
+def entries(root, profile):
+    """Every group this profile has a rules file in: ``[{id, name, rules, meta}]`` ordered by name. Nothing when the
+    profile name isn't a real one or the store doesn't exist."""
+    profile = safe_profile(profile)
+    if profile is None:
+        return []
+    groups_dir = os.path.join(str(root), "mercury", "groups")
+    try:
+        ids = sorted(os.listdir(groups_dir))
+    except OSError:
+        return []
+    found = []
+    for group_id in ids:
+        if not _STORE_ID.match(group_id):
+            continue
+        group_dir = os.path.join(groups_dir, group_id)
+        members_dir = os.path.join(group_dir, "members")
+        rules_path = _member_file(members_dir, profile, ".md")
+        meta_path = _member_file(members_dir, profile, ".json")
+        meta = _meta(meta_path) if meta_path else {}
+        text = (_read(rules_path) if rules_path else None) or ""
+        name = str(meta.get("group") or "").strip() or _group_file_name(group_dir) or group_id
+        found.append({"id": group_id, "name": name, "rules": text.replace("\r\n", "\n").strip(), "meta": meta})
+    return sorted(found, key=lambda e: (e["name"].casefold(), e["id"]))
+
+
+def _block(entry):
+    return "### " + entry["name"] + "\n\n" + entry["rules"]
+
+
+def pack(blocks):
+    """Packs group blocks into the sections in order: each section holds whole blocks while they fit; a block too long
+    for an empty section is cut with a note; blocks with no room left are named at the end of the last section."""
+    sections = [[] for _ in SECTION_IDS]
+    lengths = [len(LEAD) for _ in SECTION_IDS]
+    left_out = []
+    at = 0
+    for name, block in blocks:
+        while at < len(sections):
+            budget = _budget(at, lengths)
+            need = len(block) + 2
+            if lengths[at] + need <= budget:
+                sections[at].append(block)
+                lengths[at] += need
+                break
+            if not sections[at]:
+                room = budget - lengths[at] - 2 - len(CUT_NOTE) - 2
+                if room > 0:
+                    cut = block[:room].rstrip() + "\n\n" + CUT_NOTE
+                    sections[at].append(cut)
+                    lengths[at] += len(cut) + 2
+                    at += 1
+                    break
+            at += 1
+        else:
+            left_out.append(name)
+    texts = [LEAD + "\n\n" + "\n\n".join(s) if s else "" for s in sections]
+    if left_out:
+        note = NO_ROOM + ", ".join(left_out) + "."
+        last = max((i for i, t in enumerate(texts) if t), default=0)
+        if texts[last] and len(texts[last]) + 2 + len(note) <= _budget(last, lengths):
+            texts[last] += "\n\n" + note
+        elif not texts[last]:
+            texts[last] = note
+    return texts
+
+
+def _budget(index, lengths):
+    if index == 0:
+        return MAX_CHARS
+    used = sum(lengths[:index])
+    return max(0, min(MAX_CHARS, TOTAL_CHARS - used))
+
+
+def render(root, profile):
+    """The text of every section for the profile (empty strings for unused sections)."""
+    blocks = [(e["name"], _block(e)) for e in entries(root, profile) if e["rules"]]
+    return pack(blocks) if blocks else ["" for _ in SECTION_IDS]
+
+
+def section_renderer(index, root_fn, profile_fn):
+    """The callable Hermes calls once per new session for section ``index``: it reads the rules files of the session's
+    profile (the plugin's own profile when the session doesn't say) and returns that section's share."""
+
+    def render_section(session_info):
+        profile = str((session_info or {}).get("profile_name") or "").strip() or profile_fn()
+        texts = render(root_fn(), profile)
+        return texts[index] if 0 <= index < len(texts) else ""
+
+    return render_section

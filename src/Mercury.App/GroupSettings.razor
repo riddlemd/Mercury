@@ -113,14 +113,14 @@
             <button class="btn quiet" type="button" data-action="check-souls" disabled="@(_checking || _pushing)" @onclick="LoadChecksAsync">@(_checking ? "Checking…" : "Check again")</button>
           </header>
           <div class="settings-card-body">
-            <p class="setting-note gs-note">Each agent's own instructions (SOUL.md) hold the group's block. Current means it matches the saved rules above.</p>
+            <p class="setting-note gs-note">Each agent's own instructions (SOUL.md) hold the group's block. Current means it matches the saved rules above. An agent on a machine with the Mercury plugin gets the rules from the plugin instead; they update automatically for its new sessions.</p>
             @foreach (var check in _checks ?? [])
             {
               <div class="setting-row gs-soul" data-gs-soul="@check.Target.Profile" data-soul-state="@check.State.ToString().ToLowerInvariant()">
                 <div class="setting-main">
                   <div class="setting-text">
                     <span class="setting-label">@check.Target.MemberName</span>
-                    <span class="setting-note">@check.Target.HostLabel@(check.Note is { } n ? " · " + n : "")</span>
+                    <span class="setting-note">@check.Target.HostLabel@(check.Note is { } n ? " · " + n : "")@(check.State == SoulBlockState.Plugin ? " · Served by the Mercury plugin: rules update automatically for new sessions." : "")</span>
                   </div>
                   <div class="setting-control"><span class="gs-soul-chip @check.State.ToString().ToLowerInvariant()">@SoulWord(check.State)</span></div>
                 </div>
@@ -135,12 +135,12 @@
                 @if (changes.Count == 0) { <p class="conn-confirm-head">Nothing to change: every member that is online already carries the current rules.</p> }
                 else
                 {
-                  <p class="conn-confirm-head"><b>Update members' instructions</b> replaces (or adds) the group's block in these agents' SOUL.md. Nothing else in them is touched.</p>
+                  <p class="conn-confirm-head"><b>Update members' instructions</b> replaces (or adds) the group's block in these agents' SOUL.md. Nothing else in them is touched.@(changes.Any(c => c.State is SoulBlockState.PluginPending or SoulBlockState.MoveToPlugin) ? " Agents the Mercury plugin serves get a rules file in the group store instead, and their block is removed, so they never read the rules twice." : "")</p>
                   @foreach (var machine in changes.GroupBy(c => c.Target.HostLabel))
                   {
                     <div class="conn-machine" data-confirm-machine="@machine.Key">
                       <b>@machine.Key</b>
-                      <ul>@foreach (var c in machine) { <li data-confirm-agent="@c.Target.Profile">@c.Target.Profile (@c.Target.MemberName): @(c.State == SoulBlockState.Missing ? "add the block" : "replace the block")</li> }</ul>
+                      <ul>@foreach (var c in machine) { <li data-confirm-agent="@c.Target.Profile">@c.Target.Profile (@c.Target.MemberName): @ActionText(c.State)</li> }</ul>
                     </div>
                   }
                 }
@@ -358,7 +358,7 @@
     private async Task SaveRules()
     {
         var err = await Groups.SaveRulesAsync(State.Key, _rules);
-        (_rulesMsg, _rulesFailed) = (err ?? "Saved. Members' instructions are updated from Update members' instructions.", err is not null);
+        (_rulesMsg, _rulesFailed) = (err ?? "Saved. Members' instructions are updated from Update members' instructions; agents the Mercury plugin serves get the new rules in their next sessions.", err is not null);
     }
 
     private void ResetRules(GroupFile g)
@@ -389,7 +389,8 @@
     // What a confirm would send, for the self-check to read: which agents on which machines change.
     private static string PushJson(IReadOnlyList<SoulCheck> changes) => new System.Text.Json.Nodes.JsonArray([.. changes.Select(c => (System.Text.Json.Nodes.JsonNode?)new System.Text.Json.Nodes.JsonObject
     {
-        ["machine"] = c.Target.HostLabel, ["agent"] = c.Target.Profile, ["action"] = c.State == SoulBlockState.Missing ? "add" : "replace",
+        ["machine"] = c.Target.HostLabel, ["agent"] = c.Target.Profile,
+        ["action"] = c.State switch { SoulBlockState.Missing => "add", SoulBlockState.PluginPending => "plugin-file", SoulBlockState.MoveToPlugin => "move-to-plugin", _ => "replace" },
     })]).ToJsonString();
 
     private async Task PushAsync()
@@ -409,13 +410,26 @@
         SoulBlockState.Current => "Current",
         SoulBlockState.Outdated => "Outdated",
         SoulBlockState.Missing => "Missing",
+        SoulBlockState.Plugin => "Plugin",
+        SoulBlockState.PluginPending => "Plugin: file pending",
+        SoulBlockState.MoveToPlugin => "Move to plugin",
         _ => "Unknown",
+    };
+
+    // What the confirm says it will do to each agent.
+    private static string ActionText(SoulBlockState s) => s switch
+    {
+        SoulBlockState.Missing => "add the block",
+        SoulBlockState.PluginPending => "write its rules file for the Mercury plugin",
+        SoulBlockState.MoveToPlugin => "move to the Mercury plugin: write its rules file, then remove the group's block from SOUL.md",
+        _ => "replace the block",
     };
 
     private static string OutcomeText(PushResult r) => r.Outcome switch
     {
-        PushOutcome.Updated => "block replaced",
+        PushOutcome.Updated => r.Note ?? "block replaced",
         PushOutcome.Added => "block added",
+        PushOutcome.Moved => "moved to the Mercury plugin (block removed; new sessions get the rules from the plugin)",
         PushOutcome.AlreadyCurrent => "already current",
         PushOutcome.SkippedOffline => r.Note ?? "skipped, offline",
         _ => $"failed: {r.Note}",
