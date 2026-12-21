@@ -23,7 +23,7 @@ public sealed record InstanceIdentity(string Id, string Name)
 /// A group's <c>meta.json</c>: its id, the revision (bumped by every write through the home), who wrote it last and when,
 /// the home <c>group.md</c>'s stamp right after that write, and per member the hash of the board section Mercury last put on
 /// that member's machine (how a bot's own edit on its mirror is told apart from a stale copy). <see cref="HomeSinceRev"/> is
-/// the revision at which the home last moved; <see cref="ImportedFrom"/> the old folder file's key, when imported.
+/// the revision at which the home last moved; <see cref="ImportedFrom"/> the imported group file's key, when imported.
 /// </summary>
 public sealed record GroupMeta(string Id, int Rev, string InstanceId, string InstanceName, DateTimeOffset? UpdatedAt, string? GroupStamp,
     IReadOnlyDictionary<string, string> Boards, int HomeSinceRev = 0, string? ImportedFrom = null)

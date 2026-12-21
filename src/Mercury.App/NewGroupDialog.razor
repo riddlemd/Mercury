@@ -1,20 +1,22 @@
 @using Mercury.Core.Groups
+@using Mercury.Core.Groups.Store
 @inject GroupsService Groups
 @inject TabStore Tabs
 @inject ShellLayoutStore Layout
 
-@* "New group": a name, a goal and a repo. Creates <slug>.md in the groups folder from the defaults (Settings › Collab Groups)
-   and opens the group; it never overwrites a file. The group starts with no members: Add member is in its settings. *@
+@* "New group": a name, a goal and a repo. Creates the group in the group store from the defaults (Settings › Collab Groups), kept on
+   this machine, else the first connected one; refused when no machine can hold the store. It never overwrites a group. The group
+   starts with no members: Add member is in its settings. *@
 <div class="agents-dialog-backdrop" @onclick="OnClose"></div>
 <form class="agents-dialog group-new-dialog" role="dialog" aria-label="New group" data-group-new data-request="@RequestJson()" @onsubmit="SubmitAsync" @onsubmit:preventDefault>
   <h2>New group</h2>
-  @if (Groups.Store.Folder is null || Groups.Store.Problem is not null)
+  @if (Home is null)
   {
-    <p class="agents-error" data-role="no-folder" role="alert">@(Groups.Store.Problem ?? "Set the groups folder first: Settings › Collab Groups › Groups folder.")</p>
+    <p class="agents-error" data-role="no-store" role="alert">@HermesGroupStore.NoMachineForStore</p>
   }
   else
   {
-    <p class="muted">Makes <code>@(Key.Length > 0 ? Key : "name").md</code> in the groups folder from your defaults. Add members from the group's settings afterwards.</p>
+    <p class="muted" data-role="store-home">Creates the group in the group store, kept on <b>@Home.Label</b>, from your defaults. Add members from the group's settings afterwards.</p>
   }
   <label>Name
     <input id="new-group-name" data-field="name" value="@_name" placeholder="Studio" autocomplete="off" @oninput="e => { _name = e.Value?.ToString() ?? string.Empty; _error = null; }" />
@@ -28,7 +30,7 @@
   @if (_error is { } error) { <p class="agents-error" data-role="new-error" role="alert">@error</p> }
   <div class="agents-dialog-actions">
     <button type="button" class="btn" data-action="cancel-new-group" @onclick="OnClose">Cancel</button>
-    <button type="submit" class="btn primary" data-action="submit-new-group" disabled="@(Key.Length == 0 || Groups.Store.Folder is null || Groups.Store.Problem is not null)">Create group</button>
+    <button type="submit" class="btn primary" data-action="submit-new-group" disabled="@(Key.Length == 0 || Home is null || _busy)">Create group</button>
   </div>
 </form>
 
@@ -37,21 +39,30 @@
 
     private string _name = "", _goal = "", _repo = "";
     private string? _error;
+    private bool _busy;
 
     private string Key => GroupMembership.Slug(_name);
 
-    // What a submit would do, for the self-check to read: it never submits (that writes a file).
+    private StoreMachine? Home => Groups.Shared.NewGroupHome;
+
+    // What a submit would do, for the self-check to read: it never submits (that writes to the store).
     private string RequestJson() => new System.Text.Json.Nodes.JsonObject
     {
-        ["file"] = Key.Length > 0 ? Key + ".md" : null, ["group"] = _name.Trim(), ["goal"] = _goal.Trim(), ["repo"] = _repo.Trim(),
+        ["group"] = _name.Trim(), ["goal"] = _goal.Trim(), ["repo"] = _repo.Trim(), ["home"] = Home?.Label,
     }.ToJsonString();
 
     private async Task SubmitAsync()
     {
-        var made = Groups.CreateGroup(_name, _goal, _repo);
-        if (made.Error is { } why) { _error = why; return; }
-        Tabs.OpenGroup(made.Key!, _name.Trim());
-        Layout.Update(l => l with { Section = ShellSection.Chats });
-        await OnClose.InvokeAsync();
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            var made = await Groups.CreateGroupAsync(_name, _goal, _repo);
+            if (made.Error is { } why) { _error = why; return; }
+            Tabs.OpenGroup(made.Key!, _name.Trim());
+            Layout.Update(l => l with { Section = ShellSection.Chats });
+            await OnClose.InvokeAsync();
+        }
+        finally { _busy = false; }
     }
 }

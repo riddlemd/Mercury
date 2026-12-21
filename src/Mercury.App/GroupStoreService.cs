@@ -34,6 +34,10 @@ public sealed class GroupStoreService : IDisposable
     /// <summary>The self-check pauses the loop so its own steps decide when a sync tick happens.</summary>
     internal static bool Paused { get; set; }
 
+    /// <summary>The self-check's group fixtures keep the shared Collab settings out of the store: a step that toggles a Collab setting
+    /// must not be written to, or overwritten from, the stand-in machine.</summary>
+    internal static bool SettingsSyncOff { get; set; }
+
     public GroupStoreService(GatewayPool pool, ShellLayoutStore layout)
     {
         (_pool, _layout) = (pool, layout);
@@ -144,6 +148,17 @@ public sealed class GroupStoreService : IDisposable
 
     public IReadOnlySet<string> ImportedKeys => Engine.ImportedKeys;
 
+    /// <summary>Where a new group would live now: this machine, else the first connected one; null when none can hold a store.</summary>
+    public StoreMachine? NewGroupHome => Engine.HomeForNew();
+
+    /// <summary>Makes a new group in the store (see <see cref="HermesGroupStore.CreateNewAsync"/>).</summary>
+    public async Task<NewStoreGroup> CreateGroupAsync(string name, string? goal, string? repo, CollabDefaults defaults)
+    {
+        var made = await Engine.CreateNewAsync(name, goal, repo, defaults, ct: _stop.Token).ConfigureAwait(false);
+        PeerLog.Write(made.Home ?? "group-store", $"store-create {made.Key ?? "-"} {(made.Error is null ? "ok" : "refused: " + made.Error)}");
+        return made;
+    }
+
     public StoreGroup? Find(string key) => Engine.Groups.FirstOrDefault(g => g.Key == key);
 
     public bool IsStore(string key) => Find(key) is not null;
@@ -172,7 +187,7 @@ public sealed class GroupStoreService : IDisposable
     public Task<IReadOnlyList<ActivityEntry>> ActivityAsync(string key) =>
         Find(key) is { } g ? Engine.ActivityAsync(g.Id, _stop.Token) : Task.FromResult<IReadOnlyList<ActivityEntry>>([]);
 
-    /// <summary>Adds an activity line to a store group (nothing for a folder group, or when its home is offline).</summary>
+    /// <summary>Adds an activity line to a store group (nothing when its home is offline).</summary>
     public void Log(string key, string action, string detail)
     {
         if (Find(key) is not { } g) return;
@@ -201,6 +216,7 @@ public sealed class GroupStoreService : IDisposable
 
     private async Task SyncSettingsAsync()
     {
+        if (SettingsSyncOff) return;
         var read = await SharedSettings.LoadAsync(Machines(), _stop.Token).ConfigureAwait(false);
         if (read.Best is not { } best || best.Rev <= _settingsRev) return;
         _settingsRev = best.Rev;
@@ -219,7 +235,7 @@ public sealed class GroupStoreService : IDisposable
     private void OnLayout()
     {
         var collab = _layout.Layout.Collab;
-        if (_applyingSettings || collab == _syncedCollab) return;
+        if (_applyingSettings || SettingsSyncOff || collab == _syncedCollab) return;
         _syncedCollab = collab;
         _ = Task.Run(async () =>
         {

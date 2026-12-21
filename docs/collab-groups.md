@@ -6,21 +6,22 @@ message lands in the target's Bot Chat). Mercury's part is to make the group vis
 each member is doing, the shared board, what the members said to each other, and a box to talk to one of them.
 
 Nothing here talks to Hermes except what Mercury already does: it reads each member's Bot Chat through the normal
-transcript call and sends through the normal Bot Chat send. It writes a group file in exactly two cases, both a click of
-the person's: **Add member** and **Remove from group** (below). Everything else in the file is left byte for byte. The one
+transcript call and sends through the normal Bot Chat send. Groups live only in the group store on the Hermes machines
+(see *Group store* below); a group's text changes only on a click of the person's (Add member, Remove from group, a Save in
+Group settings, New group). Everything else in it is left byte for byte. The one
 place it changes Hermes settings is **Connections** (below), and only after an in-page confirm that lists every change.
 
-## The setting
+## Where groups come from
 
-**Settings › Collab Groups › Groups folder** (moved from Interface; the category also holds the defaults, see
-*Settings › Collab Groups* below). A path to a folder; `~` is your home folder. Empty (the
-default) keeps the feature off: no section in the chats panel, nothing is read. The value lives in Mercury's own
-`layout.json` (key `GroupsFolder`, in Mercury's data folder), never in Hermes's config. The row shows how many groups the
-folder holds, or why it can't be read.
+The **group store** on the Hermes machines is the only source: there is no groups-folder setting, no folder reader and no
+file watcher. An old `layout.json` that still has a `GroupsFolder` key loads as before and the key is ignored (the next save
+drops it). The panel's Collab Groups section shows once the store holds a group, or a connected machine can hold one (so the
+first group can be made with the +). To bring an existing group file in, use **Settings › Collab Groups › Group store ›
+Import group file…** (below).
 
 ## The group file
 
-One markdown file per group, `*.md`, in the folder. YAML front matter, then a markdown body.
+One markdown text per group (`group.md` in its store folder; an import reads a picked `*.md`). YAML front matter, then a markdown body.
 
 ```markdown
 ---
@@ -132,8 +133,8 @@ agent of that profile shows *no agent … on …*.
 
 * **Chats panel › Groups** (above the machines, because a group spans them): one row per group, the members' faces with a
   status dot (green online, pulsing amber working, grey offline/not connected), and a blue dot when a new
-  member-to-member exchange arrived since the group was last shown. Absent while the feature is off or the folder has no
-  group. The panel's search matches group and member names.
+  member-to-member exchange arrived since the group was last shown. Absent while no machine can hold the store and the store
+  has no group. The panel's search matches group and member names.
 * **The group's tab** (one tab per group, a page, not a chat): header (name, goal, repo), a member strip (name, machine,
   tags as pills, status, **Open Bot Chat**), the **Board** (the file's body; **Edit file** opens it in the default app, and
   Mercury re-reads it when the file changes), the **Conversation**, and a composer.
@@ -325,8 +326,7 @@ can't be removed (a group needs one).
 The gear in a group's header opens **Group settings** in the same tab (a view with *Back to <group>*, not a modal),
 laid out like Mercury's Settings: sections on the left, grouped rows on the right.
 
-* **General**: name (`group`), `goal`, `repo`, saved into the front matter by `GroupFileEditor.SetHeader` (atomic
-  write; every other byte stays; a value that already reads the same is left as written). Open file, Reveal in Finder.
+* **General**: name (`group`), `goal`, `repo`, saved into the front matter by `GroupFileEditor.SetHeader` (written through the group's home; every other byte stays; a value that already reads the same is left as written).
 * **Members**: machine, reach, state and linked state per member, and a tag box per member (edit in place; each change is
   written at once to that member's `tags` line only); Add member and Remove from group (the same dialog and confirm as before).
 * **Connections**: the peer-link section (`GroupConnections`), moved here. The composer hint and the chips' **Not linked
@@ -354,28 +354,31 @@ bots read them. `members: []` is allowed: a new group has no members until one i
 
 ## Settings › Collab Groups
 
-Its own category (app-level, kept in `layout.json` under `Collab`, found by Settings search): Groups folder; **New
+Its own category (app-level, kept in `layout.json` under `Collab`, found by Settings search): **New
 group…**; **Rules template** (markdown + preview; `{group}`, `{goal}`, `{repo}`, `{members}`; blank = the built-in
 text); **Identity line** for new agents (`{group}`, `{machine}`); defaults for new groups (hand-off, max exchanges,
 needs-approval, leader: none / first member) and members (add rules to an existing agent's instructions, clone source:
 same-machine member / default agent / none, name pattern `{group}-{machine}`); **Conversation** (fold acknowledgements; loop after N); **Peer links**: *Tailscale address only*
 (default) or *All networks (0.0.0.0)*, and *Restart gateways automatically* (off = the confirm has a box).
-The template lives in Mercury's settings, not in a file in the groups folder: it is a per-person preference like the
-other defaults, needs no file the group store would have to skip, and never travels with the shared groups folder.
-**New group** (here and the + on the panel's Collab Groups header): name, goal, repo; writes `<slug>.md` from the
-template and defaults, refuses an existing file, then opens the group.
+The template lives in Mercury's settings, not in a group: it is a per-person preference like the other defaults (shared
+between Mercury instances with the other Collab settings).
+**New group** (here, the + on the panel's Collab Groups header and the row menu): name, goal, repo; creates the group in the
+group store from the template and defaults, its home on this machine (else the first connected one), logs `create` in its
+activity, then opens it. With no connected machine able to hold the store it is refused with "No machine can hold the group
+store yet. Connect a Hermes machine, then try again." (nothing is written, there is no folder fallback). A group made
+by hand with members has its home on its leader's machine, else its first member's.
 
 ## The panel's rows
 
 Rows reorder by dragging (the machines'/agents' mechanism and threshold); the order is `GroupOrder` (file keys) in
 `layout.json`: unlisted groups go last, vanished keys drop on the next save. Right-click, Shift+F10 or the hover ⋯ opens
 the row menu: Open, Group settings, Members, Connections, Rules, Group options, Add member…, Link machines… (only when
-something is unlinked), Open group file, Reveal in Finder, Move up / Move down, New group…. Nothing destructive.
+something is unlinked), Move up / Move down, New group…. Nothing destructive.
 
 ## Group store (on the Hermes machines)
 
-The groups folder was a shared folder (a synced cloud drive) that every Mercury had to point at; two Mercury instances
-could each hold a competing copy. The **group store** keeps each group ON the Hermes machines themselves, reached through
+Groups used to be read from a shared folder that every Mercury had to point at; two Mercury instances could each hold a
+competing copy, so the folder source was removed. The **group store** keeps each group ON the Hermes machines themselves, reached through
 each machine's dashboard file API with the connection Mercury already has (no Hermes patch, no shared folder, no extra
 service). Every Mercury that reaches the same machines sees the same groups, once. Routes: `docs/group-store-protocol.md`.
 
@@ -437,13 +440,11 @@ read-modify-write that starts over when the file's stamp moved, so two instances
 setting changed here is saved as `rev + 1` to every store machine, refused when a copy moved past the revision this Mercury
 last read. Machines without a store are never written.
 
-**Import (migration).** Settings › Collab Groups › Group store › **Import from folder…** reads the groups folder (the old
-setting stays as is) and shows a confirm listing, per group, its new id, its home and every file it would write on every
-machine; groups already imported, unreadable or whose home is offline are listed as skipped. Import writes the home
-(`rev 1`, `imported_from: <file key>`) then the mirrors. The old folder's files are never changed. Until a group is
-imported it is still listed from the folder, marked **Legacy folder** (panel row and group header); afterwards the store
-copy replaces it under the same key, so its open tab, panel order and the `collab-group:<key>` block in the members'
-instructions carry over. Folder groups stay editable in place until imported (making them read-only would strand them).
+**Import group file… (migration).** Settings › Collab Groups › Group store › **Import group file…** opens the file picker (one or
+more `.md` group files) and shows a confirm listing, per file, the group's new id, its home and every file it would write on
+every machine; a group already imported, an unreadable file or one whose home is offline is listed as skipped. Import writes
+the home (`rev 1`, `imported_from: <file name without extension>`) then the mirrors. The picked files are never changed. An
+imported group keeps its file's key, so a tab, panel order or `collab-group:<key>` block that used it carries over.
 
 ## Where the code is
 
@@ -454,9 +455,9 @@ check/push), `GroupMenu.cs` (menu items, order); App: `GroupSettings.razor`, `Gr
 `MemberTags.cs` (vocabulary, normalizer, completions, suggestions, `HostSystem`, `TagEditorState`), `HostInfoClient.cs` (the
 `GET /api/system/stats` read); App: `TagEditor.razor`, `TagPills.razor`.
 
-`Mercury.Core/Groups/`: `GroupFile.cs` (parser), `GroupStore.cs` (folder + watcher, debounced, no polling),
+`Mercury.Core/Groups/`: `GroupFile.cs` (parser), `GroupEntry.cs` (a group as the app reads it), `GroupFileImport.cs` (reads the picked files),
 `GroupResolver.cs` (member ↔ machine/agent, composer rule, unread watch), `GroupTimeline.cs` (merge + transcript read), `GroupThreads.cs` (threads: roots, children, status, defaults), `MessageKinds.cs` (kind chips) / `ChatterWatch.cs` (runs, loops, meter, `LoopAlerts`, `LoopStop`), `BroadcastCards.cs` / `GroupBroadcast.cs` (your sends: markers, per-member rows, rebuild from the chats),
-`GroupFileEditor.cs` (add/remove a member in the file's text, atomic `GroupFileWriter`), `GroupMembership.cs` (names, clone source,
+`GroupFileEditor.cs` (add/remove a member in the group's text), `GroupMembership.cs` (names, clone source,
 instructions block, `MemberAddition` = create/save instructions then write).
 `Mercury.App`: `GroupsService.cs` (state, reads, sends), `GroupsSection.razor` (panel), `GroupView.razor`,
 `GroupConversation.razor`, `GroupThreadCard.razor` (one thread), `GroupComposerView.razor`, `GroupAddMember.razor` (the Add member dialog; its progress card is

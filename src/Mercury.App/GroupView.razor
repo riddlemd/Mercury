@@ -6,12 +6,12 @@
 @inject TabStore Tabs
 @inject IJSRuntime JS
 
-@* A collaboration group's tab: who is in it and how they are doing, the group's board (its markdown file, read-only here),
+@* A collaboration group's tab: who is in it and how they are doing, the group's board (its markdown text in the store, read-only here),
    the conversation between members, and a box to message one member. The tab is a page, not a chat: it has no session. *@
 @if (State is not { } state)
 {
   <div class="group-view" data-group-view="@Key">
-    <div class="empty-state"><p>This group's file is gone.</p><p class="muted">Close the tab, or put the file back in the groups folder.</p></div>
+    <div class="empty-state"><p>This group is no longer in the store.</p><p class="muted">Close the tab, or reconnect the machine that holds it.</p></div>
   </div>
 }
 else if (state.Entry.Group is not { } group)
@@ -20,8 +20,6 @@ else if (state.Entry.Group is not { } group)
     <div class="group-scroll">
       <header class="group-header"><h2>@state.Entry.Name</h2></header>
       <p class="group-problem" role="alert">@state.Entry.Error</p>
-      @if (!Groups.IsStoreGroup(state.Key)) { <button class="btn" data-action="edit-group-file" @onclick="() => EditFile(state.Entry.Path)">Edit file</button> }
-      @if (_fileProblem is { } problem) { <p class="group-problem">@problem</p> }
     </div>
   </div>
 }
@@ -91,12 +89,7 @@ else
       <section class="group-board" aria-label="Board">
         <div class="group-section-head">
           <h3>Board</h3>
-          @if (!Groups.IsStoreGroup(state.Key))
-          {
-            <button class="btn quiet" data-action="edit-group-file" title="Opens the group's file in its default app" @onclick="() => EditFile(group.Path)">Edit file</button>
-          }
         </div>
-        @if (_fileProblem is { } problem) { <p class="group-problem">@problem</p> }
         <div class="markdown group-board-body @(_boardAll || !LongBoard(group.Body) ? "" : "clamp")" data-board>@((MarkupString)MarkdownRenderer.ToHtml(group.Body))</div>
         @if (LongBoard(group.Body))
         {
@@ -131,7 +124,6 @@ else
 
     private readonly HashSet<string> _opening = [];
     private string? _chatProblem;
-    private string? _fileProblem;
     private bool _settings;
     private string _section = "general";
     private bool _linkWhenRead;
@@ -183,7 +175,7 @@ else
 
     private void OnChanged() => InvokeAsync(() =>
     {
-        // The tab's title follows the file's group name.
+        // The tab's title follows the group's name.
         if (State is { } s && Tabs.Find(TabId) is { } tab && tab.Title != s.Entry.Name) Tabs.SetTitle(TabId, s.Entry.Name);
         StateHasChanged();
     });
@@ -250,13 +242,6 @@ else
         if (!s.Read) return;
         _linkWhenRead = false;
         if (s.Plan.Steps.Count > 0 && !s.Confirming) Connections.AskConfirm(key);
-    }
-
-    private async Task EditFile(string path)
-    {
-        _fileProblem = null;
-        var error = await Riftway.Shell.OpenPathAsync(path);
-        if (!string.IsNullOrEmpty(error)) _fileProblem = error;
     }
 
     private async Task OpenChat(MemberView view)

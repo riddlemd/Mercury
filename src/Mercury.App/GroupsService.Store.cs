@@ -4,10 +4,9 @@ using Mercury.Core.Groups.Store;
 namespace Mercury.App;
 
 /// <summary>
-/// The group store's seam into the groups service: store groups are listed beside the old folder's (a folder group already
-/// imported is no longer shown), edits of a store group go through its home (async: they cross the network), the rules pushed
-/// to a store group's members name each one's board path on its own machine, and the group's actions are written to its
-/// activity log. Rules: <c>docs/collab-groups.md</c> § Group store.
+/// The group store's seam into the groups service: the store is the only source of groups, edits go through a group's home
+/// (async: they cross the network), the rules pushed to a group's members name each one's board path on its own machine, and the
+/// group's actions are written to its activity log. Rules: <c>docs/collab-groups.md</c> § Group store.
 /// </summary>
 public sealed partial class GroupsService
 {
@@ -29,26 +28,14 @@ public sealed partial class GroupsService
         if (_shared is { } shared) { shared.Changed -= Rebuild; shared.Dispose(); }
     }
 
-    // Store groups first-class; an old-folder file is shown until it is imported (and never twice under one key).
-    private IEnumerable<GroupEntry> AllEntries()
-    {
-        if (_shared is null) return Store.Entries;
-        var store = _shared.Entries;
-        var imported = _shared.ImportedKeys;
-        var keys = store.Select(e => e.Key).ToHashSet(StringComparer.Ordinal);
-        return [.. store, .. Store.Entries.Where(e => !imported.Contains(e.Key) && !keys.Contains(e.Key))];
-    }
+    private IEnumerable<GroupEntry> AllEntries() => _shared?.Entries ?? [];
 
-    /// <summary>A group from the store (on the Hermes machines), not a file in the old folder.</summary>
+    /// <summary>The group is in the store (every listed group is; false once it was removed from every machine).</summary>
     public bool IsStoreGroup(string key) => _shared?.IsStore(key) == true;
 
-    /// <summary>A group read from the old groups folder (labelled "Legacy folder" until it is imported).</summary>
-    public bool IsLegacy(string key) => !IsStoreGroup(key) && Store.Find(key) is not null;
+    // ---- edits: through the group's home ----
 
-    // ---- edits: through the home for a store group, the file for a folder group ----
-
-    private Task<string?> EditAsync(string key, Func<string, string> edit, string action, string detail) =>
-        IsStoreGroup(key) ? Shared.EditAsync(key, edit, action, detail) : Task.FromResult(EditFile(key, edit));
+    private Task<string?> EditAsync(string key, Func<string, string> edit, string action, string detail) => Shared.EditAsync(key, edit, action, detail);
 
     public Task<string?> SaveHeaderAsync(string key, string name, string? goal, string? repo) =>
         EditAsync(key, t => GroupFileEditor.SetHeader(t, name, goal, repo), "settings", "Name, goal or repo changed");
@@ -64,21 +51,30 @@ public sealed partial class GroupsService
     }
 
     public Task<string?> RemoveMemberAsync(string key, MemberView view) =>
-        IsStoreGroup(key)
-            ? Shared.EditAsync(key, t => GroupFileEditor.RemoveMember(t, view.Member.Profile, view.Member.Machine), "remove-member", $"Removed {view.Member.Name} ({view.Member.Profile} on {view.Member.Machine})")
-            : Task.FromResult(RemoveMember(key, view));
+        EditAsync(key, t => GroupFileEditor.RemoveMember(t, view.Member.Profile, view.Member.Machine), "remove-member", $"Removed {view.Member.Name} ({view.Member.Profile} on {view.Member.Machine})");
 
-    // ---- rules per member: a store group tells each bot where its board is on its own machine ----
+    // ---- new groups ----
 
-    /// <summary>The rules as pushed to one member: the group's rules, plus (store group) that member's board path on its machine.</summary>
+    /// <summary>Makes a new group in the store from the person's defaults (home: this machine, else the first connected one).
+    /// Refused, with the reason, when no machine can hold the store.</summary>
+    public async Task<NewStoreGroup> CreateGroupAsync(string name, string? goal, string? repo)
+    {
+        var made = await Shared.CreateGroupAsync(name, goal, repo, Defaults).ConfigureAwait(false);
+        if (made.Key is not null) Rebuild();
+        return made;
+    }
+
+    // ---- rules per member: each bot is told where its board is on its own machine ----
+
+    /// <summary>The rules as pushed to one member: the group's rules, plus that member's board path on its machine.</summary>
     public string RulesForMember(GroupState state, string? hostId, string memberName) =>
-        IsStoreGroup(state.Key) ? StoreRules.For(RulesOf(state), Shared.BoardPath(state.Key, hostId), memberName) : RulesOf(state);
+        StoreRules.For(RulesOf(state), Shared.BoardPath(state.Key, hostId), memberName);
 
     private string RulesFor(GroupState state, SoulTarget target) => RulesForMember(state, target.HostId, target.MemberName);
 
     // ---- activity ----
 
-    /// <summary>Adds a line to a store group's activity log (a folder group has none).</summary>
+    /// <summary>Adds a line to a group's activity log.</summary>
     public void Log(string key, string action, string detail) => _shared?.Log(key, action, detail);
 
     private void LogPush(GroupState state, IReadOnlyList<PushResult> results)

@@ -1,6 +1,6 @@
 namespace Mercury.Core.Groups;
 
-public enum GroupAction { Open, Settings, Members, Connections, Rules, Options, AddMember, LinkMachines, OpenFile, Reveal, MoveUp, MoveDown, NewGroup }
+public enum GroupAction { Open, Settings, Members, Connections, Rules, Options, AddMember, LinkMachines, MoveUp, MoveDown, NewGroup }
 
 /// <summary>One row of a group's menu; <paramref name="Group"/> numbers the block it belongs to (a rule between blocks).</summary>
 public sealed record GroupMenuItem(GroupAction Action, string Label, int Group, bool Enabled = true, string? Reason = null);
@@ -24,11 +24,9 @@ public static class GroupActions
             items.Add(new(GroupAction.AddMember, "Add member…", 2));
             if (c.Unlinked) items.Add(new(GroupAction.LinkMachines, "Link machines…", 2));
         }
-        items.Add(new(GroupAction.OpenFile, "Open group file", 3));
-        items.Add(new(GroupAction.Reveal, "Reveal in Finder", 3));
-        items.Add(new(GroupAction.MoveUp, "Move up", 4, c.CanMoveUp, c.CanMoveUp ? null : "Already first"));
-        items.Add(new(GroupAction.MoveDown, "Move down", 4, c.CanMoveDown, c.CanMoveDown ? null : "Already last"));
-        items.Add(new(GroupAction.NewGroup, "New group…", 4));
+        items.Add(new(GroupAction.MoveUp, "Move up", 3, c.CanMoveUp, c.CanMoveUp ? null : "Already first"));
+        items.Add(new(GroupAction.MoveDown, "Move down", 3, c.CanMoveDown, c.CanMoveDown ? null : "Already last"));
+        items.Add(new(GroupAction.NewGroup, "New group…", 3));
         return items;
     }
 }

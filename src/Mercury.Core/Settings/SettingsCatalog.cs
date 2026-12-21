@@ -42,14 +42,13 @@ public static class SettingsCatalog
         new("collab-groups", "Collab Groups", "bot", SettingsScope.App,
             "Bots on several machines working on one project. These are the starting points for new groups and members; a group's own page changes that group. Kept on this Mac, and shared with every Mercury that reaches the same machines once they hold a group store.",
         [
-            new("collab-folder", "Groups folder", "bot",
+            new("collab-create", "New group", "bot",
             [
-                new("groups-folder", "Groups folder", "A folder of group files: one markdown file per group of bots working on a project from different machines. Empty keeps groups off. ~ is your home folder.", Keywords: "collaboration group team project bots folder path"),
-                new("new-group", "New group", "Makes a group file in the folder from the defaults below, then opens it.", Keywords: "create collaboration group team"),
+                new("new-group", "New group", "Makes a group in the group store on your machines from the defaults below, then opens it.", Keywords: "create collaboration group team"),
             ]),
             new("collab-store", "Group store", "server",
             [
-                new("group-store", "Group store on your machines", "Groups live on the Hermes machines themselves (in each one's Hermes home, under mercury/groups), reached through the connection Mercury already has: every Mercury that reaches the same machines sees the same groups. Import moves the old folder's groups in.", Keywords: "collaboration group sync store machines import legacy onedrive folder home mirror", Below: true),
+                new("group-store", "Group store on your machines", "Groups live on the Hermes machines themselves (in each one's Hermes home, under mercury/groups), reached through the connection Mercury already has: every Mercury that reaches the same machines sees the same groups. Import group file… adds groups from markdown files you pick.", Keywords: "collaboration group sync store machines import file home mirror", Below: true),
             ]),
             new("collab-rules", "Default rules", "doc",
             [

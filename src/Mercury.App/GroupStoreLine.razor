@@ -3,8 +3,8 @@
 @inject GroupsService Groups
 
 @* Under a group's title: where the group lives. A store group: its home, revision and last writer, plus a banner when it is
-   read-only (home offline), when two machines claim to be home, or when this Mercury's write was refused (with Reload). A folder
-   group: the Legacy folder line. docs/collab-groups.md § Group store *@
+   read-only (home offline), when two machines claim to be home, or when this Mercury's write was refused (with Reload).
+   docs/collab-groups.md § Group store *@
 @if (Key is { } key && Groups.Shared.Find(key) is { } g)
 {
   var conflict = Groups.Shared.Conflict(key);
@@ -30,10 +30,6 @@
   {
     <div class="gstore-banner split" role="alert" data-store-split><span>@split</span></div>
   }
-}
-else if (Key is { } legacy && Groups.IsLegacy(legacy))
-{
-  <p class="gstore-line legacy" data-store-line="legacy" title="@Groups.Store.Find(legacy)?.Path">Legacy folder · not kept in sync by the group store. Import it from Settings › Collab Groups.</p>
 }
 
 @code {

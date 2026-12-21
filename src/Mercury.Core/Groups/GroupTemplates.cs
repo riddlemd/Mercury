@@ -2,10 +2,7 @@ using System.Text;
 
 namespace Mercury.Core.Groups;
 
-/// <summary>The outcome of making a group file: its key and path, or why not.</summary>
-public sealed record NewGroupResult(string? Key, string? Path, string? Error);
-
-/// <summary>The default rules, filling a template and making a new group's file.</summary>
+/// <summary>The default rules, filling a template and making a new group's text.</summary>
 public static class GroupTemplates
 {
     /// <summary>The built-in rules template (the working rules of a group of bots that cover different things, with no names in it).</summary>
@@ -52,32 +49,5 @@ public static class GroupTemplates
         var rules = GroupRules.Compose(Render(template, name, goal, repo, []), options);
         sb.Append(rules).Append("\n\n").Append(Board.Replace("\r\n", "\n")).Append('\n');
         return sb.ToString();
-    }
-
-    /// <summary>Writes <c>&lt;slug&gt;.md</c> in the folder from the defaults. Never overwrites: an existing file is refused.</summary>
-    public static NewGroupResult Create(string? folder, string name, string? goal, string? repo, CollabDefaults defaults)
-    {
-        if (string.IsNullOrWhiteSpace(folder)) return new(null, null, "Set the groups folder first (Settings › Collab Groups).");
-        if (!Directory.Exists(folder)) return new(null, null, $"The groups folder doesn't exist: {folder}");
-        var clean = string.Join(' ', name.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        var key = GroupMembership.Slug(clean);
-        if (clean.Length == 0 || key.Length == 0) return new(null, null, "Give the group a name with at least one letter or number.");
-        var path = Path.Combine(folder, key + ".md");
-        if (File.Exists(path)) return new(null, null, $"A group file named {key}.md already exists in the folder; pick another name.");
-        var temp = Path.Combine(folder, $".{key}.{Guid.NewGuid():N}.tmp");
-        try
-        {
-            File.WriteAllBytes(temp, new UTF8Encoding(false).GetBytes(NewFile(clean, goal, repo, defaults.Template, defaults.NewOptions())));
-            File.Move(temp, path, overwrite: false);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            return new(null, null, File.Exists(path) ? $"A group file named {key}.md already exists in the folder; pick another name." : $"Couldn't write the group file: {e.Message}");
-        }
-        finally
-        {
-            try { if (File.Exists(temp)) File.Delete(temp); } catch (IOException) { }
-        }
-        return new(key, path, null);
     }
 }

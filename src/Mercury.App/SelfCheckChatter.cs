@@ -9,19 +9,19 @@ namespace Mercury.App;
 
 /// <summary>
 /// The self-check for the short-conversation tracker (kind chips, folded acknowledgements, the exchange meter, the loop alert with
-/// its actions, the red dot on the group's row, the two Collab settings). It runs on a temp group file with stand-in Bot Chats, and
-/// every send goes through <see cref="GroupsService.CheckSender"/> (recorded, never delivered). Nothing here touches a real machine,
-/// the real groups folder or the real layout file.
+/// its actions, the red dot on the group's row, the two Collab settings). It runs on an in-memory store group with stand-in Bot Chats, and
+/// every send goes through <see cref="GroupsService.CheckSender"/> (recorded, never delivered). Nothing here touches a real machine
+/// or the real layout file.
 /// </summary>
 internal static class SelfCheckChatter
 {
-    public static async Task RunAsync(BrowserWindow window, GroupsService groups, TabStore tabs, ShellLayoutStore layout, string groupsDir, string localAgent,
+    public static async Task RunAsync(BrowserWindow window, GroupsService groups, TabStore tabs, ShellLayoutStore layout, SelfCheckGroups world, string localAgent,
         Func<string, Func<string, bool>?, int, Task<string>> js, Action<bool, string> check)
     {
         Task<string> Q(string expr, Func<string, bool>? done = null, int tries = 100) => js(expr, done, tries);
         var host = GroupMembership.ShortHost(GroupsService.LocalNames[0]);
-        var file = Path.Combine(groupsDir, "chatter.md");
-        await File.WriteAllTextAsync(file, $"---\ngroup: Chatter Check\ngoal: Check the tracker.\nmax_exchanges: 6\nmembers:\n  - name: Ann\n    profile: {localAgent}\n    machine: This device\n  - name: Bo\n    profile: {localAgent}\n    machine: {host}\n---\n# Chatter Check\n\n## Board\n").ConfigureAwait(false);
+        var put = await world.PutAsync("chatter", $"---\ngroup: Chatter Check\ngoal: Check the tracker.\nmax_exchanges: 6\nmembers:\n  - name: Ann\n    profile: {localAgent}\n    machine: This device\n  - name: Bo\n    profile: {localAgent}\n    machine: {host}\n---\n# Chatter Check\n\n## Board\n").ConfigureAwait(false);
+        if (put is not null) { check(false, $"the check group could not be put in the in-memory store ({put})"); return; }
         var sends = new List<(string Member, string Text)>();
         var chats = new Dictionary<string, IReadOnlyList<ChatMessage>?>();
         GroupsService.CheckSender = (view, text) => { lock (sends) sends.Add((view.Member.Name, text)); return Task.FromResult<string?>(null); };
@@ -139,7 +139,7 @@ internal static class SelfCheckChatter
             GroupsService.CheckSender = null;
             GroupsService.CheckTranscripts = null;
             layout.Update(l => l with { Collab = oldCollab, Section = ShellSection.Chats });
-            File.Delete(file);
+            await world.RemoveAsync("chatter").ConfigureAwait(false);
             if (tabs.Tabs.FirstOrDefault(t => t.Group == "chatter") is { } gone) tabs.Close(gone.Id);
             if (before is { } back) tabs.Activate(back);
             await Q("document.querySelector('.group-row[data-group=chatter]') ? '' : 'gone'", v => v == "gone", 100).ConfigureAwait(false);

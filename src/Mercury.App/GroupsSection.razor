@@ -6,8 +6,8 @@
 @inject GroupConnectionsService Connections
 
 @* Collaboration groups: bots on several machines working on one project. The section sits ABOVE the machines because a
-   group spans them (a machine's section would claim members that live elsewhere); it is absent until a groups folder is
-   set and holds a group file. Each row: the group, its members' faces with a status dot, and a dot when a new
+   group spans them (a machine's section would claim members that live elsewhere); it is absent until a machine can hold the
+   group store (or the store holds a group). Each row: the group, its members' faces with a status dot, and a dot when a new
    member-to-member exchange arrived since the group was last shown. *@
 @if (Visible)
 {
@@ -36,10 +36,9 @@
              data-group="@group.Key" data-sort-item="@group.Key" data-sort-handle data-context-menu aria-haspopup="menu" title="@Tip(group)"
              @onclick="() => Open(group)" @onkeydown="e => Key(e, group)" @oncontextmenu="e => ShowMenu(group, e.ClientX, e.ClientY)" @oncontextmenu:preventDefault>
           <span class="group-name">@group.Entry.Name</span>
-          @if (Groups.IsLegacy(group.Key)) { <span class="group-legacy" data-legacy title="Read from the old groups folder, not kept in sync by the group store: import it from Settings › Collab Groups">Legacy folder</span> }
           @if (group.Entry.Error is { } error)
           {
-            <span class="group-error">can't read this file</span>
+            <span class="group-error">can't read this group</span>
           }
           else
           {
@@ -93,10 +92,10 @@
     private bool _newGroup;
     private (string Text, bool Failed)? _notice;
 
-    // The section shows when there is a group to list, or the folder is set and readable (so a first group can be made with the +).
-    private bool Visible => Shown.Count > 0 || (Filter.Length == 0 && Groups.Store.Enabled && Groups.Store.Problem is null);
+    // The section shows when there is a group to list, or a machine can hold the store (so a first group can be made with the +).
+    private bool Visible => Shown.Count > 0 || (Filter.Length == 0 && Groups.Shared.NewGroupHome is not null);
 
-    // The person's dragged order first; groups not in it follow in the folder's order.
+    // The person's dragged order first; groups not in it follow in the store's order.
     private IReadOnlyList<GroupState> Shown => GroupOrder.Apply([.. Groups.Groups.Where(Matches)], g => g.Key, Layout.Layout.GroupOrder);
 
     private void ShowMenu(GroupState group, double x, double y) => (_menu, _menuX, _menuY) = (group, x, y);

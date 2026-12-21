@@ -68,10 +68,6 @@ public sealed record ShellLayout
         CollapsedDevices = CollapsedDevices.Contains(device) ? CollapsedDevices.Remove(device) : CollapsedDevices.Add(device),
     };
 
-    /// <summary>The folder of collaboration-group files (<c>~</c> allowed); empty keeps the feature off. Saved in
-    /// <c>layout.json</c> under <c>GroupsFolder</c>, never in Hermes's config.</summary>
-    public string GroupsFolder { get; init; } = "";
-
     /// <summary>The person's collaboration-group defaults (Settings › Collab Groups).</summary>
     public Groups.CollabDefaults Collab { get; init; } = new();
 

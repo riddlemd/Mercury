@@ -8,9 +8,9 @@ namespace Mercury.App;
 
 /// <summary>
 /// The self-check's group-store steps, on IN-MEMORY machines only (this Mac's stand-in and a far Windows one): nothing reaches
-/// a real machine's files, the real groups folder or the real layout. Another Mercury instance writes the home and this one's
+/// a real machine's files or the real layout. Another Mercury instance writes the home and this one's
 /// save is refused with who did it, then Reload; a bot's board edit on its own machine's mirror shows after a sync tick; the home
-/// going offline turns the group read-only; Make home moves it; and an import from a temp legacy folder shows the group once.
+/// going offline turns the group read-only; Make home moves it; and Import group file… (the picker stood in by a temp file) shows the imported group once.
 /// </summary>
 internal static class SelfCheckStore
 {
@@ -31,7 +31,7 @@ internal static class SelfCheckStore
             new("local", "This device", host, true, localOnline, mac, GroupsService.LocalNames),
             new("far", "far", "far", false, true, far),
         ];
-        var legacyDir = Path.Combine(Path.GetTempPath(), $"mercury-store-legacy-{Environment.ProcessId}");
+        var pickDir = Path.Combine(Path.GetTempPath(), $"mercury-store-import-{Environment.ProcessId}");
         var before = GroupStoreService.CheckMachines;
         GroupStoreService.Paused = true;
         GroupStoreService.CheckMachines = Machines;
@@ -108,37 +108,37 @@ internal static class SelfCheckStore
             await store.RefreshAsync().ConfigureAwait(false);
             await Click($"{Pane}[data-action=settings-back]").ConfigureAwait(false);
 
-            // Import from a temp legacy folder: the group shows once (store copy, no Legacy label), the folder file untouched.
-            Directory.CreateDirectory(legacyDir);
-            var legacyFile = Path.Combine(legacyDir, "legacy-check.md");
-            var legacyText = $"---\ngroup: Legacy Check\nmembers:\n  - name: Near Member\n    profile: near\n    machine: {host}\n  - name: Far Member\n    profile: farbot\n    machine: far\n---\n# Legacy Check\n\n## Board\n### Near Member\n";
-            await File.WriteAllTextAsync(legacyFile, legacyText).ConfigureAwait(false);
-            layout.Update(l => l with { GroupsFolder = legacyDir });
-            var legacyRow = await Q("document.querySelector('.group-row[data-group=legacy-check] [data-legacy]') ? 'legacy' : ''", v => v == "legacy").ConfigureAwait(false);
-            check(legacyRow == "legacy", "a group of the old folder is listed with its Legacy folder label");
+            // Import group file…: the picker is stood in by one temp file; the confirm lists the writes; the group then shows once, from the store.
+            Directory.CreateDirectory(pickDir);
+            var pickedFile = Path.Combine(pickDir, "imported-check.md");
+            var pickedText = $"---\ngroup: Imported Check\nmembers:\n  - name: Near Member\n    profile: near\n    machine: {host}\n  - name: Far Member\n    profile: farbot\n    machine: far\n---\n# Imported Check\n\n## Board\n### Near Member\n";
+            await File.WriteAllTextAsync(pickedFile, pickedText).ConfigureAwait(false);
+            GroupStoreStatus.CheckPicker = () => Task.FromResult<IReadOnlyList<string>>([pickedFile]);
             layout.Update(l => l with { Section = ShellSection.Settings });
             await Click("[data-area=collab-groups]").ConfigureAwait(false);
             var machines = await Q("[...document.querySelectorAll('[data-store-machine]')].map(m => m.dataset.storeState).join(',')", v => v == "ok,ok").ConfigureAwait(false);
             await Click("[data-action=store-import]:not(:disabled)").ConfigureAwait(false);
             var request = await Q("document.querySelector('[data-import-confirm]')?.dataset.request ?? ''", v => v.Length > 0).ConfigureAwait(false);
+            var beforeConfirm = await Q("document.querySelector('.group-row[data-group=imported-check]') ? 'listed' : 'not listed'", null, 1).ConfigureAwait(false);
             await Click("[data-action=confirm-import]").ConfigureAwait(false);
             var imported = await Q("document.querySelector('[data-gs-msg=import]')?.textContent ?? ''", v => v.Length > 0).ConfigureAwait(false);
-            check(machines == "ok,ok" && request.Contains("\"key\":\"legacy-check\"", StringComparison.Ordinal) && request.Contains($"\"home\":\"{host}\"", StringComparison.Ordinal)
-                && imported.StartsWith("Imported Legacy Check", StringComparison.Ordinal),
-                $"Settings › Collab Groups shows each machine's store and imports the old folder after a confirm listing the writes ('{imported}')");
+            check(machines == "ok,ok" && beforeConfirm == "not listed" && request.Contains("\"key\":\"imported-check\"", StringComparison.Ordinal) && request.Contains($"\"home\":\"{host}\"", StringComparison.Ordinal)
+                && imported.StartsWith("Imported Imported Check", StringComparison.Ordinal),
+                $"Settings › Collab Groups › Import group file… lists the writes in a confirm, then imports the picked file ('{imported}')");
             if (shots is not null) await SelfCheckConnections.ShotAsync(window, shots, "settings-group-store.png").ConfigureAwait(false);
             layout.Update(l => l with { Section = ShellSection.Chats });
-            var rows = await Q("[...document.querySelectorAll('.group-row')].filter(r => r.querySelector('.group-name')?.textContent === 'Legacy Check').map(r => r.dataset.group + (r.querySelector('[data-legacy]') ? ':legacy' : '')).join(',')",
-                v => v == "legacy-check").ConfigureAwait(false);
-            check(rows == "legacy-check" && await File.ReadAllTextAsync(legacyFile).ConfigureAwait(false) == legacyText,
-                $"after the import the group is listed once, from the store, and the old file is unchanged ('{rows}')");
+            var rows = await Q("[...document.querySelectorAll('.group-row')].filter(r => r.querySelector('.group-name')?.textContent === 'Imported Check').map(r => r.dataset.group).join(',')",
+                v => v == "imported-check").ConfigureAwait(false);
+            check(rows == "imported-check" && await File.ReadAllTextAsync(pickedFile).ConfigureAwait(false) == pickedText,
+                $"after the import the group is listed once, from the store, and the picked file is unchanged ('{rows}')");
         }
         finally
         {
             GroupStoreService.CheckMachines = before;
             GroupStoreService.Paused = false;
-            layout.Update(l => l with { GroupsFolder = "", Section = ShellSection.Chats });
-            try { Directory.Delete(legacyDir, true); } catch (IOException) { }
+            GroupStoreStatus.CheckPicker = null;
+            layout.Update(l => l with { Section = ShellSection.Chats });
+            try { Directory.Delete(pickDir, true); } catch (IOException) { }
             // Back to the connected machines (read-only listing): the in-memory groups drop out of the panel.
             await store.RefreshAsync().ConfigureAwait(false);
         }

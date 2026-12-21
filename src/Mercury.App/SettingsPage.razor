@@ -2,6 +2,7 @@
 @using System.Reflection
 @using Mercury.Core.Agents
 @using Mercury.Core.Groups
+@using Mercury.Core.Groups.Store
 @using Mercury.Core.Peers
 @using Mercury.Core.Settings
 @inject GatewayPool Pool
@@ -117,12 +118,7 @@
                        @onchange="e => SaveAppText(row.Key, Text(e) ?? string.Empty, t => l => l.WithChatsWidth(SettingValues.Whole(t, ShellLayout.MinChatsWidth, ShellLayout.MaxChatsWidth)))" />
                 <span class="muted">px</span>
               </span>,
-            "groups-folder" => @<span class="setting-inline">
-                <input @key="Rev(row.Key)" class="setting-text-input wide" value="@(layout.GroupsFolder)" data-committed="@(layout.GroupsFolder)" placeholder="No folder: groups are off" aria-label="@row.Label" spellcheck="false"
-                       @onchange="e => SaveAppText(row.Key, (Text(e) ?? string.Empty).Trim(), t => l => l with { GroupsFolder = t })" />
-                <span class="muted groups-folder-state" data-groups-state>@GroupsState()</span>
-              </span>,
-            "new-group" => @<button class="btn" data-action="new-group" disabled="@(!Groups.Store.Enabled || Groups.Store.Problem is not null)" title="@(Groups.Store.Enabled ? null : "Set the groups folder first")" @onclick="() => _newGroup = true">New group…</button>,
+            "new-group" => @<button class="btn" data-action="new-group" disabled="@(Groups.Shared.NewGroupHome is null)" title="@(Groups.Shared.NewGroupHome is null ? HermesGroupStore.NoMachineForStore : null)" @onclick="() => _newGroup = true">New group…</button>,
             "group-store" => @<GroupStoreStatus />,
             "collab-rules-template" => RulesTemplate(layout.Collab),
             "collab-identity" => @<input @key="Rev(row.Key)" class="setting-text-input wide" value="@(layout.Collab.Identity)" data-committed="@(layout.Collab.Identity)" aria-label="@row.Label" spellcheck="false"
@@ -165,14 +161,6 @@
             _ => @<span class="muted">—</span>,
         };
     }
-
-    // What the folder holds right now, so a wrong path says so instead of silently listing nothing.
-    private string GroupsState() => Groups.Store switch
-    {
-        { Enabled: false } => "",
-        { Problem: { } problem } => problem,
-        var store => store.Entries.Count == 1 ? "1 group" : $"{store.Entries.Count} groups",
-    };
 
     private void SaveCollab(string row, Func<CollabDefaults, CollabDefaults> change) => SaveApp(row, l => l with { Collab = change(l.Collab) });
 

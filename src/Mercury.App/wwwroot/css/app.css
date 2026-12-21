@@ -1454,7 +1454,6 @@ span.group-repo { color: var(--muted-foreground); }
 .group-composer .btn { height: 34px; }
 .group-composer .btn:disabled { opacity: .5; cursor: default; }
 .group-composer-problem { grid-column: 1 / -1; margin: 0; }
-.groups-folder-state { font-size: 12px; }
 
 /* ---- Group members ---- */
 .group-add-chip { display: flex; align-items: center; justify-content: center; flex: 0 1 150px; gap: 6px; min-height: 52px; padding: 10px 12px; border: 1px dashed var(--border); border-radius: 9px; background: transparent; color: var(--muted-foreground); font: inherit; font-size: 13px; cursor: pointer; }
@@ -1682,14 +1681,12 @@ span.group-repo { color: var(--muted-foreground); }
 /* ---- Group store ---- */
 .gstore-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; margin: 4px 0 0; font-size: 12px; color: var(--muted-foreground); }
 .gstore-line b { color: var(--foreground); font-weight: 600; }
-.gstore-line.legacy { font-style: italic; }
 .gstore-sep { opacity: .6; }
 .gstore-banner { display: flex; align-items: center; gap: 10px; margin: 8px 0 0; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 12.5px; }
 .gstore-banner > span { flex: 1; min-width: 0; }
 .gstore-banner.readonly { border-color: color-mix(in srgb, var(--warning) 45%, var(--border)); background: color-mix(in srgb, var(--warning) 9%, transparent); }
 .gstore-banner.split, .gstore-banner.conflict { border-color: color-mix(in srgb, var(--destructive) 45%, var(--border)); background: color-mix(in srgb, var(--destructive) 8%, transparent); }
 .group-settings > .gstore-line, .group-settings > .gstore-banner { margin-left: 16px; margin-right: 16px; }
-.group-legacy { flex: none; padding: 0 6px; border: 1px solid var(--border); border-radius: 999px; font-size: 10px; color: var(--muted-foreground); white-space: nowrap; }
 .gstore-activity { list-style: none; margin: 0; padding: 0; }
 .gstore-activity li { display: grid; grid-template-columns: 84px 1fr auto; gap: 10px; padding: 6px 0; border-top: 1px solid var(--border); font-size: 12.5px; }
 .gstore-activity li:first-child { border-top: 0; }

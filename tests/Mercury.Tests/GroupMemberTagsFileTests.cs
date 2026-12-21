@@ -288,21 +288,4 @@ public class GroupMemberTagsFileTests
 
         Assert.Contains("isn't in the group", error.Message);
     }
-
-    [Fact]
-    public void Given_a_file_on_disk_When_one_members_tags_are_written_Then_the_file_differs_only_on_that_members_line()
-    {
-        // Given
-        var path = Path.Combine(Path.GetTempPath(), $"tags-{Guid.NewGuid():N}.md");
-        File.WriteAllBytes(path, new UTF8Encoding(false).GetBytes(Studio));
-        try
-        {
-            // When
-            GroupFileWriter.Edit(path, text => GroupFileEditor.SetMemberTags(text, "scribe-bot", "Tower", ["windows", "x64"]));
-
-            // Then
-            Assert.Equal(Studio.Replace("    platforms: [Windows, linux-x64]\n", "    tags: [windows, x64]\n"), File.ReadAllText(path));
-        }
-        finally { File.Delete(path); }
-    }
 }

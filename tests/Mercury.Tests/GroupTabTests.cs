@@ -99,23 +99,23 @@ public class GroupTabTests
     }
 
     [Fact]
-    public void Given_the_layout_When_the_groups_folder_is_set_Then_it_saves_in_layout_json_and_defaults_to_off()
+    public void Given_an_old_layout_with_a_groups_folder_When_loaded_Then_it_loads_with_the_key_ignored_and_the_next_save_drops_it()
     {
-        // Given
+        // Given: a layout.json from before the folder source was removed
         var path = Path.Combine(Path.GetTempPath(), "mercury-layout-" + Guid.NewGuid().ToString("N") + ".json");
         try
         {
-            var store = new ShellLayoutStore(path);
-            Assert.Equal("", store.Layout.GroupsFolder);
+            File.WriteAllText(path, "{\"GroupsFolder\":\"~/Groups\",\"ChatsCollapsed\":true}");
 
             // When
-            store.Update(l => l with { GroupsFolder = "~/Groups" });
+            var store = new ShellLayoutStore(path);
+            store.Update(l => l with { Section = ShellSection.Settings });
             var json = File.ReadAllText(path);
-            var reloaded = new ShellLayoutStore(path);
 
             // Then
-            Assert.Contains("\"GroupsFolder\":\"~/Groups\"", json);
-            Assert.Equal("~/Groups", reloaded.Layout.GroupsFolder);
+            Assert.True(store.Layout.ChatsCollapsed);
+            Assert.Equal(ShellSection.Settings, store.Layout.Section);
+            Assert.DoesNotContain("GroupsFolder", json, StringComparison.Ordinal);
         }
         finally { File.Delete(path); }
     }

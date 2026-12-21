@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Mercury.Core.Chat;
 using Mercury.Core.Groups;
+using Mercury.Core.Groups.Store;
 using Mercury.Core.Peers;
 using Mercury.Core.Shell;
 using Mercury.Core.Tabs;
@@ -9,10 +10,10 @@ using Riftway;
 namespace Mercury.App;
 
 /// <summary>
-/// The self-check's collaboration-settings steps, on the temp groups folder only: a group's settings page (General and Group
-/// options written into the file, Rules and the members' instructions against RECORDING souls that never reach a machine, the
+/// The self-check's collaboration-settings steps, on an in-memory group store only: a group's settings page (General and Group
+/// options written into the group, Rules and the members' instructions against RECORDING souls that never reach a machine, the
 /// confirm's request read before anything is sent), the panel's row menu, New group, dragging the rows, and the Settings page's
-/// Collab Groups area. Nothing here touches a real machine or the real groups folder.
+/// Collab Groups area. Nothing here touches a real machine or the real layout.
 /// </summary>
 internal static class SelfCheckCollab
 {
@@ -36,13 +37,13 @@ internal static class SelfCheckCollab
     /// All members, on a temp group of three members (two resolve to this Mac's agent, one is on a machine Mercury doesn't know).
     /// Sends go to a RECORDING sender and the members' Bot Chats are stand-ins, so nothing reaches a real agent or machine.
     /// </summary>
-    public static async Task BroadcastAsync(BrowserWindow window, GroupsService groups, TabStore tabs, ShellLayoutStore layout, string groupsDir, string localAgent,
+    public static async Task BroadcastAsync(BrowserWindow window, GroupsService groups, TabStore tabs, ShellLayoutStore layout, SelfCheckGroups world, string localAgent,
         Func<string, Func<string, bool>?, int, Task<string>> js, Action<bool, string> check)
     {
         var page = window.WebContents;
         Task<string> Q(string expr, Func<string, bool>? done = null, int tries = 100) => js(expr, done, tries);
-        var file = Path.Combine(groupsDir, "broadcast.md");
-        await File.WriteAllTextAsync(file, $"---\ngroup: Broadcast Check\ngoal: Check all-members sends.\nmembers:\n  - name: Ann\n    profile: {localAgent}\n    machine: This device\n  - name: Bo\n    profile: {localAgent}\n    machine: This device\n  - name: Cy\n    profile: scribe\n    machine: Nowhere\n---\n# Broadcast Check\n\n## Board\n").ConfigureAwait(false);
+        var put = await world.PutAsync("broadcast", $"---\ngroup: Broadcast Check\ngoal: Check all-members sends.\nmembers:\n  - name: Ann\n    profile: {localAgent}\n    machine: This device\n  - name: Bo\n    profile: {localAgent}\n    machine: This device\n  - name: Cy\n    profile: scribe\n    machine: Nowhere\n---\n# Broadcast Check\n\n## Board\n").ConfigureAwait(false);
+        if (put is not null) { check(false, $"the check group could not be put in the in-memory store ({put})"); return; }
         var sends = new List<(string Member, string Text)>();
         var chats = new Dictionary<string, IReadOnlyList<ChatMessage>?>();
         GroupsService.CheckSender = (view, text) => { lock (sends) sends.Add((view.Member.Name, text)); return Task.FromResult<string?>(null); };
@@ -129,7 +130,7 @@ internal static class SelfCheckCollab
             layout.Update(l => l with { Collab = l.Collab with { MarkBroadcast = true } });
             GroupsService.CheckSender = null;
             GroupsService.CheckTranscripts = null;
-            File.Delete(file);
+            await world.RemoveAsync("broadcast").ConfigureAwait(false);
             if (tabs.Tabs.FirstOrDefault(t => t.Group == "broadcast") is { } gone) tabs.Close(gone.Id);
             if (before is { } back) tabs.Activate(back);
             await Q("document.querySelector('.group-row[data-group=broadcast]') ? '' : 'gone'", v => v == "gone", 100).ConfigureAwait(false);
@@ -141,13 +142,13 @@ internal static class SelfCheckCollab
     /// apart) and one that is offline. Sends go to a RECORDING sender and the members' Bot Chats are stand-ins: a send to one member opens
     /// a thread, the bot-to-bot letters and the answer nest under it, an older finished thread folds and opens again on a click.
     /// </summary>
-    public static async Task ThreadsAsync(BrowserWindow window, GroupsService groups, TabStore tabs, string groupsDir, string localAgent,
+    public static async Task ThreadsAsync(BrowserWindow window, GroupsService groups, TabStore tabs, SelfCheckGroups world, string localAgent,
         Func<string, Func<string, bool>?, int, Task<string>> js, Action<bool, string> check)
     {
         Task<string> Q(string expr, Func<string, bool>? done = null, int tries = 100) => js(expr, done, tries);
         var host = GroupMembership.ShortHost(GroupsService.LocalNames[0]);
-        var file = Path.Combine(groupsDir, "threads.md");
-        await File.WriteAllTextAsync(file, $"---\ngroup: Threads Check\ngoal: Check threads.\nmembers:\n  - name: Ann\n    profile: {localAgent}\n    machine: This device\n  - name: Bo\n    profile: {localAgent}\n    machine: {host}\n  - name: Cy\n    profile: scribe\n    machine: Nowhere\n---\n# Threads Check\n\n## Board\n").ConfigureAwait(false);
+        var put = await world.PutAsync("threads", $"---\ngroup: Threads Check\ngoal: Check threads.\nmembers:\n  - name: Ann\n    profile: {localAgent}\n    machine: This device\n  - name: Bo\n    profile: {localAgent}\n    machine: {host}\n  - name: Cy\n    profile: scribe\n    machine: Nowhere\n---\n# Threads Check\n\n## Board\n").ConfigureAwait(false);
+        if (put is not null) { check(false, $"the check group could not be put in the in-memory store ({put})"); return; }
         var sends = new List<(string Member, string Text)>();
         var chats = new Dictionary<string, IReadOnlyList<ChatMessage>?>();
         GroupsService.CheckSender = (view, text) => { lock (sends) sends.Add((view.Member.Name, text)); return Task.FromResult<string?>(null); };
@@ -264,14 +265,14 @@ internal static class SelfCheckCollab
         {
             GroupsService.CheckSender = null;
             GroupsService.CheckTranscripts = null;
-            File.Delete(file);
+            await world.RemoveAsync("threads").ConfigureAwait(false);
             if (tabs.Tabs.FirstOrDefault(t => t.Group == "threads") is { } gone) tabs.Close(gone.Id);
             if (before is { } back) tabs.Activate(back);
             await Q("document.querySelector('.group-row[data-group=threads]') ? '' : 'gone'", v => v == "gone", 100).ConfigureAwait(false);
         }
     }
 
-    public static async Task GroupPageAsync(WebContents page, string groupFile, string localAgent, RecordingSouls souls, Func<string, Func<string, bool>?, int, Task<string>> js, Action<bool, string> check)
+    public static async Task GroupPageAsync(WebContents page, Func<string> groupText, string localAgent, RecordingSouls souls, Func<string, Func<string, bool>?, int, Task<string>> js, Action<bool, string> check)
     {
         Task Run(string script) => page.ExecuteJavaScriptAsync(script);
         Task<string> Q(string expr, Func<string, bool>? done = null, int tries = 100) => js(expr, done, tries);
@@ -289,15 +290,15 @@ internal static class SelfCheckCollab
         await Q(Click($"{Pane}[data-action=group-settings]"), null, 1).ConfigureAwait(false);
         var rail = await Q($"[...document.querySelectorAll('{Pane}[data-group-settings] [data-gs-section]')].map(b => b.dataset.gsSection).join(',')", v => v.Length > 0, 100).ConfigureAwait(false);
         var inTab = await Q($"document.querySelector('{Pane}[data-group-view] [data-group-settings]') && !document.querySelector('.agents-dialog-backdrop') ? 'in-tab' : ''", v => v.Length > 0, 20).ConfigureAwait(false);
-        check(rail == "general,members,connections,rules,options" && inTab == "in-tab", $"the gear opens Group settings in the same tab with five sections, not a modal ('{rail}')");
+        check(rail == "general,members,connections,rules,options,activity" && inTab == "in-tab", $"the gear opens Group settings in the same tab with five sections, not a modal ('{rail}')");
 
         // General: edit the goal and save; only that line of the file changes.
-        var before = await File.ReadAllTextAsync(groupFile).ConfigureAwait(false);
+        var before = groupText();
         await Q(Set($"{Pane}[data-field=goal]", "Ship it everywhere"), null, 1).ConfigureAwait(false);
         await Task.Delay(200).ConfigureAwait(false);
         await Q(Click($"{Pane}[data-action=save-general]"), null, 1).ConfigureAwait(false);
         var msg = await Q($"document.querySelector('{Pane}[data-gs-msg=general]')?.textContent ?? ''", v => v.Length > 0, 100).ConfigureAwait(false);
-        var after = await File.ReadAllTextAsync(groupFile).ConfigureAwait(false);
+        var after = groupText();
         check(msg == "Saved." && after == before.Replace("goal: Ship the app.", "goal: Ship it everywhere"), $"General saves the goal into the front matter and nothing else moves ('{msg}')");
 
         // Group options: leader, hand-off, limit and approvals go into the front matter and the rules block.
@@ -317,7 +318,7 @@ internal static class SelfCheckCollab
         var preview = await Q($"document.querySelector('{Pane}[data-options-block]')?.textContent ?? ''", v => v.Contains("Leader", StringComparison.Ordinal), 100).ConfigureAwait(false);
         await Q(Click($"{Pane}[data-action=save-options]"), null, 1).ConfigureAwait(false);
         await Q($"document.querySelector('{Pane}[data-gs-msg=options]')?.textContent ?? ''", v => v == "Saved.", 100).ConfigureAwait(false);
-        var withOptions = await File.ReadAllTextAsync(groupFile).ConfigureAwait(false);
+        var withOptions = groupText();
         check(withOptions.Contains("leader: Local Member\n", StringComparison.Ordinal) && withOptions.Contains("handoff: on\n", StringComparison.Ordinal)
             && withOptions.Contains("max_exchanges: 6\n", StringComparison.Ordinal) && withOptions.Contains("needs_approval: [merge, send invoices]\n", StringComparison.Ordinal)
             && withOptions.Contains("<!-- collab-options -->", StringComparison.Ordinal) && withOptions.Contains("## Group options", StringComparison.Ordinal)
@@ -348,7 +349,7 @@ internal static class SelfCheckCollab
         check(rulesPreview == "0", $"the group's rules are a markdown box only, with no rendered preview beside it ({rulesPreview})");
         await Q(Click($"{Pane}[data-action=save-rules]"), null, 1).ConfigureAwait(false);
         await Q($"document.querySelector('{Pane}[data-gs-msg=rules]')?.textContent ?? ''", v => v.StartsWith("Saved", StringComparison.Ordinal), 100).ConfigureAwait(false);
-        var saved = await File.ReadAllTextAsync(groupFile).ConfigureAwait(false);
+        var saved = groupText();
         check(saved.Contains("## How to work together", StringComparison.Ordinal) && saved.Contains("<!-- collab-options -->", StringComparison.Ordinal) && saved.Contains("### Local Member\n- Now: testing", StringComparison.Ordinal),
             "saving the rules replaces the text above the board, keeps the options block and leaves the board alone");
 
@@ -360,7 +361,7 @@ internal static class SelfCheckCollab
         // The panel row's menu: right-click opens it with the group's items.
         await Run("document.querySelector('.group-row[data-group=studio]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 140, clientY: 160, button: 2 }))").ConfigureAwait(false);
         var items = await Q("[...document.querySelectorAll('.group-actions-menu [role=menuitem]')].map(b => b.dataset.action + (b.getAttribute('aria-disabled') === 'true' ? '!' : '')).join(',')", v => v.Length > 0, 100).ConfigureAwait(false);
-        check(items.StartsWith("open,settings,members,connections,rules,options,add-member,", StringComparison.Ordinal) && items.EndsWith("open-file,reveal,move-up!,move-down!,new-group", StringComparison.Ordinal),
+        check(items.StartsWith("open,settings,members,connections,rules,options,add-member,", StringComparison.Ordinal) && items.EndsWith("move-up!,move-down!,new-group", StringComparison.Ordinal),
             $"right-clicking a group row opens its menu ('{items}')");
         await Run("document.querySelector('.group-actions-menu [data-action=rules]').click()").ConfigureAwait(false);
         var jumped = await Q($"document.querySelector('{Pane}[data-group-settings]')?.dataset.section ?? ''", v => v.Length > 0, 100).ConfigureAwait(false);
@@ -369,7 +370,7 @@ internal static class SelfCheckCollab
         await Q(Click($"{Pane}[data-action=settings-back]"), null, 1).ConfigureAwait(false);
     }
 
-    public static async Task PanelAsync(WebContents page, ShellLayoutStore layout, TabStore tabs, string groupsDir, Func<string, Func<string, bool>?, int, Task<string>> js, Action<bool, string> check)
+    public static async Task PanelAsync(WebContents page, GroupsService groups, ShellLayoutStore layout, TabStore tabs, SelfCheckGroups world, Func<string, Func<string, bool>?, int, Task<string>> js, Action<bool, string> check)
     {
         Task Run(string script) => page.ExecuteJavaScriptAsync(script);
         Task<string> Q(string expr, Func<string, bool>? done = null, int tries = 100) => js(expr, done, tries);
@@ -378,25 +379,40 @@ internal static class SelfCheckCollab
             (async () => { const t = performance.now(); let e; while (!(e = document.querySelector('{{selector}}')) && performance.now() - t < 5000) await new Promise(r => setTimeout(r, 50)); if (!e) return 'missing'; e.value = '{{value}}'; e.dispatchEvent(new Event('input', { bubbles: true })); return 'ok'; })()
             """;
 
-        // New group from the panel's + : the dialog shows the file it would make; creating it opens the group (a temp folder here).
+        // New group from the panel's + : the dialog names where the group would live and has made nothing yet; creating it writes the
+        // group into the store (in memory here) from the defaults and opens it.
+        var filesBefore = world.Local.Paths.Count;
         await Q(Click(".groups-header [data-action=new-group]"), null, 1).ConfigureAwait(false);
         await Q("document.querySelector('[data-group-new]') ? 'open' : ''", v => v == "open", 100).ConfigureAwait(false);
         await Q(Type("[data-group-new] [data-field=name]", "Fresh Group"), null, 1).ConfigureAwait(false);
         await Q(Type("[data-group-new] [data-field=goal]", "Try things"), null, 1).ConfigureAwait(false);
-        var request = await Q("document.querySelector('[data-group-new]')?.dataset.request ?? ''", v => v.Contains("fresh-group.md", StringComparison.Ordinal) && v.Contains("Try things", StringComparison.Ordinal), 100).ConfigureAwait(false);
-        check(request.Contains("\"goal\":\"Try things\"", StringComparison.Ordinal) && !File.Exists(Path.Combine(groupsDir, "fresh-group.md")), $"the New group dialog names the file it would make and has made nothing yet ('{request}')");
+        var request = await Q("document.querySelector('[data-group-new]')?.dataset.request ?? ''", v => v.Contains("Fresh Group", StringComparison.Ordinal) && v.Contains("Try things", StringComparison.Ordinal), 100).ConfigureAwait(false);
+        var homeNote = await Q("document.querySelector('[data-group-new] [data-role=store-home]')?.textContent ?? ''", null, 1).ConfigureAwait(false);
+        check(request.Contains("\"goal\":\"Try things\"", StringComparison.Ordinal) && request.Contains("\"home\":\"This device\"", StringComparison.Ordinal) && homeNote.Contains("This device", StringComparison.Ordinal)
+            && world.Local.Paths.Count == filesBefore, $"the New group dialog says which machine would hold the group and has written nothing yet ('{request}')");
         await Q(Click("[data-group-new] [data-action=submit-new-group]"), null, 1).ConfigureAwait(false);
-        var made = await Q("document.querySelector('.tabpane.active [data-group-view=fresh-group]') ? 'open' : ''", v => v == "open", 150).ConfigureAwait(false);
-        var text = File.Exists(Path.Combine(groupsDir, "fresh-group.md")) ? await File.ReadAllTextAsync(Path.Combine(groupsDir, "fresh-group.md")).ConfigureAwait(false) : "";
-        check(made == "open" && text.Contains("group: Fresh Group\n", StringComparison.Ordinal) && text.Contains("members: []", StringComparison.Ordinal) && text.Contains("## How to work together", StringComparison.Ordinal)
-            && text.Contains("handoff: on", StringComparison.Ordinal) && text.Contains("needs_approval: [merge, push, release, issue]", StringComparison.Ordinal),
-            "creating the group writes <slug>.md from the default template and options, then opens it");
+        var made = await Q("document.querySelector('.tabpane.active [data-group-view] .group-header h2')?.textContent ?? ''", v => v == "Fresh Group", 150).ConfigureAwait(false);
+        var fresh = groups.Shared.Engine.Groups.FirstOrDefault(g => g.Group?.Name == "Fresh Group");
+        var text = fresh is null ? "" : world.Local.Read(StorePaths.GroupFile(world.Local.Home, fresh.Id)) ?? "";
+        var acts = fresh is null ? [] : await groups.Shared.ActivityAsync(fresh.Key).ConfigureAwait(false);
+        check(made == "Fresh Group" && fresh is not null && text.Contains("group: Fresh Group\n", StringComparison.Ordinal) && text.Contains("members: []", StringComparison.Ordinal) && text.Contains("## How to work together", StringComparison.Ordinal)
+            && text.Contains("handoff: on", StringComparison.Ordinal) && text.Contains("needs_approval: [merge, push, release, issue]", StringComparison.Ordinal) && text.Contains($"id: {fresh.Id}\n", StringComparison.Ordinal)
+            && acts.Any(a => a.Action == "create"),
+            "creating the group writes it into the group store from the default template and options, logs 'create', then opens it");
+
+        // No machine can hold the store: the dialog says so and refuses (nothing falls back to a folder).
         await Q(Click("[data-action=new-group]"), null, 1).ConfigureAwait(false);
-        await Q(Type("[data-group-new] [data-field=name]", "Fresh Group"), null, 1).ConfigureAwait(false);
-        await Q(Click("[data-group-new] [data-action=submit-new-group]"), null, 1).ConfigureAwait(false);
-        var refused = await Q("document.querySelector('[data-group-new] [data-role=new-error]')?.textContent ?? ''", v => v.Length > 0, 100).ConfigureAwait(false);
-        check(refused.Contains("already exists", StringComparison.Ordinal) && await File.ReadAllTextAsync(Path.Combine(groupsDir, "fresh-group.md")).ConfigureAwait(false) == text, $"a name that is taken is refused and the file is left alone ('{refused}')");
+        await Q("document.querySelector('[data-group-new]') ? 'open' : ''", v => v == "open", 100).ConfigureAwait(false);
+        var writesBefore = world.Local.Writes.Count;
+        world.Online = false;
+        await Q(Type("[data-group-new] [data-field=name]", "Nowhere Group"), null, 1).ConfigureAwait(false);
+        var refused = await Q("document.querySelector('[data-group-new] [data-role=no-store]')?.textContent ?? ''", v => v.Length > 0, 100).ConfigureAwait(false);
+        var disabled = await Q("document.querySelector('[data-group-new] [data-action=submit-new-group]')?.disabled + ''", v => v is "true" or "false", 20).ConfigureAwait(false);
+        check(refused.StartsWith("No machine can hold the group store", StringComparison.Ordinal) && disabled == "true" && world.Local.Writes.Count == writesBefore,
+            $"with no machine able to hold the store the New group dialog refuses, and writes nothing ('{refused}')");
+        world.Online = true;
         await Q(Click("[data-group-new] [data-action=cancel-new-group]"), null, 1).ConfigureAwait(false);
+        await groups.Shared.RefreshAsync().ConfigureAwait(false);
 
         // Drag: the first row down past the second reorders them, saves the file keys, and opens nothing.
         var drag = await Q("""
@@ -433,9 +449,9 @@ internal static class SelfCheckCollab
         layout.Update(l => l with { Section = ShellSection.Settings });
         await Q(Click("[data-area=collab-groups]"), null, 1).ConfigureAwait(false);
         var rows = await Q("[...document.querySelectorAll('.settings-area[data-area=collab-groups] [data-row]')].map(r => r.dataset.row).join(',')", v => v.Contains("collab-peer-bind", StringComparison.Ordinal), 100).ConfigureAwait(false);
-        var inInterface = await Q("document.querySelector('[data-row=groups-folder]') ? 'there' : ''", null, 1).ConfigureAwait(false);
-        check(rows.StartsWith("groups-folder,new-group,group-store,collab-rules-template,collab-identity,collab-handoff", StringComparison.Ordinal) && rows.EndsWith("collab-peer-bind,collab-peer-restart", StringComparison.Ordinal),
-            $"Settings has a Collab Groups area with the groups folder and the defaults ('{rows}')");
+        var folderRow = await Q("document.querySelector('[data-row=groups-folder]') ? 'there' : ''", null, 1).ConfigureAwait(false);
+        check(folderRow == "" && rows.StartsWith("new-group,group-store,collab-rules-template,collab-identity,collab-handoff", StringComparison.Ordinal) && rows.EndsWith("collab-peer-bind,collab-peer-restart", StringComparison.Ordinal),
+            $"Settings has a Collab Groups area with New group, the store and the defaults, and no groups folder ('{rows}')");
         var bind = await Q("document.querySelector('[data-row=collab-peer-bind] select')?.value ?? ''", v => v.Length > 0, 50).ConfigureAwait(false);
         var template = await Q("document.querySelector('[data-template] textarea')?.value ?? ''", v => v.Length > 0, 50).ConfigureAwait(false);
         check(bind == nameof(PeerBindMode.Tailscale) && template.Contains("How to work together", StringComparison.Ordinal) && !template.Contains("/Users/", StringComparison.Ordinal),
@@ -446,6 +462,6 @@ internal static class SelfCheckCollab
         await Task.Delay(300).ConfigureAwait(false);
         var bound = layout.Layout.Collab.PeerBind;
         layout.Update(l => l with { Collab = l.Collab with { PeerBind = PeerBindMode.Tailscale }, Section = ShellSection.Chats });
-        check(bound == PeerBindMode.AllNetworks, "choosing All networks is saved in the layout (and put back here)");
+        check(bound == PeerBindMode.AllNetworks, $"choosing All networks is saved in the layout (and put back here) ({bound})");
     }
 }

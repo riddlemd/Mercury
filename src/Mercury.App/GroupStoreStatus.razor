@@ -3,8 +3,8 @@
 @using Mercury.Core.Groups.Store
 @inject GroupsService Groups
 
-@* Settings › Collab Groups › Group store: each machine's store (ok, no store yet, offline, error) and the import of the old
-   groups folder, behind a confirm that lists every file it would write on every machine. docs/collab-groups.md § Group store *@
+@* Settings › Collab Groups › Group store: each machine's store (ok, no store yet, offline, error) and the import of picked
+   group files (Import group file…), behind a confirm that lists every file it would write on every machine. docs/collab-groups.md § Group store *@
 <div class="gstore-status" data-store-status>
   <ul class="gstore-machines">
     @foreach (var m in Groups.Shared.Engine.Machines)
@@ -17,17 +17,16 @@
     @if (Groups.Shared.Engine.Machines.Count == 0) { <li class="muted">Reading the machines…</li> }
   </ul>
   <div class="gs-actions">
-    <button class="btn" type="button" data-action="store-import" disabled="@(_busy || Legacy().Count == 0)"
-            title="@(Legacy().Count == 0 ? "No groups in the old folder to import" : "Lists what would be written where, then asks")" @onclick="PlanAsync">Import from folder…</button>
+    <button class="btn" type="button" data-action="store-import" disabled="@_busy"
+            title="Pick one or more group files (.md); lists what would be written where, then asks" @onclick="PlanAsync">Import group file…</button>
     <button class="btn quiet" type="button" data-action="store-refresh" disabled="@_busy" @onclick="RefreshAsync">Check again</button>
-    <span class="muted" data-store-legacy-count>@LegacyText()</span>
   </div>
   @if (_plan is { } plan)
   {
     var ready = plan.Where(p => p.Problem is null).ToList();
     <div class="conn-confirm gs-confirm" role="group" aria-label="Confirm the import" data-import-confirm data-request="@PlanJson(plan)">
       @if (ready.Count == 0) { <p class="conn-confirm-head">Nothing to import right now.</p> }
-      else { <p class="conn-confirm-head"><b>Import @ready.Count group@(ready.Count == 1 ? "" : "s")</b> into the group store. The old folder's files are not changed; once imported they are no longer listed.</p> }
+      else { <p class="conn-confirm-head"><b>Import @ready.Count group@(ready.Count == 1 ? "" : "s")</b> into the group store. The picked files are not changed.</p> }
       @foreach (var item in plan)
       {
         <div class="conn-machine" data-import-group="@item.Key">
@@ -63,18 +62,18 @@
         _ => $"error: {m.Detail}",
     };
 
-    // The old folder's groups that aren't in the store yet.
-    private List<GroupEntry> Legacy()
-    {
-        var imported = Groups.Shared.ImportedKeys;
-        return [.. Groups.Store.Entries.Where(e => !imported.Contains(e.Key))];
-    }
+    /// <summary>The self-check's stand-in for the file picker (it can't drive the native dialog): the files "picked". Null opens the dialog.</summary>
+    internal static Func<Task<IReadOnlyList<string>>>? CheckPicker { get; set; }
 
-    private string LegacyText()
+    private static async Task<IReadOnlyList<string>> PickAsync()
     {
-        if (!Groups.Store.Enabled) return "No old groups folder set.";
-        var n = Legacy().Count;
-        return n == 0 ? "Every group of the old folder is in the store." : $"{n} group{(n == 1 ? "" : "s")} still read from the old folder (Legacy folder).";
+        if (CheckPicker is { } fake) return await fake();
+        var picked = await Riftway.Dialog.ShowOpenDialogAsync(new Riftway.OpenDialogOptions
+        {
+            Title = "Import group files", ButtonLabel = "Import",
+            Properties = Riftway.OpenDialogProperties.OpenFile | Riftway.OpenDialogProperties.MultiSelections,
+        });
+        return picked.Canceled ? [] : [.. picked.FilePaths];
     }
 
     protected override void OnInitialized()
@@ -98,13 +97,9 @@
         _msg = null;
         try
         {
-            var texts = new List<(string, string)>();
-            foreach (var e in Legacy())
-            {
-                try { texts.Add((e.Key, await File.ReadAllTextAsync(e.Path))); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { texts.Add((e.Key, "")); }
-            }
-            _plan = await Groups.Shared.Engine.PlanImportAsync(texts);
+            var paths = await PickAsync();
+            if (paths.Count == 0) return;
+            _plan = await Groups.Shared.Engine.PlanImportAsync(await GroupFileImport.ReadAsync(paths));
         }
         finally { _busy = false; }
     }

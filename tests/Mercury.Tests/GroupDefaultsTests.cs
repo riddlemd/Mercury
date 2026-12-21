@@ -129,53 +129,6 @@ public class GroupDefaultsTests
     }
 
     [Fact]
-    public void Given_a_folder_When_a_group_is_created_Then_slug_dot_md_is_written_and_reads_back()
-    {
-        // Given
-        var dir = Directory.CreateTempSubdirectory().FullName;
-
-        // When
-        var made = GroupTemplates.Create(dir, "My Studio!", "g", "", new CollabDefaults());
-
-        // Then
-        Assert.Null(made.Error);
-        Assert.Equal("my-studio", made.Key);
-        Assert.True(File.Exists(Path.Combine(dir, "my-studio.md")));
-        Assert.Equal("My Studio!", GroupFileParser.Parse(File.ReadAllText(made.Path!), "my-studio.md").Group!.Name);
-    }
-
-    [Fact]
-    public void Given_a_file_of_that_name_When_a_group_is_created_Then_it_is_refused_and_the_file_is_untouched()
-    {
-        // Given
-        var dir = Directory.CreateTempSubdirectory().FullName;
-        File.WriteAllText(Path.Combine(dir, "studio.md"), "mine");
-
-        // When
-        var made = GroupTemplates.Create(dir, "Studio", "", "", new CollabDefaults());
-
-        // Then
-        Assert.Contains("already exists", made.Error);
-        Assert.Equal("mine", File.ReadAllText(Path.Combine(dir, "studio.md")));
-    }
-
-    [Theory]
-    [InlineData("")]
-    [InlineData("  ")]
-    [InlineData("!!!")]
-    public void Given_a_name_with_no_usable_letters_When_a_group_is_created_Then_it_is_refused(string name)
-    {
-        Assert.NotNull(GroupTemplates.Create(Directory.CreateTempSubdirectory().FullName, name, "", "", new CollabDefaults()).Error);
-    }
-
-    [Fact]
-    public void Given_no_folder_or_a_missing_one_When_a_group_is_created_Then_it_says_so()
-    {
-        Assert.NotNull(GroupTemplates.Create(null, "S", "", "", new CollabDefaults()).Error);
-        Assert.NotNull(GroupTemplates.Create("/nonexistent-collab-folder", "S", "", "", new CollabDefaults()).Error);
-    }
-
-    [Fact]
     public void Given_the_leader_policy_first_member_Then_only_that_policy_asks_for_a_leader()
     {
         Assert.True(new CollabDefaults { Leader = LeaderPolicy.FirstMember }.LeaderIfFirst);

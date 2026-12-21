@@ -37,7 +37,7 @@ public sealed record StoreCopy(string MachineId, string MachineLabel, string Tex
 /// <summary>
 /// A group as the store resolved it: the copy shown (the home's when it answers, else the freshest mirror), the home, the
 /// revision and who wrote it, and why it is read-only right now (null when it can be edited). <see cref="Key"/> is the key
-/// the rest of Mercury uses (tabs, order, instructions blocks): the old folder file's key for an imported group, else the id.
+/// the rest of Mercury uses (tabs, order, instructions blocks): the imported file's key for an imported group, else the id.
 /// </summary>
 public sealed record StoreGroup(string Id, string Key, string Text, GroupFile? Group, string? Error, string Home, string? HomeMachineId,
     int Rev, string? UpdatedBy, DateTimeOffset? UpdatedAt, string SourceMachineId, string SourceLabel, string? ReadOnly, string? SplitBrain,
@@ -51,6 +51,9 @@ public sealed record StoreGroup(string Id, string Key, string Text, GroupFile? G
 }
 
 /// <summary>A refused write: who changed the home since this Mercury read it, and when.</summary>
+/// <summary>A new group's outcome: its key and home machine, or why it wasn't made.</summary>
+public sealed record NewStoreGroup(string? Key, string? Home, string? Error);
+
 public sealed record StoreConflict(string By, DateTimeOffset? At, string Message);
 
 /// <summary>A write's outcome: null refusal = written.</summary>
@@ -61,13 +64,13 @@ public sealed record StoreWriteResult(string? Refusal, StoreConflict? Conflict =
     public static readonly StoreWriteResult Done = new((string?)null);
 }
 
-/// <summary>One group of the old folder as an import would write it: the id it gets, its home and the files on each machine.</summary>
+/// <summary>One picked group file as an import would write it: the id it gets, its home and the files on each machine.</summary>
 public sealed record ImportItem(string Key, string Name, string Text, string Id, string? HomeMachineId, string HomeLabel,
     IReadOnlyList<(string Machine, string Path)> Writes, string? Problem);
 
 /// <summary>
 /// Mercury's own collab-group store, kept ON the Hermes machines through each one's dashboard file API (no extra service, no
-/// shared folder). Each group has a home machine holding the authoritative copy; writes go to the home guarded by the file's
+/// shared drive). Each group has a home machine holding the authoritative copy; writes go to the home guarded by the file's
 /// stamp and the meta's revision (compare and swap: a copy that moved since this Mercury read it refuses the write and says
 /// who changed it), then are copied to every other member machine that answers (mirrors). Each member's bot edits only its
 /// own board section, in the copy on its own machine; <see cref="BoardMerge"/> folds those sections into the home. When the
@@ -99,7 +102,7 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
     /// <summary>The last refused write of a group (cleared by a reload or a write that lands).</summary>
     public StoreConflict? Conflict(string id) { lock (_lock) return _conflicts.GetValueOrDefault(id); }
 
-    /// <summary>The old folder's file keys already imported into the store (their folder copies are no longer shown).</summary>
+    /// <summary>The file keys of imported group files (an imported group keeps its file's key).</summary>
     public IReadOnlySet<string> ImportedKeys => Groups.Select(g => g.ImportedFrom).OfType<string>().ToHashSet(StringComparer.Ordinal);
 
     /// <summary>A machine's root Hermes home, once the store has asked it.</summary>
@@ -475,7 +478,10 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
         }
     }
 
-    // ---- new groups and the import from the old folder ----
+    // ---- new groups and the import of picked group files ----
+
+    /// <summary>Why a group can't be made: no connected machine can hold the store.</summary>
+    public const string NoMachineForStore = "No machine can hold the group store yet. Connect a Hermes machine, then try again.";
 
     /// <summary>The home a group gets: its leader's machine, else its first member's, else this Mac.</summary>
     public StoreMachine? DefaultHome(GroupFile group)
@@ -486,14 +492,50 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
         return (member is null ? null : list.FirstOrDefault(m => m.Is(member.Machine))) ?? (member is null ? list.FirstOrDefault(m => m.IsLocal) : null);
     }
 
-    /// <summary>What importing these folder groups would write where (read-only: nothing is written). A group already imported,
+    /// <summary>Where a new group goes: <see cref="DefaultHome"/> (its leader's machine, else its first member's, else this Mac) when
+    /// that machine answers, else the first machine that does; null when none can hold a store.</summary>
+    public StoreMachine? HomeForNew() => machines().FirstOrDefault(m => m.IsLocal && m.Online) ?? machines().FirstOrDefault(m => m.Online);
+
+    /// <inheritdoc cref="HomeForNew()"/>
+    public StoreMachine? HomeForNew(GroupFile group) =>
+        DefaultHome(group) is { Online: true } home ? home : machines().FirstOrDefault(m => m.Online);
+
+    /// <summary>Makes a new group from the person's defaults: its text from the rules template, its id from the name, its home from
+    /// <see cref="HomeForNew"/>; written home first, then the mirrors, with a <c>create</c> activity entry. Refused (nothing written)
+    /// with <see cref="NoMachineForStore"/> when no machine can hold the store.</summary>
+    public async Task<NewStoreGroup> CreateNewAsync(string name, string? goal, string? repo, CollabDefaults defaults, Func<string>? random = null, CancellationToken ct = default)
+    {
+        var clean = string.Join(' ', name.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (clean.Length == 0 || GroupMembership.Slug(clean).Length == 0) return new(null, null, "Give the group a name with at least one letter or number.");
+        var text = GroupTemplates.NewFile(clean, goal, repo, defaults.Template, defaults.NewOptions());
+        var parsed = GroupFileParser.Parse(text, "group.md");
+        if (parsed.Group is null) return new(null, null, parsed.Error);
+        if (HomeForNew(parsed.Group) is not { } home) return new(null, null, NoMachineForStore);
+        var id = StorePaths.NewId(clean, random);
+        string? problem;
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            lock (_lock) _machines = machines();
+            problem = await CreateCoreAsync(text, id, home.Id, null, "create", $"Created “{clean}”", ct).ConfigureAwait(false);
+            if (problem is null) await DiscoverAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+            Announce();
+        }
+        return problem is null ? new(id, home.FileName, null) : new(null, null, problem);
+    }
+
+    /// <summary>What importing these group files would write where (read-only: nothing is written). A group already imported,
     /// one that can't be read and one whose home doesn't answer are listed with the reason and skipped.</summary>
-    public async Task<IReadOnlyList<ImportItem>> PlanImportAsync(IEnumerable<(string Key, string Text)> legacy, Func<string>? random = null, CancellationToken ct = default)
+    public async Task<IReadOnlyList<ImportItem>> PlanImportAsync(IEnumerable<(string Key, string Text)> files, Func<string>? random = null, CancellationToken ct = default)
     {
         var items = new List<ImportItem>();
         var imported = ImportedKeys;
         var list = machines();
-        foreach (var (key, text) in legacy)
+        foreach (var (key, text) in files)
         {
             var parsed = GroupFileParser.Parse(text, key + ".md");
             var name = parsed.Group?.Name ?? key;
@@ -525,7 +567,7 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
             foreach (var item in items)
             {
                 if (item.Problem is not null) { results.Add((item, item.Problem)); continue; }
-                results.Add((item, await CreateCoreAsync(item.Text, item.Id, item.HomeMachineId!, item.Key, "import", $"Imported from the old groups folder ({item.Key}.md)", ct).ConfigureAwait(false)));
+                results.Add((item, await CreateCoreAsync(item.Text, item.Id, item.HomeMachineId!, item.Key, "import", $"Imported from a group file ({item.Key}.md)", ct).ConfigureAwait(false)));
             }
             await DiscoverAsync(ct).ConfigureAwait(false);
         }

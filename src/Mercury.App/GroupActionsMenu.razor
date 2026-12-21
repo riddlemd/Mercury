@@ -10,8 +10,7 @@
    machine and chat menus; which rows show comes from Core's GroupActions. Plain actions only: nothing here deletes. *@
 @if (Target is { } target)
 {
-  @* A store group has no file on this Mac: Open group file / Reveal in Finder are left out. *@
-  var items = GroupActions.Items(Context(target)).Where(i => !(Groups.IsStoreGroup(target.Key) && i.Action is GroupAction.OpenFile or GroupAction.Reveal)).ToList();
+  var items = GroupActions.Items(Context(target)).ToList();
   <div class="chat-actions-menu group-actions-menu" data-popup-open="" role="menu" aria-label="@(target.Entry.Name) actions"
        style="left: @(X)px; top: @(Y)px" @ref="_el">
     <button class="popup-close" data-popup-close hidden @onclick="Cancel"></button>
@@ -83,8 +82,6 @@
         GroupAction.Options => "options",
         GroupAction.AddMember => "add-member",
         GroupAction.LinkMachines => "link-machines",
-        GroupAction.OpenFile => "open-file",
-        GroupAction.Reveal => "reveal",
         GroupAction.MoveUp => "move-up",
         GroupAction.MoveDown => "move-down",
         _ => "new-group",
@@ -100,8 +97,6 @@
         GroupAction.Options => "M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0M14 4v4M6 10v4M16 16v4",
         GroupAction.AddMember => "M12 5v14M5 12h14",
         GroupAction.LinkMachines => "M9 12h6M7 8H6a4 4 0 0 0 0 8h1M17 8h1a4 4 0 0 1 0 8h-1",
-        GroupAction.OpenFile => "M6 3h9l4 4v14H6zM14 3v5h5",
-        GroupAction.Reveal => "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
         GroupAction.MoveUp => "M12 19V5M6 11l6-6 6 6",
         GroupAction.MoveDown => "M12 5v14M6 13l6 6 6-6",
         _ => "M12 5v14M5 12h14",
@@ -134,11 +129,6 @@
             GroupAction.Options => Go(group, new GroupRequest("options")),
             GroupAction.AddMember => Go(group, new GroupRequest("members", AddMember: true)),
             GroupAction.LinkMachines => Go(group, new GroupRequest("connections", Link: true)),
-            GroupAction.OpenFile => Run(async () =>
-            {
-                if (await Riftway.Shell.OpenPathAsync(group.Entry.Path) is { Length: > 0 } error) await OnNotice.InvokeAsync((error, true));
-            }),
-            GroupAction.Reveal => Run(() => Reveal(group.Entry.Path)),
             GroupAction.MoveUp => Run(() => Move(group, -1)),
             GroupAction.MoveDown => Run(() => Move(group, 1)),
             _ => Run(async () => await OnNewGroup.InvokeAsync()),
@@ -156,16 +146,6 @@
     {
         var next = GroupOrder.Move(Order, group.Key, delta);
         Layout.Update(l => l.WithGroupOrder(next));
-        return Task.CompletedTask;
-    }
-
-    private static Task Reveal(string path)
-    {
-        if (!OperatingSystem.IsMacOS()) return Riftway.Shell.OpenPathAsync(Path.GetDirectoryName(path) ?? path);
-        var info = new System.Diagnostics.ProcessStartInfo("open") { UseShellExecute = false };
-        info.ArgumentList.Add("-R");
-        info.ArgumentList.Add(path);
-        System.Diagnostics.Process.Start(info)?.Dispose();
         return Task.CompletedTask;
     }
 

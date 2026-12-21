@@ -90,10 +90,10 @@ public class GroupOrderMenuTests
     private static string[] Actions(GroupMenuContext c) => [.. GroupActions.Items(c).Select(i => i.Action.ToString())];
 
     [Fact]
-    public void Given_a_readable_group_When_the_menu_is_made_Then_it_lists_open_settings_the_jumps_add_file_move_and_new_group_in_order()
+    public void Given_a_readable_group_When_the_menu_is_made_Then_it_lists_open_settings_the_jumps_add_move_and_new_group_in_order()
     {
         Assert.Equal(
-            ["Open", "Settings", "Members", "Connections", "Rules", "Options", "AddMember", "OpenFile", "Reveal", "MoveUp", "MoveDown", "NewGroup"],
+            ["Open", "Settings", "Members", "Connections", "Rules", "Options", "AddMember", "MoveUp", "MoveDown", "NewGroup"],
             Actions(Ctx()));
     }
 
@@ -111,9 +111,9 @@ public class GroupOrderMenuTests
     }
 
     [Fact]
-    public void Given_a_file_that_cannot_be_read_When_the_menu_is_made_Then_only_open_the_file_move_and_new_group_remain()
+    public void Given_a_group_that_cannot_be_read_When_the_menu_is_made_Then_only_open_move_and_new_group_remain()
     {
-        Assert.Equal(["Open", "OpenFile", "Reveal", "MoveUp", "MoveDown", "NewGroup"], Actions(Ctx(readable: false, unlinked: true)));
+        Assert.Equal(["Open", "MoveUp", "MoveDown", "NewGroup"], Actions(Ctx(readable: false, unlinked: true)));
     }
 
     [Fact]
@@ -136,13 +136,13 @@ public class GroupOrderMenuTests
     }
 
     [Fact]
-    public void Given_the_menu_When_listed_Then_separators_group_the_jumps_the_actions_the_file_and_the_order()
+    public void Given_the_menu_When_listed_Then_separators_group_the_jumps_the_actions_and_the_order()
     {
         // When
         var groups = GroupActions.Items(Ctx(unlinked: true)).Select(i => i.Group).Distinct().ToList();
 
         // Then
-        Assert.Equal(5, groups.Count);
+        Assert.Equal(4, groups.Count);
         Assert.Equal(groups.Order(), groups);
     }
 }

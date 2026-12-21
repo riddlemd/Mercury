@@ -23,7 +23,7 @@ public sealed record GroupState(GroupEntry Entry, IReadOnlyList<MemberView> Memb
 }
 
 /// <summary>
-/// Collaboration groups for the window: reads the groups folder (a setting kept in <c>layout.json</c>), matches each
+/// Collaboration groups for the window: lists the groups of the group store (on the Hermes machines), matches each
 /// member to its machine and agent, and builds the conversation between members from their Bot Chats. Only the members'
 /// own Bot Chats are read, and only when one of them moved (its last-active time or tip changed), one coalesced read
 /// after a short pause; nothing polls. Rules: <c>docs/collab-groups.md</c>.
@@ -52,16 +52,11 @@ public sealed partial class GroupsService : IDisposable
     private readonly Dictionary<Guid, string> _choices = [];
     private readonly Dictionary<string, DateTimeOffset> _lastRead = [];
     private IReadOnlyList<GroupState> _groups = [];
-    private string _folderSetting;
     private int _stopped;
 
     public GroupsService(GatewayPool pool, ShellLayoutStore layout, TabStore tabs, ChatHub hub, ChatWindows windows)
     {
         (_pool, _layout, _tabs, _hub, _windows) = (pool, layout, tabs, hub, windows);
-        Store = new GroupStore();
-        _folderSetting = layout.Layout.GroupsFolder;
-        Store.Changed += Rebuild;
-        Store.SetFolder(_folderSetting);
         layout.Changed += OnLayout;
         pool.Changed += Rebuild;
         foreach (var host in pool.Hosts)
@@ -70,14 +65,12 @@ public sealed partial class GroupsService : IDisposable
         Rebuild();
     }
 
-    public GroupStore Store { get; }
-
     public GroupWatch Watch { get; } = new();
 
     /// <summary>Raised on any thread when a group's members, status or conversation changed.</summary>
     public event Action? Changed;
 
-    /// <summary>The groups folder is set and holds at least one file: the panel shows its section.</summary>
+    /// <summary>The store holds at least one group: the panel shows its section.</summary>
     public bool Any => Groups.Count > 0;
 
     public IReadOnlyList<GroupState> Groups { get { lock (_lock) return _groups; } }
@@ -101,10 +94,6 @@ public sealed partial class GroupsService : IDisposable
         // The two Conversation settings change what every thread shows: redraw the open group views and the panel's dots.
         var chatter = (_layout.Layout.Collab.FoldAcks, _layout.Layout.Collab.LoopAfterCount);
         if (chatter != _chatter) { _chatter = chatter; Changed?.Invoke(); }
-        var setting = _layout.Layout.GroupsFolder;
-        if (setting == _folderSetting) return;
-        _folderSetting = setting;
-        Store.SetFolder(setting);
     }
 
     private IReadOnlyList<HostFacts> Hosts() =>
@@ -393,7 +382,7 @@ public sealed partial class GroupsService : IDisposable
         }
     }
 
-    // ---- members: add and remove (the group file's front matter; rules in docs/collab-groups.md) ----
+    // ---- members: add and remove (the group's front matter in the store; rules in docs/collab-groups.md) ----
 
     private readonly List<MemberAddition> _additions = [];
 
@@ -412,11 +401,12 @@ public sealed partial class GroupsService : IDisposable
     public MemberAddition? StartAdd(AddMemberRequest request)
     {
         if (_pool.Find(request.HostId) is not { Chats.Agents: { } agents } host) return null;
+        if (_shared?.TextOf(request.GroupKey) is not { } text) return null;
         var addition = new MemberAddition(request, agents, () =>
         {
             _ = host.Chats?.ReloadAgentsAsync();
             return Task.CompletedTask;
-        }) { Text = _shared?.TextOf(request.GroupKey) };
+        }, text);
         lock (_lock)
         {
             if (_additions.Any(a => a.State == CreationState.Running && a.Request.GroupKey == request.GroupKey && a.Request.HostId == request.HostId
@@ -433,10 +423,7 @@ public sealed partial class GroupsService : IDisposable
             finally
             {
                 if (addition.State == CreationState.Done)
-                {
                     lock (_lock) _additions.Remove(addition);
-                    Store.Reload();
-                }
                 Changed?.Invoke();
             }
         });
@@ -448,22 +435,6 @@ public sealed partial class GroupsService : IDisposable
     {
         lock (_lock) _additions.Remove(addition);
         Changed?.Invoke();
-    }
-
-    /// <summary>Takes the member out of the group file's front matter (the agent itself is never touched). Returns why not, or null.</summary>
-    public string? RemoveMember(string groupKey, MemberView view)
-    {
-        if (Store.Find(groupKey) is not { } entry) return "This group's file is gone.";
-        try
-        {
-            GroupFileWriter.Edit(entry.Path, text => GroupFileEditor.RemoveMember(text, view.Member.Profile, view.Member.Machine));
-        }
-        catch (GroupEditException e)
-        {
-            return e.Message;
-        }
-        Store.Reload();
-        return null;
     }
 
     // ---- member tags (rules in docs/collab-groups.md § Member tags) ----
@@ -485,10 +456,6 @@ public sealed partial class GroupsService : IDisposable
         return tags;
     }
 
-    /// <summary>Writes one member's tags into the group file (its own lines only). Returns why not, or null.</summary>
-    public string? SetMemberTags(string groupKey, MemberView view, IEnumerable<string> tags) =>
-        EditFile(groupKey, text => GroupFileEditor.SetMemberTags(text, view.Member.Profile, view.Member.Machine, tags));
-
     // ---- the group's page: header, rules, options, instructions; new groups (rules in docs/collab-groups.md) ----
 
     /// <summary>The self-check's recording souls (it never writes a real agent); null uses each machine's own soul route.</summary>
@@ -498,32 +465,6 @@ public sealed partial class GroupsService : IDisposable
     public CollabDefaults Defaults => _layout.Layout.Collab;
 
     private ISoulStore Souls => CheckSouls ?? new PoolSouls(_pool);
-
-    private string? EditFile(string key, Func<string, string> edit)
-    {
-        if (Store.Find(key) is not { } entry) return "This group's file is gone.";
-        try { GroupFileWriter.Edit(entry.Path, edit); }
-        catch (GroupEditException e) { return e.Message; }
-        Store.Reload();
-        return null;
-    }
-
-    /// <summary>Saves the name, goal and repo into the group file's front matter. Returns why not, or null.</summary>
-    public string? SaveHeader(string key, string name, string? goal, string? repo) => EditFile(key, t => GroupFileEditor.SetHeader(t, name, goal, repo));
-
-    /// <summary>Saves the rules (the body above <c>## Board</c>); the generated options block is rewritten after them.</summary>
-    public string? SaveRules(string key, string rules) => EditFile(key, t => GroupFileEditor.SetRules(t, rules));
-
-    /// <summary>Saves the group's options into the front matter and the rules block.</summary>
-    public string? SaveOptions(string key, GroupOptions options) => EditFile(key, t => GroupFileEditor.SetOptions(t, options));
-
-    /// <summary>Makes <c>&lt;slug&gt;.md</c> in the groups folder from the defaults; refuses to overwrite.</summary>
-    public NewGroupResult CreateGroup(string name, string? goal, string? repo)
-    {
-        var made = GroupTemplates.Create(Store.Folder, name, goal, repo, Defaults);
-        if (made.Error is null) Store.Reload();
-        return made;
-    }
 
     /// <summary>The agents a rules update would reach: one per member, offline or unplaced ones marked so.</summary>
     public static IReadOnlyList<SoulTarget> SoulTargets(GroupState state) =>
@@ -584,6 +525,5 @@ public sealed partial class GroupsService : IDisposable
             if (host.Chats is { } chats) chats.Changed -= Rebuild;
         lock (_lock) foreach (var cts in _pending.Values) cts.Cancel();
         DisposeStore();
-        Store.Dispose();
     }
 }

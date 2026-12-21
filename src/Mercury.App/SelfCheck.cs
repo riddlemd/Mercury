@@ -883,23 +883,23 @@ internal static class SelfCheck
             }
         }
 
-        // Collaboration groups: a group file in a temp folder names a real local agent and a member on a machine Mercury doesn't know.
-        // The panel lists the group with member status dots, its tab shows the members, board and composer, and a message to the
-        // unreachable member is refused (nothing is sent anywhere). Clearing the setting hides the feature again.
-        if (pool?.Hosts[0].Chats?.Catalog?.Profiles.FirstOrDefault()?.Profile.Name is { } localAgent)
+        // Collaboration groups: a group in an IN-MEMORY group store (one stand-in machine; nothing reaches a real machine) names a real
+        // local agent and a member on a machine Mercury doesn't know. The panel lists the group with member status dots, its tab
+        // shows the members, board and composer, and a message to the unreachable member is refused (nothing is sent anywhere).
+        // With no machine to hold the store the section is gone again.
+        if (groups is not null && pool?.Hosts[0].Chats?.Catalog?.Profiles.FirstOrDefault()?.Profile.Name is { } localAgent)
         {
             var connections = SelfCheckConnections.World(localAgent);
             var souls = new SelfCheckCollab.RecordingSouls();
             GroupConnectionsService.CheckWorld = connections;
-            var groupsDir = Path.Combine(Path.GetTempPath(), $"mercury-groups-check-{Environment.ProcessId}");
-            Directory.CreateDirectory(groupsDir);
-            await File.WriteAllTextAsync(Path.Combine(groupsDir, "studio.md"),
+            var world = new SelfCheckGroups(groups);
+            var putStudio = await world.PutAsync("studio",
                 $"---\ngroup: Studio\ngoal: Ship the app.\nrepo: acme/studio\nmembers:\n  - name: Local Member\n    profile: {localAgent}\n    machine: This device\n    platforms: [macOS]\n    reach: laptop/{localAgent}\n  - name: Far Member\n    profile: scribe\n    machine: Nowhere\n    platforms: [Windows]\n---\n# Studio\n\n## Board\n### Local Member\n- Now: testing\n").ConfigureAwait(false);
             try
             {
-                layout.Update(l => l with { GroupsFolder = groupsDir });
+                Check(putStudio is null, $"the check group is in the in-memory group store ({putStudio})");
                 var row = await Js("document.querySelector('.group-row[data-group=studio] .group-name')?.textContent ?? ''", v => v == "Studio", 100).ConfigureAwait(false);
-                Check(row == "Studio", $"the panel lists the group from the groups folder ('{row}')");
+                Check(row == "Studio", $"the panel lists the group from the group store ('{row}')");
                 var faces = await Js("[...document.querySelectorAll('.group-row[data-group=studio] .group-face')].map(f => f.dataset.state).join(',')", v => v.Length > 0, 100).ConfigureAwait(false);
                 Check(faces is "online,offline" or "working,offline", $"each member face has a status dot: connected agent up, unknown machine offline ('{faces}')");
                 await page.ExecuteJavaScriptAsync("document.querySelector('.group-row[data-group=studio]').click()").ConfigureAwait(false);
@@ -935,13 +935,12 @@ internal static class SelfCheck
                     $"a message to a member Mercury can't reach is refused and goes nowhere ('{refused}')");
                 await SelfCheckConnections.RunAsync(window, connections, localAgent, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
                 GroupsService.CheckSouls = souls;
-                await SelfCheckCollab.GroupPageAsync(page, Path.Combine(groupsDir, "studio.md"), localAgent, souls, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+                await SelfCheckCollab.GroupPageAsync(page, () => world.Text("studio"), localAgent, souls, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
 
 
-                // Add member / Remove from group on this temp file. The dialog is filled in and read but never submitted:
+                // Add member / Remove from group on the in-memory group. The dialog is filled in and read but never submitted:
                 // a submit would create an agent on a real machine, so the check asserts the request it WOULD send instead.
-                var groupFile = Path.Combine(groupsDir, "studio.md");
-                var original = await File.ReadAllTextAsync(groupFile).ConfigureAwait(false);
+                var original = world.Text("studio");
                 await Js(SelfCheckConnections.Wait(".tabpane.active [data-action=add-member]"), v => v == "ok", 5).ConfigureAwait(false);
                 var machines = await Js("""
                     (() => {
@@ -1037,7 +1036,7 @@ internal static class SelfCheck
                 Check(!existing.Split(',').Contains(localAgent), $"the Existing agent list leaves out agents already in the group ('{existing}')");
                 await page.ExecuteJavaScriptAsync("document.querySelector('[data-group-add] [data-action=cancel-add]').click()").ConfigureAwait(false);
                 var dialogGone = await Js("document.querySelector('[data-group-add]') ? 'open' : 'closed'", v => v == "closed", 50).ConfigureAwait(false);
-                Check(dialogGone == "closed" && await File.ReadAllTextAsync(groupFile).ConfigureAwait(false) == original && tabs.Tabs.All(t => t.Profile != "studio-desk"),
+                Check(dialogGone == "closed" && world.Text("studio") == original && tabs.Tabs.All(t => t.Profile != "studio-desk"),
                     "cancelling the dialog closes it and writes nothing");
 
                 // Group settings › Members: a member's tags are edited in place; the file changes on that member's lines only.
@@ -1046,7 +1045,7 @@ internal static class SelfCheck
                     var text = "";
                     for (var tries = 0; tries < 100; tries++)
                     {
-                        text = await File.ReadAllTextAsync(groupFile).ConfigureAwait(false);
+                        text = world.Text("studio");
                         if (ok(text)) break;
                         await Task.Delay(100).ConfigureAwait(false);
                     }
@@ -1077,34 +1076,31 @@ internal static class SelfCheck
                 await Js("document.querySelector('.tabpane.active [data-gs-member=scribe]') ? 'ok' : ''", v => v == "ok", 100).ConfigureAwait(false);
                 await page.ExecuteJavaScriptAsync("document.querySelector('.tabpane.active [data-gs-member=scribe] [data-action=remove-member]').click()").ConfigureAwait(false);
                 var confirm = await Js("document.querySelector('.tabpane.active [data-gs-member=scribe] [data-role=remove-confirm]')?.textContent ?? ''", v => v.Length > 0, 50).ConfigureAwait(false);
-                Check(confirm.Contains("not deleted", StringComparison.Ordinal) && await File.ReadAllTextAsync(groupFile).ConfigureAwait(false) == original,
+                Check(confirm.Contains("not deleted", StringComparison.Ordinal) && world.Text("studio") == original,
                     $"Remove from group asks first, in the page, and says the agent is not deleted ('{confirm}')");
                 await page.ExecuteJavaScriptAsync("document.querySelector('.tabpane.active [data-gs-member=scribe] [data-action=confirm-remove]').click()").ConfigureAwait(false);
                 var left = await Js("[...document.querySelectorAll('.tabpane.active [data-gs-member]')].map(m => m.dataset.gsMember).join(',')", v => v == localAgent, 100).ConfigureAwait(false);
-                var after = await File.ReadAllTextAsync(groupFile).ConfigureAwait(false);
+                var after = world.Text("studio");
                 Check(left == localAgent && !after.Contains("Far Member", StringComparison.Ordinal) && after.Contains("### Local Member", StringComparison.Ordinal),
                     $"confirming removes the member from the file and the strip, keeps its board section ('{left}')");
                 var lastOne = await Js("document.querySelector('.tabpane.active [data-gs-member=' + CSS.escape('" + localAgent + "') + '] [data-action=remove-member]')?.disabled + ''", v => v is "true" or "false", 50).ConfigureAwait(false);
                 Check(lastOne == "true", "the last member can't be removed");
                 await page.ExecuteJavaScriptAsync("document.querySelector('.tabpane.active [data-action=settings-back]').click()").ConfigureAwait(false);
-                await SelfCheckCollab.PanelAsync(page, layout, tabs, groupsDir, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
-                // All members runs last in this block: it adds and removes a group file, and the watcher's late reload of the
-                // folder would otherwise reset the Rules check of the steps above (they compare against the file as it was read).
-                if (groups is not null)
-                    await SelfCheckCollab.BroadcastAsync(window, groups, tabs, layout, groupsDir, localAgent, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
-                if (groups is not null)
-                    await SelfCheckCollab.ThreadsAsync(window, groups, tabs, groupsDir, localAgent, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
-                if (groups is not null)
-                    await SelfCheckChatter.RunAsync(window, groups, tabs, layout, groupsDir, localAgent, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+                await SelfCheckCollab.PanelAsync(page, groups, layout, tabs, world, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+                // All members runs last in this block: it adds and removes a group of its own.
+                await SelfCheckCollab.BroadcastAsync(window, groups, tabs, layout, world, localAgent, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+                await SelfCheckCollab.ThreadsAsync(window, groups, tabs, world, localAgent, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+                await SelfCheckChatter.RunAsync(window, groups, tabs, layout, world, localAgent, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
             }
             finally
             {
                 GroupConnectionsService.CheckWorld = null;
                 GroupsService.CheckSouls = null;
-                layout.Update(l => l with { GroupsFolder = "", GroupOrder = [] });
+                layout.Update(l => l with { GroupOrder = [] });
+                world.Dispose();
+                await groups.Shared.RefreshAsync().ConfigureAwait(false);
                 var sectionGone = await Js("document.querySelector('[data-groups]') ? 'shown' : 'hidden'", v => v == "hidden", 50).ConfigureAwait(false);
-                Check(sectionGone == "hidden", "with the groups folder cleared the Groups section is gone");
-                try { Directory.Delete(groupsDir, true); } catch (IOException) { }
+                Check(sectionGone == "hidden", "with no machine able to hold the store the Groups section is gone");
             }
         }
 

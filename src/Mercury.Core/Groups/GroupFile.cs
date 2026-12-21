@@ -27,6 +27,17 @@ public sealed record GroupFile(string Key, string Path, string Name, string? Goa
 
     /// <summary>The machine holding the group's home copy in the group store (<c>home:</c>, a member machine's name); null outside the store.</summary>
     public string? Home { get; init; }
+
+    /// <summary>Is <paramref name="other"/> the same group content (header, members and their tags, options, body, id, home)?
+    /// A re-read of an unchanged file is a new object (the member list compares by reference), so a page that resets
+    /// state when "the file changed" must ask this, not <c>ReferenceEquals</c>.</summary>
+    public bool SameContent(GroupFile? other) =>
+        other is not null
+        && Key == other.Key && Name == other.Name && Goal == other.Goal && Repo == other.Repo && Body == other.Body
+        && Id == other.Id && Home == other.Home && Options.Same(other.Options)
+        && Members.Count == other.Members.Count
+        && Members.Zip(other.Members).All(p => p.First.Name == p.Second.Name && p.First.Profile == p.Second.Profile
+            && p.First.Machine == p.Second.Machine && p.First.Reach == p.Second.Reach && p.First.Tags.SequenceEqual(p.Second.Tags));
 }
 
 /// <summary>A parse's outcome: the group, or the one-line reason the file can't be read.</summary>

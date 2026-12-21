@@ -88,7 +88,7 @@ public static class GroupMembership
 /// <param name="FileMachine">The machine as the group file writes it (the machine's label; this Mac's short host name).</param>
 /// <param name="RulesToAdd">An existing agent: the rules to append to its instructions as the group's block; null leaves them alone.</param>
 public sealed record AddMemberRequest(
-    string GroupKey, string GroupPath, string GroupName, string HostId, string HostLabel, string FileMachine,
+    string GroupKey, string GroupName, string HostId, string HostLabel, string FileMachine,
     string Profile, string DisplayName, IReadOnlyList<string> Tags,
     bool CreateNew, string? CloneFrom, string? CloneLabel, string? Soul, string? RulesToAdd, bool LeaderIfFirst = false)
 {
@@ -114,15 +114,15 @@ public sealed record AddMemberRequest(
 /// then write the member into the group file. The file is checked first so nothing is created for a member the file
 /// would refuse, and written last so a failed create leaves it alone. Runs on without any dialog; the person may stop waiting.
 /// </summary>
-public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents, Func<Task> refresh)
+public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents, Func<Task> refresh, IGroupText text)
 {
     private readonly CancellationTokenSource _stop = new();
     private AgentCreation? _creation;
 
     public AddMemberRequest Request { get; } = request;
 
-    /// <summary>The group's text when it is a store group (null: the file at <see cref="AddMemberRequest.GroupPath"/>).</summary>
-    public IGroupText? Text { get; init; }
+    /// <summary>The group's text in the group store.</summary>
+    public IGroupText Text { get; } = text;
 
     public CreationState State { get; private set; }
 
@@ -160,9 +160,9 @@ public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents
         try
         {
             // Would the file take this member? Nothing is created or saved for one it refuses.
-            GroupFileEditor.AddMember(Text is { } store ? await store.ReadAsync(_stop.Token).ConfigureAwait(false) : File.ReadAllText(Request.GroupPath), member);
+            GroupFileEditor.AddMember(await Text.ReadAsync(_stop.Token).ConfigureAwait(false), member);
         }
-        catch (Exception e) when (e is GroupEditException or IOException or UnauthorizedAccessException or Store.MachineFilesException)
+        catch (Exception e) when (e is GroupEditException or Store.MachineFilesException)
         {
             Finish(CreationState.Failed, e is GroupEditException ? e.Message : $"Couldn't read the group file: {e.Message}");
             return;
@@ -208,12 +208,8 @@ public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents
         Set("Adding to the group file…", $"Writing {member.Name} into {Request.GroupName}.");
         try
         {
-            if (Text is { } store)
-            {
-                if (await store.EditAsync(text => GroupFileEditor.AddMember(text, member, leaderIfFirst: Request.LeaderIfFirst), "add-member", $"Added {member.Name} ({member.Profile} on {member.Machine})").ConfigureAwait(false) is { } refused)
-                    throw new GroupEditException(refused);
-            }
-            else GroupFileWriter.Edit(Request.GroupPath, text => GroupFileEditor.AddMember(text, member, leaderIfFirst: Request.LeaderIfFirst));
+            if (await Text.EditAsync(text => GroupFileEditor.AddMember(text, member, leaderIfFirst: Request.LeaderIfFirst), "add-member", $"Added {member.Name} ({member.Profile} on {member.Machine})").ConfigureAwait(false) is { } refused)
+                throw new GroupEditException(refused);
         }
         catch (GroupEditException e)
         {

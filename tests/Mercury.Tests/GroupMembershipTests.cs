@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Mercury.Core.Agents;
 using Mercury.Core.Gateway;
 using Mercury.Core.Groups;
+using Mercury.Core.Groups.Store;
 
 namespace Mercury.Tests;
 
@@ -206,21 +207,29 @@ public class GroupMembershipTests
     }
 }
 
-public class MemberAdditionTests : IDisposable
+public class MemberAdditionTests
 {
     private const string Group = "---\ngroup: Studio\nmembers:\n  - name: Scribe\n    profile: scribe\n    machine: Laptop\n    platforms: [macOS]\n    reach: laptop/scribe\n---\n\n## Board\n### Scribe\n- Now: x\n";
 
-    private readonly string _dir = Path.Combine(Path.GetTempPath(), "mercury-addmember-" + Guid.NewGuid().ToString("N"));
-    private readonly string _path;
-
-    public MemberAdditionTests()
+    /// <summary>A group's text held in memory, as the store hands it to an addition (nothing on disk).</summary>
+    private sealed class MemoryText(string text) : IGroupText
     {
-        Directory.CreateDirectory(_dir);
-        _path = Path.Combine(_dir, "studio.md");
-        File.WriteAllText(_path, Group);
+        public string Text { get; private set; } = text;
+
+        public bool Gone { get; set; }
+
+        public Task<string> ReadAsync(CancellationToken ct = default) =>
+            Gone ? Task.FromException<string>(new MachineFilesException("this group is no longer in the store")) : Task.FromResult(Text);
+
+        public Task<string?> EditAsync(Func<string, string> edit, string action, string detail, CancellationToken ct = default)
+        {
+            if (Gone) return Task.FromResult<string?>("This group is no longer in the store.");
+            try { Text = edit(Text); return Task.FromResult<string?>(null); }
+            catch (GroupEditException e) { return Task.FromResult<string?>(e.Message); }
+        }
     }
 
-    public void Dispose() { try { Directory.Delete(_dir, true); } catch (IOException) { } }
+    private readonly MemoryText _text = new(Group);
 
     private sealed class Rest : IRestClient
     {
@@ -253,16 +262,16 @@ public class MemberAdditionTests : IDisposable
     private (AgentsClient Client, Rest Http) Make() { var rest = new Rest(); return (new AgentsClient(rest, new NoRpc(), local: false), rest); }
 
     private AddMemberRequest NewAgent(string profile = "studio-desk") =>
-        new("studio", _path, "Studio", "tower", "Tower", "Desk", profile, profile, ["Windows"], CreateNew: true, "default", "Main agent", "Be kind.", null);
+        new("studio", "Studio", "tower", "Tower", "Desk", profile, profile, ["Windows"], CreateNew: true, "default", "Main agent", "Be kind.", null);
 
     private AddMemberRequest Existing(string profile = "helper", string? rules = "Be kind.") =>
-        new("studio", _path, "Studio", "tower", "Tower", "Desk", profile, "Helper", ["Windows"], CreateNew: false, null, null, null, rules);
+        new("studio", "Studio", "tower", "Tower", "Desk", profile, "Helper", ["Windows"], CreateNew: false, null, null, null, rules);
 
     private static string SoulPath(string profile) => $"/api/profiles/{profile}/soul";
 
     private static string Fields(GroupMember m) => $"{m.Name}|{m.Profile}|{m.Machine}|{string.Join(',', m.Tags)}|{m.Reach}";
 
-    private IReadOnlyList<GroupMember> Members() => GroupFileParser.Parse(File.ReadAllText(_path), "studio.md").Group!.Members;
+    private IReadOnlyList<GroupMember> Members() => GroupFileParser.Parse(_text.Text, "studio.md").Group!.Members;
 
     [Fact]
     public void Given_a_request_When_its_member_is_read_Then_it_carries_name_profile_machine_tags_and_reach()
@@ -304,7 +313,7 @@ public class MemberAdditionTests : IDisposable
         // Given
         var (client, rest) = Make();
         var order = new List<string>();
-        var addition = new MemberAddition(NewAgent(), client, () => { order.Add($"refresh after {rest.Calls.Count} calls, members {Members().Count}"); return Task.CompletedTask; });
+        var addition = new MemberAddition(NewAgent(), client, () => { order.Add($"refresh after {rest.Calls.Count} calls, members {Members().Count}"); return Task.CompletedTask; }, _text);
         var steps = new List<string>();
         addition.Changed += () => steps.Add(addition.Step);
 
@@ -318,7 +327,7 @@ public class MemberAdditionTests : IDisposable
         Assert.Equal(("POST", "/api/profiles"), (call.Method, call.Path));
         Assert.Equal(("studio-desk", "default", "Be kind."), (call.Body!["name"]!.GetValue<string>(), call.Body["clone_from"]!.GetValue<string>(), call.Body["soul"]!.GetValue<string>()));
         Assert.Equal("studio-desk|studio-desk|Desk|windows|desk/studio-desk", Fields(Members()[1]));
-        Assert.EndsWith("- Now: x\n\n### studio-desk\n", File.ReadAllText(_path));
+        Assert.EndsWith("- Now: x\n\n### studio-desk\n", _text.Text);
         Assert.Contains("Adding to the group file…", steps);
     }
 
@@ -328,14 +337,14 @@ public class MemberAdditionTests : IDisposable
         // Given
         var (client, rest) = Make();
         rest.Answer = (_, _, _) => throw new GatewayRpcException("POST /api/profiles", 400, "Profile 'studio-desk' already exists.");
-        var addition = new MemberAddition(NewAgent(), client, () => Task.CompletedTask);
+        var addition = new MemberAddition(NewAgent(), client, () => Task.CompletedTask, _text);
 
         // When
         await addition.RunAsync();
 
         // Then
         Assert.Equal((CreationState.Failed, "Profile 'studio-desk' already exists."), (addition.State, addition.Error));
-        Assert.Equal(Group, File.ReadAllText(_path));
+        Assert.Equal(Group, _text.Text);
     }
 
     [Fact]
@@ -344,7 +353,7 @@ public class MemberAdditionTests : IDisposable
         // Given
         var (client, rest) = Make();
         rest.Answer = async (_, _, ct) => { await Task.Delay(Timeout.Infinite, ct); return null; };
-        var addition = new MemberAddition(NewAgent(), client, () => Task.CompletedTask);
+        var addition = new MemberAddition(NewAgent(), client, () => Task.CompletedTask, _text);
         var run = addition.RunAsync();
 
         // When
@@ -354,15 +363,15 @@ public class MemberAdditionTests : IDisposable
         // Then
         Assert.Equal(CreationState.Stopped, addition.State);
         Assert.Contains("may still finish on Tower", addition.Error);
-        Assert.Equal(Group, File.ReadAllText(_path));
+        Assert.Equal(Group, _text.Text);
     }
 
     [Fact]
-    public async Task Given_the_agent_is_created_but_the_group_file_is_gone_When_run_Then_it_fails_saying_the_agent_exists()
+    public async Task Given_the_agent_is_created_but_the_group_is_gone_When_run_Then_it_fails_saying_the_agent_exists()
     {
         // Given
         var (client, _) = Make();
-        var addition = new MemberAddition(NewAgent(), client, () => { File.Delete(_path); return Task.CompletedTask; });
+        var addition = new MemberAddition(NewAgent(), client, () => { _text.Gone = true; return Task.CompletedTask; }, _text);
 
         // When
         await addition.RunAsync();
@@ -370,7 +379,7 @@ public class MemberAdditionTests : IDisposable
         // Then
         Assert.Equal(CreationState.Failed, addition.State);
         Assert.Contains("“studio-desk” was created on Tower", addition.Error);
-        Assert.Contains("Couldn't read", addition.Error);
+        Assert.Contains("no longer in the store", addition.Error);
     }
 
     [Fact]
@@ -379,7 +388,7 @@ public class MemberAdditionTests : IDisposable
         // Given
         var (client, rest) = Make();
         rest.Gets[SoulPath("helper")] = new JsonObject { ["content"] = "Be brief.", ["exists"] = true };
-        var addition = new MemberAddition(Existing(), client, () => Task.CompletedTask);
+        var addition = new MemberAddition(Existing(), client, () => Task.CompletedTask, _text);
 
         // When
         await addition.RunAsync();
@@ -397,7 +406,7 @@ public class MemberAdditionTests : IDisposable
         // Given
         var (client, rest) = Make();
         rest.Gets[SoulPath("helper")] = new JsonObject { ["content"] = "<!-- collab-group:studio -->\nold\n<!-- /collab-group:studio -->", ["exists"] = true };
-        var addition = new MemberAddition(Existing(), client, () => Task.CompletedTask);
+        var addition = new MemberAddition(Existing(), client, () => Task.CompletedTask, _text);
 
         // When
         await addition.RunAsync();
@@ -413,7 +422,7 @@ public class MemberAdditionTests : IDisposable
     {
         // Given
         var (client, rest) = Make();
-        var addition = new MemberAddition(Existing(rules: null), client, () => Task.CompletedTask);
+        var addition = new MemberAddition(Existing(rules: null), client, () => Task.CompletedTask, _text);
 
         // When
         await addition.RunAsync();
@@ -429,7 +438,7 @@ public class MemberAdditionTests : IDisposable
         // Given
         var (client, rest) = Make();
         rest.Answer = (_, path, _) => throw new GatewayRpcException("PUT " + path, 500, "disk full");
-        var addition = new MemberAddition(Existing(), client, () => Task.CompletedTask);
+        var addition = new MemberAddition(Existing(), client, () => Task.CompletedTask, _text);
 
         // When
         await addition.RunAsync();
@@ -437,7 +446,7 @@ public class MemberAdditionTests : IDisposable
         // Then
         Assert.Equal(CreationState.Failed, addition.State);
         Assert.Contains("disk full", addition.Error);
-        Assert.Equal(Group, File.ReadAllText(_path));
+        Assert.Equal(Group, _text.Text);
     }
 
     [Fact]
@@ -445,7 +454,7 @@ public class MemberAdditionTests : IDisposable
     {
         // Given
         var (client, rest) = Make();
-        var addition = new MemberAddition(Existing("scribe") with { FileMachine = "laptop" }, client, () => Task.CompletedTask);
+        var addition = new MemberAddition(Existing("scribe") with { FileMachine = "laptop" }, client, () => Task.CompletedTask, _text);
 
         // When
         await addition.RunAsync();
@@ -454,7 +463,7 @@ public class MemberAdditionTests : IDisposable
         Assert.Equal(CreationState.Failed, addition.State);
         Assert.Contains("already in the group", addition.Error);
         Assert.Empty(rest.Calls);
-        Assert.Equal(Group, File.ReadAllText(_path));
+        Assert.Equal(Group, _text.Text);
     }
 
     [Fact]
@@ -463,7 +472,7 @@ public class MemberAdditionTests : IDisposable
         // Given
         var (client, rest) = Make();
         rest.Answer = async (_, _, ct) => { await Task.Delay(Timeout.Infinite, ct); return null; };
-        var addition = new MemberAddition(NewAgent(), client, () => Task.CompletedTask);
+        var addition = new MemberAddition(NewAgent(), client, () => Task.CompletedTask, _text);
         addition.Stop();
 
         // When
@@ -471,7 +480,7 @@ public class MemberAdditionTests : IDisposable
 
         // Then
         Assert.Equal(CreationState.Stopped, addition.State);
-        Assert.Equal(Group, File.ReadAllText(_path));
+        Assert.Equal(Group, _text.Text);
     }
 
     [Fact]
@@ -481,7 +490,7 @@ public class MemberAdditionTests : IDisposable
         var (client, rest) = Make();
         var reading = new TaskCompletionSource();
         rest.OnGet = async (_, ct) => { reading.TrySetResult(); await Task.Delay(Timeout.Infinite, ct); };
-        var addition = new MemberAddition(Existing(), client, () => Task.CompletedTask);
+        var addition = new MemberAddition(Existing(), client, () => Task.CompletedTask, _text);
         var run = addition.RunAsync();
         await reading.Task;
 
@@ -492,7 +501,7 @@ public class MemberAdditionTests : IDisposable
         // Then
         Assert.Equal(CreationState.Stopped, addition.State);
         Assert.Contains("isn't in the group yet", addition.Error);
-        Assert.Equal(Group, File.ReadAllText(_path));
+        Assert.Equal(Group, _text.Text);
     }
 
     [Fact]
@@ -501,23 +510,23 @@ public class MemberAdditionTests : IDisposable
         // Given
         var (client, rest) = Make();
         rest.OnGet = (_, _) => throw new HttpRequestException("down");
-        var addition = new MemberAddition(Existing(), client, () => Task.CompletedTask);
+        var addition = new MemberAddition(Existing(), client, () => Task.CompletedTask, _text);
 
         // When
         await addition.RunAsync();
 
         // Then
         Assert.Equal((CreationState.Failed, "Couldn't save Helper's instructions on Tower."), (addition.State, addition.Error));
-        Assert.Equal(Group, File.ReadAllText(_path));
+        Assert.Equal(Group, _text.Text);
     }
 
     [Fact]
-    public async Task Given_the_group_file_is_gone_before_anything_is_done_When_run_Then_it_fails_without_calling_the_machine()
+    public async Task Given_the_group_is_gone_before_anything_is_done_When_run_Then_it_fails_without_calling_the_machine()
     {
         // Given
         var (client, rest) = Make();
-        File.Delete(_path);
-        var addition = new MemberAddition(NewAgent(), client, () => Task.CompletedTask);
+        _text.Gone = true;
+        var addition = new MemberAddition(NewAgent(), client, () => Task.CompletedTask, _text);
 
         // When
         await addition.RunAsync();
@@ -533,8 +542,8 @@ public class MemberAdditionTests : IDisposable
     {
         // Given
         var (client, rest) = Make();
-        rest.OnGet = (_, _) => { File.Delete(_path); return Task.CompletedTask; };
-        var addition = new MemberAddition(Existing(), client, () => Task.CompletedTask);
+        rest.OnGet = (_, _) => { _text.Gone = true; return Task.CompletedTask; };
+        var addition = new MemberAddition(Existing(), client, () => Task.CompletedTask, _text);
 
         // When
         await addition.RunAsync();
@@ -542,7 +551,7 @@ public class MemberAdditionTests : IDisposable
         // Then
         Assert.Equal(CreationState.Failed, addition.State);
         Assert.DoesNotContain("was created", addition.Error);
-        Assert.StartsWith("Couldn't read the group file", addition.Error);
+        Assert.StartsWith("This group is no longer in the store", addition.Error);
     }
 
     [Fact]
@@ -556,7 +565,7 @@ public class MemberAdditionTests : IDisposable
     {
         // Given
         var (client, rest) = Make();
-        var addition = new MemberAddition(NewAgent() with { CloneFrom = "" }, client, () => Task.CompletedTask);
+        var addition = new MemberAddition(NewAgent() with { CloneFrom = "" }, client, () => Task.CompletedTask, _text);
 
         // When
         await addition.RunAsync();
@@ -580,7 +589,7 @@ public class MemberAdditionTests : IDisposable
     {
         // Given
         var (client, _) = Make();
-        var addition = new MemberAddition(NewAgent(), client, () => throw new InvalidOperationException("boom"));
+        var addition = new MemberAddition(NewAgent(), client, () => throw new InvalidOperationException("boom"), _text);
 
         // When
         await addition.RunAsync();
@@ -595,7 +604,7 @@ public class MemberAdditionTests : IDisposable
     {
         // Given
         var (client, rest) = Make();
-        var addition = new MemberAddition(NewAgent("scribe") with { FileMachine = "Laptop" }, client, () => Task.CompletedTask);
+        var addition = new MemberAddition(NewAgent("scribe") with { FileMachine = "Laptop" }, client, () => Task.CompletedTask, _text);
 
         // When
         await addition.RunAsync();

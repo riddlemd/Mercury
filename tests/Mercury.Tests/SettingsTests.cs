@@ -8,6 +8,14 @@ namespace Mercury.Tests;
 public class SettingsCatalogTests
 {
     [Fact]
+    public void Given_the_catalog_When_its_panels_are_listed_Then_no_panel_key_repeats_within_an_area()
+    {
+        // The page keys each panel by its key: a repeat throws inside the renderer and freezes the window.
+        foreach (var area in SettingsCatalog.Areas)
+            Assert.Equal(area.Panels.Count, area.Panels.Select(p => p.Key).Distinct().Count());
+    }
+
+    [Fact]
     public void Given_the_catalog_When_every_row_is_listed_Then_no_key_repeats()
     {
         // Given

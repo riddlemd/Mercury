@@ -221,12 +221,12 @@
         {
             if (NameProblem() is not null) return null;
             var label = dir.Agents.FirstOrDefault(a => a.Name == _clone)?.Label;
-            return new AddMemberRequest(State.Key, entry.Path, entry.Name, host.Id, host.Label, machine, _name, _name, _tags,
+            return new AddMemberRequest(State.Key, entry.Name, host.Id, host.Label, machine, _name, _name, _tags,
                 CreateNew: true, _clone.Length == 0 ? null : _clone, label, _soul, null, Groups.Defaults.LeaderIfFirst);
         }
         if (Available.FirstOrDefault(a => a.Name == _existing) is not { } agent) return null;
         var rules = RulesFor(agent.Label);
-        return new AddMemberRequest(State.Key, entry.Path, entry.Name, host.Id, host.Label, machine, agent.Name, agent.Label, _tags,
+        return new AddMemberRequest(State.Key, entry.Name, host.Id, host.Label, machine, agent.Name, agent.Label, _tags,
             CreateNew: false, null, null, null, _addRules && rules.Length > 0 ? rules : null, Groups.Defaults.LeaderIfFirst);
     }
 

@@ -27,7 +27,6 @@
       {
         <section class="settings-card"><div class="settings-card-body">
           <p class="group-problem" role="alert">@State.Entry.Error</p>
-          <button class="btn" data-action="edit-group-file" @onclick="OpenFile">Open file</button>
         </div></section>
       }
       else if (Section == "connections")
@@ -35,7 +34,7 @@
         <h3 class="settings-area-title">Connections</h3>
         <GroupConnections Group="State" />
       }
-      else if (Section == "activity" && Groups.IsStoreGroup(State.Key))
+      else if (Section == "activity")
       {
         <h3 class="settings-area-title">Activity</h3>
         <GroupStoreSettings State="State" Mode="activity" />
@@ -100,7 +99,6 @@
             <div class="gs-actions">
               <button class="btn primary" type="button" data-action="save-rules" disabled="@(!RulesDirty(group))" @onclick="SaveRules">Save rules</button>
               <button class="btn" type="button" data-action="reset-rules" title="Fills the box from Settings › Collab Groups › Rules template; Save to keep it" @onclick="() => ResetRules(group)">Reset to default</button>
-              <button class="btn quiet" type="button" data-action="open-file" @onclick="OpenFile">Open file</button>
               @if (_rulesMsg is { } m) { <span class="gs-msg @(_rulesFailed ? "bad" : "ok")" role="status" data-gs-msg="rules">@m</span> }
             </div>
           </div>
@@ -229,26 +227,7 @@
             </div>
           </div>
         </section>
-        @if (Groups.IsStoreGroup(State.Key))
-        {
-          <GroupStoreSettings State="State" Mode="general" />
-        }
-        else
-        {
-        <section class="settings-card" data-gs-panel="file">
-          <header class="settings-card-head"><h3>The file</h3></header>
-          <div class="settings-card-body">
-            <div class="setting-row"><div class="setting-main">
-              <div class="setting-text"><span class="setting-label">@(State.Key).md</span><span class="setting-note">Changes are written into the file itself and nothing else in it moves.</span></div>
-              <div class="setting-control">
-                <button class="btn" type="button" data-action="open-file" @onclick="OpenFile">Open file</button>
-                <button class="btn" type="button" data-action="reveal-file" @onclick="RevealFile">Reveal in Finder</button>
-              </div>
-            </div></div>
-            @if (_fileProblem is { } fp) { <p class="group-problem" role="alert">@fp</p> }
-          </div>
-        </section>
-        }
+        <GroupStoreSettings State="State" Mode="general" />
       }
     </div>
   </div>
@@ -267,15 +246,14 @@
         ("rules", "Rules", "doc"), ("options", "Group options", "sliders"),
     ];
 
-    // A store group also has its Activity (the folder's groups keep no log).
-    private IEnumerable<(string Key, string Title, string Icon)> ShownSections =>
-        Groups.IsStoreGroup(State.Key) ? [.. Sections, ("activity", "Activity", "clock")] : Sections;
+    // A group also has its Activity (kept on its home).
+    private static readonly (string Key, string Title, string Icon)[] ShownSections = [.. Sections, ("activity", "Activity", "clock")];
 
     private string _name = "", _goal = "", _repo = "", _rules = "";
     private GroupOptions _opts = GroupOptions.None;
     private GroupEntry? _seen;
     private GroupFile? _seenGroup;
-    private string? _generalMsg, _rulesMsg, _optionsMsg, _removeProblem, _fileProblem, _removing;
+    private string? _generalMsg, _rulesMsg, _optionsMsg, _removeProblem, _removing;
     private bool _generalFailed, _rulesFailed, _optionsFailed;
     private IReadOnlyList<SoulCheck>? _checks;
     private IReadOnlyList<PushResult>? _results;
@@ -340,8 +318,9 @@
                 if (prev is null || _rules.Trim() == GroupRules.Editable(prev.Body)) _rules = GroupRules.Editable(g.Body);
                 if (prev is null || _opts.Same(prev.Options)) _opts = g.Options;
                 _seenGroup = g;
-                // The file moved: what each member's instructions are compared with did too.
-                if (prev is not null) _checks = null;
+                // The content moved: what each member's instructions are compared with did too. A re-read of the same content
+                // (the watcher firing late after our own save, a store refresh) keeps the checks and an open confirm.
+                if (prev is not null && !prev.SameContent(g)) { _checks = null; }
             }
         }
         if (Section == "rules" && _checks is null && !_checking && State.Entry.Group is not null) _ = LoadChecksAsync();
@@ -436,26 +415,6 @@
         PushOutcome.SkippedOffline => r.Note ?? "skipped, offline",
         _ => $"failed: {r.Note}",
     };
-
-    private async Task OpenFile()
-    {
-        _fileProblem = null;
-        var error = await Riftway.Shell.OpenPathAsync(State.Entry.Path);
-        if (!string.IsNullOrEmpty(error)) _fileProblem = error;
-    }
-
-    private void RevealFile()
-    {
-        _fileProblem = null;
-        try
-        {
-            var info = new System.Diagnostics.ProcessStartInfo(OperatingSystem.IsMacOS() ? "open" : "xdg-open") { UseShellExecute = false };
-            if (OperatingSystem.IsMacOS()) { info.ArgumentList.Add("-R"); info.ArgumentList.Add(State.Entry.Path); }
-            else info.ArgumentList.Add(Path.GetDirectoryName(State.Entry.Path) ?? State.Entry.Path);
-            System.Diagnostics.Process.Start(info)?.Dispose();
-        }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { _fileProblem = e.Message; }
-    }
 
     public void Dispose()
     {
