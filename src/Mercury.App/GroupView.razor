@@ -100,10 +100,10 @@ else
           @if (state.Loading) { <span class="muted group-loading">Reading Bot Chats…</span> }
         </div>
         @if (state.Problem is { } why) { <p class="group-problem">@why</p> }
-        <GroupConversation Items="state.Timeline" Members="state.Members" OnOpen="OpenSource" />
+        <GroupConversation Items="state.Timeline" Members="state.Members" GroupKey="@Key" OnOpen="OpenSource" />
         @if (state.Timeline.Count == 0 && !state.Loading)
         {
-          <p class="muted group-empty">@(state.Members.Count == 0 ? "No members yet: open Group settings › Members to add one." : "Nothing between members yet. When one member messages another (message_agent), the exchange shows here, oldest first.")</p>
+          <p class="muted group-empty">@(state.Members.Count == 0 ? "No members yet: open Group settings › Members to add one." : "Nothing here yet. A message you send from the group starts a thread here, with the bots' messages and answers under it; so does an exchange between members.")</p>
         }
       </section>
     </div>

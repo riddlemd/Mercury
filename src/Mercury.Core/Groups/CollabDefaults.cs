@@ -46,7 +46,8 @@ public sealed record CollabDefaults
     /// <summary>Restart a gateway when linking needs it, without the confirm's checkbox.</summary>
     public bool RestartAuto { get; init; }
 
-    /// <summary>A message to all members opens with a line naming the group, so each bot knows it went to everyone.</summary>
+    /// <summary>A message sent from the group (to all members, or to one) opens with a line naming the group, so each bot knows it is
+    /// group work and Mercury can rebuild the thread after a restart. Saved under the key it always had.</summary>
     public bool MarkBroadcast { get; init; } = true;
 
     public string Template => string.IsNullOrWhiteSpace(RulesTemplate) ? GroupTemplates.DefaultRules : RulesTemplate;

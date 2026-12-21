@@ -67,7 +67,7 @@ public static class SettingsCatalog
             ]),
             new("collab-messages", "Messages to members", "user",
             [
-                new("collab-broadcast-mark", "Mark messages sent to all members", "Start a message to All members with a line naming the group, \"[To all members of <group>]\", so each bot knows everyone got it. It also lets Mercury recognise the send after a restart.", Keywords: "collaboration group broadcast all members prefix"),
+                new("collab-broadcast-mark", "Mark messages sent from the group", "Start a message sent from the group with a line naming it, so each bot knows it is group work: \"[To all members of <group>]\" for All members, \"[Via <group> group]\" for one member. It also lets Mercury recognise your sends after a restart and keep their threads.", Keywords: "collaboration group broadcast all members prefix"),
             ]),
             new("collab-peers", "Peer links", "server",
             [

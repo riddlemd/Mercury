@@ -1,0 +1,190 @@
+@using Mercury.Core.Groups
+@using Mercury.Core.Chat
+@inject GroupsService Groups
+@* One thread: the root (what the person sent, or the first bot-to-bot message of an exchange no send explains) with its status,
+   then, open, the bot-to-bot messages and answers that followed, indented along a rail. A send to all members keeps a status row
+   per member (Sending…, Waiting for answer, Answered with the reply, Skipped with why, Failed with the error). A message put
+   here by time and by who was involved (not by what it says) shows "grouped by time" on hover. Closed threads show one line;
+   what the person opened or closed is kept for the session. *@
+<article class="group-thread @(Thread.AllMembers ? "group-thread-all" : "")" data-thread="@Thread.Id" data-thread-kind="@(Thread.FromPerson ? "you" : "bots")" data-thread-status="@Thread.Status.ToString().ToLowerInvariant()" data-thread-open="@(IsOpen ? "true" : "false")"
+         data-from="@(Thread.FromPerson ? "you" : Member(Thread.From)?.Member.Profile)" data-broadcast-card="@(Thread.AllMembers ? Thread.Id : null)" data-broadcast-id="@(Thread.AllMembers ? Thread.Id : null)">
+  <div class="th-head">
+    @if (Thread.FromPerson) { <span class="th-you" aria-hidden="true">Y</span> } else { @Orb(Member(Thread.From)) }
+    <div class="th-head-main">
+      <div class="th-line">
+        @if (Thread.FromPerson) { <b>You</b> } else { <b>@Name(Thread.From)</b> }
+        <span class="th-arrow">→</span>
+        @if (Thread.AllMembers) { <b>all members</b> } else { <b>@string.Join(", ", Thread.To.Select(Name))</b> }
+        @if (Thread.At is { } at)
+        {
+          <time class="th-time" datetime="@at.ToString("o")" title="@MessageTime.Tooltip(at, DateTimeOffset.Now)">· @MessageTime.Label(at, DateTimeOffset.Now)</time>
+        }
+        <span class="th-status @StatusClass" data-thread-status-pill>@Thread.StatusLabel</span>
+        @if (Thread.Source.MessageId.Length > 0)
+        {
+          <button class="group-source" type="button" data-source="@Thread.Source.Member" data-thread-root-link title="Open in @(Name(Thread.Source.Member))'s Bot Chat at this message" @onclick="() => OnOpen.InvokeAsync(Thread.Source)">@(Thread.FromPerson ? "Bot Chat" : $"{Name(Thread.Source.Member)}'s Bot Chat") ↗</button>
+        }
+      </div>
+      <div class="th-msg al-text markdown @(Long(Thread.Text) && !_rootAll ? "clamp3" : "")" data-thread-text>@((MarkupString)MarkdownRenderer.ToHtml(Thread.Text))</div>
+      @if (Long(Thread.Text))
+      {
+        <button class="al-more" type="button" @onclick="() => _rootAll = !_rootAll">@(_rootAll ? "Show less" : "Show all")</button>
+      }
+      @if (Thread.Letter?.Letter is { } rootTool && AgentDelivery.Letter(rootTool) is { } rootCall) { @Replies(rootCall, Thread.Letter) }
+    </div>
+  </div>
+
+  @if (Thread.Children.Count > 0 || Thread.AllMembers)
+  {
+    @if (!IsOpen)
+    {
+      <button class="th-collapsed" type="button" data-action="thread-expand" @onclick="() => SetOpen(true)">▸ @Thread.Summary · <span class="th-link">expand</span></button>
+    }
+    else
+    {
+      <div class="th-kids" data-thread-kids>
+        @if (Thread.Card is { } card && Thread.AllMembers)
+        {
+          <ul class="gb-rows th-rows">
+            @foreach (var row in card.Rows)
+            {
+              var who = Member(row.Member);
+              <li class="gb-row" @key="row.Member" data-member="@who?.Member.Name" data-status="@row.Status.ToString().ToLowerInvariant()">
+                <div class="gb-line">
+                  @Orb(who)
+                  <b class="gb-name">@(who?.Member.Name ?? "?")</b>
+                  <span class="al-chip @Chip(row.Status)" data-row-status><span class="al-dot"></span>@Label(row.Status)</span>
+                  @if (row.Detail is { Length: > 0 } detail) { <span class="muted gb-detail" title="@detail">@detail</span> }
+                  @if (row.Link is { } link)
+                  {
+                    <button class="group-source" type="button" data-source="@link.Member" title="Open in @(who?.Member.Name)'s Bot Chat@(link.MessageId.Length > 0 ? " at this message" : "")" @onclick="() => OnOpen.InvokeAsync(link)">Bot Chat ↗</button>
+                  }
+                </div>
+                @if (row.Answer is { } answer)
+                {
+                  var rowId = $"row{row.Member}";
+                  var open = _open.Contains(rowId);
+                  <div class="gb-answer" data-answer>
+                    <div class="al-text markdown @(Long(answer) && !open ? "clamp3" : "")">@((MarkupString)MarkdownRenderer.ToHtml(answer))</div>
+                    @if (Long(answer))
+                    {
+                      <button class="al-more" type="button" data-action="answer-more" @onclick="() => Toggle(rowId)">@(open ? "Show less" : "Show all")</button>
+                    }
+                  </div>
+                }
+              </li>
+            }
+          </ul>
+        }
+        @foreach (var kid in Thread.Children)
+        {
+          if (Thread.AllMembers && kid.Kind == ThreadChildKind.Answer) continue;
+          var id = $"{kid.Kind}/{kid.Source.Member}/{kid.Source.MessageId}/{kid.Item?.Letter?.ToolId}/{kid.From}";
+          var from = Member(kid.From);
+          var isAnswer = kid.Kind == ThreadChildKind.Answer;
+          var open = _open.Contains(id);
+          <div class="th-kid @(isAnswer ? "th-answer" : "")" @key="id" data-thread-child="@(isAnswer ? "answer" : "message")" data-from="@from?.Member.Profile" data-inferred="@(kid.Inferred ? "true" : "false")">
+            @Orb(from)
+            <div class="th-kid-main">
+              <div class="th-line">
+                <b>@Name(kid.From)</b> <span class="th-arrow">→</span> <b>@(isAnswer ? "You" : string.Join(", ", kid.To.Select(Name)))</b>
+                @if (kid.At is { } kidAt)
+                {
+                  <time class="th-time" datetime="@kidAt.ToString("o")" title="@MessageTime.Tooltip(kidAt, DateTimeOffset.Now)">@MessageTime.Label(kidAt, DateTimeOffset.Now)</time>
+                }
+                @if (isAnswer) { <span class="th-pill" data-answer-pill>Answer</span> }
+                @if (kid.Inferred) { <span class="th-inferred" title="Put under this message by time and by who was involved, not by what it says">grouped by time</span> }
+              </div>
+              <div class="th-text al-text markdown @(Long(kid.Text) && !open ? "clamp3" : "")">@((MarkupString)MarkdownRenderer.ToHtml(kid.Text))</div>
+              @if (Long(kid.Text))
+              {
+                <button class="al-more" type="button" data-action="child-more" @onclick="() => Toggle(id)">@(open ? "Show less" : "Show all")</button>
+              }
+              @if (kid.Item?.Letter is { } callTool && AgentDelivery.Letter(callTool) is { } call) { @Replies(call, kid.Item) }
+              <div class="th-kid-links">
+                <button class="group-source th-open" type="button" data-source="@kid.Source.Member" title="Open in @(Name(kid.Source.Member))'s Bot Chat" @onclick="() => OnOpen.InvokeAsync(kid.Source)">@(isAnswer ? $"Open in {Name(kid.Source.Member)}'s Bot Chat" : $"{Name(kid.Source.Member)}'s Bot Chat") ↗</button>
+                @if (kid.Item?.Delivered is { } arrived && arrived.Member != kid.Source.Member)
+                {
+                  <button class="group-source" type="button" data-source="@arrived.Member" title="Where it arrived" @onclick="() => OnOpen.InvokeAsync(arrived)">arrived in @(Name(arrived.Member))'s ↗</button>
+                }
+              </div>
+            </div>
+          </div>
+        }
+        <button class="th-collapse" type="button" data-action="thread-collapse" @onclick="() => SetOpen(false)">▾ collapse</button>
+      </div>
+    }
+  }
+</article>
+
+@code {
+    [Parameter, EditorRequired] public GroupThread Thread { get; set; } = null!;
+    [Parameter, EditorRequired] public IReadOnlyList<MemberView> Members { get; set; } = [];
+    [Parameter] public string? GroupKey { get; set; }
+    [Parameter] public EventCallback<TimelineSource> OnOpen { get; set; }
+
+    private bool _rootAll;
+    private readonly HashSet<string> _open = [];
+
+    // What the person chose wins; otherwise the thread's default (the newest and any unfinished one start open).
+    private bool IsOpen => GroupKey is { } key && Groups.ThreadOpen(key, Thread.Id) is { } chosen ? chosen : Thread.OpenByDefault;
+
+    private void SetOpen(bool open)
+    {
+        if (GroupKey is { } key) Groups.SetThreadOpen(key, Thread.Id, open);
+        StateHasChanged();
+    }
+
+    private void Toggle(string id) { if (!_open.Add(id)) _open.Remove(id); }
+
+    private MemberView? Member(int index) => index >= 0 && index < Members.Count ? Members[index] : null;
+
+    private string Name(int member) => Member(member)?.Member.Name ?? "?";
+
+    // Past about three lines of words (or three line breaks) a message is cut with Show all.
+    private static bool Long(string text) => text.Length > 240 || text.Count(c => c == '\n') >= 3;
+
+    private string StatusClass => Thread.Status switch
+    {
+        ThreadStatus.Done => "ok",
+        ThreadStatus.Working => "work",
+        ThreadStatus.Waiting => "q",
+        ThreadStatus.Failed => "fail",
+        _ => "",
+    };
+
+    private RenderFragment Orb(MemberView? who) => @<span class="agent-orb al-orb" style="--orb: @(who?.Color ?? "var(--muted-foreground)"); --orb-size: 22px" aria-hidden="true">@who?.Initial</span>;
+
+    // The teammate's reply that came back to the sender's chat, folded under the message it answers.
+    private RenderFragment Replies(AgentLetter call, TimelineItem item) => @<text>
+      @foreach (var target in call.Targets.Where(t => t.Reply is not null))
+      {
+        var reply = target.Reply!;
+        <details class="th-reply @(reply.Settled ? "" : "unsettled")" @key="@(target.DeliveryId ?? target.Handle)">
+          <summary><b>@ReplyName(target.Handle) @(reply.Settled ? "replied" : "did not answer")</b><span class="muted"> · @AgentDelivery.FirstLine(reply.Text ?? reply.Error ?? reply.Outcome)</span></summary>
+          @if (reply.Text is { Length: > 0 } text) { <div class="markdown">@((MarkupString)MarkdownRenderer.ToHtml(text))</div> }
+          else { <div class="al-meta">@(reply.Error ?? reply.Outcome ?? "No reply text.")</div> }
+        </details>
+      }
+    </text>;
+
+    private string ReplyName(string handle) => Members.FirstOrDefault(m => m.Member.Answers(handle))?.Member.Name ?? handle;
+
+    private static string Label(BroadcastStatus s) => s switch
+    {
+        BroadcastStatus.Sending => "Sending…",
+        BroadcastStatus.Waiting => "Waiting for answer",
+        BroadcastStatus.Answered => "Answered",
+        BroadcastStatus.Skipped => "Skipped",
+        _ => "Failed",
+    };
+
+    private static string Chip(BroadcastStatus s) => s switch
+    {
+        BroadcastStatus.Sending => "work",
+        BroadcastStatus.Waiting => "q",
+        BroadcastStatus.Answered => "ok",
+        BroadcastStatus.Failed => "fail",
+        _ => "",
+    };
+}

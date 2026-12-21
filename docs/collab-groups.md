@@ -137,32 +137,66 @@ agent of that profile shows *no agent … on …*.
 * **The group's tab** (one tab per group, a page, not a chat): header (name, goal, repo), a member strip (name, machine,
   tags as pills, status, **Open Bot Chat**), the **Board** (the file's body; **Edit file** opens it in the default app, and
   Mercury re-reads it when the file changes), the **Conversation**, and a composer.
-* **Conversation**: the exchanges *between members only*, oldest first, merged from each member's Bot Chat:
-  * what a member sent another with `message_agent` (the same letter card a bot's chat shows, with the answer folded in);
-  * a "Message from 🤖 …" that arrived from another member and has no matching send in the loaded part of the sender's
-    chat (the same card, marked *Received*).
-
-  A send and its arrival are one item, pointing at both chats. Messages to or from anyone who isn't a member, and your own
-  messages, are left out, and no chat but the members' Bot Chats is ever read. Each card links to the Bot Chat (and message)
-  it came from. Only the newest ~480 rows of each Bot Chat are read, and again when a member's Bot Chat moves (at most every
-  8 seconds): an exchange older than that isn't listed. Your own messages to one member stay out; only your sends to
-  **All members** appear (as a broadcast card, below).
+* **Conversation**: **threads**, oldest first, merged from each member's Bot Chat (details in § Threads below). Every message
+  you send from the group (to one member or to all) is a thread root, and the bot-to-bot messages and answers that followed
+  from it sit under it, so the cause is always right above the effect. Exchanges between members that none of your sends
+  explains are threads of their own. No chat but the members' Bot Chats is ever read. Only the newest ~480 rows of each Bot
+  Chat are read, and again when a member's Bot Chat moves (at most every 8 seconds): an exchange older than that isn't listed.
+  Your messages written in a member's own Bot Chat (not from the group) stay out.
 * **Composer**: pick a member, type, Send (Enter; Shift+Enter for a new line). The text goes into that member's Bot Chat as
   your own message, exactly as if you had typed it there, and the bot answers there. The member's chat comes forward for
   an instant and the group tab returns. A member that isn't online refuses with the reason; nothing is sent. The list starts
-  on the first member and remembers the last choice per group tab for the session.
+  on the first member and remembers the last choice per group tab for the session. The send is a new thread in the
+  Conversation at once (**You → member**, *Waiting for answer*), then fills in as the bots work.
 * **All members** (last in the list, placeholder *Message all members*): the same text goes, at the same time, into the Bot
   Chat of every **online** member, through the same one-member send (no new transport). The group tab stays in front: no
   member's chat comes forward (its tab may open behind). Members that are offline, not connected or missing their agent are
   **skipped and named** under the composer ("Not sent to Far Member (not connected in Mercury)."); a member whose send
   fails is named too. When no member is online, Send refuses with a reason and nothing is sent.
-  * *Marker* (Settings › Collab Groups › Messages to members › **Mark messages sent to all members**, default on): each copy
-    opens with `[To all members of <group>]` on its own line, so the bot knows everyone got it. Off sends the text alone.
+* *Marker* (Settings › Collab Groups › Messages to members › **Mark messages sent from the group**, default on; the saved
+  value kept its old name, `Collab.MarkBroadcast`, so an older `layout.json` is still honoured): each message sent from the
+  group opens with a line naming it on its own first line, so the bot knows it is group work and Mercury can rebuild the
+  thread after a restart. `[To all members of <group>]` for All members, `[Via <group> group]` for one member. Off sends the
+  text alone.
 
-### Broadcast card
+### Threads
 
-Each send to All members is one card in the Conversation ("You to all members", time, "N of M answered"): the text
-(clamped, Show all) and a row per member, with one status each:
+Core `GroupThreads.Build` (pure, no clock) turns the timeline into threads; `GroupThreadCard.razor` draws one.
+
+**Roots.** (a) A send of yours from the group, to one member or all; (b) a bot-to-bot exchange that no root claims (header
+`Sender → Recipient`, no *You*; later letters between the same members join it while they follow within 30 minutes).
+
+**Children of your send.** A letter between members (what a member sent with `message_agent`, merged with its arrival in
+the other Bot Chat) belongs to it when all of these hold:
+
+* it happened after the send (5 seconds of clock slack) and not after the **deadline**: the latest *final answer* among the
+  recipients plus a 2-minute grace for the wrap-up (no deadline while a recipient has not answered);
+* its sender or its recipient is among the members already **involved**: the recipients, plus anyone a claimed letter named
+  (so mac → bot pulls *bot* in, and bot → other is claimed too);
+* when two sends could both claim it, the most recent send whose involved set holds the **sender** gets it (a send that only
+  matches the recipient ranks lower); ties go to the newer send.
+
+A recipient's final answer to you is also a child (**Answer** pill, **Open in <member>'s Bot Chat ↗**). Children run in time
+order. A bot-to-bot child is *inferred* (grouped by time and who was involved, not by what it says): it shows a quiet
+*grouped by time* hint on hover only; answers are never inferred.
+
+**Status pill.** *Done · 18 min* (every recipient answered; duration = send → last child), *Working · 1 of 2 answered*
+(someone hasn't answered and a member is busy, or a send is still going out; one recipient reads just *Working*), *Waiting
+for answer* (not answered, nobody busy), *Failed* (nothing reached anyone), *Skipped* (nobody was online). A bot-only thread
+is *Waiting*/*Working* while a message that expects a reply is unanswered, *Failed* when every message was refused.
+
+**Open and folded.** The newest thread and any unfinished one (Working or Waiting) start open; older finished threads show one
+line, *▸ 2 replies, 1 bot-to-bot message · expand*. What you open or close is kept for the session, per thread, and survives
+the conversation re-reading itself. A thread to **all members** keeps its per-member status rows (below) with the members'
+answers; its bot-to-bot messages follow.
+
+**Links.** Every child (and the root) keeps its link to the Bot Chat message it came from; a delivered letter also links to
+where it arrived. A message's folded reply (the teammate's answer to a `message_agent` call) shows under it.
+
+### Per-member rows (sends to all members)
+
+A send to All members is one thread ("You → all members", time, status) with the text (clamped, Show all) and a row per
+member, with one status each:
 
 | Status | Meaning |
 |---|---|
@@ -175,16 +209,18 @@ Each send to All members is one card in the Conversation ("You to all members", 
 A row with a message links to that member's Bot Chat at that message (**Bot Chat ↗**; the chat only while the message isn't
 read back yet).
 
-How a row finds its message and answer (Core `BroadcastCards`, pure): the user message in the member's Bot Chat whose text
-(with the marker, whitespace squashed) equals what was sent, timestamped no earlier than the send (2 minutes of clock
-slack); its answer is the member's **last reply text before your next message** (a reply still streaming is not an answer).
+How a send finds its message and answer (Core `BroadcastCards`, pure; a send to one member is the same with one row): the user
+message in the member's Bot Chat whose text (with the marker, whitespace squashed) equals what was sent, timestamped no earlier
+than the send (2 minutes of clock slack); its answer is the member's **last reply text before your next message** (a reply still
+streaming is not an answer).
 
-*After a restart* nothing is remembered but the Bot Chats, so cards are rebuilt from them: a message that opens with
-`[To all members of <group>]` is a broadcast (even if only one member was online; members without a copy show Skipped, "no
-copy in its Bot Chat"), and so is the **same text in two or more members' chats within 2 minutes** (marker messages: 15
-minutes, since a busy bot queues the prompt). A single unmarked message to one member is never a broadcast. With the marker
-off and only one member online, the send can't be told from a one-member message after a restart. Like the rest of the
-conversation, only the newest ~480 rows of each Bot Chat are read.
+*After a restart* nothing is remembered but the Bot Chats, so threads are rebuilt from them: a message that opens with
+`[Via <group> group]` is a send to that one member; one that opens with `[To all members of <group>]` is a send to all (even
+if only one member was online; members without a copy show Skipped, "no copy in its Bot Chat"), and so is the **same text in
+two or more members' chats within 2 minutes** (marker messages: 15 minutes, since a busy bot queues the prompt). A user message
+**without** a marker and without a record of this run's send is never a root, so your own messages typed in a member's Bot
+Chat stay out. With the marker off, a send is only known while Mercury runs. Like the rest of the conversation, only the newest
+~480 rows of each Bot Chat are read.
 
 ## Adding and removing members
 
@@ -310,11 +346,11 @@ check/push), `GroupMenu.cs` (menu items, order); App: `GroupSettings.razor`, `Gr
 `GET /api/system/stats` read); App: `TagEditor.razor`, `TagPills.razor`.
 
 `Mercury.Core/Groups/`: `GroupFile.cs` (parser), `GroupStore.cs` (folder + watcher, debounced, no polling),
-`GroupResolver.cs` (member ↔ machine/agent, composer rule, unread watch), `GroupTimeline.cs` (merge + transcript read),
+`GroupResolver.cs` (member ↔ machine/agent, composer rule, unread watch), `GroupTimeline.cs` (merge + transcript read), `GroupThreads.cs` (threads: roots, children, status, defaults), `BroadcastCards.cs` / `GroupBroadcast.cs` (your sends: markers, per-member rows, rebuild from the chats),
 `GroupFileEditor.cs` (add/remove a member in the file's text, atomic `GroupFileWriter`), `GroupMembership.cs` (names, clone source,
 instructions block, `MemberAddition` = create/save instructions then write).
 `Mercury.App`: `GroupsService.cs` (state, reads, sends), `GroupsSection.razor` (panel), `GroupView.razor`,
-`GroupConversation.razor`, `GroupComposerView.razor`, `GroupAddMember.razor` (the Add member dialog; its progress card is
+`GroupConversation.razor`, `GroupThreadCard.razor` (one thread), `GroupComposerView.razor`, `GroupAddMember.razor` (the Add member dialog; its progress card is
 the shared `CreationProgress.razor` the Agents page also uses) (the tab). The tab is a `ChatTab` with `Group` set and no session
 (`TabStore.OpenGroup`); `ChatHub` never makes a chat session for it.
 Peer links: `Mercury.Core/Peers/` (`PeerModel.cs` names and settings, `PeerPlanner.cs` statuses and the plan,

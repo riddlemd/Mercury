@@ -244,14 +244,38 @@ public sealed class GroupsService : IDisposable
 
     /// <summary>Sends <paramref name="text"/> into the member's Bot Chat as the person's own message (the same send as typing
     /// there). Returns why it wasn't sent, or null. The chat's tab comes forward for an instant; <paramref name="backTo"/> is shown again.</summary>
-    public async Task<string?> SendAsync(MemberView view, string text, Guid? backTo)
+    public async Task<string?> SendAsync(string groupKey, MemberView view, string text, Guid? backTo)
     {
-        try { return await DeliverAsync(view, text, activate: true).ConfigureAwait(false); }
+        if (GroupComposer.CannotSend(view, text) is { } refusal) return refusal;
+        var state = Find(groupKey);
+        IReadOnlyList<MemberView> members = state?.Members ?? [view];
+        var index = members.ToList().FindIndex(m => GroupComposer.KeyOf(m) == GroupComposer.KeyOf(view));
+        if (index < 0) { members = [view]; index = 0; }
+        var name = state?.Entry.Group?.Name ?? groupKey;
+        Func<MemberView, string, Task<string?>> sender = CheckSender ?? ((v, sent) => DeliverAsync(v, sent, activate: true));
+        try
+        {
+            // The send is a thread's root: it is on the conversation at once (Sending), then Sent or Failed.
+            var record = await GroupBroadcast.SendOneAsync(name, members, index, text, Defaults.MarkBroadcast, sender, DateTimeOffset.Now, r => { Put(groupKey, r); RefreshTimeline(groupKey); }).ConfigureAwait(false);
+            Put(groupKey, record);
+            RefreshTimeline(groupKey);
+            ScheduleReload(groupKey);
+            return record.Outcomes[index] is { Kind: OutcomeKind.Failed } failed ? failed.Reason : null;
+        }
         finally
         {
             if (backTo is { } id) _tabs.Activate(id);
         }
     }
+
+    // ---- threads: which are open (kept for the session; a thread nobody touched follows its default) ----
+
+    private readonly Dictionary<(string Group, string Thread), bool> _threadOpen = [];
+
+    /// <summary>The person's choice for a thread (open or closed), or null when they never touched it.</summary>
+    public bool? ThreadOpen(string groupKey, string threadId) { lock (_lock) return _threadOpen.TryGetValue((groupKey, threadId), out var open) ? open : null; }
+
+    public void SetThreadOpen(string groupKey, string threadId, bool open) { lock (_lock) _threadOpen[(groupKey, threadId)] = open; }
 
     private async Task<string?> DeliverAsync(MemberView view, string text, bool activate)
     {

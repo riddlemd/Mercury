@@ -136,6 +136,141 @@ internal static class SelfCheckCollab
         }
     }
 
+    /// <summary>
+    /// Threads, on a temp group of two members that share this Mac's agent (the second written by host name, so the composer lists them
+    /// apart) and one that is offline. Sends go to a RECORDING sender and the members' Bot Chats are stand-ins: a send to one member opens
+    /// a thread, the bot-to-bot letters and the answer nest under it, an older finished thread folds and opens again on a click.
+    /// </summary>
+    public static async Task ThreadsAsync(BrowserWindow window, GroupsService groups, TabStore tabs, string groupsDir, string localAgent,
+        Func<string, Func<string, bool>?, int, Task<string>> js, Action<bool, string> check)
+    {
+        Task<string> Q(string expr, Func<string, bool>? done = null, int tries = 100) => js(expr, done, tries);
+        var host = GroupMembership.ShortHost(GroupsService.LocalNames[0]);
+        var file = Path.Combine(groupsDir, "threads.md");
+        await File.WriteAllTextAsync(file, $"---\ngroup: Threads Check\ngoal: Check threads.\nmembers:\n  - name: Ann\n    profile: {localAgent}\n    machine: This device\n  - name: Bo\n    profile: {localAgent}\n    machine: {host}\n  - name: Cy\n    profile: scribe\n    machine: Nowhere\n---\n# Threads Check\n\n## Board\n").ConfigureAwait(false);
+        var sends = new List<(string Member, string Text)>();
+        var chats = new Dictionary<string, IReadOnlyList<ChatMessage>?>();
+        GroupsService.CheckSender = (view, text) => { lock (sends) sends.Add((view.Member.Name, text)); return Task.FromResult<string?>(null); };
+        GroupsService.CheckTranscripts = view => Task.FromResult(chats.GetValueOrDefault(view.Member.Name));
+        var before = tabs.ActiveId;
+        const string View = ".tabpane.active [data-group-view=threads]";
+        const string Threads = View + " [data-thread]";
+        try
+        {
+            await Q("(async () => { const t = performance.now(); let e; while (!(e = document.querySelector('.group-row[data-group=threads]')) && performance.now() - t < 8000) await new Promise(r => setTimeout(r, 50)); e?.click(); return e ? 'ok' : 'missing'; })()", v => v == "ok", 1).ConfigureAwait(false);
+            string Compose(string to, string text) => $$"""
+                (() => { const v = document.querySelector('{{View}}'); const sel = v.querySelector('[data-group-to]'); sel.value = '{{to}}'; sel.dispatchEvent(new Event('change', { bubbles: true }));
+                  const box = v.querySelector('[data-group-input]'); box.value = '{{text}}'; box.dispatchEvent(new Event('input', { bubbles: true })); return 'ok'; })()
+                """;
+            string SendClick() => "(async () => { const t = performance.now(); let e; while (!(e = document.querySelector('" + View + " [data-group-send]:not(:disabled)')) && performance.now() - t < 5000) await new Promise(r => setTimeout(r, 50)); e?.click(); return e ? 'ok' : 'missing'; })()";
+            const string Head = "[...document.querySelectorAll('" + Threads + "')].map(t => [...t.querySelectorAll('.th-line > b')].map(x => x.textContent).join(' → ')).join('|')";
+            async Task Reload(Func<Task<bool>> done)
+            {
+                for (var attempt = 0; attempt < 15 && !await done().ConfigureAwait(false); attempt++)
+                {
+                    await groups.ReloadAsync("threads").ConfigureAwait(false);
+                    await Task.Delay(300).ConfigureAwait(false);
+                }
+            }
+
+            // 1. A send to one member is a thread of its own: You → Ann, with the status pill.
+            await Q($"document.querySelector('{View} [data-group-to]') ? 'ok' : ''", v => v == "ok", 100).ConfigureAwait(false);
+            var annKey = await Q($"document.querySelector('{View} [data-group-to]').value", null, 1).ConfigureAwait(false);
+            await Q(Compose(annKey, "Please check the build"), null, 1).ConfigureAwait(false);
+            await Task.Delay(300).ConfigureAwait(false);
+            await Q(SendClick(), null, 1).ConfigureAwait(false);
+            var head = await Q(Head, v => v.Length > 0, 200).ConfigureAwait(false);
+            string[] sentTo;
+            lock (sends) sentTo = [.. sends.Select(x => x.Member + ":" + x.Text)];
+            check(head.StartsWith("You → Ann", StringComparison.Ordinal) && !head.Contains('|', StringComparison.Ordinal), $"a send to one member opens a thread 'You → Ann' ('{head}')");
+            check(sentTo.SequenceEqual(["Ann:[Via Threads Check group]\nPlease check the build"]), $"the send opens with the via-the-group line ({string.Join(" / ", sentTo)})");
+            var pill = await Q($"document.querySelector('{Threads} [data-thread-status-pill]')?.textContent ?? ''", v => v.Length > 0, 40).ConfigureAwait(false);
+            check(pill == "Waiting for answer", $"the new thread says it waits for the answer ('{pill}')");
+
+            // 2. The bot-to-bot letters and Ann's answer arrive in the Bot Chats: they nest under the thread.
+            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            JsonObject Row(string role, string text, long at, long id) => new() { ["role"] = role, ["row_id"] = id, ["timestamp"] = at, ["text"] = text };
+            JsonObject Call(string target, string message, long at, string id) => new()
+            {
+                ["role"] = "tool", ["name"] = "message_agent", ["tool_call_id"] = id, ["timestamp"] = at,
+                ["args"] = new JsonObject { ["target"] = target, ["message"] = message },
+                ["content"] = "{\"status\":\"queued\",\"delivery_id\":\"d-" + id + "\",\"to\":\"@" + target + "\"}",
+            };
+            const string First = "[Via Threads Check group]\nPlease check the build";
+            chats["Ann"] = TranscriptBuilder.Build([Row("user", First, now - 60, 1), Call("Bo", "Run the smoke test on the Windows build.", now - 50, "c1"),
+                Row("assistant", "Bo ran it: all green.\nThe Windows build passes 12 of 12 smoke tests.", now - 10, 3)]);
+            chats["Bo"] = TranscriptBuilder.Build([Row("user", "Message from 🤖 Ann (@ann): Run the smoke test on the Windows build.", now - 48, 1), Call("Ann", "Smoke test is green, 12 of 12.", now - 30, "c2")]);
+            // What a restart leaves: no record of the send, so the thread is rebuilt from the Bot Chats alone.
+            groups.ForgetBroadcasts("threads");
+            await Reload(async () => await Q($"document.querySelectorAll('{Threads} [data-thread-child]').length + ''", null, 1).ConfigureAwait(false) == "3").ConfigureAwait(false);
+            var kids = await Q($"[...document.querySelectorAll('{Threads} [data-thread-child]')].map(k => k.dataset.threadChild + ':' + [...k.querySelectorAll('.th-line > b')].map(x => x.textContent).join(' → ')).join('|')", v => v.Length > 0, 100).ConfigureAwait(false);
+            check(kids.StartsWith("message:Ann → Bo", StringComparison.Ordinal) && kids.Contains("|message:Bo → Ann", StringComparison.Ordinal) && kids.Contains("|answer:Ann → You", StringComparison.Ordinal),
+                $"the letters between the bots and Ann's answer nest under the thread, oldest first ('{kids}')");
+            var answer = await Q($"(() => {{ const a = document.querySelector('{Threads} .th-answer'); return a ? (a.querySelector('[data-answer-pill]')?.textContent ?? '') + '|' + (a.querySelector('.th-open')?.textContent ?? '') : ''; }})()", v => v.Length > 0, 40).ConfigureAwait(false);
+            check(answer == "Answer|Open in Ann's Bot Chat ↗", $"the answer to the person is marked and links to the member's Bot Chat ('{answer}')");
+            var links = await Q($"[...document.querySelectorAll('{Threads} .th-kid .th-open')].map(b => b.dataset.source).join(',')", null, 1).ConfigureAwait(false);
+            var arrived = await Q($"document.querySelectorAll('{Threads} .th-kid .group-source:not(.th-open)').length + ''", null, 1).ConfigureAwait(false);
+            check(links == "0,1,0" && arrived == "1", $"each child keeps its link to the Bot Chat it came from, and a delivered letter links where it arrived ('{links}', {arrived} arrival)");
+            var hint = await Q($"[...document.querySelectorAll('{Threads} .th-kid')].map(k => k.dataset.inferred + (k.querySelector('.th-inferred') ? '+hint' : '')).join(',')", null, 1).ConfigureAwait(false);
+            check(hint == "true+hint,true+hint,false", $"bot messages grouped by time carry the hover hint, the answer doesn't ('{hint}')");
+            var done = await Q($"document.querySelector('{Threads} [data-thread-status-pill]')?.textContent ?? ''", v => v.StartsWith("Done", StringComparison.Ordinal), 100).ConfigureAwait(false);
+            check(done.StartsWith("Done · ", StringComparison.Ordinal), $"the thread is Done with its duration ('{done}')");
+
+            // 3. A second send: the first, finished, folds into one line; the newest stays open.
+            var boKey = $"{localAgent}@{host}";
+            await Q(Compose(boKey, "Now update the notes"), null, 1).ConfigureAwait(false);
+            await Task.Delay(300).ConfigureAwait(false);
+            await Q(SendClick(), null, 1).ConfigureAwait(false);
+            var states = await Q($"[...document.querySelectorAll('{Threads}')].map(t => t.dataset.threadOpen).join(',')", v => v.Split(',').Length == 2, 200).ConfigureAwait(false);
+            check(states == "false,true", $"the older finished thread is folded and the newest stays open ('{states}')");
+            var folded = await Q($"document.querySelector('{Threads}[data-thread-open=false] .th-collapsed')?.textContent.replace(/\\s+/g, ' ').trim() ?? ''", null, 1).ConfigureAwait(false);
+            check(folded == "▸ 1 reply, 2 bot-to-bot messages · expand", $"the folded thread says what it holds ('{folded}')");
+            var secondHead = await Q(Head, null, 1).ConfigureAwait(false);
+            check(secondHead.Contains("|You → Bo", StringComparison.Ordinal), $"the second thread is You → Bo ('{secondHead}')");
+
+            // 4. Bo works on it: a letter to Ann and Bo's answer fill the newest thread; a picture of both.
+            var later = now + 300;
+            const string Second = "[Via Threads Check group]\nNow update the notes";
+            chats["Bo"] = TranscriptBuilder.Build([Row("user", "Message from 🤖 Ann (@ann): Run the smoke test on the Windows build.", now - 48, 1), Call("Ann", "Smoke test is green, 12 of 12.", now - 30, "c2"),
+                Row("user", Second, later, 3), Call("Ann", "Please send me your notes for the board.", later + 20, "c3"), Row("assistant", "Notes merged into the board.", later + 50, 5)]);
+            chats["Ann"] = TranscriptBuilder.Build([Row("user", First, now - 60, 1), Call("Bo", "Run the smoke test on the Windows build.", now - 50, "c1"),
+                Row("assistant", "Bo ran it: all green.\nThe Windows build passes 12 of 12 smoke tests.", now - 10, 3),
+                Row("user", "Message from 🤖 Bo (@" + localAgent + "): Please send me your notes for the board.", later + 22, 4)]);
+            await Reload(async () => await Q($"document.querySelectorAll('{Threads}[data-thread-open=true] [data-thread-child]').length + ''", null, 1).ConfigureAwait(false) == "2").ConfigureAwait(false);
+            var second = await Q($"(() => {{ const t = document.querySelectorAll('{Threads}')[1]; return t.dataset.threadStatus + ':' + [...t.querySelectorAll('[data-thread-child]')].map(k => k.dataset.threadChild).join(','); }})()", null, 1).ConfigureAwait(false);
+            check(second == "done:message,answer", $"the newest thread holds Bo's letter and Bo's answer ('{second}')");
+            if (Environment.GetEnvironmentVariable("MERCURY_CHECK_SHOTS") is { } shots) await SelfCheckConnections.ShotAsync(window, shots, "group-threads.png").ConfigureAwait(false);
+
+            // 5. Expanding the folded thread, and the choice is kept through a reload.
+            await Q($"document.querySelector('{Threads}[data-thread-open=false] [data-action=thread-expand]').click()", null, 1).ConfigureAwait(false);
+            var opened = await Q($"document.querySelectorAll('{Threads}[data-thread-open=true] [data-thread-child]').length + ''", v => v == "5", 100).ConfigureAwait(false);
+            check(opened == "5", $"clicking the folded line opens the thread's messages ('{opened}' children shown)");
+            await Q($"document.querySelectorAll('{Threads}')[0].querySelector('[data-action=thread-collapse]').click()", null, 1).ConfigureAwait(false);
+            await groups.ReloadAsync("threads").ConfigureAwait(false);
+            await Task.Delay(500).ConfigureAwait(false);
+            var kept = await Q($"[...document.querySelectorAll('{Threads}')].map(t => t.dataset.threadOpen).join(',')", null, 1).ConfigureAwait(false);
+            check(kept == "false,true", $"a thread the person closed stays closed after the conversation reloads ('{kept}')");
+
+            // 6. An exchange nobody's send explains is a thread of its own, without 'You'.
+            var far = now + 5000;
+            chats["Bo"] = TranscriptBuilder.Build([.. new[] { Row("user", "Message from 🤖 Ann (@ann): Run the smoke test on the Windows build.", now - 48, 1) }, Call("Ann", "Smoke test is green, 12 of 12.", now - 30, "c2"),
+                Row("user", Second, later, 3), Call("Ann", "Please send me your notes for the board.", later + 20, "c3"), Row("assistant", "Notes merged into the board.", later + 50, 5),
+                Call("Ann", "FYI the nightly job failed again.", far, "c4")]);
+            await Reload(async () => await Q(Head, null, 1).ConfigureAwait(false) is { } h && h.Split('|').Length == 3).ConfigureAwait(false);
+            var botHead = await Q($"[...document.querySelectorAll('{Threads}[data-thread-kind=bots] .th-line > b')].map(x => x.textContent).join(' → ')", v => v.Length > 0, 100).ConfigureAwait(false);
+            check(botHead.StartsWith("Bo → Ann", StringComparison.Ordinal) && !botHead.Contains("You", StringComparison.Ordinal), $"an exchange nobody started becomes its own thread, without 'You' ('{botHead}')");
+        }
+        finally
+        {
+            GroupsService.CheckSender = null;
+            GroupsService.CheckTranscripts = null;
+            File.Delete(file);
+            if (tabs.Tabs.FirstOrDefault(t => t.Group == "threads") is { } gone) tabs.Close(gone.Id);
+            if (before is { } back) tabs.Activate(back);
+            await Q("document.querySelector('.group-row[data-group=threads]') ? '' : 'gone'", v => v == "gone", 100).ConfigureAwait(false);
+        }
+    }
+
     public static async Task GroupPageAsync(WebContents page, string groupFile, string localAgent, RecordingSouls souls, Func<string, Func<string, bool>?, int, Task<string>> js, Action<bool, string> check)
     {
         Task Run(string script) => page.ExecuteJavaScriptAsync(script);

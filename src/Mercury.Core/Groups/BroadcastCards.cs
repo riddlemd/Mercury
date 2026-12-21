@@ -12,7 +12,11 @@ public enum BroadcastStatus { Sending, Waiting, Answered, Skipped, Failed }
 public sealed record BroadcastRow(int Member, BroadcastStatus Status, string? Detail, string? Answer, TimelineSource? Link, DateTimeOffset? AnsweredAt);
 
 /// <summary>One all-members send in the group's conversation: what was said and a row per member.</summary>
-public sealed record BroadcastCard(string Id, DateTimeOffset At, string Text, IReadOnlyList<BroadcastRow> Rows);
+public sealed record BroadcastCard(string Id, DateTimeOffset At, string Text, IReadOnlyList<BroadcastRow> Rows)
+{
+    /// <summary>The send went to one member only (a single row); false for a send to all members.</summary>
+    public bool Single { get; init; }
+}
 
 /// <summary>
 /// Builds the broadcast cards from what this run sent (<see cref="BroadcastRecord"/>) and from the members' Bot Chats. A send is
@@ -53,6 +57,7 @@ public static class BroadcastCards
             var rows = new List<BroadcastRow>();
             for (var i = 0; i < record.Outcomes.Count; i++)
             {
+                if (record.Single is { } only && only != i) continue;
                 var outcome = record.Outcomes[i];
                 if (outcome.Kind == OutcomeKind.Skipped) { rows.Add(new BroadcastRow(i, BroadcastStatus.Skipped, outcome.Reason, null, null, null)); continue; }
                 var hit = cands.Where(c => c.Member == i && c.Norm == norm && !claimed.Contains((c.Member, c.Index)) && (c.At == DateTimeOffset.MinValue || c.At >= record.At - Skew))
@@ -66,7 +71,16 @@ public static class BroadcastCards
                     default: rows.Add(Reply(i, transcripts, hit, link)); break;
                 }
             }
-            cards.Add(new BroadcastCard(record.Id, record.At, record.Shown, rows));
+            cards.Add(new BroadcastCard(record.Id, record.At, record.Shown, rows) { Single = record.Single is not null });
+        }
+
+        // A message sent to one member from this group (opens with the group's via line) is its own send, however many there are.
+        foreach (var via in cands.Where(c => !claimed.Contains((c.Member, c.Index)) && GroupBroadcast.IsVia(c.Message.PlainText, group)).OrderBy(c => c.At).ThenBy(c => c.Member).ToList())
+        {
+            claimed.Add((via.Member, via.Index));
+            var at = via.At == DateTimeOffset.MinValue ? DateTimeOffset.UnixEpoch : via.At;
+            cards.Add(new BroadcastCard($"chat:{via.Member}/{via.Message.Id}", at, GroupBroadcast.Plain(via.Message.PlainText),
+                [Reply(via.Member, transcripts, via, new TimelineSource(via.Member, via.Message.Id))]) { Single = true });
         }
 
         // What no record explains: rebuild from the chats alone.

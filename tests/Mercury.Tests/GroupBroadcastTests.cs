@@ -203,7 +203,7 @@ public class GroupBroadcastComposerTests
 
         // Then
         Assert.False(new ShellLayoutStore(path).Layout.Collab.MarkBroadcast);
-        Assert.Equal("Mark messages sent to all members", SettingsCatalog.Label("collab-broadcast-mark"));
+        Assert.Equal("Mark messages sent from the group", SettingsCatalog.Label("collab-broadcast-mark"));
     }
 }
 

@@ -14,6 +14,9 @@ public sealed record MemberOutcome(OutcomeKind Kind, string? Reason = null);
 /// </summary>
 public sealed record BroadcastRecord(string Id, DateTimeOffset At, string Sent, IReadOnlyList<MemberOutcome> Outcomes)
 {
+    /// <summary>Set when the send went to one member only: that member's index (the other outcomes are not part of it).</summary>
+    public int? Single { get; init; }
+
     public string Shown => GroupBroadcast.Plain(Sent);
 
     /// <summary>One line for the composer after a send: who was skipped (and why) and whose send failed. Null when all went.</summary>
@@ -47,16 +50,52 @@ public static class GroupBroadcast
     /// <summary>What goes into each Bot Chat: the text, with the group-wide line first when <paramref name="mark"/>.</summary>
     public static string Compose(string group, string text, bool mark) => mark ? $"{Prefix(group)}\n{text.Trim()}" : text.Trim();
 
-    /// <summary>The text without a leading group-wide line.</summary>
+    /// <summary>The line that opens a message sent to one member from the group's composer.</summary>
+    public static string ViaPrefix(string group) => $"[Via {group} group]";
+
+    /// <summary>What goes into the one member's Bot Chat: the text, with the "via the group" line first when <paramref name="mark"/>.</summary>
+    public static string ComposeSingle(string group, string text, bool mark) => mark ? $"{ViaPrefix(group)}\n{text.Trim()}" : text.Trim();
+
+    /// <summary>The text without a leading group line (all members or via the group).</summary>
     public static string Plain(string text)
     {
         var t = text.TrimStart();
-        if (!t.StartsWith("[To all members of ", StringComparison.Ordinal)) return text.Trim();
+        var all = t.StartsWith("[To all members of ", StringComparison.Ordinal);
+        var via = t.StartsWith("[Via ", StringComparison.Ordinal);
+        if (!all && !via) return text.Trim();
         var end = t.IndexOf(']');
-        return end < 0 ? text.Trim() : t[(end + 1)..].Trim();
+        if (end < 0) return text.Trim();
+        // The via line is "[Via <name> group]" alone on its line; anything else that opens with "[Via " is the person's own text.
+        if (via && (!t[..end].EndsWith(" group", StringComparison.Ordinal) || t.IndexOf('\n') is var nl && nl >= 0 && nl < end)) return text.Trim();
+        return t[(end + 1)..].Trim();
     }
 
     internal static bool IsMarked(string text, string group) => text.TrimStart().StartsWith(Prefix(group), StringComparison.Ordinal);
+
+    internal static bool IsVia(string text, string group) => text.TrimStart().StartsWith(ViaPrefix(group), StringComparison.Ordinal);
+
+    /// <summary>
+    /// Sends to ONE member (index <paramref name="index"/>) through <paramref name="send"/>; the record is a single-member send
+    /// (<see cref="BroadcastRecord.Single"/>) so the conversation can start a thread from it. A send that fails or throws is Failed.
+    /// </summary>
+    public static async Task<BroadcastRecord> SendOneAsync(string group, IReadOnlyList<MemberView> members, int index, string text, bool mark,
+        Func<MemberView, string, Task<string?>> send, DateTimeOffset now, Action<BroadcastRecord>? progress = null)
+    {
+        var sent = ComposeSingle(group, text, mark);
+        var outcomes = members.Select((_, i) => new MemberOutcome(i == index ? OutcomeKind.Sending : OutcomeKind.Skipped, i == index ? null : "not addressed")).ToArray();
+        var record = new BroadcastRecord(Guid.NewGuid().ToString("N"), now, sent, outcomes) { Single = index };
+        progress?.Invoke(record with { Outcomes = [.. outcomes] });
+        try
+        {
+            var why = await send(members[index], sent).ConfigureAwait(false);
+            outcomes[index] = why is null ? new MemberOutcome(OutcomeKind.Sent) : new MemberOutcome(OutcomeKind.Failed, why);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            outcomes[index] = new MemberOutcome(OutcomeKind.Failed, e.Message);
+        }
+        return record with { Outcomes = [.. outcomes] };
+    }
 
     /// <summary>Why this text can't go to all members now, or null.</summary>
     public static string? CannotSend(IReadOnlyList<MemberView> members, string text)

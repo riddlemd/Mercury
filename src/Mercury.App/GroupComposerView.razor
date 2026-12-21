@@ -86,10 +86,11 @@
         }
         _problem = GroupComposer.CannotSend(Chosen, _text);
         if (_problem is not null || Chosen is not { } member) return;
+        if (GroupKey is null) { _problem = "This group tab has no group."; return; }
         _sending = true;
         try
         {
-            _problem = await Groups.SendAsync(member, _text, GroupTabId);
+            _problem = await Groups.SendAsync(GroupKey ?? "", member, _text, GroupTabId);
             if (_problem is null) _text = "";
         }
         finally { _sending = false; }

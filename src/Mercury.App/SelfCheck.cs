@@ -1092,6 +1092,8 @@ internal static class SelfCheck
                 // folder would otherwise reset the Rules check of the steps above (they compare against the file as it was read).
                 if (groups is not null)
                     await SelfCheckCollab.BroadcastAsync(window, groups, tabs, layout, groupsDir, localAgent, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+                if (groups is not null)
+                    await SelfCheckCollab.ThreadsAsync(window, groups, tabs, groupsDir, localAgent, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
             }
             finally
             {
