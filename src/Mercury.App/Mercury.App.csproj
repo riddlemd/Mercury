@@ -6,6 +6,8 @@
     <RootNamespace>Mercury.App</RootNamespace>
     <!-- The exe's own icon on Windows (Explorer, taskbar pin). -->
     <ApplicationIcon Condition="$([MSBuild]::IsOSPlatform('Windows'))">Assets\Mercury.ico</ApplicationIcon>
+    <!-- The .app's own icon (Finder, Dock before launch, Cmd-Tab); Riftway copies it into Resources and sets CFBundleIconFile. -->
+    <RiftwayMacIcon Condition="$([MSBuild]::IsOSPlatform('OSX'))">Assets/Mercury.icns</RiftwayMacIcon>
   </PropertyGroup>
 
   <ItemGroup>
