@@ -1755,3 +1755,8 @@ span.group-repo { color: var(--muted-foreground); }
 .board-field .setting-text-input.invalid { border-color: var(--destructive, #e5484d); }
 .board-field-error { color: var(--destructive, #e5484d); font-size: 12px; text-align: right; max-width: 320px; }
 .gs-actions .btn:disabled { opacity: .5; cursor: default; }
+
+/* ---- Group header order (title, then loop pill, board chip, settings cog at the right) ---- */
+.group-title-row h2 { margin-right: auto; }
+.group-title-row .group-gear { margin-left: 0; }
+.group-gear svg { stroke-linejoin: round; }

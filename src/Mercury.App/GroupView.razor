@@ -39,9 +39,6 @@ else
       <header class="group-header">
         <div class="group-title-row">
           <h2>@group.Name</h2>
-          <button class="icon-button group-gear" type="button" data-action="group-settings" title="Group settings" aria-label="Group settings" @onclick='() => OpenSettings("general")'>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0M14 4v4M6 10v4M16 16v4"/></svg>
-          </button>
           @if (Groups.LoopingThreads(group.Key).Count is > 0 and var loops)
           {
             <button class="group-loop-pill" type="button" data-group-loop-pill data-action="jump-to-loop" title="Open the thread that is looping" @onclick="JumpToLoop">
@@ -52,6 +49,9 @@ else
           {
             <button class="group-board-chip" type="button" data-board-chip data-action="open-board-settings" title="The group's task board and each member's board watch" @onclick='() => OpenSettings("board")'>@boardChip</button>
           }
+          <button class="icon-button group-gear" type="button" data-action="group-settings" title="Group settings" aria-label="Group settings" @onclick='() => OpenSettings("general")'>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
         </div>
         @if (group.Goal is { } goal) { <p class="group-goal">@goal</p> }
         @if (group.Repo is { } repo)

@@ -185,6 +185,9 @@ internal static class SelfCheckBoard
             await Click($"{Pane}[data-action=settings-back]").ConfigureAwait(false);
             var chip = await Q(Text($"{Pane}[data-group-view={Key}] [data-board-chip]"), v => v.Contains("watching", StringComparison.Ordinal)).ConfigureAwait(false);
             check(chip == "Board: Vikunja · 1/2 watching", $"the group header shows the board chip ('{chip}')");
+            var order = await Q($"(() => {{ const c = document.querySelector('{Pane}[data-group-view={Key}] [data-board-chip]'); const g = document.querySelector('{Pane}[data-group-view={Key}] [data-action=group-settings]'); return c && g ? (c.getBoundingClientRect().right <= g.getBoundingClientRect().left ? 'chip-then-cog' : 'cog-first') : 'missing'; }})()", v => v == "chip-then-cog").ConfigureAwait(false);
+            check(order == "chip-then-cog", $"the settings cog sits to the right of the board chip ('{order}')");
+            if (shots is not null) await SelfCheckConnections.ShotAsync(window, shots, "group-header-board.png").ConfigureAwait(false);
 
             // A new interval makes the job outdated; Update applies it after its own confirm.
             await Click($"{Pane}[data-board-chip]").ConfigureAwait(false);
