@@ -573,6 +573,43 @@ public class BotChatTests
     }
 
     [Fact]
+    public async Task Given_the_group_tab_in_front_When_a_bot_chat_open_on_its_tip_is_opened_without_activating_Then_the_group_tab_stays()
+    {
+        // Given
+        var tabs = new TabStore();
+        var chat = tabs.OpenSession(new SessionRef("bot", "tip"), "Bot Chat");
+        var group = tabs.OpenGroup("studio", "Studio");
+        var opener = new BotChatOpener(Client(new FakeRpc()), tabs, _ => false, _ => Task.CompletedTask);
+
+        // When
+        var shown = await opener.OpenAsync("local", "bot", new BotChatInfo("root", "tip", null, DateTimeOffset.UnixEpoch, 1), activate: false);
+
+        // Then
+        Assert.Equal(chat.Id, shown!.Id);
+        Assert.Equal(group.Id, tabs.ActiveId);
+    }
+
+    [Fact]
+    public async Task Given_the_group_tab_in_front_When_a_missing_bot_chat_is_created_without_activating_Then_its_tab_opens_behind()
+    {
+        // Given
+        var rpc = new FakeRpc();
+        rpc.Answers["session.list"] = _ => Obj("""{"sessions":[]}""");
+        rpc.Answers["session.create"] = _ => Obj("""{"session_id":"r","stored_session_id":"fresh"}""");
+        var tabs = new TabStore();
+        var group = tabs.OpenGroup("studio", "Studio");
+        var opener = new BotChatOpener(Client(rpc), tabs, _ => false, _ => Task.CompletedTask);
+
+        // When
+        var shown = await opener.OpenAsync("local", "bot", null, activate: false);
+
+        // Then
+        Assert.Equal(2, tabs.Tabs.Count);
+        Assert.NotNull(tabs.Find(shown!.Id));
+        Assert.Equal(group.Id, tabs.ActiveId);
+    }
+
+    [Fact]
     public async Task Given_a_stale_tab_When_clicked_Then_the_tab_is_repointed_and_its_transcript_reloaded()
     {
         // Given

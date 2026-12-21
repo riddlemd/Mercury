@@ -65,6 +65,10 @@ public static class SettingsCatalog
                 new("collab-clone", "New agents copy", "Which agent a new member's agent is copied from.", Keywords: "collaboration group clone new agent"),
                 new("collab-name-pattern", "New agent name", "The name Add member suggests. Use {group} and {machine}.", Keywords: "collaboration group profile name pattern"),
             ]),
+            new("collab-messages", "Messages to members", "user",
+            [
+                new("collab-broadcast-mark", "Mark messages sent to all members", "Start a message to All members with a line naming the group, \"[To all members of <group>]\", so each bot knows everyone got it. It also lets Mercury recognise the send after a restart.", Keywords: "collaboration group broadcast all members prefix"),
+            ]),
             new("collab-peers", "Peer links", "server",
             [
                 new("collab-peer-bind", "Open a machine to the others", "Tailscale only binds a machine's API server to its own Tailscale address (100.64.0.0/10). All networks binds 0.0.0.0, reachable from anywhere that machine is.", Keywords: "collaboration group peer link tailscale tailnet bind 0.0.0.0 network api server host"),

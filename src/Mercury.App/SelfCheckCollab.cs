@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+using Mercury.Core.Chat;
 using Mercury.Core.Groups;
 using Mercury.Core.Peers;
 using Mercury.Core.Shell;
@@ -29,6 +31,110 @@ internal static class SelfCheckCollab
     }
 
     private const string Pane = ".tabpane.active ";
+
+    /// <summary>
+    /// All members, on a temp group of three members (two resolve to this Mac's agent, one is on a machine Mercury doesn't know).
+    /// Sends go to a RECORDING sender and the members' Bot Chats are stand-ins, so nothing reaches a real agent or machine.
+    /// </summary>
+    public static async Task BroadcastAsync(BrowserWindow window, GroupsService groups, TabStore tabs, ShellLayoutStore layout, string groupsDir, string localAgent,
+        Func<string, Func<string, bool>?, int, Task<string>> js, Action<bool, string> check)
+    {
+        var page = window.WebContents;
+        Task<string> Q(string expr, Func<string, bool>? done = null, int tries = 100) => js(expr, done, tries);
+        var file = Path.Combine(groupsDir, "broadcast.md");
+        await File.WriteAllTextAsync(file, $"---\ngroup: Broadcast Check\ngoal: Check all-members sends.\nmembers:\n  - name: Ann\n    profile: {localAgent}\n    machine: This device\n  - name: Bo\n    profile: {localAgent}\n    machine: This device\n  - name: Cy\n    profile: scribe\n    machine: Nowhere\n---\n# Broadcast Check\n\n## Board\n").ConfigureAwait(false);
+        var sends = new List<(string Member, string Text)>();
+        var chats = new Dictionary<string, IReadOnlyList<ChatMessage>?>();
+        GroupsService.CheckSender = (view, text) => { lock (sends) sends.Add((view.Member.Name, text)); return Task.FromResult<string?>(null); };
+        GroupsService.CheckTranscripts = view => Task.FromResult(chats.GetValueOrDefault(view.Member.Name));
+        var before = tabs.ActiveId;
+        var tabsBefore = tabs.Tabs.Count;
+        try
+        {
+            await Q("(async () => { const t = performance.now(); let e; while (!(e = document.querySelector('.group-row[data-group=broadcast]')) && performance.now() - t < 8000) await new Promise(r => setTimeout(r, 50)); e?.click(); return e ? 'ok' : 'missing'; })()", v => v == "ok", 1).ConfigureAwait(false);
+            const string View = ".tabpane.active [data-group-view=broadcast]";
+            var options = await Q($"document.querySelector('{View} [data-group-to]') ? [...document.querySelectorAll('{View} [data-group-to] option')].map(o => (o.disabled ? 'x' : 'o')).join('') : ''", v => v.Length >= 4, 200).ConfigureAwait(false);
+            check(options == "oooo", $"the group's Message list has each member and a selectable All members ('{options}')");
+            var first = await Q($"document.querySelector('{View} [data-group-to]').value", null, 1).ConfigureAwait(false);
+            check(first.StartsWith(localAgent + "@", StringComparison.Ordinal), $"the first member is chosen by default ('{first}')");
+
+            string Compose(string text) => $$"""
+                (() => { const v = document.querySelector('{{View}}'); const to = v.querySelector('[data-group-to]'); to.value = '*'; to.dispatchEvent(new Event('change', { bubbles: true }));
+                  const box = v.querySelector('[data-group-input]'); box.value = '{{text}}'; box.dispatchEvent(new Event('input', { bubbles: true })); return 'ok'; })()
+                """;
+            string SendClick() => "(async () => { const t = performance.now(); let e; while (!(e = document.querySelector('" + View + " [data-group-send]:not(:disabled)')) && performance.now() - t < 5000) await new Promise(r => setTimeout(r, 50)); e?.click(); return e ? 'ok' : 'missing'; })()";
+            const string Rows = "[...document.querySelectorAll('" + View + " [data-broadcast-card]')].map(c => [...c.querySelectorAll('.gb-row')].map(r => r.dataset.member + ':' + r.dataset.status).join(',')).join('|')";
+            await Q(Compose("Status check please"), null, 1).ConfigureAwait(false);
+            await Task.Delay(300).ConfigureAwait(false);
+            var placeholder = await Q($"document.querySelector('{View} [data-group-input]').placeholder", null, 1).ConfigureAwait(false);
+            check(placeholder == "Message all members", $"All members changes the placeholder ('{placeholder}')");
+            await Q(SendClick(), null, 1).ConfigureAwait(false);
+            var rows = await Q(Rows, v => v.Contains("Cy:skipped", StringComparison.Ordinal) && !v.Contains("sending", StringComparison.Ordinal), 200).ConfigureAwait(false);
+            check(rows == "Ann:waiting,Bo:waiting,Cy:skipped", $"one broadcast card with a row per member: two waiting, the one that isn't online skipped ('{rows}')");
+            var detail = await Q($"document.querySelector('{View} [data-broadcast-card] .gb-row[data-member=Cy] .gb-detail')?.textContent ?? ''", null, 1).ConfigureAwait(false);
+            check(detail.Contains("not connected", StringComparison.Ordinal), $"the skipped row says why ('{detail}')");
+            var note = await Q($"document.querySelector('{View} [data-broadcast-note]')?.textContent ?? ''", null, 1).ConfigureAwait(false);
+            check(note.StartsWith("Not sent to Cy", StringComparison.Ordinal), $"the composer names who was skipped ('{note}')");
+            string[] expectedMembers;
+            lock (sends) expectedMembers = [.. sends.Select(s => s.Member).Order()];
+            const string Sent = "[To all members of Broadcast Check]\nStatus check please";
+            check(expectedMembers.SequenceEqual(["Ann", "Bo"]) && sends.All(s => s.Text == Sent), $"each online member got one send with the group-wide line first ({sends.Count} sends)");
+            var group = tabs.Tabs.First(t => t.Group == "broadcast");
+            check(tabs.ActiveId == group.Id && tabs.Tabs.Count == tabsBefore + 1, "the group tab stayed in front: no member's chat came forward");
+            var kept = await Q($"document.querySelector('{View} [data-group-to]').value", null, 1).ConfigureAwait(false);
+            check(kept == "*", $"the All members choice is kept after sending ('{kept}')");
+            // A member's Bot Chat gets the user message; Ann's answers.
+            var stamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 1;
+            JsonObject Row(string role, string text, long at, long id) => new() { ["role"] = role, ["row_id"] = id, ["timestamp"] = at, ["text"] = text };
+            chats["Ann"] = TranscriptBuilder.Build([Row("user", Sent, stamp, 1), Row("assistant", "Build is green.\nAll 12 checks passed.\nNothing else to report.\nSigned off.", stamp + 5, 2)]);
+            chats["Bo"] = TranscriptBuilder.Build([Row("user", Sent, stamp + 1, 1)]);
+            var answered = "";
+            for (var attempt = 0; attempt < 12 && !answered.StartsWith("Ann:answered", StringComparison.Ordinal); attempt++)
+            {
+                await groups.ReloadAsync("broadcast").ConfigureAwait(false);
+                answered = await Q(Rows, null, 1).ConfigureAwait(false);
+                if (!answered.StartsWith("Ann:answered", StringComparison.Ordinal)) await Task.Delay(400).ConfigureAwait(false);
+            }
+            check(answered == "Ann:answered,Bo:waiting,Cy:skipped", $"Ann's reply turns her row to Answered while Bo's still waits ('{answered}')");
+            var links = await Q($"[...document.querySelectorAll('{View} [data-broadcast-card] .gb-row')].map(r => r.querySelectorAll('.group-source').length).join(',')", null, 1).ConfigureAwait(false);
+            check(links == "1,1,0", $"each row that got the message links to its member's Bot Chat ('{links}')");
+            var clamped = await Q($"document.querySelector('{View} .gb-answer .al-text')?.classList.contains('clamp3') + '|' + (document.querySelector('{View} .gb-answer .al-more')?.textContent ?? '')", null, 1).ConfigureAwait(false);
+            check(clamped == "true|Show all", $"a long answer is cut to about three lines with Show all ('{clamped}')");
+            if (Environment.GetEnvironmentVariable("MERCURY_CHECK_SHOTS") is { } shots) await SelfCheckConnections.ShotAsync(window, shots, "group-broadcast-card.png").ConfigureAwait(false);
+            await Q($"document.querySelector('{View} .gb-answer .al-more').click()", null, 1).ConfigureAwait(false);
+            var opened = await Q($"document.querySelector('{View} .gb-answer .al-text')?.classList.contains('clamp3') + '|' + (document.querySelector('{View} .gb-answer .al-more')?.textContent ?? '')", v => v.StartsWith("false", StringComparison.Ordinal), 40).ConfigureAwait(false);
+            check(opened == "false|Show less", $"Show all opens the whole answer ('{opened}')");
+            // What a restart leaves: no record of the send, only the Bot Chats.
+            groups.ForgetBroadcasts("broadcast");
+            var rebuilt = "";
+            for (var attempt = 0; attempt < 12 && rebuilt != "Ann:answered,Bo:waiting,Cy:skipped"; attempt++)
+            {
+                await groups.ReloadAsync("broadcast").ConfigureAwait(false);
+                rebuilt = await Q(Rows, null, 1).ConfigureAwait(false);
+                if (rebuilt != "Ann:answered,Bo:waiting,Cy:skipped") await Task.Delay(400).ConfigureAwait(false);
+            }
+            check(rebuilt == "Ann:answered,Bo:waiting,Cy:skipped", $"after forgetting the send, the card is rebuilt from the Bot Chats alone ('{rebuilt}')");
+            // The marker is a setting: off sends the text alone.
+            layout.Update(l => l with { Collab = l.Collab with { MarkBroadcast = false } });
+            await Q(Compose("Second note"), null, 1).ConfigureAwait(false);
+            await Task.Delay(300).ConfigureAwait(false);
+            await Q(SendClick(), null, 1).ConfigureAwait(false);
+            await Q(Rows, v => v.Split('|').Length == 2, 200).ConfigureAwait(false);
+            string plain;
+            lock (sends) plain = sends.Count == 4 ? sends[2].Text + "/" + sends[3].Text : $"{sends.Count} sends";
+            check(plain == "Second note/Second note", $"with the marker off each member gets the text alone ('{plain}')");
+        }
+        finally
+        {
+            layout.Update(l => l with { Collab = l.Collab with { MarkBroadcast = true } });
+            GroupsService.CheckSender = null;
+            GroupsService.CheckTranscripts = null;
+            File.Delete(file);
+            if (tabs.Tabs.FirstOrDefault(t => t.Group == "broadcast") is { } gone) tabs.Close(gone.Id);
+            if (before is { } back) tabs.Activate(back);
+            await Q("document.querySelector('.group-row[data-group=broadcast]') ? '' : 'gone'", v => v == "gone", 100).ConfigureAwait(false);
+        }
+    }
 
     public static async Task GroupPageAsync(WebContents page, string groupFile, string localAgent, RecordingSouls souls, Func<string, Func<string, bool>?, int, Task<string>> js, Action<bool, string> check)
     {

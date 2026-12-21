@@ -15,7 +15,7 @@ internal static class SelfCheck
     private const string LocalCards = "'.device-group:has(> .device-header[data-device=local]) .profile-card'";
 
     public static async Task<int> RunAsync(BrowserWindow window, GatewayService gateway, TabStore tabs, ShellLayoutStore layout, ChatHub hub, bool expectGateway, bool liveTurn = false, bool liveApproval = false, ChatWindows? windows = null,
-        GatewayPool? pool = null, Mercury.Core.Preview.PreviewPaneState? preview = null)
+        GatewayPool? pool = null, Mercury.Core.Preview.PreviewPaneState? preview = null, GroupsService? groups = null)
     {
         var page = window.WebContents;
         var failures = 0;
@@ -913,8 +913,8 @@ internal static class SelfCheck
                     })()
                     """, v => v.Length > 0, 100).ConfigureAwait(false);
                 var parts = view.Split('|');
-                Check(parts.Length == 6 && parts[0] == "Studio" && parts[1] == "acme/studio" && parts[2].EndsWith(";not connected in Mercury/true", StringComparison.Ordinal) && parts[3] == "true" && parts[4] == "oox" && parts[5] == "true",
-                    $"the group tab shows header, members (one not connected, its Open Bot Chat disabled), the board, a disabled All members option and an idle Send ('{view}')");
+                Check(parts.Length == 6 && parts[0] == "Studio" && parts[1] == "acme/studio" && parts[2].EndsWith(";not connected in Mercury/true", StringComparison.Ordinal) && parts[3] == "true" && parts[4] == "ooo" && parts[5] == "true",
+                    $"the group tab shows header, members (one not connected, its Open Bot Chat disabled), the board, a selectable All members option and an idle Send ('{view}')");
                 var pills = await Js("[...document.querySelectorAll('.tabpane.active [data-group-view=studio] .group-member')].map(m => [...m.querySelectorAll('.tag-pills .tag-pill')].map(p => p.textContent + '/' + p.dataset.cat).join('+')).join('|')", v => v.Length > 0, 100).ConfigureAwait(false);
                 Check(pills == "macos/os|windows/os", $"the members strip shows each member's tags as pills (old platforms lines read as tags) ('{pills}')");
                 if (Environment.GetEnvironmentVariable("MERCURY_CHECK_SHOTS") is { } stripShots) await SelfCheckConnections.ShotAsync(window, stripShots, "tags-members-strip.png").ConfigureAwait(false);
@@ -924,7 +924,7 @@ internal static class SelfCheck
                 await page.ExecuteJavaScriptAsync("""
                     (() => {
                       const v = document.querySelector('.tabpane.active [data-group-view=studio]');
-                      const to = v.querySelector('[data-group-to]'); to.value = 'scribe'; to.dispatchEvent(new Event('change', { bubbles: true }));
+                      const to = v.querySelector('[data-group-to]'); to.value = 'scribe@Nowhere'; to.dispatchEvent(new Event('change', { bubbles: true }));
                       const box = v.querySelector('[data-group-input]'); box.value = 'hello'; box.dispatchEvent(new Event('input', { bubbles: true }));
                     })()
                     """).ConfigureAwait(false);
@@ -1088,6 +1088,10 @@ internal static class SelfCheck
                 Check(lastOne == "true", "the last member can't be removed");
                 await page.ExecuteJavaScriptAsync("document.querySelector('.tabpane.active [data-action=settings-back]').click()").ConfigureAwait(false);
                 await SelfCheckCollab.PanelAsync(page, layout, tabs, groupsDir, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+                // All members runs last in this block: it adds and removes a group file, and the watcher's late reload of the
+                // folder would otherwise reset the Rules check of the steps above (they compare against the file as it was read).
+                if (groups is not null)
+                    await SelfCheckCollab.BroadcastAsync(window, groups, tabs, layout, groupsDir, localAgent, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
             }
             finally
             {

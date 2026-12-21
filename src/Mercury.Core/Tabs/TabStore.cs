@@ -62,8 +62,9 @@ public sealed class TabStore
     /// titled <paramref name="title"/> left on an older compression segment of that bot moves to it (Repointed, so the
     /// caller reloads its transcript); else a tab opens. The bot never ends with two Bot Chat tabs.
     /// </summary>
-    public (ChatTab Tab, bool Repointed) FrontBotChat(string gateway, string profile, SessionRef session, string title) => Mutate(() =>
+    public (ChatTab Tab, bool Repointed) FrontBotChat(string gateway, string profile, SessionRef session, string title, bool activate = true) => Mutate(() =>
     {
+        var previous = _activeId;
         bool Mine(ChatTab t) => t.Session is { } s && s.Gateway == gateway && s.Profile == profile;
         var exact = _tabs.Find(t => t.Session == session);
         var stale = _tabs.Where(t => t.Id != exact?.Id && Mine(t) && t.Title == title).ToList();
@@ -81,7 +82,8 @@ public sealed class TabStore
         var index = IndexOf(tab.Id);
         if (index >= 0) _tabs[index] = tab;
         else InsertAndActivate(tab);
-        _activeId = tab.Id;
+        // Not activating (an all-members send must stay on the group tab): the tab opens behind, the one in front stays.
+        _activeId = activate || previous is null || IndexOf(previous.Value) < 0 ? tab.Id : previous;
         return (tab, repointed);
     });
 

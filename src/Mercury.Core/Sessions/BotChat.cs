@@ -274,17 +274,17 @@ public sealed class BotChatClient(IGatewayRpc rpc, string gateway = GatewayRegis
 public sealed class BotChatOpener(BotChatClient client, TabStore tabs, Func<SessionRef, bool> tryFocusWindow, Func<Guid, Task> reload)
 {
     /// <summary>The tab now showing the bot's chat; null when its own window took the focus.</summary>
-    public async Task<ChatTab?> OpenAsync(string gateway, string profile, BotChatInfo? hint, CancellationToken ct = default)
+    public async Task<ChatTab?> OpenAsync(string gateway, string profile, BotChatInfo? hint, CancellationToken ct = default, bool activate = true)
     {
         // An open tab on the current tip needs no round-trip.
         if (hint?.OpenId is { } tip && tabs.FindBySession(new SessionRef(profile, tip, gateway)) is { } open && BotChat.IsTitle(open.Title))
         {
-            tabs.Activate(open.Id);
+            if (activate) tabs.Activate(open.Id);
             return open;
         }
         var chat = await client.EnsureAsync(profile, hint, ct).ConfigureAwait(false);
         if (tryFocusWindow(chat.Ref)) return null;
-        var (tab, repointed) = tabs.FrontBotChat(gateway, profile, chat.Ref, BotChat.Title);
+        var (tab, repointed) = tabs.FrontBotChat(gateway, profile, chat.Ref, BotChat.Title, activate);
         if (repointed) await reload(tab.Id).ConfigureAwait(false);
         return tab;
     }

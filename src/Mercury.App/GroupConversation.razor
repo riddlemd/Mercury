@@ -5,7 +5,14 @@
 <div class="group-timeline" data-timeline-count="@Items.Count">
   @foreach (var item in Items)
   {
-    var from = item.From < Members.Count ? Members[item.From] : null;
+    var from = item.From >= 0 && item.From < Members.Count ? Members[item.From] : null;
+    if (item.Broadcast is { } broadcast)
+    {
+      <article class="group-item group-item-broadcast" @key="Key(item)" data-from="you">
+        <BroadcastCardView Card="broadcast" Members="Members" OnOpen="OnOpen" />
+      </article>
+      continue;
+    }
     <article class="group-item" @key="Key(item)" data-from="@from?.Member.Profile">
       <div class="group-item-from">
         <span class="agent-orb al-orb" style="--orb: @(from?.Color ?? "var(--muted-foreground)"); --orb-size: 18px" aria-hidden="true">@from?.Initial</span>
@@ -49,7 +56,7 @@
     private IReadOnlyList<TimelineItem>? _items;
     private string _membersKey = "";
 
-    private static string Key(TimelineItem item) => $"{item.Source.Member}/{item.Source.MessageId}/{item.Letter?.ToolId}";
+    private static string Key(TimelineItem item) => item.Broadcast is { } card ? $"broadcast/{card.Id}" : $"{item.Source.Member}/{item.Source.MessageId}/{item.Letter?.ToolId}";
 
     private string Name(int member) => member < Members.Count ? Members[member].Member.Name : "?";
 

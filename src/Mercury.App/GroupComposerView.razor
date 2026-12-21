@@ -5,22 +5,23 @@
 @inject Mercury.Core.Tabs.TabStore Tabs
 
 @* Message one member: the text goes into that member's Bot Chat as the person's own message (the same send as typing there),
-   and the member answers there. "All members" is a later step and shows disabled. *@
+   and the member answers there. "All members" sends the same text to every online member's Bot Chat at once and draws one
+   broadcast card in the conversation; the group tab stays in front. *@
 <form class="group-composer" data-group-composer @onsubmit="SendAsync" @onsubmit:preventDefault>
   <label class="group-to">
     <span>Message</span>
-    <select data-group-to aria-label="Message to" @bind="_to">
-      @foreach (var view in Members)
+    <select data-group-to aria-label="Message to" @bind="To">
+      @foreach (var choice in GroupComposer.Choices(Members))
       {
-        <option value="@view.Member.Profile">@view.Member.Name@(view.Online ? "" : $" ({view.StateText})")</option>
+        <option value="@choice.Key" disabled="@(!choice.Enabled)">@choice.Label</option>
       }
-      <option value="" disabled>All members (soon)</option>
     </select>
   </label>
   <textarea data-group-input rows="2" placeholder="@Placeholder" aria-label="Message" @bind="_text" @bind:event="oninput"></textarea>
   <button class="btn primary" type="submit" data-group-send disabled="@(_sending || string.IsNullOrWhiteSpace(_text))">@(_sending ? "Sending…" : "Send")</button>
   @if (_problem is { } problem) { <p class="group-problem group-composer-problem" role="alert">@problem</p> }
-  @if (Chosen is { } chosen && GroupKey is { } groupKey && !Connections.MemberLinked(groupKey, chosen))
+  @if (_note is { } note) { <p class="muted group-composer-note" data-broadcast-note>@note</p> }
+  @if (!All && Chosen is { } chosen && GroupKey is { } groupKey && !Connections.MemberLinked(groupKey, chosen))
   {
     <p class="group-not-linked" data-not-linked>
       <button type="button" data-action="show-connections" title="@($"{chosen.Member.Machine} isn't linked to every other machine of the group: members there can't all message each other")"
@@ -37,6 +38,16 @@
     private string _text = "";
     private bool _sending;
     private string? _problem;
+    private string? _note;
+
+    private bool All => _to == GroupBroadcast.AllKey;
+
+    // The choice is kept per group tab for the session.
+    private string To
+    {
+        get => _to;
+        set { _to = value; _problem = _note = null; Groups.SetChoice(GroupTabId, value); }
+    }
 
     private string? GroupKey => Tabs.Find(GroupTabId)?.Group;
 
@@ -46,18 +57,33 @@
 
     public void Dispose() => Connections.Changed -= OnConnections;
 
-    private MemberView? Chosen => Members.FirstOrDefault(m => m.Member.Profile == _to) ?? Members.FirstOrDefault();
+    private MemberView? Chosen => Members.FirstOrDefault(m => GroupComposer.KeyOf(m) == _to) ?? Members.FirstOrDefault();
 
-    private string Placeholder => Chosen is { } m ? $"Message {m.Member.Name}" : "Message";
+    private string Placeholder => GroupComposer.Placeholder(_to, Members);
 
-    protected override void OnParametersSet()
-    {
-        if (Members.All(m => m.Member.Profile != _to)) _to = Members.FirstOrDefault()?.Member.Profile ?? "";
-    }
+    protected override void OnParametersSet() => _to = GroupComposer.Pick(Members, _to.Length > 0 ? _to : Groups.Choice(GroupTabId));
 
     private async Task SendAsync()
     {
         if (_sending) return;
+        if (All)
+        {
+            _problem = _note = null;
+            if (GroupKey is not { } key) { _problem = "This group tab has no group."; return; }
+            _sending = true;
+            try
+            {
+                var sent = await Groups.SendAllAsync(key, Members, _text, GroupTabId);
+                _problem = sent.Refusal;
+                if (sent.Record is { } record)
+                {
+                    _text = "";
+                    _note = record.Note(Members);
+                }
+            }
+            finally { _sending = false; }
+            return;
+        }
         _problem = GroupComposer.CannotSend(Chosen, _text);
         if (_problem is not null || Chosen is not { } member) return;
         _sending = true;

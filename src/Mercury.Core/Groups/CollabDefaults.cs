@@ -46,6 +46,9 @@ public sealed record CollabDefaults
     /// <summary>Restart a gateway when linking needs it, without the confirm's checkbox.</summary>
     public bool RestartAuto { get; init; }
 
+    /// <summary>A message to all members opens with a line naming the group, so each bot knows it went to everyone.</summary>
+    public bool MarkBroadcast { get; init; } = true;
+
     public string Template => string.IsNullOrWhiteSpace(RulesTemplate) ? GroupTemplates.DefaultRules : RulesTemplate;
 
     public bool LeaderIfFirst => Leader == LeaderPolicy.FirstMember;

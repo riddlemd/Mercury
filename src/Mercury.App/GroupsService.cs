@@ -13,6 +13,9 @@ namespace Mercury.App;
 /// <summary>Where to go on a group's page: its settings section (<c>settings</c>, <c>general</c>, <c>members</c>, <c>connections</c>, <c>rules</c>, <c>options</c>), with the Add member dialog or the Link machines confirm open.</summary>
 public sealed record GroupRequest(string Section, bool AddMember = false, bool Link = false);
 
+/// <summary>The outcome of a send to all members: why nothing was sent, or what was.</summary>
+public sealed record BroadcastResult(string? Refusal, BroadcastRecord? Record);
+
 /// <summary>A group as the panel and the group view draw it.</summary>
 public sealed record GroupState(GroupEntry Entry, IReadOnlyList<MemberView> Members, IReadOnlyList<TimelineItem> Timeline, bool Loading, string? Problem, DateTimeOffset? Newest)
 {
@@ -44,6 +47,9 @@ public sealed class GroupsService : IDisposable
     private readonly Dictionary<string, CancellationTokenSource> _pending = [];
     private readonly Dictionary<string, (IReadOnlyList<TimelineItem> Items, string? Problem, DateTimeOffset? Newest)> _loaded = [];
     private readonly HashSet<string> _loading = [];
+    private readonly Dictionary<string, IReadOnlyList<IReadOnlyList<ChatMessage>?>> _transcripts = [];
+    private readonly Dictionary<string, List<BroadcastRecord>> _broadcasts = [];
+    private readonly Dictionary<Guid, string> _choices = [];
     private readonly Dictionary<string, DateTimeOffset> _lastRead = [];
     private IReadOnlyList<GroupState> _groups = [];
     private string _folderSetting;
@@ -128,7 +134,7 @@ public sealed class GroupsService : IDisposable
                 var (items, problem, newest) = _loaded.TryGetValue(entry.Key, out var done) ? done : ([], null, null);
                 next.Add(new GroupState(entry, views, items, _loading.Contains(entry.Key), problem, newest));
             }
-            foreach (var gone in _signatures.Keys.Except(next.Select(g => g.Key)).ToList()) { _signatures.Remove(gone); _loaded.Remove(gone); }
+            foreach (var gone in _signatures.Keys.Except(next.Select(g => g.Key)).ToList()) { _signatures.Remove(gone); _loaded.Remove(gone); _transcripts.Remove(gone); _broadcasts.Remove(gone); }
             changed = _groups.Count != next.Count || _groups.Zip(next).Any(p => !SameState(p.First, p.Second));
             _groups = next;
         }
@@ -177,10 +183,10 @@ public sealed class GroupsService : IDisposable
         {
             var transcripts = await Task.WhenAll(state.Members.Select(ReadAsync)).ConfigureAwait(false);
             var group = state.Entry.Group!;
-            var aliases = state.Members.Select(m => (IReadOnlyList<string>)(m.AgentLabel is { Length: > 0 } label ? [label] : [])).ToList();
-            var items = GroupTimeline.Build(group.Members, [.. transcripts.Select(t => t.Messages)], aliases);
+            IReadOnlyList<IReadOnlyList<ChatMessage>?> messages = [.. transcripts.Select(t => t.Messages)];
+            var items = BuildTimeline(key, group, state.Members, messages);
             var problem = transcripts.Select(t => t.Problem).FirstOrDefault(p => p is not null);
-            lock (_lock) { _loaded[key] = (items, problem, items.Select(i => i.At).Max()); _lastRead[key] = DateTimeOffset.UtcNow; }
+            lock (_lock) { _transcripts[key] = messages; _loaded[key] = (items, problem, items.Select(i => i.At).Max()); _lastRead[key] = DateTimeOffset.UtcNow; }
         }
         finally
         {
@@ -189,8 +195,34 @@ public sealed class GroupsService : IDisposable
         }
     }
 
+    private IReadOnlyList<TimelineItem> BuildTimeline(string key, GroupFile group, IReadOnlyList<MemberView> members, IReadOnlyList<IReadOnlyList<ChatMessage>?> messages)
+    {
+        var aliases = members.Select(m => (IReadOnlyList<string>)(m.AgentLabel is { Length: > 0 } label ? [label] : [])).ToList();
+        List<BroadcastRecord> records;
+        lock (_lock) records = _broadcasts.TryGetValue(key, out var r) ? [.. r] : [];
+        return GroupTimeline.Build(group.Members, messages, aliases, group.Name, records);
+    }
+
+    // A send to all members changed (a member's copy went out or failed): redraw its card from what is already read.
+    private void RefreshTimeline(string key)
+    {
+        GroupState? state;
+        IReadOnlyList<IReadOnlyList<ChatMessage>?>? messages;
+        lock (_lock) { state = _groups.FirstOrDefault(g => g.Key == key); _transcripts.TryGetValue(key, out messages); }
+        if (state?.Entry.Group is not { } group) return;
+        messages ??= [.. group.Members.Select(_ => (IReadOnlyList<ChatMessage>?)null)];
+        var items = BuildTimeline(key, group, state.Members, messages);
+        lock (_lock)
+        {
+            var (_, problem, _) = _loaded.TryGetValue(key, out var done) ? done : ([], null, null);
+            _loaded[key] = (items, problem, items.Select(i => i.At).Max());
+        }
+        Rebuild();
+    }
+
     private async Task<(IReadOnlyList<ChatMessage>? Messages, string? Problem)> ReadAsync(MemberView view)
     {
+        if (CheckTranscripts is { } fake) return (await fake(view).ConfigureAwait(false), null);
         if (view.HostId is not { } hostId || view.ProfileName is not { } profile || view.BotChat?.OpenId is not { } chat) return (null, null);
         if (_pool.Find(hostId)?.Service?.Channel is not { } channel) return (null, null);
         try { return (await BotChatTranscript.ReadAsync(channel, profile, chat, TranscriptPages).ConfigureAwait(false), null); }
@@ -202,22 +234,31 @@ public sealed class GroupsService : IDisposable
 
     /// <summary>Opens the member's Bot Chat in its tab (it is created on that machine when the agent has none yet).
     /// Null when the chat is in a window of its own and that window came forward; the tab otherwise.</summary>
-    public async Task<ChatTab?> OpenBotChatAsync(MemberView view, CancellationToken ct = default)
+    public async Task<ChatTab?> OpenBotChatAsync(MemberView view, CancellationToken ct = default, bool activate = true)
     {
         if (view.HostId is not { } hostId || view.ProfileName is not { } profile || _pool.Find(hostId)?.Chats is not { BotChats: { } client } chats)
             throw new BotChatException($"{view.Member.Name} isn't connected.");
         var opener = new BotChatOpener(client, _tabs, _windows.TryFocus, _hub.ReloadAsync);
-        return await opener.OpenAsync(hostId, profile, chats.Catalog?.Find(profile)?.Profile.BotChat, ct).ConfigureAwait(false);
+        return await opener.OpenAsync(hostId, profile, chats.Catalog?.Find(profile)?.Profile.BotChat, ct, activate).ConfigureAwait(false);
     }
 
     /// <summary>Sends <paramref name="text"/> into the member's Bot Chat as the person's own message (the same send as typing
     /// there). Returns why it wasn't sent, or null. The chat's tab comes forward for an instant; <paramref name="backTo"/> is shown again.</summary>
     public async Task<string?> SendAsync(MemberView view, string text, Guid? backTo)
     {
+        try { return await DeliverAsync(view, text, activate: true).ConfigureAwait(false); }
+        finally
+        {
+            if (backTo is { } id) _tabs.Activate(id);
+        }
+    }
+
+    private async Task<string?> DeliverAsync(MemberView view, string text, bool activate)
+    {
         if (GroupComposer.CannotSend(view, text) is { } why) return why;
         try
         {
-            var tab = await OpenBotChatAsync(view).ConfigureAwait(false);
+            var tab = await OpenBotChatAsync(view, activate: activate).ConfigureAwait(false);
             if (tab is null) return $"{view.Member.Name}'s Bot Chat is open in its own window: send from there.";
             var session = _hub.Get(tab.Id);
             if (session is null) return $"{view.HostLabel} isn't connected.";
@@ -229,6 +270,56 @@ public sealed class GroupsService : IDisposable
         catch (Exception e) when (e is BotChatException or GatewayRpcException or GatewayDisconnectedException or TimeoutException)
         {
             return e.Message;
+        }
+    }
+
+    // ---- all members (rules in docs/collab-groups.md § Composer) ----
+
+    /// <summary>The self-check's recording send for all members: never reaches a Bot Chat. Null sends through each member's own chat.</summary>
+    internal static Func<MemberView, string, Task<string?>>? CheckSender { get; set; }
+
+    /// <summary>The self-check's stand-in for reading a member's Bot Chat (what a member's chat holds, with its replies). Null reads the gateway.</summary>
+    internal static Func<MemberView, Task<IReadOnlyList<ChatMessage>?>>? CheckTranscripts { get; set; }
+
+    /// <summary>Self-check only: forgets this run's sends, so the cards come from the Bot Chats alone (what a restart leaves).</summary>
+    internal void ForgetBroadcasts(string groupKey) { lock (_lock) _broadcasts.Remove(groupKey); }
+
+    /// <summary>What the person picked in a group tab's composer, kept for the session.</summary>
+    public string? Choice(Guid groupTab) { lock (_lock) return _choices.GetValueOrDefault(groupTab); }
+
+    public void SetChoice(Guid groupTab, string key) { lock (_lock) _choices[groupTab] = key; }
+
+    /// <summary>The records of this run's sends to all members, newest last.</summary>
+    public IReadOnlyList<BroadcastRecord> Broadcasts(string groupKey) { lock (_lock) return _broadcasts.TryGetValue(groupKey, out var r) ? [.. r] : []; }
+
+    private void Put(string key, BroadcastRecord record)
+    {
+        lock (_lock)
+        {
+            var list = _broadcasts.TryGetValue(key, out var l) ? l : _broadcasts[key] = [];
+            var at = list.FindIndex(r => r.Id == record.Id);
+            if (at >= 0) list[at] = record; else list.Add(record);
+            if (list.Count > 30) list.RemoveAt(0);
+        }
+    }
+
+    /// <summary>
+    /// Sends <paramref name="text"/> to every online member's Bot Chat at once (each is the one-member send: the person's own
+    /// message in that chat), skipping the others, and puts one broadcast card in the group's conversation. The group tab stays in
+    /// front: no member's chat comes forward.
+    /// </summary>
+    public async Task<BroadcastResult> SendAllAsync(string groupKey, IReadOnlyList<MemberView> members, string text, Guid? backTo)
+    {
+        if (GroupBroadcast.CannotSend(members, text) is { } why) return new BroadcastResult(why, null);
+        var name = Find(groupKey)?.Entry.Group?.Name ?? groupKey;
+        Func<MemberView, string, Task<string?>> sender = CheckSender ?? ((view, sent) => DeliverAsync(view, sent, activate: false));
+        try
+        {
+            var record = await GroupBroadcast.SendAsync(name, members, text, Defaults.MarkBroadcast, sender, DateTimeOffset.Now, r => { Put(groupKey, r); RefreshTimeline(groupKey); }).ConfigureAwait(false);
+            Put(groupKey, record);
+            RefreshTimeline(groupKey);
+            ScheduleReload(groupKey);
+            return new BroadcastResult(null, record);
         }
         finally
         {

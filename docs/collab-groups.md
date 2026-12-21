@@ -145,11 +145,46 @@ agent of that profile shows *no agent … on …*.
   A send and its arrival are one item, pointing at both chats. Messages to or from anyone who isn't a member, and your own
   messages, are left out, and no chat but the members' Bot Chats is ever read. Each card links to the Bot Chat (and message)
   it came from. Only the newest ~480 rows of each Bot Chat are read, and again when a member's Bot Chat moves (at most every
-  8 seconds): an exchange older than that isn't listed.
+  8 seconds): an exchange older than that isn't listed. Your own messages to one member stay out; only your sends to
+  **All members** appear (as a broadcast card, below).
 * **Composer**: pick a member, type, Send (Enter; Shift+Enter for a new line). The text goes into that member's Bot Chat as
   your own message, exactly as if you had typed it there, and the bot answers there. The member's chat comes forward for
-  an instant and the group tab returns. A member that isn't online refuses with the reason; nothing is sent.
-  *Broadcast to every member is a later step:* the selector shows **All members** disabled.
+  an instant and the group tab returns. A member that isn't online refuses with the reason; nothing is sent. The list starts
+  on the first member and remembers the last choice per group tab for the session.
+* **All members** (last in the list, placeholder *Message all members*): the same text goes, at the same time, into the Bot
+  Chat of every **online** member, through the same one-member send (no new transport). The group tab stays in front: no
+  member's chat comes forward (its tab may open behind). Members that are offline, not connected or missing their agent are
+  **skipped and named** under the composer ("Not sent to Far Member (not connected in Mercury)."); a member whose send
+  fails is named too. When no member is online, Send refuses with a reason and nothing is sent.
+  * *Marker* (Settings › Collab Groups › Messages to members › **Mark messages sent to all members**, default on): each copy
+    opens with `[To all members of <group>]` on its own line, so the bot knows everyone got it. Off sends the text alone.
+
+### Broadcast card
+
+Each send to All members is one card in the Conversation ("You to all members", time, "N of M answered"): the text
+(clamped, Show all) and a row per member, with one status each:
+
+| Status | Meaning |
+|---|---|
+| Sending… | that member's send is still going |
+| Waiting for answer | the message is in the member's Bot Chat (or sent, not yet read back) and no final reply yet |
+| Answered | the member's final reply, first ~3 lines with **Show all** |
+| Skipped | not online when sent, with the reason |
+| Failed | the send failed, with the error |
+
+A row with a message links to that member's Bot Chat at that message (**Bot Chat ↗**; the chat only while the message isn't
+read back yet).
+
+How a row finds its message and answer (Core `BroadcastCards`, pure): the user message in the member's Bot Chat whose text
+(with the marker, whitespace squashed) equals what was sent, timestamped no earlier than the send (2 minutes of clock
+slack); its answer is the member's **last reply text before your next message** (a reply still streaming is not an answer).
+
+*After a restart* nothing is remembered but the Bot Chats, so cards are rebuilt from them: a message that opens with
+`[To all members of <group>]` is a broadcast (even if only one member was online; members without a copy show Skipped, "no
+copy in its Bot Chat"), and so is the **same text in two or more members' chats within 2 minutes** (marker messages: 15
+minutes, since a busy bot queues the prompt). A single unmarked message to one member is never a broadcast. With the marker
+off and only one member online, the send can't be told from a one-member message after a restart. Like the rest of the
+conversation, only the newest ~480 rows of each Bot Chat are read.
 
 ## Adding and removing members
 

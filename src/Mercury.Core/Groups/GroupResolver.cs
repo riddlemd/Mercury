@@ -89,6 +89,26 @@ public static class GroupComposer
         if (string.IsNullOrWhiteSpace(text)) return "Write a message first.";
         return member.Online ? null : $"{member.Member.Name}: {member.StateText}.";
     }
+
+    /// <summary>The key a member goes by in the composer's list (a profile can be a member on two machines).</summary>
+    public static string KeyOf(MemberView member) => $"{member.Member.Profile}@{member.Member.Machine}";
+
+    /// <summary>The composer's list: each member, then All members (always selectable; sending still refuses when nobody is online).</summary>
+    public static IReadOnlyList<ComposerChoice> Choices(IReadOnlyList<MemberView> members) =>
+    [
+        .. members.Select(m => new ComposerChoice(KeyOf(m), m.Member.Name + (m.Online ? "" : $" ({m.StateText})"), true)),
+        new ComposerChoice(GroupBroadcast.AllKey, "All members", true),
+    ];
+
+    /// <summary>The remembered choice when it is still on the list, else the first member.</summary>
+    public static string Pick(IReadOnlyList<MemberView> members, string? remembered) =>
+        remembered == GroupBroadcast.AllKey || (remembered is not null && members.Any(m => KeyOf(m) == remembered))
+            ? remembered
+            : members.Count > 0 ? KeyOf(members[0]) : "";
+
+    public static string Placeholder(string choice, IReadOnlyList<MemberView> members) =>
+        choice == GroupBroadcast.AllKey ? "Message all members"
+        : members.FirstOrDefault(m => KeyOf(m) == choice) is { } m ? $"Message {m.Member.Name}" : "Message";
 }
 
 /// <summary>

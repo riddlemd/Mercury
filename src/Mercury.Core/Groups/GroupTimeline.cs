@@ -15,6 +15,9 @@ public sealed record TimelineSource(int Member, string MessageId);
 public sealed record TimelineItem(DateTimeOffset? At, int From, IReadOnlyList<int> To, string Text, ToolPart? Letter, TimelineSource Source)
 {
     public TimelineSource? Delivered { get; init; }
+
+    /// <summary>Set on the person's send to all members (<see cref="From"/> is -1: the person); its card.</summary>
+    public BroadcastCard? Broadcast { get; init; }
 }
 
 /// <summary>Reads a Bot Chat's latest messages through the gateway's transcript, as the chat view does, without opening the chat.</summary>
@@ -43,7 +46,7 @@ public static class BotChatTranscript
 /// <summary>
 /// The conversation between a group's members, merged from each member's Bot Chat: what a member sent another with
 /// <c>message_agent</c> and what arrived as "Message from …" from another member. Only the exchanges between members
-/// count; messages to or from anyone else, and the person's own messages, are left out.
+/// count; messages to or from anyone else, and the person's own messages, are left out (except a send to all members, drawn as a broadcast card).
 /// </summary>
 public static class GroupTimeline
 {
@@ -51,7 +54,7 @@ public static class GroupTimeline
     /// <param name="transcripts">Each member's Bot Chat messages (null: not loaded).</param>
     /// <param name="aliases">Extra names each member answers to (its agent's display name).</param>
     public static IReadOnlyList<TimelineItem> Build(IReadOnlyList<GroupMember> members, IReadOnlyList<IReadOnlyList<ChatMessage>?> transcripts,
-        IReadOnlyList<IReadOnlyList<string>>? aliases = null)
+        IReadOnlyList<IReadOnlyList<string>>? aliases = null, string? groupName = null, IReadOnlyList<BroadcastRecord>? broadcasts = null)
     {
         int Find(int except, params string?[] names)
         {
@@ -107,6 +110,13 @@ public static class GroupTimeline
             var index = items.IndexOf(sent[match]);
             if (items[index].Delivered is null) items[index] = items[index] with { Delivered = arrival.Source };
         }
+        // The person's own sends to all members: the one kind of the person's messages the conversation keeps.
+        if (groupName is not null)
+            foreach (var card in BroadcastCards.Build(groupName, transcripts, broadcasts ?? []))
+            {
+                var link = card.Rows.FirstOrDefault(r => r.Link is not null)?.Link ?? new TimelineSource(0, "");
+                items.Add(new TimelineItem(card.At, -1, [.. card.Rows.Select(r => r.Member)], card.Text, null, link) { Broadcast = card });
+            }
         return [.. items.OrderBy(i => i.At ?? DateTimeOffset.MinValue)];
     }
 

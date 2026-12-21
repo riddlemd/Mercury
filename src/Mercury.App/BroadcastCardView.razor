@@ -1,0 +1,82 @@
+@using Mercury.Core.Groups
+@* One send to all members, as the person made it: what was said and a row per member (Sending…, Waiting for answer, Answered
+   with the member's reply, Skipped with why, Failed with the error). Each row links to that member's Bot Chat at the message. *@
+<div class="agent-letter group-broadcast" data-broadcast-card data-broadcast-id="@Card.Id" style="--orb: var(--primary)">
+  <div class="al-head">
+    <span class="al-to">You to <b>all members</b></span>
+    <time class="al-time" datetime="@Card.At.ToString("o")" title="@MessageTime.Tooltip(Card.At, DateTimeOffset.Now)">· @MessageTime.Label(Card.At, DateTimeOffset.Now)</time>
+    <span class="al-chip @(Answered == Asked && Asked > 0 ? "ok" : "work")" data-broadcast-tally><span class="al-dot"></span>@Answered of @Asked answered</span>
+  </div>
+  <div class="al-body">
+    <div class="al-text markdown @(Long(Card.Text) && !_all ? "clamp" : "")" data-broadcast-text>@((MarkupString)MarkdownRenderer.ToHtml(Card.Text))</div>
+    @if (Long(Card.Text))
+    {
+      <button class="al-more" type="button" @onclick="() => _all = !_all">@(_all ? "Show less" : "Show all")</button>
+    }
+  </div>
+  <ul class="gb-rows">
+    @foreach (var row in Card.Rows)
+    {
+      var who = row.Member < Members.Count ? Members[row.Member] : null;
+      <li class="gb-row" @key="row.Member" data-member="@who?.Member.Name" data-status="@row.Status.ToString().ToLowerInvariant()">
+        <div class="gb-line">
+          <span class="agent-orb al-orb" style="--orb: @(who?.Color ?? "var(--muted-foreground)"); --orb-size: 18px" aria-hidden="true">@who?.Initial</span>
+          <b class="gb-name">@(who?.Member.Name ?? "?")</b>
+          <span class="al-chip @Chip(row.Status)" data-row-status><span class="al-dot"></span>@Label(row.Status)</span>
+          @if (row.Detail is { Length: > 0 } detail) { <span class="muted gb-detail" title="@detail">@detail</span> }
+          @if (row.Link is { } link)
+          {
+            <button class="group-source" type="button" data-source="@link.Member" title="Open in @(who?.Member.Name)'s Bot Chat@(link.MessageId.Length > 0 ? " at this message" : "")" @onclick="() => OnOpen.InvokeAsync(link)">Bot Chat ↗</button>
+          }
+        </div>
+        @if (row.Answer is { } answer)
+        {
+          var open = _open.Contains(row.Member);
+          <div class="gb-answer" data-answer>
+            <div class="al-text markdown @(Long(answer) && !open ? "clamp3" : "")">@((MarkupString)MarkdownRenderer.ToHtml(answer))</div>
+            @if (Long(answer))
+            {
+              <button class="al-more" type="button" data-action="answer-more" @onclick="() => Toggle(row.Member)">@(open ? "Show less" : "Show all")</button>
+            }
+          </div>
+        }
+      </li>
+    }
+  </ul>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public BroadcastCard Card { get; set; } = null!;
+    [Parameter, EditorRequired] public IReadOnlyList<MemberView> Members { get; set; } = [];
+    [Parameter] public EventCallback<TimelineSource> OnOpen { get; set; }
+
+    private bool _all;
+    private readonly HashSet<int> _open = [];
+
+    private int Asked => Card.Rows.Count(r => r.Status != BroadcastStatus.Skipped);
+
+    private int Answered => Card.Rows.Count(r => r.Status == BroadcastStatus.Answered);
+
+    // Past about three lines of words (or three line breaks) a reply is cut with Show all.
+    private static bool Long(string text) => text.Length > 240 || text.Count(c => c == '\n') >= 3;
+
+    private void Toggle(int member) { if (!_open.Add(member)) _open.Remove(member); }
+
+    private static string Label(BroadcastStatus s) => s switch
+    {
+        BroadcastStatus.Sending => "Sending…",
+        BroadcastStatus.Waiting => "Waiting for answer",
+        BroadcastStatus.Answered => "Answered",
+        BroadcastStatus.Skipped => "Skipped",
+        _ => "Failed",
+    };
+
+    private static string Chip(BroadcastStatus s) => s switch
+    {
+        BroadcastStatus.Sending => "work",
+        BroadcastStatus.Waiting => "q",
+        BroadcastStatus.Answered => "ok",
+        BroadcastStatus.Failed => "fail",
+        _ => "",
+    };
+}
