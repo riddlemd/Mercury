@@ -108,6 +108,10 @@
     {
       <SubagentStrip Items="_liveSubagents" Session="_session!" />
     }
+    @if (_processes.Count > 0)
+    {
+      <BackgroundProcessStrip Items="_processes" Session="_session!" />
+    }
     <TurnActivityView Activity="_activity" Started="_activityStarted" Model="@_session?.Model" />
     @if (_session?.Error is { } error && _session.State == ChatLoadState.Ready)
     {
@@ -263,6 +267,7 @@
     private IReadOnlyList<QueuedPrompt> _queued = [];
     private IReadOnlyList<ComposerAttachment> _files = [];
     private IReadOnlyList<SubagentState> _liveSubagents = [];
+    private IReadOnlyList<BackgroundProcess> _processes = [];
     private string? _attachProblem;
     private string _initialDraft = "";
     private bool _dirty = true;
@@ -320,6 +325,7 @@
         _queued = _session.Queued;
         _files = _session.DraftAttachments;
         _liveSubagents = [.. _session.Subagents.Where(s => s.Live)];
+        _processes = _session.BackgroundProcesses;
         _hiddenCount = Math.Max(0, _messages.Count - _window);
     }
 

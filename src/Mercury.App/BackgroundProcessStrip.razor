@@ -1,0 +1,133 @@
+@implements IDisposable
+@* A chat's background processes (terminal with background=true), pinned above the composer like the reference client's
+   status stack. A row shows the process's short id, its command's first line, a live elapsed time and its state; clicking
+   it opens the output tail. Kill asks first, inline, drawn like a permission prompt. A finished row leaves by itself. *@
+@if (Items.Count > 0)
+{
+  <div class="process-strip" data-process-strip>
+    <button class="subagent-head" aria-expanded="@(_open ? "true" : "false")" @onclick="() => _open = !_open">
+      @if (Items.Any(p => p.State == BackgroundProcessState.Running))
+      {
+        <span class="tool-status spin"></span>
+      }
+      <span>@Summary</span>
+      <svg class="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+    </button>
+    @if (_open)
+    {
+      <div class="subagent-list">
+        @foreach (var item in Items)
+        {
+          <div class="subagent-item process-item @(item.Id == _selected ? "selected" : "")" data-process="@item.Id" data-state="@item.State.ToString().ToLowerInvariant()" @key="item.Id">
+            <button class="subagent-line" title="@item.Title" aria-expanded="@(item.Id == _selected ? "true" : "false")" @onclick="() => Select(item.Id)">
+              <span class="process-id" title="@item.Id">@item.ShortId</span>
+              <span class="subagent-text"><span class="subagent-goal">@item.Title</span></span>
+              @if (item.State == BackgroundProcessState.Running)
+              {
+                <span class="tool-status spin"></span>
+                <Elapsed Since="item.StartedAt" />
+              }
+              else
+              {
+                <span class="process-exit @(item.Failed ? "failed" : "")" data-exit="@item.ExitCode">@(item.ExitCode is { } code ? $"exited {code}" : "exited")</span>
+                @if (item.Ran is { } ran)
+                {
+                  <span class="elapsed">@Elapsed.Format(ran)</span>
+                }
+              }
+            </button>
+            @if (item.Id == _selected)
+            {
+              <div class="subagent-controls">
+                @if (item.State == BackgroundProcessState.Running)
+                {
+                  @if (_confirm == item.Id)
+                  {
+                    <div class="pc-confirm process-confirm" role="alertdialog" aria-label="Kill this process">
+                      <p class="pc-confirm-title">Kill @item.ShortId?</p>
+                      <p class="pc-confirm-text">This stops the process now. Anything it was doing is cut off.</p>
+                      <div class="pc-actions">
+                        <button class="pc-btn text" data-choice="keep-process" @onclick="() => _confirm = null">Cancel</button>
+                        <button class="pc-btn danger" data-choice="kill-process" disabled="@_busy" @onclick="() => Kill(item.Id)">Kill</button>
+                      </div>
+                    </div>
+                  }
+                  else
+                  {
+                    <button class="ghost-button danger" data-action="kill-process" @onclick="() => _confirm = item.Id">Kill</button>
+                  }
+                }
+                @if (_note is { } note)
+                {
+                  <span class="subagent-note">@note</span>
+                }
+              </div>
+              <div class="subagent-tail">
+                <div class="subagent-tail-head">Output <span class="muted">· Showing the latest 4,000 characters</span></div>
+                @if (item.Output.Length > 0)
+                {
+                  <pre class="subagent-tail-text" @ref="_box">@item.Output</pre>
+                }
+                else
+                {
+                  <div class="muted subagent-tail-empty">No output yet</div>
+                }
+              </div>
+            }
+          </div>
+        }
+      </div>
+    }
+  </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<BackgroundProcess> Items { get; set; } = [];
+    [Parameter, EditorRequired] public ChatSession Session { get; set; } = null!;
+
+    [Inject] private IJSRuntime JS { get; set; } = null!;
+
+    private bool _open = true;
+    private string? _selected, _confirm, _note;
+    private bool _busy;
+    private ElementReference _box;
+    private string? _lastOutput;
+    private Timer? _timer;
+
+    private string Summary
+    {
+        get
+        {
+            var running = Items.Count(p => p.State == BackgroundProcessState.Running);
+            var shown = running > 0 ? running : Items.Count;
+            return $"{shown} background {(shown == 1 ? "process" : "processes")} {(running > 0 ? "running" : "finished")}";
+        }
+    }
+
+    // An open row reads the tail every 2 s (the session's own poll is 5 s); it stops with the row.
+    private void Select(string id)
+    {
+        _selected = _selected == id ? null : id;
+        (_confirm, _note) = (null, null);
+        _timer?.Dispose();
+        _timer = _selected is null ? null : new Timer(_ => _ = Session.RefreshProcessesAsync(), null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
+    }
+
+    private async Task Kill(string id)
+    {
+        _busy = true;
+        _note = await Session.KillProcessAsync(id);
+        (_busy, _confirm) = (false, null);
+        if (_note is null) _selected = null;
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        // New output keeps the box at its end, as a terminal would.
+        var output = Items.FirstOrDefault(p => p.Id == _selected)?.Output;
+        if (output is { Length: > 0 } && output != _lastOutput) _ = JS.InvokeVoidAsync("mercury.scrollToEnd", _box).AsTask();
+        _lastOutput = output;
+    }
+
+    public void Dispose() => _timer?.Dispose();
+}

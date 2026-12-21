@@ -160,6 +160,51 @@ internal static class SelfCheck
         tabs.Activate(first);
         await Js($"document.querySelector('.tabpane.active')?.dataset.tab", v => v == first.ToString()).ConfigureAwait(false);
 
+        // Background processes: a seeded running process shows as a row above the composer with a live elapsed time, opens to
+        // its output and asks before a kill, then flips to exited with its code when the list says it ended.
+        var procTab = tabs.NewChat(tabs.Tabs[0].Profile);
+        await Js($"document.querySelector('.tabpane.active')?.dataset.tab", v => v == procTab.Id.ToString()).ConfigureAwait(false);
+        if (hub.Get(procTab.Id) is { } procChat)
+        {
+            procChat.ApplySyntheticProcesses((JsonArray)JsonNode.Parse("""[{"session_id":"proc_a38aa0808bba","command":"npm run dev -- --port 4000\nsecond line","status":"running","uptime_seconds":75,"output_tail":"ready on :4000\nGET / 200"}]""")!);
+            var running = await Js("""
+                (() => {
+                  const row = document.querySelector('.tabpane.active [data-process][data-state=running]');
+                  if (!row) return '';
+                  const t = s => row.querySelector(s)?.textContent.trim() ?? '';
+                  return [t('.process-id'), t('.subagent-goal'), t('.elapsed')].join('|');
+                })()
+                """, v => v.Length > 0).ConfigureAwait(false);
+            Check(running.StartsWith("proc_a38…|npm run dev -- --port 4000|1m ", StringComparison.Ordinal), $"a running background process shows its short id, first command line and elapsed time ('{running}')");
+            var ticked = await Js("""
+                new Promise(done => setTimeout(() => done(document.querySelector('.tabpane.active [data-process] .elapsed')?.textContent.trim() ?? ''), 2300))
+                """, v => v.Length > 0).ConfigureAwait(false);
+            Check(ticked != running.Split('|')[2], $"the elapsed time counts up while it runs ('{running.Split('|')[2]}' -> '{ticked}')");
+            await page.ExecuteJavaScriptAsync("document.querySelector('.tabpane.active [data-process] .subagent-line').click()").ConfigureAwait(false);
+            var tail = await Js("document.querySelector('.tabpane.active [data-process] .subagent-tail-text')?.textContent ?? ''", v => v.Length > 0).ConfigureAwait(false);
+            Check(tail == "ready on :4000\nGET / 200", $"opening the row shows the output tail ('{tail}')");
+            await page.ExecuteJavaScriptAsync("document.querySelector('.tabpane.active [data-action=kill-process]').click()").ConfigureAwait(false);
+            var asked = await Js("document.querySelector('.tabpane.active .process-confirm .pc-confirm-title')?.textContent ?? ''", v => v.Length > 0).ConfigureAwait(false);
+            Check(asked == "Kill proc_a38…?", $"Kill asks first, inline ('{asked}')");
+            if (Environment.GetEnvironmentVariable("MERCURY_CAPTURE_DIR") is { Length: > 0 } procDir)
+            {
+                var shot = await window.CapturePageAsync().ConfigureAwait(false);
+                await File.WriteAllBytesAsync(Path.Combine(procDir, "background-processes.png"), shot.ToPng(2.0)).ConfigureAwait(false);
+            }
+            await page.ExecuteJavaScriptAsync("document.querySelector('.tabpane.active [data-choice=keep-process]').click()").ConfigureAwait(false);
+            var kept = await Js("document.querySelector('.tabpane.active .process-confirm') ? '' : 'closed'", v => v == "closed").ConfigureAwait(false);
+            Check(kept == "closed", "Cancel keeps the process and closes the question");
+            procChat.ApplySyntheticProcesses((JsonArray)JsonNode.Parse("""[{"session_id":"proc_a38aa0808bba","command":"npm run dev","status":"exited","exit_code":3,"uptime_seconds":80,"output_tail":"crashed"}]""")!);
+            var exited = await Js("document.querySelector('.tabpane.active [data-process][data-state=exited] .process-exit.failed')?.textContent ?? ''", v => v.Length > 0).ConfigureAwait(false);
+            Check(exited == "exited 3", $"the row flips to exited with its code ('{exited}')");
+            var cleared = await Js("document.querySelector('.tabpane.active [data-process]') ? '' : 'gone'", v => v == "gone", tries: 400).ConfigureAwait(false);
+            Check(cleared == "gone", "a finished row clears by itself after its linger");
+        }
+        else Check(false, "the background-process check found its new chat's session");
+        tabs.Close(procTab.Id);
+        tabs.Activate(first);
+        await Js($"document.querySelector('.tabpane.active')?.dataset.tab", v => v == first.ToString()).ConfigureAwait(false);
+
         // The preview pane: a page opened in it runs in a sandboxed frame that can't reach this page, the pane's width
         // follows its grip and is recorded, opening it leaves the transcript alone, and tabs still switch fast beside it.
         if (preview is not null)

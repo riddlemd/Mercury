@@ -58,6 +58,135 @@ public sealed partial class ChatSession
     /// their bytes sent; a remote one gets every file's bytes.</summary>
     public bool GatewayReadsLocalFiles { get; init; }
 
+    public TimeSpan ProcessPollInterval { get; init; } = TimeSpan.FromSeconds(5);
+
+    private readonly BackgroundProcessTracker _processes = new();
+    private Timer? _processPoll, _processExpiry;
+    private int _processReading;
+    private bool _processAgain;
+
+    /// <summary>The chat's background processes (<c>terminal(background=true)</c>): running ones, and finished ones until
+    /// they linger out. Copies, safe to read while snapshots arrive.</summary>
+    public IReadOnlyList<BackgroundProcess> BackgroundProcesses { get { lock (_lock) return _processes.Visible(); } }
+
+    /// <summary>Reads this chat's process list from the gateway (<c>process.list</c>, over the chat's own connection).
+    /// Overlapping calls coalesce into one follow-up read, so answers never apply out of order.</summary>
+    public async Task RefreshProcessesAsync()
+    {
+        if (Interlocked.Exchange(ref _processReading, 1) == 1) { _processAgain = true; return; }
+        try
+        {
+            do
+            {
+                _processAgain = false;
+                await ReadProcessesOnceAsync().ConfigureAwait(false);
+            } while (_processAgain);
+        }
+        finally { Interlocked.Exchange(ref _processReading, 0); }
+    }
+
+    private async Task ReadProcessesOnceAsync()
+    {
+        if (RuntimeId is not { } id) return;
+        JsonNode? answer;
+        try
+        {
+            answer = await _rpc.RequestAsync("process.list", Scoped(new JsonObject { ["session_id"] = id }), TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+        }
+        catch (GatewayRpcException)
+        {
+            // The gateway refused (the runtime is gone): polling it again would only repeat the refusal.
+            lock (_lock) { _processPoll?.Dispose(); _processPoll = null; }
+            return;
+        }
+        catch (Exception e) when (e is GatewayDisconnectedException or GatewayConnectException or TimeoutException)
+        {
+            return;
+        }
+        bool changed;
+        lock (_lock)
+        {
+            changed = _processes.Reconcile(answer?["processes"] as JsonArray);
+            ArmProcessTimersLocked();
+        }
+        if (changed) Changed?.Invoke(true);
+    }
+
+    /// <summary>Kills one process (<c>process.kill</c>, scoped to this chat) and drops its row once the gateway confirms.
+    /// Null on success, else the line to show.</summary>
+    public async Task<string?> KillProcessAsync(string processId)
+    {
+        if (RuntimeId is not { } id) return "Not connected to this chat.";
+        try
+        {
+            await _rpc.RequestAsync("process.kill", Scoped(new JsonObject { ["process_id"] = processId, ["session_id"] = id })).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
+        {
+            return e.Message;
+        }
+        lock (_lock) { _processes.Dismiss(processId); ArmProcessTimersLocked(); }
+        Changed?.Invoke(true);
+        return null;
+    }
+
+    /// <summary>Self-check seam: takes in a <c>process.list</c> answer as if the gateway had sent it, for a chat that has no
+    /// session to ask (the gateway won't run a background process on demand). Never used by the app itself.</summary>
+    public void ApplySyntheticProcesses(JsonArray list)
+    {
+        lock (_lock) { _processes.Reconcile(list); ArmProcessTimersLocked(); }
+        Changed?.Invoke(true);
+    }
+
+    // The poll runs only while a process runs; a second timer repaints when a finished row lingers out.
+    private void ArmProcessTimersLocked()
+    {
+        if (_processes.AnyRunning) _processPoll ??= new Timer(_ => _ = RefreshProcessesAsync(), null, ProcessPollInterval, ProcessPollInterval);
+        else { _processPoll?.Dispose(); _processPoll = null; }
+        _processExpiry?.Dispose();
+        _processExpiry = _processes.NextExpiry() is { } left
+            ? new Timer(_ => ExpireProcesses(), null, left + TimeSpan.FromMilliseconds(50), Timeout.InfiniteTimeSpan)
+            : null;
+    }
+
+    private void ExpireProcesses()
+    {
+        lock (_lock)
+        {
+            _processes.Visible();
+            ArmProcessTimersLocked();
+        }
+        Changed?.Invoke(true);
+    }
+
+    private void StopProcessTimers()
+    {
+        lock (_lock)
+        {
+            _processPoll?.Dispose();
+            _processExpiry?.Dispose();
+            _processPoll = _processExpiry = null;
+        }
+    }
+
+    // The same moments the reference client re-reads the list: a tool that can spawn or end a process, a process notice, a turn's end.
+    private bool MayAffectProcessesLocked(GatewayEvent e)
+    {
+        switch (e.Type)
+        {
+            case "message.complete":
+                return true;
+            case "status.update":
+                return Str(e.Payload as JsonObject, "kind") == "process";
+            case "tool.complete":
+                var p = e.Payload as JsonObject;
+                var name = Str(p, "name") ?? (Str(p, "tool_id") is { } toolId && FindToolLocked(toolId) is var (_, tool) ? tool.Name : null);
+                return name is "terminal" or "process" or "process_manage" or "delegate_task" or "tool_call";
+            default:
+                return false;
+        }
+    }
+
     /// <summary>Files waiting in this chat's composer, in the order added. They go with the next message.</summary>
     public IReadOnlyList<ComposerAttachment> DraftAttachments
     {
@@ -303,6 +432,7 @@ public sealed partial class ChatSession
             _ = RefreshBusyModeAsync();
             _ = RefreshContextEstimateAsync();
             _ = RefreshSubagentsAsync();
+            _ = RefreshProcessesAsync();
             // A chat whose agent isn't loaded reports no effort until a turn runs: show the agent's default meanwhile.
             if (Effort is null) _ = LoadDefaultEffortAsync();
         }
@@ -1200,6 +1330,7 @@ public sealed partial class ChatSession
     /// <summary>The tab closed: drop this subscription, leaving the session alive on the gateway (no end reason).</summary>
     public async Task DetachAsync()
     {
+        StopProcessTimers();
         string? runtime, subscription;
         lock (_lock) (runtime, subscription) = (RuntimeId, SubscriptionId);
         if (runtime is null || subscription is null) return;
@@ -1252,6 +1383,7 @@ public sealed partial class ChatSession
         if (Mercury.Core.Preview.PreviewGatewayEvents.IsPreviewEvent(e.Type)) _previewEvents.Add(e);
         if (e.Type == "session.updated" && Long(e.Payload?["revision"]) is { } rev && rev > Revision) Revision = rev;
         var change = _reducer.Apply(e);
+        if (MayAffectProcessesLocked(e)) _ = Task.Run(RefreshProcessesAsync);
         StartInboundMergeLocked(e);
         if (e.Type.StartsWith("subagent.", StringComparison.Ordinal) && ApplySubagentLocked(e.Type, e.Payload as JsonObject)) change = TurnChange.Structure;
         if (routeMoved && change == TurnChange.None) change = TurnChange.Text;

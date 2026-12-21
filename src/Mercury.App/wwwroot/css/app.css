@@ -1760,3 +1760,12 @@ span.group-repo { color: var(--muted-foreground); }
 .group-title-row h2 { margin-right: auto; }
 .group-title-row .group-gear { margin-left: 0; }
 .group-gear svg { stroke-linejoin: round; }
+
+/* ---- Background processes strip (above the composer, beside the subagent strip) ---- */
+.process-strip { max-width: var(--chat-max); margin: 0 auto 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); font-size: 13px; }
+.process-id { flex: none; padding: 0 6px; border-radius: 9px; background: var(--muted); color: var(--muted-foreground); font: 11px/16px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.process-item .subagent-goal { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.process-exit { flex: none; color: var(--muted-foreground); font-size: 12px; }
+.process-exit.failed { color: var(--destructive); }
+.process-item .subagent-line .elapsed { margin-left: 2px; }
+.process-confirm { flex-basis: 100%; }
