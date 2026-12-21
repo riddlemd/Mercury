@@ -328,6 +328,8 @@ internal static class SelfCheck
             var orb = await Js($"(() => {{ const t = document.querySelector('.tab[data-tab=\"{ownedTab}\"]'); const o = t?.querySelector('.tab-face'); return o ? o.textContent + '|' + t.title : ''; }})()", v => v.Length > 0).ConfigureAwait(false);
             var expectInitial = owned.Label.Length > 0 ? char.ToUpperInvariant(owned.Label[0]).ToString() : "?";
             Check(orb == $"{expectInitial}|Owner check — {owned.Label}", $"an ordinary chat tab of a non-default local agent shows its orb and 'title — agent' tooltip ('{orb}')");
+            var footerOrder = await Js("(() => { const m = document.querySelector('.footer-item.machine'); const n = m?.querySelector('.machine-name'), o = m?.querySelector('.footer-owner'); return n && o ? String(!!(n.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_FOLLOWING)) : ''; })()", v => v.Length > 0).ConfigureAwait(false);
+            Check(footerOrder == "true", $"the footer names the machine first, then the chat's agent ('{footerOrder}')");
             tabs.Close(ownedTab);
         }
         else Check(true, "no non-default local agent here: the owner orb check is skipped");
