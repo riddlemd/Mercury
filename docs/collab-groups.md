@@ -468,7 +468,7 @@ old hash, so its stale text is never mistaken for its bot's edit; a member with 
 `BoardMerge.Merge` is pure and tested. The rules pushed to a store group's members end with one line per member:
 ``Your board is `<group.md path on your machine>` (on your own machine). Edit only your own section there (`### <name>`)…``.
 
-**Sync.** Every 15 s (and ~1.5 s after a machine connects) Mercury lists `<home>/mercury/groups` on every connected machine,
+**Sync.** Every 2 minutes (and ~1.5 s after a machine connects) Mercury lists `<home>/mercury/groups` on every connected machine,
 stats each `group.md`/`meta.json` and reads text only when a stamp moved. Copies are unioned by id: a group on three
 machines is listed once. Settings › Collab Groups › Group store shows each machine as `store ok · N groups`, `no store yet`,
 `offline` or the error.

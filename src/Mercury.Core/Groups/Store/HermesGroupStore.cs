@@ -114,7 +114,7 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
     // ---- reading: discovery, resolution, upkeep ----
 
     /// <summary>Reads every machine's store (a stat per file; text only when a stamp moved), resolves each group, folds bots'
-    /// board edits into the home and brings stale mirrors up to date. The sync loop runs this every ~15 s.</summary>
+    /// board edits into the home and brings stale mirrors up to date. The sync loop runs this every ~2 min.</summary>
     public async Task RefreshAsync(CancellationToken ct = default)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);

@@ -26,7 +26,7 @@ public sealed class GroupStoreService : IDisposable
     private bool _applyingSettings;
 
     /// <summary>How often the store is read again.</summary>
-    public static TimeSpan Interval { get; set; } = TimeSpan.FromSeconds(15);
+    public static TimeSpan Interval { get; set; } = TimeSpan.FromMinutes(2);
 
     /// <summary>The self-check's machines (in memory); null uses the connected machines.</summary>
     internal static Func<IReadOnlyList<StoreMachine>>? CheckMachines { get; set; }
