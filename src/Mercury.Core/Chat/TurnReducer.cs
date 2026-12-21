@@ -27,6 +27,10 @@ public sealed class TurnReducer(List<ChatMessage> messages)
     /// <summary>A turn is streaming: the composer shows Stop and the panel shows Working.</summary>
     public bool TurnLive { get; private set; }
 
+    /// <summary>The latest turn start confirmed none of this view's own prompts: someone else's message began it, and
+    /// its stored user row has not been shown.</summary>
+    public bool UnpromptedStart { get; private set; }
+
     /// <summary>
     /// Drops the bubbles from <paramref name="index"/> on: an edit or retry rewound them on the gateway. The gateway
     /// rewinds only an idle chat, so no turn is live after it, whatever end this view has yet to hear.
@@ -64,7 +68,7 @@ public sealed class TurnReducer(List<ChatMessage> messages)
                     messages.Add(NoticeMessage($"notice-{turnId ?? Guid.NewGuid().ToString("N")}", kind!, meta, text, null, DateTimeOffset.Now));
                     AgentDelivery.Attach(messages);
                 }
-                else if (kind != GatewayNotice.Hidden) ConfirmPrompt();
+                UnpromptedStart = !GatewayNotice.IsNotice(kind) && kind != GatewayNotice.Hidden && !ConfirmPrompt();
                 _turnId = turnId;
                 _segment = -1;
                 _segmentEnd = 0;
@@ -242,7 +246,7 @@ public sealed class TurnReducer(List<ChatMessage> messages)
         return turn;
     }
 
-    private void ConfirmPrompt()
+    private bool ConfirmPrompt()
     {
         for (var i = messages.Count - 1; i >= 0; i--)
         {
@@ -250,10 +254,11 @@ public sealed class TurnReducer(List<ChatMessage> messages)
             {
                 prompt.Unconfirmed = false;
                 prompt.Touch();
-                return;
+                return true;
             }
-            if (messages[i].Role == ChatRole.User) return;
+            if (messages[i].Role == ChatRole.User) return false;
         }
+        return false;
     }
 
     private TurnChange ApplyDelta(JsonObject? p)

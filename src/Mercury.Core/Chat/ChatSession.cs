@@ -1252,6 +1252,7 @@ public sealed partial class ChatSession
         if (Mercury.Core.Preview.PreviewGatewayEvents.IsPreviewEvent(e.Type)) _previewEvents.Add(e);
         if (e.Type == "session.updated" && Long(e.Payload?["revision"]) is { } rev && rev > Revision) Revision = rev;
         var change = _reducer.Apply(e);
+        StartInboundMergeLocked(e);
         if (e.Type.StartsWith("subagent.", StringComparison.Ordinal) && ApplySubagentLocked(e.Type, e.Payload as JsonObject)) change = TurnChange.Structure;
         if (routeMoved && change == TurnChange.None) change = TurnChange.Text;
         if (e.Type == "message.complete" && !_reducer.TurnLive)
@@ -1579,6 +1580,91 @@ public sealed partial class ChatSession
             if (Long(result?["execution_generation"]) is { } gen && gen > ExecutionGeneration) ExecutionGeneration = gen;
         }
         return result;
+    }
+
+    // The gateway stores an inbound agent message as a user row but streams no event for it, so a turn this view did not
+    // start reads the transcript once and merges the missing user rows in front of the turn's live bubble.
+    private string? _inboundTurn;
+    private ChatMessage? _inboundBubble;
+    private bool _inboundFound, _inboundBackstopped, _inboundReading, _inboundAgain;
+
+    private void StartInboundMergeLocked(GatewayEvent e)
+    {
+        if (e.Type == "message.start" && _reducer.UnpromptedStart)
+        {
+            var turn = Str(e.Payload as JsonObject, "turn_id");
+            // A replayed start for the turn already merged must not read again.
+            if (turn is not null && turn == _inboundTurn) return;
+            _inboundTurn = turn;
+            _inboundBubble = _messages.LastOrDefault(m => m is { Role: ChatRole.Assistant, Pending: true });
+            _inboundFound = _inboundBackstopped = false;
+            _ = Task.Run(MergeStoredUserRowsAsync);
+        }
+        else if (e.Type == "message.complete" && _inboundBubble is not null && !_inboundFound && !_inboundBackstopped)
+        {
+            // The start-time read failed or saw nothing yet: one more read once the turn has ended.
+            _inboundBackstopped = true;
+            _ = Task.Run(MergeStoredUserRowsAsync);
+        }
+    }
+
+    private async Task MergeStoredUserRowsAsync()
+    {
+        lock (_lock)
+        {
+            // Overlapping reads collapse: the running one goes round again instead of a second one starting.
+            if (_inboundReading) { _inboundAgain = true; return; }
+            _inboundReading = true;
+        }
+        try
+        {
+            while (true)
+            {
+                lock (_lock) _inboundAgain = false;
+                try
+                {
+                    var (rows, _) = await ReadPageAsync(null).ConfigureAwait(false);
+                    int added;
+                    lock (_lock)
+                    {
+                        added = MergeUserRowsLocked(TranscriptBuilder.Build(rows));
+                        if (added > 0) _inboundFound = true;
+                    }
+                    // A read that adds nothing repaints nothing.
+                    if (added > 0) Changed?.Invoke(true);
+                }
+                catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
+                {
+                    // The completion backstop reads again.
+                }
+                lock (_lock) if (!_inboundAgain) return;
+            }
+        }
+        finally
+        {
+            lock (_lock) _inboundReading = false;
+        }
+    }
+
+    // Stored user rows newer than anything shown and not already on screen go in before the turn's live bubble. A sent
+    // prompt shown without a row id is matched by its text and takes the stored id.
+    private int MergeUserRowsLocked(List<ChatMessage> stored)
+    {
+        var newest = _messages.Max(m => m.RowId) ?? long.MinValue;
+        var missing = new List<ChatMessage>();
+        foreach (var row in stored.Where(m => m is { Role: ChatRole.User, Notice: null }))
+        {
+            if (row.RowId <= newest) continue;
+            var sent = _messages.FirstOrDefault(m => m is { Role: ChatRole.User, RowId: null, Command: null } && m.PlainText.Trim() == row.PlainText.Trim());
+            if (sent is not null) { sent.RowId = row.RowId; continue; }
+            missing.Add(row);
+        }
+        if (missing.Count == 0) return 0;
+        TranscriptBuilder.MakeIdsUnique(missing, _messages);
+        var at = _inboundBubble is null ? -1 : _messages.IndexOf(_inboundBubble);
+        _messages.InsertRange(at < 0 ? _messages.Count : at, missing);
+        AgentDelivery.Attach(_messages);
+        return missing.Count;
     }
 
     // The newest page again, replacing what was loaded: after a compaction the old rows are no longer the history.
