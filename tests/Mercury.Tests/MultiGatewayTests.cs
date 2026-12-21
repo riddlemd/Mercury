@@ -347,6 +347,32 @@ public class MultiGatewayHubTests
     }
 
     [Fact]
+    public async Task Given_an_open_chat_When_only_a_background_process_runs_Then_the_panel_lists_it_as_working_until_it_exits()
+    {
+        // Given
+        var tabs = new TabStore();
+        var (local, _) = Gateway();
+        await local.ConnectAsync();
+        using var hub = new ChatHub(local, tabs);
+        var tab = tabs.OpenSession(new SessionRef("default", "parent"), "p");
+        var session = hub.Get(tab.Id)!;
+        var raised = 0;
+        hub.SubagentsChanged += () => raised++;
+        static JsonArray Proc(string status) =>
+            (JsonArray)JsonNode.Parse($$"""[{"session_id":"proc_aaaaaaaaaaaa","command":"sleep 60","status":"{{status}}","exit_code":0,"uptime_seconds":5}]""")!;
+
+        // When
+        session.ApplySyntheticProcesses(Proc("running"));
+        var whileRunning = hub.WithSubagentsWorking().Contains(new SessionRef("default", "parent"));
+        session.ApplySyntheticProcesses(Proc("exited"));
+
+        // Then
+        Assert.True(whileRunning);
+        Assert.Empty(hub.WithSubagentsWorking());
+        Assert.Equal(2, raised);
+    }
+
+    [Fact]
     public async Task Given_a_chat_whose_turn_is_over_When_a_child_starts_and_finishes_Then_it_reads_busy_until_the_child_is_done()
     {
         // Given

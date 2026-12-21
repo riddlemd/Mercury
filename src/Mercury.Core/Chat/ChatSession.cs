@@ -977,8 +977,17 @@ public sealed partial class ChatSession
         get { lock (_lock) return _subagents.All.Any(s => s.Live); }
     }
 
-    /// <summary>The chat is doing something: its own turn, or a child it delegated.</summary>
-    public bool Busy => TurnLive || SubagentsWorking;
+    /// <summary>The chat is doing something: its own turn, a child it delegated, or a background process it started.</summary>
+    public bool Busy => TurnLive || SubagentsWorking || ProcessesRunning;
+
+    /// <summary>A background process this chat started is still running; like a child, it outlives the turn.</summary>
+    public bool ProcessesRunning
+    {
+        get { lock (_lock) return _processes.AnyRunning; }
+    }
+
+    /// <summary>Work that outlives the turn: a child or a background process. The chats panel reads it as working.</summary>
+    public bool OffTurnWorking => SubagentsWorking || ProcessesRunning;
 
     // A child the parent stream reports. A new one belongs to the delegate_task call running now (spawn events follow
     // its tool.start); the call's bubble is touched so its card paints the change.

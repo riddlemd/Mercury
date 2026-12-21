@@ -154,24 +154,24 @@ public sealed class ChatHub : IDisposable
 
     private readonly ConcurrentDictionary<Guid, bool> _subagentsWorking = new();
 
-    /// <summary>Raised when an open chat's children start or all finish: the chats panel shows such a chat as working
-    /// though its own turn is over (the gateway's live list knows only turns).</summary>
+    /// <summary>Raised when an open chat's off-turn work (children, background processes) starts or all finishes: the chats
+    /// panel shows such a chat as working though its own turn is over (the gateway's live list knows only turns).</summary>
     public event Action? SubagentsChanged;
 
     private void NoteSubagents(Guid tabId, ChatSession session)
     {
-        var working = session.SubagentsWorking;
+        var working = session.OffTurnWorking;
         if (_subagentsWorking.TryGetValue(tabId, out var was) && was == working) return;
         _subagentsWorking[tabId] = working;
         SubagentsChanged?.Invoke();
     }
 
-    /// <summary>The open chats with a child still working.</summary>
+    /// <summary>The open chats with a child or a background process still working.</summary>
     public IReadOnlySet<SessionRef> WithSubagentsWorking()
     {
         var refs = new HashSet<SessionRef>();
         foreach (var (tabId, entry) in _byTab)
-            if (entry.Session.SubagentsWorking && FindTab(tabId) is var (_, tab) && tab.Session is { } s) refs.Add(s);
+            if (entry.Session.OffTurnWorking && FindTab(tabId) is var (_, tab) && tab.Session is { } s) refs.Add(s);
         return refs;
     }
 

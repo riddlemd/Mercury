@@ -7,7 +7,7 @@
 }
 else if (_live)
 {
-  <span class="tab-working" title="@(_ownTurn ? "Working" : "Subagents working")" aria-label="@(_ownTurn ? "Working" : "Subagents working")"></span>
+  <span class="tab-working" title="@WorkingLabel" aria-label="@WorkingLabel"></span>
 }
 else if (Color is not null)
 {
@@ -24,6 +24,8 @@ else if (Color is not null)
     private bool _live;
     private bool _ownTurn;
     private bool _needsYou;
+
+    private string WorkingLabel => _ownTurn ? "Working" : _session?.SubagentsWorking == true ? "Subagents working" : "Background process running";
 
     protected override void OnInitialized()
     {

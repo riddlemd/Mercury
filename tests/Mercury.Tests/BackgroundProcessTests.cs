@@ -761,4 +761,20 @@ public class BackgroundProcessSessionTests
         Assert.Equal("Not connected to this chat.", note);
         Assert.Empty(rpc.Calls);
     }
+
+    [Fact]
+    public void Given_a_chat_with_no_turn_When_a_background_process_runs_and_then_exits_Then_it_reads_busy_only_while_it_runs()
+    {
+        // Given
+        var session = new ChatSession(new FakeRpc(), "default", "s1", true) { ProcessPollInterval = TimeSpan.FromHours(1) };
+
+        // When
+        session.ApplySyntheticProcesses((JsonArray)JsonNode.Parse(Listed)!["processes"]!.DeepClone());
+        var whileRunning = (session.Busy, session.ProcessesRunning, session.TurnLive);
+        session.ApplySyntheticProcesses((JsonArray)JsonNode.Parse(Done)!["processes"]!.DeepClone());
+
+        // Then
+        Assert.Equal((true, true, false), whileRunning);
+        Assert.Equal((false, false), (session.Busy, session.ProcessesRunning));
+    }
 }
