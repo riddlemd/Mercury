@@ -89,7 +89,7 @@
     private ModelRoutesModel? _routes;
     private (string Provider, string Model)? _pendingModel, _pendingAux;
     private bool _confirmDelete, _deleting;
-    private string _rename = "", _skillFilter = "", _pluginFilter = "";
+    private string _rename = "", _renameId = "", _skillFilter = "", _pluginFilter = "";
     private int _vaultVersion;
     private string? _jumpPanel;
 
@@ -103,13 +103,15 @@
 
     private AgentsClient? Client => Host.Chats?.Agents;
     private bool Online => Host.Service?.State == GatewayState.Connected && Client is not null;
-    private string CurrentName => Agent.IsDefault ? Agent.DisplayName ?? "" : Agent.Name;
+    // The display name: the default agent's display_name, any other agent's appearance title (free text; blank shows the id).
+    private string CurrentName => Agent.IsDefault ? Agent.DisplayName ?? "" : Agent.BotTitle ?? "";
 
     protected override void OnInitialized()
     {
         Nav.Changed += OnNav;
         _rows.Changed += OnRows;
         _rename = CurrentName;
+        _renameId = Agent.Name;
         // Opened from the chats panel's agent menu at an area ("Edit instructions…"): show it, then bring its panel up.
         if (Nav.TakePendingArea() is { } jump)
         {
@@ -235,8 +237,12 @@
         return row.Key switch
         {
             "agent-name" => @<span class="setting-inline">
-                <input @key="Rev(row.Key)" id="agent-rename" class="setting-text-input" value="@_rename" data-committed="@CurrentName" aria-label="@(Agent.IsDefault ? "Display name" : "Name")"
-                       @oninput="e => _rename = Agent.IsDefault ? Text(e) ?? string.Empty : AgentNames.Slug(Text(e) ?? string.Empty)" @onchange="_ => Rename()" />
+                <input @key="Rev(row.Key)" id="agent-rename" class="setting-text-input" value="@_rename" data-committed="@CurrentName" aria-label="Display name"
+                       placeholder="@(Agent.IsDefault ? "Hermes" : Agent.Name)" @oninput="e => _rename = Text(e) ?? string.Empty" @onchange="_ => Rename()" />
+              </span>,
+            "agent-id" => Agent.IsDefault ? @<span class="muted setting-value">default</span> : @<span class="setting-inline">
+                <input @key="Rev(row.Key)" id="agent-reid" class="setting-text-input" value="@_renameId" data-committed="@Agent.Name" aria-label="Agent id"
+                       @oninput="e => _renameId = AgentNames.Slug(Text(e) ?? string.Empty)" @onchange="_ => RenameId()" />
               </span>,
             "agent-color" => @<div class="swatches">
                 @foreach (var color in AgentSummaries.Colors)
@@ -619,13 +625,27 @@
         if (next == CurrentName) return;
         _ = Save("agent-name", async c =>
         {
-            if (!Agent.IsDefault && AgentNames.Problem(next) is { } problem) throw new SettingInputException(problem);
+            // The default agent's display name lives in its profile; every other agent's in its appearance, so the id never changes.
+            if (Agent.IsDefault) await c.RenameAsync(Agent.Name, next);
+            else await c.SetTitleAsync(Agent.Name, next);
+            await OnChanged.InvokeAsync();
+            _ = Host.Chats!.ReloadAgentsAsync();
+        }, () => _rename = CurrentName);
+    }
+
+    private void RenameId()
+    {
+        var next = _renameId.Trim();
+        if (Agent.IsDefault || next == Agent.Name) return;
+        _ = Save("agent-id", async c =>
+        {
+            if (AgentNames.Problem(next) is { } problem) throw new SettingInputException(problem);
             await c.RenameAsync(Agent.Name, next);
             await OnChanged.InvokeAsync();
             _ = Host.Chats!.ReloadAgentsAsync();
             // The page follows the agent to its new id.
-            if (!Agent.IsDefault) Nav.Go(AgentsView.Of(Host.Id, next));
-        }, () => _rename = CurrentName);
+            Nav.Go(AgentsView.Of(Host.Id, next));
+        }, () => _renameId = Agent.Name);
     }
 
     private async Task DeleteAsync()

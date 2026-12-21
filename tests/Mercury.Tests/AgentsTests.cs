@@ -456,6 +456,39 @@ public class AgentsClientTests
     }
 
     [Fact]
+    public async Task Given_an_appearance_When_the_display_name_is_set_Then_only_the_title_changes_at_its_revision()
+    {
+        // Given
+        var (client, _, rpc) = Make();
+        rpc.Answer = (m, _) => m == "profiles.list"
+            ? JsonNode.Parse("""{"profiles":[{"name":"coder","ui_meta":{"hermes-bots":{"title":"Coder","color":"#000","chat":"x"}},"ui_meta_revisions":{"hermes-bots":2}}]}""")
+            : JsonNode.Parse("""{"ok":true,"applied":{}}""");
+
+        // When
+        await client.SetTitleAsync("coder", "  Coder (Mac) #1 ");
+
+        // Then
+        Assert.Equal("""{"name":"coder","ui_meta":{"hermes-bots":{"title":"Coder (Mac) #1","color":"#000"}},"ui_meta_expected_revisions":{"hermes-bots":2}}""", rpc.Calls[^1].Params);
+        Assert.DoesNotContain(rpc.Calls, c => c.Method == "profiles.rename");
+    }
+
+    [Fact]
+    public async Task Given_an_appearance_with_a_title_When_the_display_name_is_cleared_Then_the_title_is_removed()
+    {
+        // Given
+        var (client, _, rpc) = Make();
+        rpc.Answer = (m, _) => m == "profiles.list"
+            ? JsonNode.Parse("""{"profiles":[{"name":"coder","ui_meta":{"hermes-bots":{"title":"Coder","color":"#000"}},"ui_meta_revisions":{"hermes-bots":2}}]}""")
+            : JsonNode.Parse("""{"ok":true,"applied":{}}""");
+
+        // When
+        await client.SetTitleAsync("coder", "   ");
+
+        // Then
+        Assert.Equal("""{"name":"coder","ui_meta":{"hermes-bots":{"color":"#000"}},"ui_meta_expected_revisions":{"hermes-bots":2}}""", rpc.Calls[^1].Params);
+    }
+
+    [Fact]
     public async Task Given_a_revision_conflict_When_the_color_is_set_Then_it_rereads_and_retries_then_gives_up_after_three()
     {
         // Given

@@ -329,7 +329,19 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
 
     /// <summary>Sets the agent's color in its shared appearance (<c>ui_meta['hermes-bots']</c>), as the reference client
     /// does: read the current block and its revision, merge, write with that revision, retry on a conflict.</summary>
-    public async Task SetColorAsync(string name, string color, CancellationToken ct = default)
+    public Task SetColorAsync(string name, string color, CancellationToken ct = default) =>
+        SetAppearanceAsync(name, meta => { meta["color"] = color; meta["custom"] = true; }, ct);
+
+    /// <summary>Sets the agent's display name (the appearance's <c>title</c>, any text), leaving its profile id alone; blank
+    /// removes it, so the id shows again.</summary>
+    public Task SetTitleAsync(string name, string title, CancellationToken ct = default) =>
+        SetAppearanceAsync(name, meta =>
+        {
+            if (string.IsNullOrWhiteSpace(title)) meta.Remove("title");
+            else meta["title"] = title.Trim();
+        }, ct);
+
+    private async Task SetAppearanceAsync(string name, Action<JsonObject> apply, CancellationToken ct)
     {
         for (var attempt = 0; attempt < 3; attempt++)
         {
@@ -339,8 +351,7 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
             var meta = (row["ui_meta"]?["hermes-bots"] as JsonObject)?.DeepClone() as JsonObject ?? [];
             // Chat, image and pet ride their own assets and are never written back through the metadata.
             foreach (var key in new[] { "chat", "image", "pet" }) meta.Remove(key);
-            meta["color"] = color;
-            meta["custom"] = true;
+            apply(meta);
             var revision = JsonNumber.Long(row["ui_meta_revisions"]?["hermes-bots"]) ?? 0;
             var result = await rpc.RequestAsync("profiles.configure", new JsonObject
             {

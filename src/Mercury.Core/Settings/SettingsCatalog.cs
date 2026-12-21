@@ -165,7 +165,8 @@ public static class AgentSettingsCatalog
         [
             new("identity", "Name & color", "swatch",
             [
-                new("agent-name", "Name", "Renaming updates the agent's folder and any wrapper scripts.", Keywords: "rename id display"),
+                new("agent-name", "Name", "What the agent is called across the app. Any text; blank shows its id.", Keywords: "rename display title"),
+                new("agent-id", "ID", "The agent's folder and command name (lowercase letters, digits, - and _). Changing it renames the folder and any wrapper scripts.", Keywords: "rename id folder alias profile"),
                 new("agent-color", "Color", "The colour of its orb across the app.", Keywords: "colour appearance orb"),
             ]),
             new("instructions", "Instructions", "doc",
