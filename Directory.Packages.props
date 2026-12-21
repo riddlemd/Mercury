@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
-    <RiftwayVersion>0.1.0-preview.3</RiftwayVersion>
+    <RiftwayVersion>0.1.0-preview.4</RiftwayVersion>
     <!-- Riftway.Blazor pulls Components.WebView 10.0.0, whose Extensions.Validation has GHSA-rqwp-67g9-2w53. -->
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
