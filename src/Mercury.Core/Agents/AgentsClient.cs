@@ -15,6 +15,17 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
     // A remote has one credential for every agent; here each agent's routes need a ticket for its own home.
     private string? Home(string profile) => local && _homes.TryGetValue(profile, out var home) ? home : null;
 
+    // Callers outside the agent pages (group rules push, add member) reach a soul before anything listed the agents,
+    // and a default-home ticket for another profile is refused with profile_scope_mismatch.
+    private async Task<string?> HomeAsync(string profile, CancellationToken ct)
+    {
+        if (!local) return null;
+        bool known;
+        lock (_homes) known = _homes.ContainsKey(profile);
+        if (!known) await ListAsync(ct).ConfigureAwait(false);
+        lock (_homes) return Home(profile);
+    }
+
     private static string Q(string profile) => $"profile={Uri.EscapeDataString(profile)}";
 
     private static string P(string name) => Uri.EscapeDataString(name);
@@ -60,12 +71,12 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
 
     public async Task<(string Content, bool Exists)> GetSoulAsync(string name, CancellationToken ct = default)
     {
-        var body = (await http.GetAsync($"/api/profiles/{P(name)}/soul", Home(name), ct: ct).ConfigureAwait(false)).Body;
+        var body = (await http.GetAsync($"/api/profiles/{P(name)}/soul", await HomeAsync(name, ct).ConfigureAwait(false), ct: ct).ConfigureAwait(false)).Body;
         return (body?["content"]?.ToString() ?? "", body?["exists"] is JsonValue e && e.GetValueKind() == System.Text.Json.JsonValueKind.True);
     }
 
-    public Task SaveSoulAsync(string name, string content, CancellationToken ct = default) =>
-        http.SendAsync(HttpMethod.Put, $"/api/profiles/{P(name)}/soul", new JsonObject { ["content"] = content }, Home(name), ct);
+    public async Task SaveSoulAsync(string name, string content, CancellationToken ct = default) =>
+        await http.SendAsync(HttpMethod.Put, $"/api/profiles/{P(name)}/soul", new JsonObject { ["content"] = content }, await HomeAsync(name, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
 
     /// <summary>The agent page's fields from one read of the agent's config (the record itself, which holds secrets, is
     /// dropped after parsing).</summary>

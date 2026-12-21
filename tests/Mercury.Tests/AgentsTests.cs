@@ -249,6 +249,45 @@ public class AgentsClientTests
     }
 
     [Fact]
+    public async Task Given_this_device_and_agents_never_listed_When_an_agents_instructions_are_read_Then_the_ticket_is_for_its_home()
+    {
+        // Given
+        var (client, rest, _) = Make(local: true);
+
+        // When
+        await client.GetSoulAsync("coder");
+
+        // Then
+        Assert.Equal(("GET", "/api/profiles/coder/soul", "/h/profiles/coder"), (rest.Calls[^1].Method, rest.Calls[^1].Path, rest.Calls[^1].Home));
+    }
+
+    [Fact]
+    public async Task Given_this_device_and_agents_never_listed_When_an_agents_instructions_are_saved_Then_the_ticket_is_for_its_home()
+    {
+        // Given
+        var (client, rest, _) = Make(local: true);
+
+        // When
+        await client.SaveSoulAsync("coder", "text");
+
+        // Then
+        Assert.Equal(("PUT", "/api/profiles/coder/soul", "/h/profiles/coder"), (rest.Calls[^1].Method, rest.Calls[^1].Path, rest.Calls[^1].Home));
+    }
+
+    [Fact]
+    public async Task Given_a_remote_When_an_agents_instructions_are_saved_Then_agents_are_not_listed_and_no_home_is_sent()
+    {
+        // Given
+        var (client, rest, _) = Make(local: false);
+
+        // When
+        await client.SaveSoulAsync("coder", "text");
+
+        // Then
+        Assert.Equal([("PUT", "/api/profiles/coder/soul", (string?)null)], rest.Calls.Select(c => (c.Method, c.Path, c.Home)));
+    }
+
+    [Fact]
     public async Task Given_a_remote_When_an_agents_settings_are_read_Then_no_home_is_sent()
     {
         // Given
@@ -326,6 +365,7 @@ public class AgentsClientTests
     {
         // Given
         var (client, rest, _) = Make();
+        await client.ListAsync();
 
         // When
         await client.RenameAsync("coder", "builder");
@@ -345,7 +385,7 @@ public class AgentsClientTests
             "PUT /api/tools/toolsets/web%20search?profile=coder {\"enabled\":true,\"profile\":\"coder\"}",
             "POST /api/cron/jobs/j1/pause?profile=coder {}",
             "DELETE /api/cron/jobs/j1?profile=coder ",
-        ], rest.Calls.Select(c => $"{c.Method} {c.Path} {c.Body}"));
+        ], rest.Calls.Skip(1).Select(c => $"{c.Method} {c.Path} {c.Body}"));
     }
 
     [Fact]
