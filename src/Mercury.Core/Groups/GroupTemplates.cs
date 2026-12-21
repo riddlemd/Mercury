@@ -17,7 +17,9 @@ public static class GroupTemplates
         ## How to work together
         - Ask the member whose tags cover it directly for anything you can't run yourself: a test run, a repro, a fix that needs their OS, architecture or hardware, a review. Never do work that needs another member's tags yourself, and never offer to.
         - Reach a member with `message_agent`, target = their `reach` value in this file's front matter. If that target isn't reachable yet (no peer link to that machine), say so in your reply to the user; don't route around it through another bot.
-        - One request per message: what changed (commit/branch), numbered steps, the check to run and the result to expect, what to send back.
+        - One request per message: what changed (commit/branch), numbered steps, the check to run and the result to expect, what to send back, and where to send it (your own `reach`).
+        - When a member asks you for work, send the result back to them with `message_agent` (target = their `reach`) as soon as you finish, however long it took. Your answer in your own chat does not reach them: a long job outlasts their wait, and the reply stays with you.
+        - Keep your Board section below current: update it when you start, finish or get blocked.
         - Shared work lands in {repo}; refer to commits and branches, never local paths.
         """;
 
