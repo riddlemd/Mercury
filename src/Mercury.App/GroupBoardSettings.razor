@@ -32,17 +32,14 @@
         <div class="setting-text"><span class="setting-label">Check every</span><span class="setting-note">Minutes between checks (1 to 1440). A quiet check costs no model tokens.</span></div>
         <div class="setting-control board-field"><span class="board-every"><input class="setting-text-input narrow @(Errors.Every is null ? "" : "invalid")" data-field="board-every" inputmode="numeric" aria-label="Check every (minutes)" @bind="_every" @bind:event="oninput" /><span class="muted">min</span></span>@if (Errors.Every is { } everyError) { <span class="board-field-error" data-board-error="every">@everyError</span> }</div>
       </div></div>
-      <div class="setting-row below"><div class="setting-main">
-        <div class="setting-text"><span class="setting-label">Members' board usernames</span><span class="setting-note">Each member's own account on the board: its tasks are the ones assigned to that user.</span></div>
+      <div class="setting-row below" data-board-howto><div class="setting-main">
+        <div class="setting-text"><span class="setting-label">Connect each member</span><span class="setting-note">Every member acts on the board as its own bot account. Mercury can't make bots or tokens for you; it finds each bot's name from the token you paste.</span></div>
       </div>
-        <div class="setting-below board-users">
-          @foreach (var t in Targets)
-          {
-            <label class="board-user" data-board-user="@t.Key"><span>@t.MemberName <span class="muted">· @t.HostLabel</span></span>
-              <input class="setting-text-input" data-field="board-user" spellcheck="false" aria-label="@($"{t.MemberName}'s board username")" value="@UserOf(t.Key)" @oninput="e => SetUser(t.Key, e.Value?.ToString())" />
-            </label>
-          }
-        </div>
+        <ol class="setting-below board-howto">
+          <li>In Vikunja, open <b>Settings → Bots</b> and create one bot per member.</li>
+          <li>Share the project with each bot.</li>
+          <li>Create a token for each bot with tasks read/update, comments read/create and user read (so Mercury can learn the bot's name), then paste it into that member's row under <b>Board watch</b> below.</li>
+        </ol>
       </div>
     }
     <div class="gs-actions">
@@ -68,10 +65,12 @@
             <div class="setting-text">
               <span class="setting-label">@t.MemberName <span class="muted">· @t.HostLabel</span></span>
               <span class="setting-note board-status @(status?.State.ToString().ToLowerInvariant())" data-board-status>@(status?.Text(DateTimeOffset.UtcNow) ?? (_busy ? "Reading…" : "Not checked yet"))</span>
+              @if (AccountText(t) is { } account) { <span class="setting-note board-account @(AccountClass(t))" data-board-account>@account</span> }
+              @if (status is { State: BoardWatchState.NotSetUp, TokenSet: false } && !_tokens.ContainsKey(t.Key)) { <span class="setting-note board-hint" data-board-hint>Paste this member's bot token</span> }
             </div>
             <div class="setting-control board-member-controls">
-              <input class="setting-text-input" type="password" autocomplete="off" data-field="board-token" aria-label="@($"Board token for {t.MemberName}")"
-                     placeholder="@(status?.TokenSet == true ? "Token set: type to replace" : "Board token")" value="@(_tokens.GetValueOrDefault(t.Key) ?? "")"
+              <input class="setting-text-input" type="password" autocomplete="off" data-field="board-token" aria-label="@($"Bot token for {t.MemberName}")"
+                     placeholder="@(status?.TokenSet == true ? "Token set: paste to replace" : "Paste this member's bot token")" value="@(_tokens.GetValueOrDefault(t.Key) ?? "")"
                      @oninput="e => SetToken(t.Key, e.Value?.ToString())" />
               @if (status is { State: not (BoardWatchState.Offline or BoardWatchState.Unknown) })
               {
@@ -89,10 +88,23 @@
       {
         var writes = plan.Members.Where(m => m.Skipped is null && m.Steps.Count > 0).ToList();
         <div class="conn-confirm gs-confirm" data-board-confirm="@(plan.Removal ? "remove" : "setup")" role="group" aria-label="Confirm board watch changes" data-request="@plan.Json()">
-          @if (writes.Count == 0) { <p class="conn-confirm-head">Nothing to change: every member that can be reached is already @(plan.Removal ? "clear" : "set up").</p> }
+          @if (plan.Error is { } planError) { <p class="conn-warn" data-plan-error>@planError</p> }
           else
           {
-            <p class="conn-confirm-head"><b>@(plan.Removal ? "Remove board watch" : "Set up board watch")</b> makes these changes on each member's machine. Nothing else there is touched.</p>
+            @if (writes.Count > 0) { <p class="conn-confirm-head"><b>@(plan.Removal ? "Remove board watch" : "Set up board watch")</b> makes these changes on each member's machine. Nothing else there is touched.</p> }
+            else if (plan.SkippedNames.Count > 0) { <p class="conn-confirm-head">Nothing can be changed yet.</p> }
+            else { <p class="conn-confirm-head">Nothing to change: every member that can be reached is already @(plan.Removal ? "clear" : "set up").</p> }
+            @if (!plan.Removal && plan.Members.Any(m => m.Account is not null || m.Target.BoardUser is { Length: > 0 }))
+            {
+              <ul class="board-accounts" data-board-accounts>
+                @foreach (var m in plan.Members)
+                {
+                  <li data-board-account-line="@m.Target.Key">@m.Line
+                    @foreach (var w in m.Warnings ?? []) { <div class="conn-warn" data-board-warning>@w</div> }
+                  </li>
+                }
+              </ul>
+            }
             @foreach (var machine in writes.GroupBy(m => m.Target.HostLabel))
             {
               <div class="conn-machine" data-confirm-machine="@machine.Key">
@@ -153,9 +165,12 @@
 
     private BoardMemberStatus? StatusOf(string key) => Groups.BoardStatuses(State.Key).FirstOrDefault(s => s.Target.Key == key);
 
-    private string UserOf(string key) => _users.GetValueOrDefault(key) ?? "";
+    // The member's board account: what its token said this session (with whether it is a bot), else the name saved in the group.
+    private string? AccountText(BoardTarget t) =>
+        Groups.BoardAccountOf(State.Key, t.Key) is { Ok: true } found ? $"{found.Username} · {(found.IsBot ? "bot" : "not a bot")}"
+        : t.BoardUser is { Length: > 0 } saved ? saved : null;
 
-    private void SetUser(string key, string? value) { _users[key] = value ?? ""; _msg = null; }
+    private string AccountClass(BoardTarget t) => Groups.BoardAccountOf(State.Key, t.Key) is { Ok: true, IsBot: false } ? "warn" : "";
 
     private void SetToken(string key, string? value) => _tokens[key] = value ?? "";
 

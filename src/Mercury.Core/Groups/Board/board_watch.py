@@ -1,4 +1,4 @@
-# mercury-board-watch v1
+# mercury-board-watch v2
 # Written by Mercury for one member of a collaboration group; Mercury rewrites it on "Set up board watch" / "Update",
 # so edits made here are lost. Run by a Hermes scheduled job (script only, no agent): it prints NOTHING when the board
 # has no new work for this member, so a quiet check costs no model tokens. When there is new work it prints one JSON
@@ -15,7 +15,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-SCRIPT_VERSION = 1
+SCRIPT_VERSION = 2
 
 # ---- set by Mercury ----
 GROUP_ID = "__MERCURY_GROUP_ID__"
@@ -23,7 +23,7 @@ GROUP_NAME = "__MERCURY_GROUP_NAME__"
 BOARD_KIND = "__MERCURY_BOARD_KIND__"
 BOARD_URL = "__MERCURY_BOARD_URL__"
 BOARD_PROJECT = "__MERCURY_BOARD_PROJECT__"
-BOARD_USER = "__MERCURY_BOARD_USER__"
+BOARD_USER = "__MERCURY_BOARD_USER__"  # fallback only: the board's own answer for the token wins (resolve_user)
 JOB_NAME = "__MERCURY_JOB_NAME__"
 TOKEN_ENV = "__MERCURY_TOKEN_ENV__"
 URL_ENV = "__MERCURY_URL_ENV__"
@@ -132,7 +132,9 @@ class Vikunja:
         self.token = token
 
     def me(self):
-        return str(get_json(self.base + "/api/v1/user", self.token).get("username") or "")
+        """The account this token acts as (a Vikunja bot user's own username)."""
+        user = get_json(self.base + "/api/v1/user", self.token)
+        return str(user.get("username") or "") if isinstance(user, dict) else ""
 
     def open_tasks(self, user):
         expression = "done = false && assignees in '%s'" % user.replace("'", "")
@@ -200,6 +202,22 @@ def check(board, user, state):
     return items, next_seen
 
 
+def resolve_user(board, state, override):
+    """Who this member is on the board: an explicit override, else what the board says the token is (learned every
+    run and kept in the state file), else the last name learned, else the name Mercury baked in. A refusal or an
+    unreachable board here is not decided here: the task request that follows reports it."""
+    if override:
+        return override
+    try:
+        learned = board.me()
+    except (AuthError, TransientError):
+        learned = ""
+    if learned:
+        state["user"] = learned
+        return learned
+    return str(state.get("user") or "") or BOARD_USER
+
+
 def main():
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -207,7 +225,7 @@ def main():
         pass
     token = os.environ.get(TOKEN_ENV, "").strip()
     base = (os.environ.get(URL_ENV, "").strip() or BOARD_URL).rstrip("/")
-    user = os.environ.get(USER_ENV, "").strip() or BOARD_USER
+    override = os.environ.get(USER_ENV, "").strip()
     if BOARD_KIND not in BOARDS:
         sys.stderr.write("board watch: unknown board kind %r\n" % BOARD_KIND)
         return 2
@@ -218,8 +236,9 @@ def main():
     state = load_state(path)
     board = BOARDS[BOARD_KIND](base, token)
     try:
+        user = resolve_user(board, state, override)
         if not user:
-            user = board.me()
+            raise TransientError("the board did not say who this token is")
         items, next_seen = check(board, user, state)
     except AuthError as e:
         sys.stderr.write("board watch: %s\n" % e)

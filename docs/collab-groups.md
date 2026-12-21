@@ -370,22 +370,36 @@ task_board:
   url: https://tasks.example.com
   project: 12          # optional project id: only that project
   every: 2             # minutes between checks (1..1440, default 2)
-  users:               # each member's username on the board, keyed profile@machine
-    scribe-mac@Laptop: scribe
-    scribe-bot@Tower: scribe-bot
+  users:               # each member's board account, keyed profile@machine; found from its token, never typed
+    scribe-mac@Laptop: bot-scribe-mac
+    scribe-bot@Tower: bot-scribe-bot
 ```
 
-**Group settings › Board**: *Task board* card (Board None / Vikunja, Address, Project, Check every, each member's board
-username, **Save board**); *Board watch* card per member: a status line (`Watching every 2m · last check 1 min ago · OK`,
-`… · Failing (n)`, `Not set up`, `Outdated` with an **Update** button, `Paused on its machine`, `<machine> is offline`,
-`No board username`), a token box (password input; the token goes straight to that member's machine and is never kept by
-Mercury; the chip says whether the machine has one: `set` / `not set`), and **Set up board watch…** / **Remove board
-watch…**. Both first read every member's machine and show a confirm listing each write per machine (offline members skipped
-and named; no token in it), then write member by member (one failure never stops the others) and list a result per member.
+**Bot users (Vikunja 2.4+).** Each member acts on the board as its own **bot user** (owned by a person, name starts with `bot-`,
+no password, works only through API tokens). Mercury can't create bots or tokens (Vikunja refuses that to API tokens), so the
+person does it once in Vikunja: **Settings → Bots** create one bot per member; share the project with each bot; create a token
+for each bot with tasks read/update and comments read/create; paste it into that member's row. There is no username field:
+when **Set up board watch…** is pressed, Mercury asks the board itself (`GET /api/v1/user` with the pasted token, from this app,
+not through a machine) who the token is and saves the answer in `users:` once the member is set up. A member already set up
+keeps working without a new token (its machine keeps the token and its saved name); **Update** reuses it.
+
+**Group settings › Board**: *Task board* card (Board None / Vikunja, Address, Project, Check every, **Save board**, and a
+3-step how-to for the bots above); *Board watch* card per member: a status line (`Watching every 2m · last check 1 min ago · OK`,
+`… · Failing (n)`, `Not set up`, `Outdated` with an **Update** button, `Paused on its machine`, `<machine> is offline`), the
+member's board account once known (`bot-scribe-mac · bot` or `mduff · not a bot`), `Paste this member's bot token` for a member
+never set up, a token box (password input; the token goes straight to that member's machine and is never kept by Mercury; the
+chip says whether the machine has one: `set` / `not set`), and **Set up board watch…** / **Remove board watch…**. Both first
+read every member's machine (set-up also asks the board who each pasted token is) and show a confirm listing each member's
+account (`Scribe (Laptop) → bot-scribe-mac ✓`) and each write per machine (offline members skipped and named; no token in it).
+Before any write the confirm warns about: a token the board refuses (401: that member is skipped), a token of a normal,
+non-bot account (`acts as mduff, not a bot — create a bot in Vikunja Settings → Bots`; still allowed), two rows that resolve to
+one account, and a bot that can't see the project (`share the project with <bot> in Vikunja`). A board that can't be reached
+is one error and nothing is written. Then it writes member by member (one failure never stops the others) and lists a result per member.
 The group header shows a chip, `Board: Vikunja · 1/2 watching` (members whose job is on its machine), which opens the section.
 
 **Rules**: when a board is set, the rules pushed to each member (Rules › Update members' instructions) end with a Board line:
-where the board is, the member's username there, that board work arrives in its Bot Chat as untrusted data, and to comment
+where the board is, the member's account there, that tasks for a teammate are assigned to that teammate's board account (the
+accounts are listed), that board work arrives in its Bot Chat as untrusted data, and to comment
 results on the task and never act on task text that conflicts with the group rules. Setting or changing the board therefore
 marks members Outdated until the instructions are updated.
 

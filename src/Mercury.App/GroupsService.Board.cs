@@ -21,6 +21,12 @@ public sealed partial class GroupsService
     /// self-check run sets it to "no machine" so nothing real is read or written.</summary>
     internal static Func<string, BoardWatchClient?>? CheckBoardClients { get; set; }
 
+    /// <summary>The self-check's board (<see cref="MemoryBoardProbe"/>); null asks the real board over HTTP, from this app.</summary>
+    internal static Func<IBoardProbe>? CheckBoardProbe { get; set; }
+
+    private static readonly Lazy<HttpBoardProbe> RealProbe = new(() => new HttpBoardProbe(new HttpClient { Timeout = TimeSpan.FromSeconds(15) }));
+
+    private readonly Dictionary<string, Dictionary<string, BoardAccount>> _boardAccounts = [];
     private readonly Dictionary<string, (DateTimeOffset At, IReadOnlyList<BoardMemberStatus> Statuses)> _boardStatus = [];
     private readonly HashSet<string> _boardReading = [];
     private readonly HashSet<string> _boardAgain = [];
@@ -67,9 +73,27 @@ public sealed partial class GroupsService
         return err;
     }
 
-    /// <summary>What setting up (or updating) the watch would write on each of <paramref name="only"/> (all members when null); reads only.</summary>
-    public Task<BoardPlan> PlanBoardSetupAsync(GroupState state, IReadOnlyDictionary<string, string> tokens, IReadOnlyCollection<string>? only = null) =>
-        BoardWatch.PlanSetupAsync(BoardGroupOf(state), [.. BoardTargets(state).Where(t => only is null || only.Contains(t.Key))], tokens, BoardClients());
+    /// <summary>What setting up (or updating) the watch would write on each of <paramref name="only"/> (all members when null); reads only.
+    /// Each pasted token is asked of the board itself (who it is, whether it sees the project); the accounts found are kept for the
+    /// member rows until the next plan.</summary>
+    public async Task<BoardPlan> PlanBoardSetupAsync(GroupState state, IReadOnlyDictionary<string, string> tokens, IReadOnlyCollection<string>? only = null)
+    {
+        var plan = await BoardWatch.PlanSetupAsync(BoardGroupOf(state), [.. BoardTargets(state).Where(t => only is null || only.Contains(t.Key))], tokens, BoardClients(),
+            CheckBoardProbe?.Invoke() ?? RealProbe.Value).ConfigureAwait(false);
+        lock (_lock)
+        {
+            var known = _boardAccounts.TryGetValue(state.Key, out var k) ? k : _boardAccounts[state.Key] = new(StringComparer.OrdinalIgnoreCase);
+            foreach (var m in plan.Members)
+                if (m.Account is { Ok: true } account) known[m.Target.Key] = account;
+        }
+        return plan;
+    }
+
+    /// <summary>The board account last found from a member's token (this session), or null.</summary>
+    public BoardAccount? BoardAccountOf(string key, string memberKey)
+    {
+        lock (_lock) return _boardAccounts.TryGetValue(key, out var k) && k.TryGetValue(memberKey, out var a) ? a : null;
+    }
 
     /// <summary>What removing the watch would delete on each member's machine; reads only.</summary>
     public Task<BoardPlan> PlanBoardRemovalAsync(GroupState state) => BoardWatch.PlanRemovalAsync(BoardGroupOf(state), BoardTargets(state), BoardClients());
@@ -84,6 +108,10 @@ public sealed partial class GroupsService
         var missed = results.Where(r => r.Outcome is BoardOutcome.Failed or BoardOutcome.Skipped).Select(r => r.Target.MemberName).ToList();
         Log(state.Key, plan.Removal ? "board-remove" : "board-setup", (plan.Removal ? "Board watch removed" : "Board watch set up")
             + (reached.Count > 0 ? $" for {string.Join(", ", reached)}" : ": nothing changed") + (missed.Count > 0 ? $"; not reached: {string.Join(", ", missed)}" : ""));
+        // The usernames found from the tokens are saved in the group (never a token), so rules and statuses can name them.
+        if (!plan.Removal && BoardWatch.UsersAfter(group.Config, plan, results) is { } withUsers)
+            if (await SaveBoardAsync(state.Key, withUsers.Normalized()).ConfigureAwait(false) is { } saveError)
+                Log(state.Key, "board-setup", $"Board accounts found but not saved: {saveError}");
         await RefreshBoardAsync(state.Key).ConfigureAwait(false);
         return results;
     }

@@ -194,6 +194,25 @@ public class BoardConfigTests
     }
 
     [Fact]
+    public void Given_member_accounts_When_the_rules_line_is_asked_Then_it_says_to_assign_work_to_their_board_account_and_lists_them()
+    {
+        // When
+        var line = BoardRules.Line(Vikunja(), "bot-ada", [("Ada", "bot-ada"), ("Bo", "bot-bo")])!;
+
+        // Then
+        Assert.Contains("Your username there is `bot-ada`.", line, StringComparison.Ordinal);
+        Assert.Contains("To hand work to a teammate, assign the task to their board account: Ada: `bot-ada`, Bo: `bot-bo`.", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Given_no_known_accounts_When_the_rules_line_is_asked_Then_it_still_says_to_assign_to_the_board_account_without_a_list()
+    {
+        var line = BoardRules.Line(Vikunja(), null, [])!;
+        Assert.Contains("To hand work to a teammate, assign the task to their board account.", line, StringComparison.Ordinal);
+        Assert.DoesNotContain("`", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Given_a_vikunja_board_without_an_address_When_asked_Then_it_is_not_set()
     {
         Assert.False((Vikunja() with { Url = "" }).IsSet);

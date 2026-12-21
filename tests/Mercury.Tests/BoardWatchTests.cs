@@ -101,7 +101,7 @@ public class BoardWatchTests
         var plan = await BoardWatch.PlanSetupAsync(Group(), [Ada()], new Dictionary<string, string>(), world.Client);
 
         // Then
-        Assert.Equal("needs a token", plan.Members[0].Skipped);
+        Assert.Equal("Paste this member's bot token", plan.Members[0].Skipped);
     }
 
     [Fact]
@@ -146,17 +146,23 @@ public class BoardWatchTests
     }
 
     [Fact]
-    public async Task Given_a_member_without_a_board_username_When_planned_Then_it_is_skipped_with_that_reason()
+    public async Task Given_a_set_up_member_with_no_saved_username_and_no_typed_token_When_planned_Then_it_is_not_skipped_for_the_name()
     {
-        var plan = await BoardWatch.PlanSetupAsync(Group(), [Ada(user: null)], AdaToken, new World().Client);
-        Assert.Equal("no board username", plan.Members[0].Skipped);
+        // Given: the script learns the name from the board at runtime, so a missing saved name blocks nothing
+        var world = await SetUpAsync();
+
+        // When
+        var plan = await BoardWatch.PlanSetupAsync(Group(), [Ada(user: null)], new Dictionary<string, string>(), world.Client);
+
+        // Then
+        Assert.Null(plan.Members[0].Skipped);
     }
 
     [Fact]
-    public async Task Given_no_typed_token_and_none_on_the_machine_When_planned_Then_the_member_is_skipped_as_needing_a_token()
+    public async Task Given_no_typed_token_and_none_on_the_machine_When_planned_Then_the_member_is_asked_for_its_bot_token()
     {
         var plan = await BoardWatch.PlanSetupAsync(Group(), [Ada()], new Dictionary<string, string>(), new World().Client);
-        Assert.Equal("needs a token", plan.Members[0].Skipped);
+        Assert.Equal("Paste this member's bot token", plan.Members[0].Skipped);
     }
 
     [Fact]
@@ -587,11 +593,17 @@ public class BoardWatchTests
     }
 
     [Fact]
-    public async Task Given_a_member_without_a_username_When_status_is_read_Then_it_says_no_board_username()
+    public async Task Given_a_set_up_member_without_a_saved_username_When_status_is_read_Then_it_reads_like_any_other_member()
     {
-        var status = (await BoardWatch.StatusAsync(Group(), [Ada(user: null)], new World().Client))[0];
-        Assert.Equal(BoardWatchState.NoUser, status.State);
-        Assert.Equal("No board username", status.Text(DateTimeOffset.UtcNow));
+        // Given
+        var world = await SetUpAsync();
+
+        // When: the saved name is gone, the baked one is what the script holds
+        var status = (await BoardWatch.StatusAsync(Group(Config(adaUser: "")), [Ada(user: null)], world.Client))[0];
+
+        // Then
+        Assert.Equal(BoardWatchState.Outdated, status.State);
+        Assert.Equal(BoardWatchState.NotSetUp, (await BoardWatch.StatusAsync(Group(), [Ada(user: null)], new World().Client))[0].State);
     }
 
     [Theory]
@@ -608,6 +620,376 @@ public class BoardWatchTests
     public void Given_no_board_When_the_header_chip_is_worded_Then_there_is_none()
     {
         Assert.Null(BoardWatch.Chip(BoardConfig.None, []));
+    }
+
+    // ---- bot users: usernames are discovered from each member's token ----
+
+    private const string ProjectOk = "12";
+    private static BoardAccount Bot(string name, string? display = null) => new(BoardProbeStatus.Ok, name, display, IsBot: true);
+    private static BoardAccount Human(string name) => new(BoardProbeStatus.Ok, name, null, IsBot: false);
+
+    private static MemoryBoardProbe ProbeFor(params (string Token, BoardAccount Account)[] accounts)
+    {
+        var probe = new MemoryBoardProbe();
+        foreach (var (token, account) in accounts) probe.Accounts[token] = account;
+        return probe;
+    }
+
+    [Fact]
+    public async Task Given_a_typed_bot_token_When_planned_Then_the_member_shows_the_account_found_from_the_token_and_the_script_bakes_it()
+    {
+        // Given: no username was ever typed or saved
+        var world = new World();
+        var probe = ProbeFor(("tok-ada-secret", Bot("bot-ada")));
+
+        // When
+        var plan = await BoardWatch.PlanSetupAsync(Group(), [Ada(user: null)], AdaToken, world.Client, probe);
+        await BoardWatch.ApplyAsync(plan, Group(), AdaToken, world.Client);
+
+        // Then
+        var member = Assert.Single(plan.Members);
+        Assert.Null(member.Skipped);
+        Assert.Equal("Ada (Studio) → bot-ada ✓", member.Line);
+        Assert.Equal("bot-ada", member.Target.BoardUser);
+        Assert.Empty(member.Warnings ?? []);
+        Assert.Contains("BOARD_USER = \"bot-ada\"", world.Studio.Files["/home/u/.hermes/profiles/ada/scripts/" + Script], StringComparison.Ordinal);
+        Assert.Equal(["GET https://board.example/api/v1/user", "GET https://board.example/api/v1/projects/12"], probe.Calls);
+    }
+
+    [Fact]
+    public async Task Given_a_working_token_that_cant_read_its_own_account_When_planned_Then_the_member_is_skipped_with_the_permission_to_add()
+    {
+        // Given
+        var world = new World();
+        var probe = new MemoryBoardProbe();
+        probe.Accounts[AdaToken["ada@studio"]] = new BoardAccount(BoardProbeStatus.Unreadable);
+
+        // When
+        var plan = await BoardWatch.PlanSetupAsync(Group(), [Ada()], AdaToken, world.Client, probe);
+
+        // Then
+        Assert.Contains("can't read its own account", plan.Members[0].Skipped, StringComparison.Ordinal);
+        Assert.Equal("Ada (Studio) → token can't read its account ✗", plan.Members[0].Line);
+        Assert.Empty(world.Studio.Calls);
+    }
+
+    [Fact]
+    public async Task Given_a_token_the_board_refuses_When_planned_Then_the_member_is_skipped_with_the_reason_and_its_machine_is_not_asked()
+    {
+        // Given
+        var world = new World();
+
+        // When
+        var plan = await BoardWatch.PlanSetupAsync(Group(), [Ada()], AdaToken, world.Client, new MemoryBoardProbe());
+
+        // Then
+        Assert.Equal("the board rejected this token (401)", plan.Members[0].Skipped);
+        Assert.Equal("Ada (Studio) → token rejected ✗", plan.Members[0].Line);
+        Assert.Empty(world.Studio.Calls);
+        Assert.False(plan.WillWrite);
+    }
+
+    [Fact]
+    public async Task Given_a_token_of_a_normal_account_When_planned_Then_it_warns_the_member_is_not_a_bot_but_still_allows_it()
+    {
+        // Given
+        var probe = ProbeFor(("tok-ada-secret", Human("mduff")));
+
+        // When
+        var plan = await BoardWatch.PlanSetupAsync(Group(), [Ada()], AdaToken, new World().Client, probe);
+
+        // Then
+        var member = plan.Members[0];
+        Assert.Null(member.Skipped);
+        Assert.Equal(["acts as mduff, not a bot — create a bot in Vikunja Settings → Bots"], member.Warnings);
+        Assert.Equal("Ada (Studio) → mduff ⚠", member.Line);
+        Assert.True(plan.WillWrite);
+    }
+
+    [Fact]
+    public async Task Given_two_rows_with_tokens_of_one_account_When_planned_Then_both_are_warned_about_each_other()
+    {
+        // Given
+        var tokens = new Dictionary<string, string> { ["ada@studio"] = "tok-1", ["bo@tower"] = "tok-2" };
+        var probe = ProbeFor(("tok-1", Bot("bot-shared")), ("tok-2", Bot("bot-shared")));
+
+        // When
+        var plan = await BoardWatch.PlanSetupAsync(Group(), [Ada(), Bo()], tokens, new World().Client, probe);
+
+        // Then
+        Assert.Equal(["bot-shared is also the account of Bo"], plan.Members[0].Warnings);
+        Assert.Equal(["bot-shared is also the account of Ada"], plan.Members[1].Warnings);
+        Assert.StartsWith("Ada (Studio) → bot-shared ⚠", plan.Members[0].Line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Given_two_rows_with_different_accounts_When_planned_Then_there_is_no_duplicate_warning()
+    {
+        var tokens = new Dictionary<string, string> { ["ada@studio"] = "tok-1", ["bo@tower"] = "tok-2" };
+        var probe = ProbeFor(("tok-1", Bot("bot-a")), ("tok-2", Bot("bot-b")));
+        var plan = await BoardWatch.PlanSetupAsync(Group(), [Ada(), Bo()], tokens, new World().Client, probe);
+        Assert.All(plan.Members, m => Assert.Empty(m.Warnings ?? []));
+    }
+
+    [Fact]
+    public async Task Given_a_bot_that_cannot_see_the_project_When_planned_Then_it_warns_to_share_the_project()
+    {
+        // Given
+        var probe = ProbeFor(("tok-ada-secret", Bot("bot-ada")));
+        probe.Hidden.Add("tok-ada-secret");
+
+        // When
+        var plan = await BoardWatch.PlanSetupAsync(Group(), [Ada()], AdaToken, new World().Client, probe);
+
+        // Then
+        Assert.Equal(["bot-ada can't see project 12: share the project with bot-ada in Vikunja"], plan.Members[0].Warnings);
+        Assert.Equal("Ada (Studio) → bot-ada ⚠", plan.Members[0].Line);
+        Assert.Null(plan.Members[0].Skipped);
+    }
+
+    [Fact]
+    public async Task Given_a_project_answer_that_is_unclear_When_planned_Then_there_is_no_project_warning()
+    {
+        var probe = ProbeFor(("tok-ada-secret", Bot("bot-ada")));
+        probe.ProjectUnknown.Add("tok-ada-secret");
+        var plan = await BoardWatch.PlanSetupAsync(Group(), [Ada()], AdaToken, new World().Client, probe);
+        Assert.Empty(plan.Members[0].Warnings!);
+        Assert.Equal("Ada (Studio) → bot-ada ✓", plan.Members[0].Line);
+    }
+
+    [Fact]
+    public async Task Given_an_unreachable_board_and_another_member_with_writes_When_planned_Then_the_plan_still_writes_nothing()
+    {
+        // Given: Bo is set up on Tower's machine already but needs an update; Ada's pasted token can't be checked
+        var world = new World();
+        world.Tower.Env("bo")[Token] = "old";
+        var tokens = new Dictionary<string, string> { ["ada@studio"] = "tok-1" };
+
+        // When
+        var plan = await BoardWatch.PlanSetupAsync(Group(), [Ada(), Bo()], tokens, world.Client, new MemoryBoardProbe { Unreachable = "down" });
+
+        // Then
+        Assert.NotEmpty(plan.Members[1].Steps);
+        Assert.False(plan.WillWrite);
+    }
+
+    [Fact]
+    public async Task Given_a_board_without_a_project_id_When_planned_Then_no_project_is_asked_about()
+    {
+        // Given
+        var probe = ProbeFor(("tok-ada-secret", Bot("bot-ada")));
+        var config = Config() with { Project = null };
+
+        // When
+        await BoardWatch.PlanSetupAsync(Group(config), [Ada()], AdaToken, new World().Client, probe);
+
+        // Then
+        Assert.Equal(["GET https://board.example/api/v1/user"], probe.Calls);
+    }
+
+    [Fact]
+    public async Task Given_an_unreachable_board_When_planned_Then_the_plan_carries_an_error_and_writes_nothing()
+    {
+        // Given
+        var world = new World();
+        var probe = new MemoryBoardProbe { Unreachable = "connection refused" };
+
+        // When
+        var plan = await BoardWatch.PlanSetupAsync(Group(), [Ada()], AdaToken, world.Client, probe);
+
+        // Then
+        Assert.Equal("Can't reach the board at https://board.example: connection refused", plan.Error);
+        Assert.False(plan.WillWrite);
+        Assert.Empty(world.Studio.Calls);
+    }
+
+    [Fact]
+    public async Task Given_a_member_already_set_up_and_no_token_typed_When_planned_Then_the_board_is_not_asked_and_the_saved_account_shows()
+    {
+        // Given
+        var world = await SetUpAsync();
+        var probe = new MemoryBoardProbe();
+
+        // When
+        var plan = await BoardWatch.PlanSetupAsync(Group(), [Ada()], new Dictionary<string, string>(), world.Client, probe);
+
+        // Then
+        Assert.Empty(probe.Calls);
+        Assert.Null(plan.Error);
+        Assert.Null(plan.Members[0].Skipped);
+        Assert.Equal("Ada (Studio) → ada-board", plan.Members[0].Line);
+    }
+
+    [Fact]
+    public async Task Given_a_member_never_set_up_and_no_token_When_planned_Then_the_board_is_not_asked_and_it_says_to_paste_a_token()
+    {
+        var probe = new MemoryBoardProbe();
+        var plan = await BoardWatch.PlanSetupAsync(Group(), [Ada(user: null)], new Dictionary<string, string>(), new World().Client, probe);
+        Assert.Empty(probe.Calls);
+        Assert.Equal("Paste this member's bot token", plan.Members[0].Skipped);
+        Assert.Equal("Ada (Studio) → no account yet", plan.Members[0].Line);
+    }
+
+    [Fact]
+    public async Task Given_a_discovered_name_that_differs_from_the_baked_one_When_planned_Then_the_script_is_rewritten()
+    {
+        // Given: set up with the saved name, then the token turns out to be another account
+        var world = await SetUpAsync();
+        var probe = ProbeFor(("tok-new", Bot("bot-ada")));
+
+        // When
+        var plan = await BoardWatch.PlanSetupAsync(Group(), [Ada()], new Dictionary<string, string> { ["ada@studio"] = "tok-new" }, world.Client, probe);
+
+        // Then
+        Assert.Contains(BoardStepKind.WriteScript, Kinds(plan.Members[0]));
+        Assert.Contains(BoardStepKind.SetToken, Kinds(plan.Members[0]));
+    }
+
+    [Fact]
+    public async Task Given_an_offline_member_with_a_typed_token_When_planned_Then_the_board_is_not_asked_for_it()
+    {
+        var probe = ProbeFor(("tok-bo", Bot("bot-bo")));
+        var plan = await BoardWatch.PlanSetupAsync(Group(), [Bo(online: false)], new Dictionary<string, string> { ["bo@tower"] = "tok-bo" }, new World().Client, probe);
+        Assert.Empty(probe.Calls);
+        Assert.Equal("Tower is offline", plan.Members[0].Skipped);
+    }
+
+    [Fact]
+    public async Task Given_a_plan_with_accounts_and_warnings_When_described_Then_no_token_appears_and_the_account_is_in_the_request()
+    {
+        // Given
+        var probe = ProbeFor(("tok-ada-secret", Human("mduff")));
+
+        // When
+        var plan = await BoardWatch.PlanSetupAsync(Group(), [Ada()], AdaToken, new World().Client, probe);
+
+        // Then
+        Assert.DoesNotContain("tok-ada-secret", plan.Json(), StringComparison.Ordinal);
+        Assert.DoesNotContain("tok-ada-secret", plan.Members[0].Line + string.Join(' ', plan.Members[0].Warnings!), StringComparison.Ordinal);
+        Assert.Contains("\"account\":\"mduff\"", plan.Json(), StringComparison.Ordinal);
+        Assert.Contains("\"warnings\":1", plan.Json(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Given_a_set_up_run_When_users_are_merged_Then_each_reached_member_gets_its_discovered_username_saved()
+    {
+        // Given
+        var world = new World();
+        var tokens = new Dictionary<string, string> { ["ada@studio"] = "tok-1", ["bo@tower"] = "tok-2" };
+        var probe = ProbeFor(("tok-1", Bot("bot-ada")), ("tok-2", Bot("bot-bo")));
+        var config = Config(adaUser: "old-ada");
+        var plan = await BoardWatch.PlanSetupAsync(Group(config), [Ada(), Bo()], tokens, world.Client, probe);
+        var results = await BoardWatch.ApplyAsync(plan, Group(config), tokens, world.Client);
+
+        // When
+        var next = BoardWatch.UsersAfter(config, plan, results);
+
+        // Then
+        Assert.NotNull(next);
+        Assert.Equal("bot-ada", next.UserFor("ada", "studio"));
+        Assert.Equal("bot-bo", next.UserFor("bo", "tower"));
+        Assert.Equal(config.Url, next.Url);
+    }
+
+    [Fact]
+    public async Task Given_a_member_that_failed_or_was_skipped_When_users_are_merged_Then_its_username_is_not_saved()
+    {
+        // Given
+        var world = new World();
+        var tokens = new Dictionary<string, string> { ["ada@studio"] = "tok-1", ["bo@tower"] = "tok-2" };
+        var probe = ProbeFor(("tok-1", Bot("bot-ada")), ("tok-2", Bot("bot-bo")));
+        var config = Config() with { Users = new Dictionary<string, string>() };
+        var plan = await BoardWatch.PlanSetupAsync(Group(config), [Ada(), Bo()], tokens, world.Client, probe);
+        world.Studio.FailWrites = "disk full";
+        var results = await BoardWatch.ApplyAsync(plan, Group(config), tokens, world.Client);
+
+        // When
+        var next = BoardWatch.UsersAfter(config, plan, results);
+
+        // Then
+        Assert.NotNull(next);
+        Assert.Null(next.UserFor("ada", "studio"));
+        Assert.Equal("bot-bo", next.UserFor("bo", "tower"));
+    }
+
+    [Fact]
+    public async Task Given_usernames_already_saved_When_users_are_merged_Then_nothing_changes()
+    {
+        // Given
+        var world = new World();
+        var probe = ProbeFor(("tok-ada-secret", Bot("ada-board")));
+        var plan = await BoardWatch.PlanSetupAsync(Group(), [Ada()], AdaToken, world.Client, probe);
+        var results = await BoardWatch.ApplyAsync(plan, Group(), AdaToken, world.Client);
+
+        // Then
+        Assert.Null(BoardWatch.UsersAfter(Config(), plan, results));
+    }
+
+    [Fact]
+    public async Task Given_a_plan_with_an_error_When_applied_Then_nothing_is_written_and_every_member_is_skipped_with_it()
+    {
+        // Given: one member's board can't be reached, so the whole plan carries an error
+        var world = new World();
+        var tokens = new Dictionary<string, string> { ["ada@studio"] = "tok-1", ["bo@tower"] = "tok-2" };
+        var plan = await BoardWatch.PlanSetupAsync(Group(), [Ada(), Bo()], tokens, world.Client, new MemoryBoardProbe { Unreachable = "down" });
+
+        // When
+        var results = await BoardWatch.ApplyAsync(plan, Group(), tokens, world.Client);
+
+        // Then
+        Assert.All(results, r => { Assert.Equal(BoardOutcome.Skipped, r.Outcome); Assert.Equal(plan.Error, r.Note); });
+        Assert.Empty(world.Studio.Calls);
+        Assert.Empty(world.Tower.Calls);
+    }
+
+    [Fact]
+    public async Task Given_two_rows_whose_accounts_differ_only_in_case_When_planned_Then_they_still_count_as_one_account()
+    {
+        var tokens = new Dictionary<string, string> { ["ada@studio"] = "tok-1", ["bo@tower"] = "tok-2" };
+        var probe = ProbeFor(("tok-1", Bot("Bot-Shared")), ("tok-2", Bot("bot-shared")));
+        var plan = await BoardWatch.PlanSetupAsync(Group(), [Ada(), Bo()], tokens, new World().Client, probe);
+        Assert.All(plan.Members, m => Assert.Single(m.Warnings!));
+    }
+
+    [Fact]
+    public async Task Given_a_rejected_member_beside_a_good_one_When_planned_Then_only_the_good_one_is_written_and_the_other_is_named()
+    {
+        // Given
+        var world = new World();
+        var tokens = new Dictionary<string, string> { ["ada@studio"] = "tok-1", ["bo@tower"] = "tok-bad" };
+        var probe = ProbeFor(("tok-1", Bot("bot-ada")));
+
+        // When
+        var plan = await BoardWatch.PlanSetupAsync(Group(), [Ada(), Bo()], tokens, world.Client, probe);
+        var results = await BoardWatch.ApplyAsync(plan, Group(), tokens, world.Client);
+
+        // Then
+        Assert.Equal(["Bo on Tower: the board rejected this token (401)"], plan.SkippedNames);
+        Assert.Equal([BoardOutcome.Done, BoardOutcome.Skipped], results.Select(r => r.Outcome));
+        Assert.Empty(world.Tower.Calls);
+    }
+
+    [Fact]
+    public async Task Given_a_set_up_run_When_applied_Then_a_skipped_member_s_name_is_never_saved()
+    {
+        // Given: Bo's board name is found but its machine is offline
+        var world = new World();
+        var tokens = new Dictionary<string, string> { ["ada@studio"] = "tok-1", ["bo@tower"] = "tok-2" };
+        var probe = ProbeFor(("tok-1", Bot("bot-ada")), ("tok-2", Bot("bot-bo")));
+        var config = Config() with { Users = new Dictionary<string, string>() };
+        var plan = await BoardWatch.PlanSetupAsync(Group(config), [Ada(), Bo(online: false)], tokens, world.Client, probe);
+        var results = await BoardWatch.ApplyAsync(plan, Group(config), tokens, world.Client);
+
+        // Then
+        Assert.Equal("bot-ada", BoardWatch.UsersAfter(config, plan, results)!.UserFor("ada", "studio"));
+        Assert.Null(BoardWatch.UsersAfter(config, plan, results)!.UserFor("bo", "tower"));
+    }
+
+    [Fact]
+    public void Given_a_plan_When_its_members_are_listed_Then_the_discovered_accounts_are_keyed_by_member()
+    {
+        var plan = new BoardPlan([new(Ada(), [], null, Account: Bot("bot-ada")), new(Bo(), [], "x", Account: new BoardAccount(BoardProbeStatus.Rejected))], false);
+        Assert.Equal(new Dictionary<string, string> { ["ada@studio"] = "bot-ada" }, plan.Discovered);
     }
 
     // ---- the fake machine itself behaves like Hermes where Mercury relies on it ----

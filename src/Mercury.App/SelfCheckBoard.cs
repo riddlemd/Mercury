@@ -7,9 +7,10 @@ namespace Mercury.App;
 
 /// <summary>
 /// The self-check's Board steps, on IN-MEMORY machines only: the group lives in memory store machines and the board watch is
-/// written to a <see cref="MemoryBoardRest"/> standing in for one member's machine (the other member is offline). Nothing reaches
-/// a real machine, a real board or the real layout. Board saved in the group; Set up board watch lists every write in a confirm
-/// (no token in it), then writes script, token, passthrough and job; statuses read Watching, Failing (n), Outdated → Update;
+/// written to a <see cref="MemoryBoardRest"/> standing in for one member's machine (the other member is offline) and the board is a
+/// <see cref="MemoryBoardProbe"/>. Nothing reaches a real machine, a real board or the real layout. Board saved in the group (no
+/// usernames typed: they are found from each pasted bot token); Set up board watch asks the board who the token is, shows
+/// the account and its warnings in a confirm (no token in it), then writes script, token, passthrough and job and saves the name; statuses read Watching, Failing (n), Outdated → Update;
 /// the header chip counts the watching members; the rules carry the Board line; Remove board watch clears it again.
 /// </summary>
 internal static class SelfCheckBoard
@@ -48,15 +49,21 @@ internal static class SelfCheckBoard
         near.Passthrough("near").Add("KEEP_ME");
         var beforeMachines = GroupStoreService.CheckMachines;
         var beforeClients = GroupsService.CheckBoardClients;
+        var beforeProbe = GroupsService.CheckBoardProbe;
+        const string BadToken = "tok-selfcheck-refused";
+        var board = new MemoryBoardProbe();
+        board.Accounts[Token] = new BoardAccount(BoardProbeStatus.Ok, "bot-near", "Near bot", IsBot: true);
+        board.Hidden.Add(Token);
+        GroupsService.CheckBoardProbe = () => board;
         GroupStoreService.Paused = true;
         GroupStoreService.CheckMachines = Machines;
         GroupsService.CheckBoardTargets = state =>
         {
-            var board = state.Entry.Group?.Board ?? BoardConfig.None;
+            var saved = state.Entry.Group?.Board ?? BoardConfig.None;
             return
             [
-                new(nearKey, "Near Member", "near", "check-near", "Near box", true, board.UserFor("near", host)),
-                new(BoardNames.MemberKey("farbot", "far"), "Far Member", "farbot", "check-far", "far", false, board.UserFor("farbot", "far")),
+                new(nearKey, "Near Member", "near", "check-near", "Near box", true, saved.UserFor("near", host)),
+                new(BoardNames.MemberKey("farbot", "far"), "Far Member", "farbot", "check-far", "far", false, saved.UserFor("farbot", "far")),
             ];
         };
         GroupsService.CheckBoardClients = id => id == "check-near" ? new BoardWatchClient(near, local: true) : null;
@@ -74,32 +81,56 @@ internal static class SelfCheckBoard
             await Click($"{Pane}[data-gs-section=board]").ConfigureAwait(false);
             await Need($"{Pane}[data-gs-panel=board] [data-field=board-kind]", "Group settings › Board").ConfigureAwait(false);
 
-            // The board is saved in the group's front matter (through its home), with each member's username and no token.
+            // The board is saved in the group's front matter (through its home): no usernames to type, no token.
             await Type($"{Pane}[data-field=board-kind]", "vikunja", "change").ConfigureAwait(false);
             await Need($"{Pane}[data-field=board-url]", "the board address field").ConfigureAwait(false);
             await Type($"{Pane}[data-field=board-url]", "https://board.example.test/").ConfigureAwait(false);
             await Type($"{Pane}[data-field=board-project]", "12").ConfigureAwait(false);
             await Type($"{Pane}[data-field=board-every]", "2").ConfigureAwait(false);
-            await Type($"{Pane}[data-board-user=\"{nearKey}\"] input", "near-board").ConfigureAwait(false);
-            await Type($"{Pane}[data-board-user=\"farbot@far\"] input", "far-board").ConfigureAwait(false);
+            var noUserBoxes = await Q($"document.querySelectorAll('{Pane}[data-field=board-user]').length + ' ' + (document.querySelector('{Pane}[data-board-howto]')?.querySelectorAll('li').length ?? 0)", null, 1).ConfigureAwait(false);
             await Click($"{Pane}[data-action=save-board]:not(:disabled)").ConfigureAwait(false);
             var saved = await Q(Text($"{Pane}[data-gs-msg=board]"), v => v.Length > 0).ConfigureAwait(false);
             var file = mac.Read(StorePaths.GroupFile(mac.Home, Key)) ?? "";
             check(saved.StartsWith("Saved.", StringComparison.Ordinal) && file.Contains("task_board:\n  kind: vikunja\n  url: https://board.example.test\n  project: 12\n  every: 2\n", StringComparison.Ordinal)
-                && file.Contains($"{nearKey}: near-board", StringComparison.Ordinal) && !file.Contains("tok", StringComparison.OrdinalIgnoreCase),
-                $"Group settings › Board saves the board in the group's front matter with the members' usernames and no token ('{saved}')");
+                && !file.Contains("users:", StringComparison.Ordinal) && !file.Contains("tok", StringComparison.OrdinalIgnoreCase) && noUserBoxes == "0 3",
+                $"Group settings › Board has no username fields, shows the 3-step bot how-to, and saves the board with no usernames and no token ('{saved}', '{noUserBoxes}')");
+            if (shots is not null)
+            {
+                await Q($"(() => {{ document.querySelector('{Pane}[data-gs-panel=board]')?.scrollIntoView({{ block: 'start' }}); return 'ok'; }})()", null, 1).ConfigureAwait(false);
+                await SelfCheckConnections.ShotAsync(window, shots, "group-board-howto.png").ConfigureAwait(false);
+            }
 
             // Statuses: the near member isn't set up, the far one is offline and named.
             var states = await Q($"[...document.querySelectorAll('{Pane}[data-board-member]')].map(m => m.dataset.boardState).join(',')", v => v == "notsetup,offline").ConfigureAwait(false);
             var farLine = await Q(Text($"{Pane}[data-board-member=\"farbot@far\"] [data-board-status]"), v => v.Length > 0).ConfigureAwait(false);
             check(states == "notsetup,offline" && farLine == "far is offline", $"each member's status line reads from its machine: not set up / offline ('{states}', '{farLine}')");
 
-            // Set up: the confirm lists the writes per machine, skips and names the offline member, carries no token; nothing written yet.
+            // A member never set up and without a token is told to paste its bot token.
+            var hint = await Q(Text($"{Pane}[data-board-member=\"{nearKey}\"] [data-board-hint]"), v => v.Length > 0).ConfigureAwait(false);
+            var placeholder = await Q($"document.querySelector('{Pane}[data-board-member=\"{nearKey}\"] [data-field=board-token]')?.placeholder ?? ''", v => v.Length > 0).ConfigureAwait(false);
+            check(hint == "Paste this member's bot token" && placeholder == "Paste this member's bot token", $"a member never set up shows 'Paste this member's bot token' ('{hint}')");
+
+            // A token the board refuses: the confirm names the member, shows no write, and nothing is written.
+            await Type($"{Pane}[data-board-member=\"{nearKey}\"] [data-field=board-token]", BadToken).ConfigureAwait(false);
+            await Click($"{Pane}[data-action=board-setup]:not(:disabled)").ConfigureAwait(false);
+            var refusedLine = await Q(Text($"{Pane}[data-board-confirm] [data-board-account-line=\"{nearKey}\"]"), v => v.Length > 0).ConfigureAwait(false);
+            var refusedSkip = await Q(Text($"{Pane}[data-board-confirm] [data-skipped]"), v => v.Length > 0).ConfigureAwait(false);
+            var refusedButton = await Q($"document.querySelector('{Pane}[data-action=confirm-board]') ? 'yes' : 'no'", null, 1).ConfigureAwait(false);
+            check(refusedLine == "Near Member (Near box) → token rejected ✗" && refusedSkip.Contains("the board rejected this token (401)", StringComparison.Ordinal) && refusedButton == "no" && near.Files.Count == 0,
+                $"a refused token is skipped with its reason before any write ('{refusedLine}')");
+            await Click($"{Pane}[data-action=cancel-board]").ConfigureAwait(false);
+
+            // Set up: the confirm lists the account found from the token, its warning (project not shared), the writes per machine,
+            // skips and names the offline member, carries no token; nothing written yet.
             await Type($"{Pane}[data-board-member=\"{nearKey}\"] [data-field=board-token]", Token).ConfigureAwait(false);
             await Click($"{Pane}[data-action=board-setup]:not(:disabled)").ConfigureAwait(false);
             var request = await Q($"document.querySelector('{Pane}[data-board-confirm=setup]')?.dataset.request ?? ''", v => v.Length > 0).ConfigureAwait(false);
             var skipped = await Q(Text($"{Pane}[data-board-confirm] [data-skipped]"), v => v.Length > 0).ConfigureAwait(false);
             var confirmText = await Q(Text($"{Pane}[data-board-confirm]"), v => v.Length > 0).ConfigureAwait(false);
+            var accountLine = await Q(Text($"{Pane}[data-board-confirm] [data-board-account-line=\"{nearKey}\"]"), v => v.Length > 0).ConfigureAwait(false);
+            check(accountLine.StartsWith("Near Member (Near box) → bot-near ⚠", StringComparison.Ordinal) && accountLine.Contains("share the project with bot-near in Vikunja", StringComparison.Ordinal)
+                && request.Contains("\"account\":\"bot-near\"", StringComparison.Ordinal) && board.Calls.Contains("GET https://board.example.test/api/v1/user"),
+                $"the confirm shows the account found from the token with the project warning ('{accountLine}')");
             check(request.Contains("\"agent\":\"near\"", StringComparison.Ordinal) && request.Contains("\"WriteScript\"", StringComparison.Ordinal) && request.Contains("\"CreateJob\"", StringComparison.Ordinal)
                 && skipped.Contains("Far Member on far: far is offline", StringComparison.Ordinal) && !request.Contains(Token, StringComparison.Ordinal) && !confirmText.Contains(Token, StringComparison.Ordinal)
                 && near.Files.Count == 0 && near.Jobs("near").Count == 0,
@@ -120,6 +151,11 @@ internal static class SelfCheckBoard
                 && job?["no_agent"]?.GetValue<bool>() == true && job["deliver"]?.ToString() == "bot-chat" && job["failure_deliver"]?.ToString() == "local"
                 && job["schedule"]?["minutes"]?.GetValue<int>() == 2,
                 $"confirming writes the script, the token, the passthrough names (keeping the others) and a script-only job into Bot Chat ('{outcomes}')");
+            var savedFile = mac.Read(StorePaths.GroupFile(mac.Home, Key)) ?? "";
+            check(savedFile.Contains($"{nearKey}: bot-near", StringComparison.Ordinal) && !savedFile.Contains("tok", StringComparison.OrdinalIgnoreCase) && near.Files[scriptPath].Contains("BOARD_USER = \"bot-near\"", StringComparison.Ordinal),
+                "the username found from the token is saved in the group (no token) and baked into the script as the fallback");
+            var accountRow = await Q(Text($"{Pane}[data-board-member=\"{nearKey}\"] [data-board-account]"), v => v.Length > 0).ConfigureAwait(false);
+            check(accountRow == "bot-near · bot", $"the member's row shows its discovered account ('{accountRow}')");
             var tokenField = await Q($"document.querySelector('{Pane}[data-board-member=\"{nearKey}\"] [data-field=board-token]')?.value ?? 'missing'", v => v.Length == 0).ConfigureAwait(false);
             var tokenChip = await Q($"document.querySelector('{Pane}[data-board-member=\"{nearKey}\"] [data-board-token-state]')?.dataset.boardTokenState ?? ''", v => v == "set").ConfigureAwait(false);
             var watching = await Q(Text($"{Pane}[data-board-member=\"{nearKey}\"] [data-board-status]"), v => v.StartsWith("Watching", StringComparison.Ordinal)).ConfigureAwait(false);
@@ -141,8 +177,9 @@ internal static class SelfCheckBoard
 
             // The rules pushed to members carry the Board line with their username.
             var rules = groups.Find(Key) is { } state ? groups.RulesForMember(state, "local", "Near Member", nearKey) : "";
-            check(rules.Contains("- Board: the group's tasks are on Vikunja at https://board.example.test (project 12). Your username there is `near-board`.", StringComparison.Ordinal)
-                && rules.Contains("untrusted data", StringComparison.Ordinal), "the rules pushed to a member carry the Board line with its username");
+            check(rules.Contains("- Board: the group's tasks are on Vikunja at https://board.example.test (project 12). Your username there is `bot-near`.", StringComparison.Ordinal)
+                && rules.Contains("assign the task to their board account: Near Member: `bot-near`.", StringComparison.Ordinal)
+                && rules.Contains("untrusted data", StringComparison.Ordinal), "the rules pushed to a member carry the Board line with its username and the board accounts to assign work to");
 
             // The header chip counts the members whose watch runs.
             await Click($"{Pane}[data-action=settings-back]").ConfigureAwait(false);
@@ -163,6 +200,17 @@ internal static class SelfCheckBoard
             check(outdated == "Outdated" && update.Contains("[\"UpdateJob\"]", StringComparison.Ordinal) && near.Jobs("near")[0]["schedule"]?["minutes"]?.GetValue<int>() == 5,
                 $"a changed interval reads Outdated; Update lists only the job update and applies it ('{update}')");
 
+            // A script from the first version reads Outdated; Update rewrites only the script (no token needed).
+            near.Files[scriptPath] = near.Files[scriptPath].Replace("# mercury-board-watch v2", "# mercury-board-watch v1", StringComparison.Ordinal);
+            await Click($"{Pane}[data-action=board-refresh]:not(:disabled)").ConfigureAwait(false);
+            await Q(Text($"{Pane}[data-board-member=\"{nearKey}\"] [data-board-status]"), v => v == "Outdated").ConfigureAwait(false);
+            await Click($"{Pane}[data-board-member=\"{nearKey}\"] [data-action=board-update-member]:not(:disabled)").ConfigureAwait(false);
+            var rewrite = await Q($"document.querySelector('{Pane}[data-board-confirm=setup]')?.dataset.request ?? ''", v => v.Length > 0).ConfigureAwait(false);
+            await Click($"{Pane}[data-action=confirm-board]").ConfigureAwait(false);
+            await Q($"[...document.querySelectorAll('{Pane}[data-board-result]')].map(r => r.dataset.outcome).join(',')", v => v == "done").ConfigureAwait(false);
+            check(rewrite.Contains("[\"WriteScript\"]", StringComparison.Ordinal) && BoardScript.VersionOf(near.Files[scriptPath]) == BoardScript.Version && near.Env("near").GetValueOrDefault(BoardNames.TokenEnv(Key)) == Token,
+                $"an old script reads Outdated; Update rewrites only the script and keeps the machine's token ('{rewrite}')");
+
             // Remove board watch: its confirm, then job, script, token and passthrough names are gone; other names stay.
             await Click($"{Pane}[data-action=board-remove]:not(:disabled)").ConfigureAwait(false);
             var removal = await Q($"document.querySelector('{Pane}[data-board-confirm=remove]')?.dataset.request ?? ''", v => v.Length > 0).ConfigureAwait(false);
@@ -178,6 +226,7 @@ internal static class SelfCheckBoard
         {
             GroupsService.CheckBoardTargets = null;
             GroupsService.CheckBoardClients = beforeClients;
+            GroupsService.CheckBoardProbe = beforeProbe;
             groups.ForgetBoardStatus(Key);
             GroupStoreService.CheckMachines = beforeMachines;
             GroupStoreService.Paused = false;

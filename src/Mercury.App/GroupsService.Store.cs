@@ -72,7 +72,10 @@ public sealed partial class GroupsService
     {
         var board = state.Entry.Group?.Board ?? Core.Groups.Board.BoardConfig.None;
         var user = memberKey is null ? null : board.Users.FirstOrDefault(kv => kv.Key.Equals(memberKey, StringComparison.OrdinalIgnoreCase)).Value;
-        return StoreRules.For(RulesOf(state), Shared.BoardPath(state.Key, hostId), memberName, Core.Groups.Board.BoardRules.Line(board, user));
+        var accounts = board.IsSet
+            ? state.Members.Select(m => (Member: m.Member.Name, User: board.UserFor(m.Member.Profile, m.Member.Machine))).Where(a => a.User is not null).Select(a => (a.Member, a.User!)).ToList()
+            : [];
+        return StoreRules.For(RulesOf(state), Shared.BoardPath(state.Key, hostId), memberName, Core.Groups.Board.BoardRules.Line(board, user, accounts));
     }
 
     private string RulesFor(GroupState state, SoulTarget target) => RulesForMember(state, target.HostId, target.MemberName, target.Key);

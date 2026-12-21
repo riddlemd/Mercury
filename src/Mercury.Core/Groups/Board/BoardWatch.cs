@@ -24,13 +24,40 @@ public enum BoardStepKind
 public sealed record BoardStep(BoardStepKind Kind, string Text, string? Path = null, string? JobId = null, IReadOnlyList<string>? Names = null);
 
 /// <summary>What a member's machine would get, or why it is skipped.</summary>
-public sealed record BoardMemberPlan(BoardTarget Target, IReadOnlyList<BoardStep> Steps, string? Skipped, string? Home = null);
+public sealed record BoardMemberPlan(BoardTarget Target, IReadOnlyList<BoardStep> Steps, string? Skipped, string? Home = null,
+    BoardAccount? Account = null, IReadOnlyList<string>? Warnings = null)
+{
+    /// <summary>The member's board account for the confirm: <c>Ada (Studio) → bot-ada ✓</c>, <c>⚠</c> when it carries a warning, or the
+    /// saved name when no token was typed.</summary>
+    public string Line
+    {
+        get
+        {
+            var who = $"{Target.MemberName} ({Target.HostLabel}) → ";
+            return Account switch
+            {
+                { Status: BoardProbeStatus.Rejected } => who + "token rejected ✗",
+                { Status: BoardProbeStatus.Unreadable } => who + "token can't read its account ✗",
+                { Status: BoardProbeStatus.Unreachable } => who + "board unreachable ✗",
+                { Ok: true } a => who + a.Username + (a.IsBot && (Warnings is null || Warnings.Count == 0) ? " ✓" : " ⚠"),
+                _ => who + (string.IsNullOrWhiteSpace(Target.BoardUser) ? "no account yet" : Target.BoardUser),
+            };
+        }
+    }
+}
 
 /// <summary>A set-up or removal across the group's members, computed from reads only; nothing is written until it is applied.</summary>
 public sealed record BoardPlan(IReadOnlyList<BoardMemberPlan> Members, bool Removal)
 {
+    /// <summary>Why nothing can be planned at all (the board can't be reached); null when the plan stands.</summary>
+    public string? Error { get; init; }
+
+    /// <summary>Each member's username as found from its token (key profile@machine).</summary>
+    public IReadOnlyDictionary<string, string> Discovered =>
+        Members.Where(m => m.Account is { Ok: true, Username: { Length: > 0 } }).ToDictionary(m => m.Target.Key, m => m.Account!.Username!, StringComparer.OrdinalIgnoreCase);
+
     /// <summary>At least one member's machine would be written.</summary>
-    public bool WillWrite => Members.Any(m => m.Skipped is null && m.Steps.Count > 0);
+    public bool WillWrite => Error is null && Members.Any(m => m.Skipped is null && m.Steps.Count > 0);
 
     /// <summary>"Bo on Tower: Tower is offline" per skipped member.</summary>
     public IReadOnlyList<string> SkippedNames => [.. Members.Where(m => m.Skipped is not null).Select(m => $"{m.Target.MemberName} on {m.Target.HostLabel}: {m.Skipped}")];
@@ -39,6 +66,7 @@ public sealed record BoardPlan(IReadOnlyList<BoardMemberPlan> Members, bool Remo
     public string Json() => new JsonArray([.. Members.Select(m => (JsonNode)new JsonObject
     {
         ["machine"] = m.Target.HostLabel, ["agent"] = m.Target.Profile, ["skipped"] = m.Skipped,
+        ["account"] = m.Account is { Ok: true } a ? a.Username : null, ["warnings"] = m.Warnings?.Count ?? 0,
         ["steps"] = new JsonArray([.. m.Steps.Select(s => (JsonNode)JsonValue.Create(s.Kind.ToString())!)]),
     })]).ToJsonString();
 }
@@ -47,7 +75,7 @@ public enum BoardOutcome { Done, NothingToDo, Skipped, Failed }
 
 public sealed record BoardResult(BoardTarget Target, BoardOutcome Outcome, string? Note);
 
-public enum BoardWatchState { NotSetUp, Watching, Failing, Paused, Outdated, Offline, NoUser, Unknown }
+public enum BoardWatchState { NotSetUp, Watching, Failing, Paused, Outdated, Offline, Unknown }
 
 /// <summary>A member's board watch as read from its machine.</summary>
 public sealed record BoardMemberStatus(BoardTarget Target, BoardWatchState State, int? EveryMinutes = null, DateTimeOffset? LastRun = null,
@@ -64,7 +92,6 @@ public sealed record BoardMemberStatus(BoardTarget Target, BoardWatchState State
         BoardWatchState.Paused => "Paused on its machine",
         BoardWatchState.Outdated => "Outdated",
         BoardWatchState.Offline => Note ?? $"{Target.HostLabel} is offline",
-        BoardWatchState.NoUser => "No board username",
         BoardWatchState.Unknown => $"Couldn't read: {Note}",
         _ => "Not set up",
     };
@@ -114,25 +141,56 @@ public static class BoardWatch
 
     private static string Why(Exception e) => e is GatewayRpcException rpc ? rpc.Reason : e.Message;
 
-    /// <summary>The writes a set-up would make on each member's machine (reads only). <paramref name="tokens"/> are the tokens the
-    /// person typed, by member key; only whether one was typed matters here.</summary>
+    /// <summary>The writes a set-up would make on each member's machine (reads only). <paramref name="tokens"/> are the bot tokens the
+    /// person pasted, by member key. With a <paramref name="probe"/> each pasted token is asked who it is (and whether it can see the
+    /// project) before anything else: the account found replaces the saved username, a refused token skips its member, and the
+    /// warnings (not a bot, project not shared, one account on two rows) are listed beside the writes.</summary>
     public static async Task<BoardPlan> PlanSetupAsync(BoardGroup group, IReadOnlyList<BoardTarget> targets, IReadOnlyDictionary<string, string> tokens,
-        Func<string, BoardWatchClient?> clients, CancellationToken ct = default)
+        Func<string, BoardWatchClient?> clients, IBoardProbe? probe = null, CancellationToken ct = default)
     {
         var members = new List<BoardMemberPlan>();
         var names = BoardNames.EnvNames(group.Id);
-        foreach (var t in targets)
+        string? error = null;
+        var url = BoardConfig.CleanUrl(group.Config.Url);
+        foreach (var original in targets)
         {
+            var t = original;
             if (Unusable(t, clients, out var client) is { } why) { members.Add(new(t, [], why)); continue; }
-            if (string.IsNullOrWhiteSpace(t.BoardUser)) { members.Add(new(t, [], "no board username")); continue; }
+            var typed = tokens.TryGetValue(t.Key, out var token) && token.Trim().Length > 0;
+            BoardAccount? account = null;
+            var warnings = new List<string>();
+            if (typed && probe is not null)
+            {
+                account = await probe.WhoAsync(url, token!.Trim(), ct).ConfigureAwait(false);
+                if (account.Status == BoardProbeStatus.Unreachable)
+                {
+                    error ??= $"Can't reach the board at {url}: {account.Error}";
+                    members.Add(new(t, [], "the board can't be reached", Account: account));
+                    continue;
+                }
+                if (account.Status == BoardProbeStatus.Unreadable)
+                {
+                    members.Add(new(t, [], "the token works but can't read its own account: give it the user read permission in Vikunja", Account: account));
+                    continue;
+                }
+                if (account.Status == BoardProbeStatus.Rejected)
+                {
+                    members.Add(new(t, [], $"the board rejected this token ({account.Error?.Replace("HTTP ", "", StringComparison.Ordinal) ?? "401"})", Account: account));
+                    continue;
+                }
+                t = t with { BoardUser = account.Username };
+                if (!account.IsBot) warnings.Add($"acts as {account.Username}, not a bot — create a bot in Vikunja Settings → Bots");
+                if (group.Config.Project is { Length: > 0 } project && project.Trim().All(char.IsAsciiDigit)
+                    && await probe.ProjectAsync(url, token.Trim(), project.Trim(), ct).ConfigureAwait(false) == ProjectAccess.Hidden)
+                    warnings.Add($"{account.Username} can't see project {project.Trim()}: share the project with {account.Username} in Vikunja");
+            }
             try
             {
                 var home = await client!.HomeAsync(t.Profile, ct).ConfigureAwait(false);
                 var dir = StorePaths.Join(home, "scripts");
                 var path = StorePaths.Join(dir, BoardNames.ScriptFile(group.Id));
-                var typed = tokens.TryGetValue(t.Key, out var token) && token.Trim().Length > 0;
                 var set = await client.EnvSetAsync(t.Profile, names, ct).ConfigureAwait(false);
-                if (!typed && !set.Contains(BoardNames.TokenEnv(group.Id))) { members.Add(new(t, [], "needs a token", home)); continue; }
+                if (!typed && !set.Contains(BoardNames.TokenEnv(group.Id))) { members.Add(new(t, [], "Paste this member's bot token", home, account, warnings)); continue; }
                 var steps = new List<BoardStep>();
                 if (!await client.FolderExistsAsync(t.Profile, dir, ct).ConfigureAwait(false))
                     steps.Add(new(BoardStepKind.MakeFolder, $"make the folder {dir}", dir));
@@ -152,14 +210,42 @@ public static class BoardWatch
                 }
                 else if (!JobCurrent(job, group))
                     steps.Add(new(BoardStepKind.UpdateJob, $"update the scheduled job {BoardNames.JobName(group.Id)} ({group.Config.Schedule})", JobId: job["id"]?.ToString()));
-                members.Add(new(t, steps, null, home));
+                members.Add(new(t, steps, null, home, account, warnings));
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
-                members.Add(new(t, [], $"couldn't read its machine: {Why(e)}"));
+                members.Add(new(t, [], $"couldn't read its machine: {Why(e)}", Account: account, Warnings: warnings));
             }
         }
-        return new BoardPlan(members, Removal: false);
+        return new BoardPlan(WithDuplicateWarnings(members), Removal: false) { Error = error };
+    }
+
+    // Two rows whose tokens are one account would both act as it: each is told about the other.
+    private static List<BoardMemberPlan> WithDuplicateWarnings(List<BoardMemberPlan> members)
+    {
+        var named = members.Where(m => m.Account is { Ok: true, Username.Length: > 0 }).ToList();
+        return [.. members.Select(m =>
+        {
+            if (m.Account is not { Ok: true, Username: { Length: > 0 } user }) return m;
+            var others = named.Where(o => !ReferenceEquals(o, m) && string.Equals(o.Account!.Username, user, StringComparison.OrdinalIgnoreCase)).Select(o => o.Target.MemberName).ToList();
+            return others.Count == 0 ? m : m with { Warnings = [.. m.Warnings ?? [], $"{user} is also the account of {string.Join(", ", others)}"] };
+        })];
+    }
+
+    /// <summary>The config after a set-up: each member whose account was discovered and whose run went through gets its username
+    /// saved in the users map; null when nothing changes.</summary>
+    public static BoardConfig? UsersAfter(BoardConfig config, BoardPlan plan, IReadOnlyList<BoardResult> results)
+    {
+        var users = new Dictionary<string, string>(config.Users, StringComparer.OrdinalIgnoreCase);
+        var changed = false;
+        foreach (var r in results.Where(r => r.Outcome is BoardOutcome.Done))
+        {
+            if (plan.Members.FirstOrDefault(m => m.Target.Key == r.Target.Key)?.Account is not { Ok: true, Username: { Length: > 0 } name }) continue;
+            if (users.TryGetValue(r.Target.Key, out var old) && old == name) continue;
+            users[r.Target.Key] = name;
+            changed = true;
+        }
+        return changed ? config with { Users = users } : null;
     }
 
     /// <summary>The writes a removal would make (reads only): the job, the script, the env names and their passthrough entries.</summary>
@@ -206,7 +292,8 @@ public static class BoardWatch
         {
             var t = member.Target;
             BoardResult result;
-            if (member.Skipped is { } skipped) result = new(t, BoardOutcome.Skipped, skipped);
+            if (plan.Error is { } planError) result = new(t, BoardOutcome.Skipped, planError);
+            else if (member.Skipped is { } skipped) result = new(t, BoardOutcome.Skipped, skipped);
             else if (member.Steps.Count == 0) result = new(t, BoardOutcome.NothingToDo, null);
             else if (Unusable(t, clients, out var client) is { } why) result = new(t, BoardOutcome.Skipped, why);
             else
@@ -283,7 +370,6 @@ public static class BoardWatch
         foreach (var t in targets)
         {
             if (Unusable(t, clients, out var client) is { } why) { statuses.Add(new(t, BoardWatchState.Offline, Note: why)); continue; }
-            if (string.IsNullOrWhiteSpace(t.BoardUser)) { statuses.Add(new(t, BoardWatchState.NoUser)); continue; }
             try
             {
                 var path = await client!.ScriptPathAsync(t.Profile, group.Id, ct).ConfigureAwait(false);
