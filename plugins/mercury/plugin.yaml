@@ -1,7 +1,7 @@
 name: mercury
 label: Mercury
 kind: standalone
-version: "0.1.0"
+version: "0.2.0"
 author: Mercury
 homepage: https://github.com/riddlemd/Mercury/blob/main/docs/mercury-plugin.md
 description: >

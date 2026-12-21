@@ -5,6 +5,7 @@
 @inject ShellLayoutStore Layout
 @inject ChatWindows Windows
 @inject ChatHub Hub
+@inject MercuryPluginService Plugins
 
 <aside class="chats-panel" aria-label="Chats">
   <header class="panel-header">
@@ -81,8 +82,17 @@
         {
           <p class="muted panel-empty device-empty" data-device-empty="@host.Id" data-sort-body>@(statusText ?? "Connecting to Hermes…")</p>
         }
+        else if (Plugins.Find(host.Id) is { Gate: not Mercury.Core.Plugin.PluginGate.Open } gated)
+        {
+          @* Mercury requires its plugin: a gated machine shows its setup card instead of its agents and chats. *@
+          <PluginGateCard Plugin="gated" InPanel="true" />
+        }
         else
         {
+          @if (Plugins.Find(host.Id) is { Phase: Mercury.Core.Plugin.PluginPhase.Done or Mercury.Core.Plugin.PluginPhase.ConfirmRestart or Mercury.Core.Plugin.PluginPhase.Restarting } after && (after.RestartNeeded || after.Phase != Mercury.Core.Plugin.PluginPhase.Done))
+          {
+            <div class="plugin-gate plugin-gate-after" data-plugin-after="@host.Id"><PluginFlow Plugin="after" /></div>
+          }
           <div class="device-profiles" data-sort="@ShellLayout.ProfilesList(host.Id)" data-sort-body>
           @foreach (var state in ManualOrder.Apply(catalog.Profiles, p => p.Profile.Name, Layout.Layout.OrderOf(ShellLayout.ProfilesList(host.Id))))
           {
@@ -183,6 +193,7 @@
         Pool.Changed += OnChanged;
         // Only the machine headers show update state; Pool.Changed would re-render every pane on each check.
         Pool.Updates.Changed += OnChanged;
+        Plugins.Changed += OnChanged;
         Layout.Changed += OnChanged;
         Hub.SubagentsChanged += OnSubagents;
         _subagentBusy = Hub.WithSubagentsWorking();
@@ -338,6 +349,7 @@
         foreach (var host in Pool.Hosts)
             if (host.Chats is { } chats) chats.Changed -= OnChanged;
         Pool.Changed -= OnChanged;
+        Plugins.Changed -= OnChanged;
         Pool.Updates.Changed -= OnChanged;
         Layout.Changed -= OnChanged;
         _clock?.Dispose();

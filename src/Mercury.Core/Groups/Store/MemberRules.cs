@@ -24,7 +24,7 @@ public static partial class MemberRulesFiles
 
     /// <summary>The member's details file: the group, its id, the profile, the board (null without one) and the member's board
     /// username when the group names it.</summary>
-    public static string MetaJson(string groupName, string groupId, string profile, BoardConfig board, string? user)
+    public static string MetaJson(string groupName, string groupId, string profile, BoardConfig board, string? user, string? soulMarker = null)
     {
         var meta = new JsonObject
         {
@@ -45,6 +45,8 @@ public static partial class MemberRulesFiles
                 : null,
         };
         if (user is { Length: > 0 }) meta["user"] = user;
+        // The plugin skips this group while the profile's SOUL.md still holds this marker (a block not moved yet).
+        if (soulMarker is { Length: > 0 }) meta["soul_marker"] = soulMarker;
         return meta.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }) + "\n";
     }
 
@@ -55,15 +57,14 @@ public static partial class MemberRulesFiles
 /// <summary>One member's rules as the plugin would serve them: on which machine, for which profile, the text and the details file.</summary>
 public sealed record MemberRulesItem(string MachineId, string Profile, string Rules, string Meta);
 
-public enum RulesFileOutcome { Written, Unchanged, NotMoved, Offline, Removed, Failed }
+public enum RulesFileOutcome { Written, Unchanged, Offline, Removed, Failed }
 
 public sealed record RulesFileResult(string MachineId, string Profile, RulesFileOutcome Outcome, string? Note = null);
 
 /// <summary>
-/// Keeps the plugin's rules files in step with the group: a member already moved to the plugin (its file exists) gets its file
-/// rewritten when the rendered text changed; a member still on its SOUL.md block never gets one created here (that move is the
-/// confirmed one in Update members' instructions, so rules are never served twice); files of profiles no longer in the group are
-/// removed from the machines named for pruning.
+/// Keeps the plugin's rules files in step with the group: every member on a reachable machine gets its file written when it is
+/// missing or the rendered text changed (a SOUL.md block not moved yet is covered by the plugin's marker guard, so rules are never
+/// served twice); files of profiles no longer in the group are removed from the machines named for pruning.
 /// </summary>
 public static class MemberRulesSync
 {
@@ -80,8 +81,7 @@ public static class MemberRulesSync
             {
                 var home = await m.Files.HomeAsync(ct).ConfigureAwait(false);
                 var had = await m.Files.ReadTextAsync(MemberRulesFiles.Rules(home, groupId, item.Profile), ct).ConfigureAwait(false);
-                if (had is null) { results.Add(new(item.MachineId, item.Profile, RulesFileOutcome.NotMoved)); continue; }
-                var meta = await m.Files.ReadTextAsync(MemberRulesFiles.Meta(home, groupId, item.Profile), ct).ConfigureAwait(false);
+                var meta = had is null ? null : await m.Files.ReadTextAsync(MemberRulesFiles.Meta(home, groupId, item.Profile), ct).ConfigureAwait(false);
                 if (had == item.Rules && meta == item.Meta) { results.Add(new(item.MachineId, item.Profile, RulesFileOutcome.Unchanged)); continue; }
                 await WriteAsync(m.Files, groupId, item, ct).ConfigureAwait(false);
                 results.Add(new(item.MachineId, item.Profile, RulesFileOutcome.Written));

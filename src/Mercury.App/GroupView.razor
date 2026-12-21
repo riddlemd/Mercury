@@ -65,7 +65,7 @@ else
       <section class="group-members" aria-label="Members">
         @foreach (var view in state.Members)
         {
-          <div class="group-member" data-member="@view.Member.Profile" data-state="@view.Dot">
+          <div class="group-member" data-member="@view.Member.Profile" data-state="@view.Dot" data-plugin-missing="@(view.State == MemberState.PluginMissing ? "" : null)">
             <span class="avatar group-face" style="--avatar: @(view.Color ?? "var(--muted-foreground)")">@view.Initial<i class="member-dot @view.Dot"></i></span>
             <span class="group-member-text">
               <span class="group-member-name">@view.Member.Name</span>
@@ -87,6 +87,11 @@ else
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Add member
         </button>
       </section>
+      <GroupRulesMove Key="@Key" />
+      @foreach (var warning in Groups.RulesWarnings(state))
+      {
+        <p class="conn-warn group-rules-warn" data-group-rules-warning="@warning.Member">@warning.Text <button class="link" type="button" data-action="rules-warning-settings" @onclick='() => OpenSettings("rules")'>Edit rules</button></p>
+      }
       @Additions(state)
       @if (_chatProblem is { } chatProblem) { <p class="group-problem" role="alert">@chatProblem</p> }
 

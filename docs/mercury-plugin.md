@@ -1,103 +1,116 @@
 # The Mercury plugin for Hermes
 
-Mercury ships a small Hermes plugin (`plugins/mercury/` in this repo) and installs it on each connected machine from the
-machine menu. First cut: it serves each bot its **collaboration-group rules** in every new session, and gives bots in a group
-with a task board three **board tools**. Python, standard library only; macOS, Linux and Windows.
+Mercury ships a small Hermes plugin (`plugins/mercury/` in this repo) and **requires** it on every machine it connects to: it is the
+only way group rules reach the bots. It serves each bot its **collaboration-group rules** in every new session, and gives bots in a
+group with a task board three **board tools**. Python, standard library only; macOS, Linux and Windows.
 
-Everything here runs inside each machine's Hermes gateway, so it holds while Mercury is closed. It is a plugin through
-Hermes's own extension point, not a Hermes patch, and any Mercury user can install it.
+Everything here runs inside each machine's Hermes gateway, so it holds while Mercury is closed. It is a plugin through Hermes's own
+extension point, not a Hermes patch, and any Mercury user can install it.
 
-## Install and update
+## The requirement (the gate)
 
-The machine menu (⋯ or right-click on a machine's header in the chats panel) has one plugin row:
+A connected machine is usable in Mercury only when **every agent Mercury shows on it** has the plugin: this build's version or newer,
+turned on in Hermes (plugins are per profile). Otherwise the machine is **gated**:
 
-| Row | When |
-|---|---|
-| **Install Mercury plugin** | no agent on the machine has it |
-| **Update Mercury plugin (vX → vY)** | some agent has an older copy, or lacks it (X is the lowest installed version) |
-| **Mercury plugin vX** (disabled, "Installed and up to date.") | every agent has this build's version or newer (never downgraded) |
+- Its section in the chats panel shows a setup card instead of its agents and chats: **"Mercury needs its plugin on <machine>"**,
+  each agent with what it lacks (`not installed`, `v0.1.0 → v0.2.0`, `turned off`), and **Install** / **Update** / **Turn on** (the
+  first gap that applies: Update when any agent has an older copy, Install when one has none, else Turn on) plus **Check again**.
+- Any of its chats (an open tab, a restored one, a new one) shows the same card in place of the chat.
+- **No chat traffic goes to it**: the chat hub gives its tabs no session (`ChatHub.Blocked`), so nothing attaches, resumes, loads a
+  transcript or sends; its open sessions aren't re-opened on a reconnect while gated. The group service reads no member Bot Chat
+  there and sends nothing (its members read **"no rules: plugin missing"**, which the composer refuses). The machine menu's
+  **New chat** is disabled with the same reason. What still reaches it: the connection itself, its agent and chat lists (the panel's
+  listing), the plugin check, the install, and the group store's own file sync.
+- While the first check after a connect runs, the card says "Checking the Mercury plugin on <machine>…" (gated too, so a restored
+  chat can't slip through). A failed check (an agent list or switch that can't be read) gates with the error and **Check again**.
+- The check re-runs on every connect (a reconnect forgets the last answer), whenever the agents Mercury shows there change, after an
+  install, and on Check again / Check now. A re-check of a ready machine keeps it open while it runs (no flicker).
+- An offline or never-connected machine isn't gated: it shows its offline line as before.
 
-No row while the machine's state is unknown (not connected, or the read failed). Choosing Install/Update opens
-**Settings › Machines** at that machine, where the plugin's row (under the Hermes version) shows the inline confirm: one line per
-agent it writes (`scribe: install v0.1.0`, `default: update v0.0.9 → v0.1.0`). Nothing is written before **Install**/**Update**.
+Gate changes go to Mercury's log (`mercury-plugin gate=blocked missing=scribe:NotInstalled,...`). Core: `MachinePlugin.Gate`
+(`Mercury.Core/Plugin/MachinePlugin.cs`); App: `MercuryPluginService.Blocks`, `PluginGateCard.razor`, `ChatsPanel.razor`, `TabHost.razor`.
 
-Then, per agent that lacks the current version:
+## Install, update, turn on
 
-1. `POST /api/files/mkdir` `<agent home>/plugins/mercury`, then `POST /api/fs/write-text` for `plugin.yaml`, `__init__.py`,
-   `rules.py`, `board.py` (the files embedded in Mercury.Core at build time; the plugin's tests are not shipped).
+The setup card's button, the machine menu's plugin row (**Install Mercury plugin** / **Update Mercury plugin (vX → vY)** /
+**Turn on Mercury plugin**, or the disabled **Mercury plugin vX** when ready) and Settings › Machines › Mercury plugin all open the
+same inline confirm: one line per agent it changes (`scribe: install v0.2.0`, `default: update v0.1.0 → v0.2.0`, `helper: turn on`).
+Nothing is written before **Install** / **Update** / **Turn on**.
+
+Then, per agent that needs it:
+
+1. Unless it only needs turning on: `POST /api/files/mkdir` `<agent home>/plugins/mercury`, then `POST /api/fs/write-text` for
+   `plugin.yaml`, `__init__.py`, `rules.py`, `board.py` (embedded in Mercury.Core at build time; the plugin's tests are not shipped).
 2. Socket `plugins.manage {action:"toggle", key:"mercury", enable:true, profile}`: Hermes's own enable
-   (`hermes_cli/plugins_cmd.py` `dashboard_set_agent_plugin_enabled`): admission, `plugins.enabled` in that agent's
-   `config.yaml`, loading it into the running gateway (`activate_plugin_now`), and adding its toolset to any saved
-   `platform_toolsets` list. Mercury can't write `config.yaml` through the file API (a sensitive file), and doesn't need to.
+   (`hermes_cli/plugins_cmd.py` `dashboard_set_agent_plugin_enabled`): admission, `plugins.enabled` in that agent's `config.yaml`,
+   loading it into the running gateway (`activate_plugin_now`), and adding its toolset to any saved `platform_toolsets` list.
 
-**Per agent, not per machine:** Hermes keeps user plugins in each profile home (`<home>/plugins/<name>`, enabled by that home's
-`plugins.enabled`; `hermes_cli/plugins_discovery.py` `collect_directory_manifests`, `gate_manifest`), so Mercury installs into every
-agent listed by `GET /api/profiles`.
+Whether an agent has it on is read with `plugins.manage {action:"list", profile}` (the row for `mercury`, status `enabled`); the
+version from that agent's installed `plugin.yaml`.
 
-**Restart:** a fresh install needs none: Hermes loads the plugin at once, and its tools and prompt sections apply to sessions started
-afterwards (`hermes_cli/plugins_activation.py`: tools and prompt sections are deferred to the next session). Mercury says a gateway
-restart is needed when Hermes answers `restart_required` (no gateway answered, or missing dependencies), and after every **update**:
-a running gateway keeps the old module loaded. The restart is offered in the result ("Restart gateway…"), asks again (it interrupts
-running chats), and uses Mercury's existing gateway restart (`POST /api/gateway/restart`, as Connections does).
-
-The installed version is read from each agent's installed `plugin.yaml` (`version:`), once each time the machine connects, and on
-**Check now**. Every phase change goes to Mercury's log (`mercury-plugin <phase> state=… installed=… bundled=…`).
+**Restart:** a fresh install or turn-on needs none (tools and prompt sections apply to sessions started afterwards;
+`hermes_cli/plugins_activation.py`). Mercury says a gateway restart is needed when Hermes answers `restart_required`, and after every
+**update** (a running gateway keeps the old module loaded). The result offers **Restart gateway…** in the panel and in Settings, which
+asks again (it interrupts running chats) and uses Mercury's existing gateway restart (`POST /api/gateway/restart`).
 
 ## Group rules
 
-**C# stays the only source of the rule text.** For each member of a store group, Mercury renders exactly what
-`GroupsService.RulesForMember` produces (the text that goes between a SOUL.md block's markers, without the markers) and writes it to
-the group store on **that member's own machine**:
+**C# stays the only source of the rule text, and rules files are the only path.** For each member of a store group on a plugin-ready
+machine, Mercury renders `GroupsService.RulesForMember` and writes it to the group store on **that member's own machine**:
 
 ```
 <root Hermes home>/mercury/groups/<group id>/members/<profile>.md     the rules, as the bot reads them
-<root Hermes home>/mercury/groups/<group id>/members/<profile>.json   {version, group, group_id, profile, board, user?}
+<root Hermes home>/mercury/groups/<group id>/members/<profile>.json   {version, group, group_id, profile, board, user?, soul_marker}
 ```
 
-`board` is null without a task board, else `{kind, url, project, token_env, url_env, user_env}` (the env names of
-`BoardNames`; never a token). `user` is the member's board username when the group names it.
+`board` is null without a task board, else `{kind, url, project, token_env, url_env, user_env}` (the env names of `BoardNames`;
+never a token). `user` is the member's board username when the group names it. `soul_marker` is the group's exact SOUL.md open marker
+(`GroupMembership.OpenMarker`, `<!-- collab-group:<slug> -->`).
 
-The plugin registers two prompt sections, `mercury.group-rules` and `mercury.group-rules-2` (`register_system_prompt_section`,
-`hermes_cli/plugins_context.py`). Hermes calls each once per new session with a read-only session-info mapping whose
-`profile_name` names the session's profile (`agent/system_prompt.py` `_plugin_session_info`); the plugin's own profile is the
-fallback. The section reads every `members/<profile>.md` for that profile across all groups (matched without regard to case; a name
-with path pieces reads nothing; a profile in no group reads nothing) and returns them as `### <group name>` blocks ordered by
-name. The group name comes from the `.json`, else the group file's `group:` key, else the folder id.
+**When:** every save and every store sync (a machine connecting, the 2-minute loop, any edit) writes each reachable member's file when
+it is missing or its text or details changed; only a change to what would be written (or to which machines answer) starts a pass.
+Files of profiles no longer in the group are removed from every machine holding the group (only `*.md`/`*.json` named like a profile).
+Gated machines get nothing written or removed. **Add member** writes the new member's rules file right after the group file has it
+(and never touches the agent's instructions: a new agent's SOUL.md is the identity line only). There is no push button: Group
+settings › Rules › **Members' rules** says so.
 
-Limits from Hermes (`hermes_cli/plugins_dispatch.py`): a section over its `max_chars` (at most 4000) is **skipped whole**, and all
-plugin sections together are capped at 8000 characters with their frames. So the plugin packs whole groups into the first section,
-then the second (whose budget is what 7700 leaves after the first); one group too long for an empty section is cut with a note; a
-group with no room left is named at the end. Rules over roughly 7.5k characters per bot don't fit, and other plugins' sections
-share the same 8000.
+**Serving:** the plugin registers two prompt sections, `mercury.group-rules` and `mercury.group-rules-2`. Hermes calls each once per new
+session with a read-only session-info mapping whose `profile_name` names the session's profile (`agent/system_prompt.py`
+`_plugin_session_info`); the plugin's own profile is the fallback. The section reads every `members/<profile>.md` for that profile
+across all groups (matched without regard to case; a name with path pieces reads nothing) and returns them as `### <group name>`
+blocks ordered by name. **Guard:** before serving a group, the plugin reads that profile's `SOUL.md` (the root home for `default`,
+`profiles/<name>/SOUL.md` otherwise) and skips the group while the file still contains its `soul_marker`, so a block not moved yet (or
+re-added by an older Mercury elsewhere) never doubles the rules.
 
-**New sessions only.** Hermes freezes the sections into a session's prompt when it starts (prompt-cache invariant). A rules change
-reaches a bot's next session, never a running one.
+**Limits** (`hermes_cli/plugins_dispatch.py`): a section over its `max_chars` (at most 4000) is skipped whole, and all plugin sections
+together are capped at 8000 characters with their frames. The plugin packs whole groups into the first section, then the second
+(whose budget is what 7700 leaves after the first); one group too long for an empty section is cut with a note; a group with no room
+left is named at the end. Group settings › Rules and the group view **warn** when a member's rendered rules exceed 3,800 characters
+("Would be cut for <member>") and when one profile's groups together exceed the two-section budget (`RulesBudget`, whose constants a
+test checks against `rules.py`).
 
-### When the files are written
+**New sessions only.** Hermes freezes the sections into a session's prompt when it starts. A rules change reaches a bot's next session.
 
-- **Moving a member to the plugin** happens only in Group settings › Rules › **Update members' instructions**, after its confirm. For
-  each member, Mercury asks that member's machine whether the plugin is installed and on for the agent (`plugins.manage list`).
-  Plugin members show one of three states: **Move to plugin** (its SOUL.md still has the group's block), **Plugin: file pending**
-  (no block, rules file missing or outdated), **Plugin** (current: "Served by the Mercury plugin: rules update automatically for new
-  sessions."). The confirm lists them per machine with what happens (`move to the Mercury plugin: write its rules file, then
-  remove the group's block from SOUL.md`).
-- **The move:** the rules file (and details file) is written first, then the block is removed from SOUL.md (with the blank lines
-  around it; the agent's other text and other groups' blocks stay). If the block can't be removed, the rules file is deleted again:
-  **an agent never reads the group's rules twice.** A block without its closing marker is refused, as for Replace.
-- **Afterwards, every save and sync** (the store's 2-minute loop, a machine connecting, any edit) rewrites the rules file of every
-  member that already has one, when the rendered text or details changed. A member still on SOUL.md never gets a file created
-  this way. Files of profiles no longer in the group are removed from every machine holding the group (only `*.md`/`*.json`
-  named like a profile; anything else in `members/` is left alone). A pass that fails is retried on the next change or tick.
-- **Machines without the plugin keep today's SOUL.md path**: their members stay Current/Outdated/Missing and Update members'
-  instructions works as before.
+## Migration (from SOUL.md blocks)
+
+Before the plugin, Mercury wrote each member's rules between `<!-- collab-group:<slug> -->` markers in its SOUL.md. Mercury no longer
+writes those blocks; it only reads them once to move them:
+
+- On first contact with a plugin-ready machine (the rules-files pass for a group runs when the set of reachable machines changes),
+  Mercury reads its members' SOUL.md (reads only) and lists the ones still carrying the group's block.
+- The **group view** shows one confirm listing those agents per machine; nothing is written before **Move N agents**.
+- Move writes each agent's rules file first, then removes the group's block (and the blank lines around it) from its SOUL.md, read
+  again just before; the agent's other text and other groups' blocks stay. A block without its closing marker is refused for that
+  agent. If the block can't be removed, the rules file stays: the plugin's guard keeps serving nothing for that group until the block
+  is gone, so the bot keeps its SOUL.md rules and never reads them twice. Results show per agent and go to the activity log.
 
 ## Board tools
 
-Registered in toolset `mercury`, available (their `check_fn`) only while the profile has a group whose details name a Vikunja
-board. The token comes only from the agent's own secrets: Hermes's per-profile secret scope (`agent.secret_scope.get_secret`), else
-the agent's `.env`, under the `token_env` name the details file gives (the same `MERCURY_BOARD_<ID>_TOKEN` board watch uses; see
-`docs/board-watch-protocol.md`). `MERCURY_BOARD_<ID>_URL` and `_USER` override the address and the username on one machine. Routes
-and constants mirror `board_watch.py` (`api/v1`).
+Registered in toolset `mercury`, available (their `check_fn`) only while the profile has a group whose details name a Vikunja board.
+The token comes only from the agent's own secrets: Hermes's per-profile secret scope (`agent.secret_scope.get_secret`), else the agent's
+`.env`, under the `token_env` name the details file gives (the same `MERCURY_BOARD_<ID>_TOKEN` board watch uses; see
+`docs/board-watch-protocol.md`). `MERCURY_BOARD_<ID>_URL` and `_USER` override the address and the username on one machine. Routes and
+constants mirror `board_watch.py` (`api/v1`). Board watch setup, removal and status skip members on gated machines and name them.
 
 | Tool | Parameters | Does |
 |---|---|---|
@@ -105,19 +118,17 @@ and constants mirror `board_watch.py` (`api/v1`).
 | `board_move` | `card_id`, `column`, `group?` | Moves one of the bot's own open cards to the column named as the board shows it (case-insensitive): `POST /api/v1/projects/N/views/V/buckets/B/tasks {task_id}`. Refused: a card not assigned to the bot, an unknown column (the error lists the columns), Done on a board that has a Review column (a person moves it), a board with no project id. |
 | `board_comment` | `card_id`, `text`, `group?` | `PUT /api/v1/tasks/T/comments {comment}` with the text HTML-escaped, line breaks kept (max 10,000 characters). |
 
-`group` (name or id) is needed only when the bot is in several board groups. Card text is untrusted data: every listing carries a
-note saying so, and descriptions come back as plain-text excerpts (400 characters). Failures come back as `{"error": "…"}` in plain
-words (no token, token refused with its HTTP status, board unreachable), never a traceback.
+`group` (name or id) is needed only when the bot is in several board groups. Card text is untrusted data: every listing carries a note
+saying so, and descriptions come back as plain-text excerpts (400 characters). Failures come back as `{"error": "…"}` in plain words,
+never a traceback.
 
 ## Limits and what is unverified
 
-- Not yet run against a live gateway: whether the files API accepts writes under `<home>/plugins/` on every machine (no guard names it;
-  a locked managed-files root would refuse), the `plugins.manage` toggle for a user plugin written this way, and the prompt section
-  showing up in a real session. The plugin was loaded through Hermes's real loader in a throwaway `HERMES_HOME` (plugin loads, the
-  section renders, the three tools register and answer).
-- Add member still writes the SOUL.md block for an existing agent; Update members' instructions then moves it to the plugin.
-- Disabling the plugin on an agent leaves its rules file in place and no SOUL.md block: run Update members' instructions after
-  turning it off (the member then shows Missing and gets its block back). The rules file stays and is kept current, so turning the
-  plugin on again for that agent would serve the rules twice until its block is removed by the next Update members' instructions.
+- Not yet run against a live gateway: file API writes under `<home>/plugins/` (a locked managed-files root would refuse, which gates
+  the machine for good until fixed there), the `plugins.manage` toggle and list for a plugin installed this way, the prompt section and
+  its SOUL.md guard in a real session, and the gate against a real reconnect. The plugin was loaded through Hermes's real loader in a
+  throwaway `HERMES_HOME`; the gate, install and migration run in the self-check on fakes.
+- A new agent created on a machine gates that machine until the plugin is installed for it too (the check follows the agent list).
+- The check costs one `plugins.manage list` per installed agent on every connect.
 - A group's folder removed from the store leaves its `members/` files on the machines that had them.
 - Vikunja routes were checked against Vikunja's API docs and a fake server, not a live board.

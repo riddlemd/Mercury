@@ -13,6 +13,10 @@ public enum MemberState
     /// <summary>The machine answers but has no agent with the member's profile name.</summary>
     AgentMissing,
 
+    /// <summary>The machine is connected but gated: the Mercury plugin is missing, old or off there, so the member gets no rules
+    /// and Mercury sends it nothing.</summary>
+    PluginMissing,
+
     Idle,
     Working,
 }
@@ -21,7 +25,11 @@ public enum MemberState
 public sealed record AgentFacts(string Name, string Label, string Color, bool Working, BotChatInfo? BotChat);
 
 /// <summary>What the resolver needs to know about one machine Mercury is connected to (or trying to).</summary>
-public sealed record HostFacts(string Id, string Label, bool IsLocal, bool Connected, IReadOnlyList<AgentFacts> Agents);
+public sealed record HostFacts(string Id, string Label, bool IsLocal, bool Connected, IReadOnlyList<AgentFacts> Agents)
+{
+    /// <summary>The machine is connected but lacks the Mercury plugin (or a current, turned-on copy) for some agent: it is gated.</summary>
+    public bool PluginMissing { get; init; }
+}
 
 /// <summary>A group member matched to a machine and agent, with how it is doing.</summary>
 public sealed record MemberView(GroupMember Member, string? HostId, string? HostLabel, string? ProfileName, string? AgentLabel,
@@ -35,6 +43,7 @@ public sealed record MemberView(GroupMember Member, string? HostId, string? Host
         MemberState.NotConnected => "not connected in Mercury",
         MemberState.Offline => $"{HostLabel} is offline",
         MemberState.AgentMissing => $"no agent '{Member.Profile}' on {HostLabel}",
+        MemberState.PluginMissing => "no rules: plugin missing",
         MemberState.Working => "working",
         _ => "online",
     };
@@ -65,6 +74,8 @@ public static class GroupResolver
         if (host is null) return new MemberView(member, null, null, null, null, null, MemberState.NotConnected, null);
         if (!host.Connected) return new MemberView(member, host.Id, host.Label, null, null, null, MemberState.Offline, null);
         var agent = host.Agents.FirstOrDefault(a => a.Name.Equals(member.Profile, StringComparison.OrdinalIgnoreCase));
+        // A gated machine's member keeps its face but no profile, so nothing reads or sends to its chats.
+        if (host.PluginMissing) return new MemberView(member, host.Id, host.Label, null, agent?.Label, agent?.Color, MemberState.PluginMissing, null);
         if (agent is null) return new MemberView(member, host.Id, host.Label, null, null, null, MemberState.AgentMissing, null);
         return new MemberView(member, host.Id, host.Label, agent.Name, agent.Label, agent.Color,
             agent.Working ? MemberState.Working : MemberState.Idle, agent.BotChat);

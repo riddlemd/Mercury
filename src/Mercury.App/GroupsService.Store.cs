@@ -6,8 +6,8 @@ namespace Mercury.App;
 
 /// <summary>
 /// The group store's seam into the groups service: the store is the only source of groups, edits go through a group's home
-/// (async: they cross the network), the rules pushed to a group's members name each one's board path on its own machine, and the
-/// group's actions are written to its activity log. Rules: <c>docs/collab-groups.md</c> § Group store.
+/// (async: they cross the network), each member's rules file names its board path on its own machine, and the group's actions are
+/// written to its activity log. Rules: <c>docs/collab-groups.md</c> § Group store, <c>docs/mercury-plugin.md</c>.
 /// </summary>
 public sealed partial class GroupsService
 {
@@ -67,8 +67,8 @@ public sealed partial class GroupsService
 
     // ---- rules per member: each bot is told where its board is on its own machine ----
 
-    /// <summary>The rules as pushed to one member: the group's rules, plus that member's board path on its machine, plus the
-    /// group's task-board line (with the member's board username) when the group has a board.</summary>
+    /// <summary>The rules as one member's rules file holds them: the group's rules, plus that member's board path on its machine, plus
+    /// the group's task-board line (with the member's board username) when the group has a board.</summary>
     public string RulesForMember(GroupState state, string? hostId, string memberName, string? memberKey = null)
     {
         var board = state.Entry.Group?.Board ?? Core.Groups.Board.BoardConfig.None;
@@ -82,31 +82,40 @@ public sealed partial class GroupsService
 
     private string RulesFor(GroupState state, SoulTarget target) => RulesForMember(state, target.HostId, target.MemberName, target.Key);
 
-    // ---- the Mercury plugin's rules files (docs/mercury-plugin.md) ----
-
-    /// <summary>The self-check's answer to "does the plugin serve this agent" (it never asks a real gateway); null asks each machine.</summary>
-    internal static Func<SoulTarget, Task<bool>>? CheckPluginServed { get; set; }
+    // ---- the Mercury plugin's rules files (docs/mercury-plugin.md): the only way group rules reach the bots ----
 
     /// <summary>Off in a self-check unless a step turns it on: keeping rules files in step writes to the store machines.</summary>
     internal static bool RulesFilesOff { get; set; }
 
     private readonly Dictionary<string, string> _rulesFileSigs = [];
+    private MercuryPluginService? _plugins;
 
-    /// <summary>The member's details file beside its rules file: the group, its board and the member's board username.</summary>
+    /// <summary>Follows the plugin gate: a gated machine's members read "no rules: plugin missing", get no rules files, and nothing is sent to them.</summary>
+    public void WatchGate(MercuryPluginService plugins)
+    {
+        _plugins = plugins;
+        plugins.Changed += Rebuild;
+        Rebuild();
+    }
+
+    private bool Gated(string machineId) => _plugins?.Blocks(machineId) == true;
+
+    /// <summary>The member's details file beside its rules file: the group, its board, the member's board username and the SOUL.md
+    /// marker the plugin checks before serving (so a block not moved yet never doubles the rules).</summary>
     private string MetaFor(GroupState state, string groupId, string profile, string memberKey)
     {
         var board = state.Entry.Group?.Board ?? Core.Groups.Board.BoardConfig.None;
         var user = board.Users.FirstOrDefault(kv => kv.Key.Equals(memberKey, StringComparison.OrdinalIgnoreCase)).Value;
-        return MemberRulesFiles.MetaJson(state.Entry.Group?.Name ?? state.Key, groupId, profile, board, user);
+        return MemberRulesFiles.MetaJson(state.Entry.Group?.Name ?? state.Key, groupId, profile, board, user, GroupMembership.OpenMarker(state.Key));
     }
 
     private IRulesFiles? RulesFiles(GroupState state) =>
         Shared.Find(state.Key) is { } g ? new StoreRulesFiles(this, state, g.Id) : null;
 
-    // Every member's rules as the plugin would serve them, on the machine each one resolves to.
+    // Every reachable member's rules as the plugin would serve them, on the machine each one resolves to (gated machines are skipped).
     private IReadOnlyList<MemberRulesItem> RulesItems(GroupState state, string groupId) =>
     [
-        .. state.Members.Where(v => v.HostId is not null).Select(v =>
+        .. state.Members.Where(v => v.HostId is not null && v.State != MemberState.PluginMissing).Select(v =>
         {
             var key = $"{v.Member.Profile}@{v.Member.Machine}";
             var profile = v.ProfileName ?? v.Member.Profile;
@@ -114,12 +123,25 @@ public sealed partial class GroupsService
         }),
     ];
 
-    // Rules files follow every save and sync: rewritten for members already moved to the plugin, removed for members gone.
-    // Only a change to what would be written (or to which machines answer) starts a pass, so a sync tick costs nothing.
+    // The store's machines as the rules files see them: a gated machine counts as unreachable (no rules written or pruned there).
+    private IReadOnlyList<StoreMachine> RulesMachines() => [.. Shared.Machines().Select(m => Gated(m.Id) ? m with { Online = false } : m)];
+
+    /// <summary>Warnings for Group settings › Rules: members whose rules the plugin would cut, and profiles whose groups together don't fit.</summary>
+    public IReadOnlyList<RulesWarning> RulesWarnings(GroupState state)
+    {
+        IEnumerable<RulesEntry> EntriesOf(GroupState s) => s.Entry.Group is not { } g ? [] :
+            s.Members.Where(v => v.HostId is not null).Select(v => new RulesEntry(g.Name, v.Member.Name, v.HostId!, v.ProfileName ?? v.Member.Profile,
+                RulesForMember(s, v.HostId, v.Member.Name, $"{v.Member.Profile}@{v.Member.Machine}")));
+        return RulesBudget.Check([.. EntriesOf(state)], [.. Groups.SelectMany(EntriesOf)]);
+    }
+
+    // Rules files follow every save and sync: written for every reachable member, removed for members gone; a machine reached for the first
+    // time is then read for SOUL.md blocks left from before the plugin (the group view offers to move them). Only a change to what would be
+    // written (or to which machines answer) starts a pass, so a sync tick costs nothing.
     private void ScheduleRulesFiles()
     {
         if (RulesFilesOff || _shared is null) return;
-        var machines = Shared.Machines();
+        var machines = RulesMachines();
         var online = string.Join(",", machines.Where(m => m.Online).Select(m => m.Id));
         foreach (var state in Groups)
         {
@@ -140,45 +162,38 @@ public sealed partial class GroupsService
                     PeerLog.Write(machines.FirstOrDefault(m => m.Id == r.MachineId)?.Label ?? r.MachineId, $"rules-file {g.Id} {r.Profile} {r.Outcome}{(r.Note is { } n ? ": " + n : "")}");
                 // A failed pass is tried again on the next change or sync tick.
                 if (results.Any(r => r.Outcome == RulesFileOutcome.Failed)) lock (_lock) _rulesFileSigs.Remove(key);
+                await ScanLeftoversAsync(key).ConfigureAwait(false);
             });
         }
     }
 
-    /// <summary>A store group's plugin path for one push: whether the plugin serves each agent (Hermes's plugin list for that
-    /// profile), and the agent's rules file on its own machine.</summary>
+    // An added member's rules file, written as soon as the group file has it (the store is read again first, so its rules render).
+    private async Task WriteRulesAfterAddAsync(AddMemberRequest request, CancellationToken ct)
+    {
+        if (RulesFilesOff) return;
+        await Shared.RefreshAsync().ConfigureAwait(false);
+        Rebuild();
+        if (Find(request.GroupKey) is not { } state || Shared.Find(request.GroupKey) is not { } g) throw new MachineFilesException("the group isn't in the store");
+        if (Gated(request.HostId)) throw new MachineFilesException(Core.Plugin.PluginWording.GateTitle(request.HostLabel));
+        var item = RulesItems(state, g.Id).FirstOrDefault(i => i.MachineId == request.HostId && i.Profile.Equals(request.Profile, StringComparison.OrdinalIgnoreCase))
+            ?? throw new MachineFilesException($"{request.DisplayName} isn't reachable on {request.HostLabel}");
+        if (RulesMachines().FirstOrDefault(m => m.Id == request.HostId) is not { Online: true } machine) throw new MachineFilesException($"{request.HostLabel} isn't connected");
+        await MemberRulesSync.WriteAsync(machine.Files, g.Id, item, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>A store group's rules files for the move out of SOUL.md: each agent's file on its own machine.</summary>
     private sealed class StoreRulesFiles(GroupsService groups, GroupState state, string groupId) : IRulesFiles
     {
-        private IMachineFiles Files(SoulTarget t) =>
-            groups.Shared.Machines().FirstOrDefault(m => m.Id == t.HostId) is { Online: true } m ? m.Files : throw new MachineFilesException($"{t.HostLabel} isn't connected");
-
-        public async Task<bool> ServedByPluginAsync(SoulTarget t, CancellationToken ct)
-        {
-            if (CheckPluginServed is { } check) return await check(t).ConfigureAwait(false);
-            if (groups._pool.Find(t.HostId)?.Chats?.Agents is not { } agents) return false;
-            var rows = await agents.PluginsAsync(t.Profile, ct).ConfigureAwait(false);
-            return rows.Any(r => r.Enabled && (r.Key == Core.Plugin.MercuryPluginPackage.Key || r.Name == Core.Plugin.MercuryPluginPackage.Key));
-        }
-
-        public Task<string?> ReadAsync(SoulTarget t, CancellationToken ct) => MemberRulesSync.ReadAsync(Files(t), groupId, t.Profile, ct);
-
         public Task WriteAsync(SoulTarget t, string rules, CancellationToken ct) =>
-            MemberRulesSync.WriteAsync(Files(t), groupId, new MemberRulesItem(t.HostId, t.Profile, rules, groups.MetaFor(state, groupId, t.Profile, t.Key)), ct);
-
-        public Task DeleteAsync(SoulTarget t, CancellationToken ct) => MemberRulesSync.DeleteAsync(Files(t), groupId, t.Profile, ct);
+            groups.RulesMachines().FirstOrDefault(m => m.Id == t.HostId) is { Online: true } m
+                ? MemberRulesSync.WriteAsync(m.Files, groupId, new MemberRulesItem(t.HostId, t.Profile, rules, groups.MetaFor(state, groupId, t.Profile, t.Key)), ct)
+                : throw new MachineFilesException($"{t.HostLabel} isn't connected or lacks the Mercury plugin");
     }
 
     // ---- activity ----
 
     /// <summary>Adds a line to a group's activity log.</summary>
     public void Log(string key, string action, string detail) => _shared?.Log(key, action, detail);
-
-    private void LogPush(GroupState state, IReadOnlyList<PushResult> results)
-    {
-        var changed = results.Where(r => r.Outcome is PushOutcome.Updated or PushOutcome.Added).Select(r => $"{r.Target.MemberName} on {r.Target.HostLabel}").ToList();
-        var failed = results.Where(r => r.Outcome is PushOutcome.Failed or PushOutcome.SkippedOffline).Select(r => r.Target.MemberName).ToList();
-        Log(state.Key, "rules-push", (changed.Count == 0 ? "Rules pushed: nothing changed" : $"Rules pushed to {string.Join(", ", changed)}")
-            + (failed.Count > 0 ? $"; not reached: {string.Join(", ", failed)}" : ""));
-    }
 
     private void LogSend(string key, string to, string text)
     {

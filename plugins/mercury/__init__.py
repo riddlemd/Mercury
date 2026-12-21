@@ -10,7 +10,7 @@ import os
 
 from . import board, rules
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 logger = logging.getLogger(__name__)
 

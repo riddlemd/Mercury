@@ -213,6 +213,66 @@ class BudgetTests(unittest.TestCase):
         self.assertLessEqual(len(first) + len(second), rules.TOTAL_CHARS)
 
 
+class SoulGuardTests(unittest.TestCase):
+    MARKER = "<!-- collab-group:studio -->"
+
+    def setUp(self):
+        self.store = Store()
+
+    def tearDown(self):
+        self.store.close()
+
+    def section(self, profile):
+        return rules.section_renderer(0, lambda: self.store.root, lambda: "x")(MappingProxyType({"profile_name": profile}))
+
+    def test_given_the_profiles_soul_still_holds_the_groups_block_when_rendered_then_that_group_is_skipped(self):
+        # Given
+        self.store.add("studio-1a2b3c", "scribe", rules="Studio rules.", name="Studio", marker=self.MARKER)
+        self.store.add("lab-000009", "scribe", rules="Lab rules.", name="Lab", marker="<!-- collab-group:lab -->")
+        self.store.soul("scribe", "I am Scribe.\n\n" + self.MARKER + "\nOld rules.\n<!-- /collab-group:studio -->\n")
+        # When
+        text = self.section("scribe")
+        # Then
+        self.assertNotIn("Studio rules.", text)
+        self.assertIn("Lab rules.", text)
+
+    def test_given_a_soul_without_the_block_when_rendered_then_the_group_is_served(self):
+        # Given
+        self.store.add("studio-1a2b3c", "scribe", rules="Studio rules.", name="Studio", marker=self.MARKER)
+        self.store.soul("scribe", "I am Scribe.\n")
+        # When
+        text = self.section("scribe")
+        # Then
+        self.assertIn("Studio rules.", text)
+
+    def test_given_the_default_profile_when_rendered_then_its_soul_is_read_from_the_root_home(self):
+        # Given
+        self.store.add("studio-1a2b3c", "default", rules="Studio rules.", name="Studio", marker=self.MARKER)
+        self.store.soul("default", self.MARKER + "\nOld.\n<!-- /collab-group:studio -->\n")
+        # When
+        text = self.section("default")
+        # Then
+        self.assertEqual(text, "")
+
+    def test_given_a_details_file_without_a_marker_when_rendered_then_the_soul_is_not_consulted(self):
+        # Given: an older Mercury wrote the details without the marker
+        self.store.add("studio-1a2b3c", "scribe", rules="Studio rules.", name="Studio")
+        self.store.soul("scribe", self.MARKER + "\nOld.\n<!-- /collab-group:studio -->\n")
+        # When
+        text = self.section("scribe")
+        # Then
+        self.assertIn("Studio rules.", text)
+
+    def test_given_another_profiles_soul_holds_the_block_when_rendered_then_this_profile_still_gets_its_rules(self):
+        # Given
+        self.store.add("studio-1a2b3c", "scribe", rules="Studio rules.", name="Studio", marker=self.MARKER)
+        self.store.soul("other", self.MARKER + "\nOld.\n<!-- /collab-group:studio -->\n")
+        # When
+        text = self.section("scribe")
+        # Then
+        self.assertIn("Studio rules.", text)
+
+
 class RootHomeTests(unittest.TestCase):
     def test_given_a_named_profile_home_when_the_root_is_found_then_it_is_two_levels_up(self):
         # Given

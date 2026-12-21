@@ -60,37 +60,24 @@ public static class GroupMembership
 
     public static string CloseMarker(string groupKey) => $"<!-- /collab-group:{Slug(groupKey)} -->";
 
-    private static string Open(string groupKey) => OpenMarker(groupKey);
+    /// <summary>A new member's instructions: the identity line only. The group's rules reach it through the Mercury plugin's rules file.</summary>
+    public static string Soul(string groupName, string machine, string? identityTemplate = null) =>
+        $"{FillIdentity(identityTemplate, groupName, machine)}\n";
 
-    private static string Close(string groupKey) => CloseMarker(groupKey);
-
-    public static string Block(string groupKey, string rules) => $"{Open(groupKey)}\n{rules}\n{Close(groupKey)}";
-
-    /// <summary>A new member's instructions: the identity line, then the group's block.</summary>
-    public static string Soul(string groupName, string groupKey, string machine, string rules, string? identityTemplate = null) =>
-        $"{FillIdentity(identityTemplate, groupName, machine)}\n\n{Block(groupKey, rules)}\n";
-
-    public static bool HasBlock(string soul, string groupKey) => soul.Contains(Open(groupKey), StringComparison.Ordinal);
-
-    /// <summary>The instructions with the group's block added at the end, or null when they already carry it.</summary>
-    public static string? AppendBlock(string soul, string groupKey, string rules)
-    {
-        if (HasBlock(soul, groupKey)) return null;
-        var kept = soul.TrimEnd();
-        return kept.Length == 0 ? Block(groupKey, rules) + "\n" : $"{kept}\n\n{Block(groupKey, rules)}\n";
-    }
+    /// <summary>Whether the instructions still carry the group's block from before the plugin (read for the move to rules files).</summary>
+    public static bool HasBlock(string soul, string groupKey) => soul.Contains(OpenMarker(groupKey), StringComparison.Ordinal);
 
     /// <summary>The <c>message_agent</c> target the other members use: the machine's name in lower case, a slash, the profile.</summary>
     public static string Reach(string machine, string profile) => $"{machine.Trim().ToLowerInvariant()}/{profile}";
 }
 
-/// <summary>One member to add: where (group file, machine), who (profile, name, tags) and how (a new agent or an existing one).</summary>
+/// <summary>One member to add: where (group file, machine), who (profile, name, tags) and how (a new agent or an existing one).
+/// The group's rules reach it through its rules file for the Mercury plugin, never its instructions.</summary>
 /// <param name="FileMachine">The machine as the group file writes it (the machine's label; this Mac's short host name).</param>
-/// <param name="RulesToAdd">An existing agent: the rules to append to its instructions as the group's block; null leaves them alone.</param>
 public sealed record AddMemberRequest(
     string GroupKey, string GroupName, string HostId, string HostLabel, string FileMachine,
     string Profile, string DisplayName, IReadOnlyList<string> Tags,
-    bool CreateNew, string? CloneFrom, string? CloneLabel, string? Soul, string? RulesToAdd, bool LeaderIfFirst = false)
+    bool CreateNew, string? CloneFrom, string? CloneLabel, string? Soul, bool LeaderIfFirst = false)
 {
     /// <summary>The entry the group file gets.</summary>
     public GroupMember Member => new(DisplayName, Profile, FileMachine, MemberTags.NormalizeAll(Tags), GroupMembership.Reach(FileMachine, Profile));
@@ -100,7 +87,7 @@ public sealed record AddMemberRequest(
     {
         ["machine"] = HostLabel,
         ["create"] = CreateNew ? AgentsClient.CreateBody(Profile, string.IsNullOrEmpty(CloneFrom) ? null : CloneFrom, Soul) : null,
-        ["addRulesToInstructions"] = !CreateNew && !string.IsNullOrWhiteSpace(RulesToAdd),
+        ["rulesFile"] = true,
         ["member"] = new JsonObject
         {
             ["name"] = Member.Name, ["profile"] = Member.Profile, ["machine"] = Member.Machine,
@@ -110,11 +97,11 @@ public sealed record AddMemberRequest(
 }
 
 /// <summary>
-/// One member being added: create the agent on its machine (or add the group's rules to an existing agent's instructions),
-/// then write the member into the group file. The file is checked first so nothing is created for a member the file
-/// would refuse, and written last so a failed create leaves it alone. Runs on without any dialog; the person may stop waiting.
+/// One member being added: create the agent on its machine when it is new, write the member into the group file, then write its
+/// rules file. The file is checked first so nothing is created for a member the file would refuse, and written before the rules
+/// file so the rules are rendered from the group that has it. Runs on without any dialog; the person may stop waiting.
 /// </summary>
-public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents, Func<Task> refresh, IGroupText text)
+public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents, Func<Task> refresh, IGroupText text, Func<CancellationToken, Task>? writeRules = null)
 {
     private readonly CancellationTokenSource _stop = new();
     private AgentCreation? _creation;
@@ -184,26 +171,6 @@ public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents
             }
             created = true;
         }
-        else if (!string.IsNullOrWhiteSpace(Request.RulesToAdd))
-        {
-            Set("Saving instructions…", $"Adding the group's rules to {Request.DisplayName}'s instructions.");
-            try
-            {
-                var (soul, _) = await agents.GetSoulAsync(Request.Profile, _stop.Token).ConfigureAwait(false);
-                if (GroupMembership.AppendBlock(soul, Request.GroupKey, Request.RulesToAdd) is { } next)
-                    await agents.SaveSoulAsync(Request.Profile, next, _stop.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (_stop.IsCancellationRequested)
-            {
-                Finish(CreationState.Stopped, $"Stopped waiting. {Request.DisplayName}'s instructions may or may not have been saved; it isn't in the group yet.");
-                return;
-            }
-            catch (Exception e) when (Settings.SettingsPageState.IsRefusal(e))
-            {
-                Finish(CreationState.Failed, e is Gateway.GatewayRpcException rpc ? rpc.Reason : $"Couldn't save {Request.DisplayName}'s instructions on {Request.HostLabel}.");
-                return;
-            }
-        }
 
         Set("Adding to the group file…", $"Writing {member.Name} into {Request.GroupName}.");
         try
@@ -217,6 +184,16 @@ public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents
                 ? $"“{Request.Profile}” was created on {Request.HostLabel}, but the group file wasn't changed: {e.Message} Add it again with “Existing agent”."
                 : e.Message);
             return;
+        }
+        if (writeRules is not null)
+        {
+            Set("Writing its rules file…", $"Writing {member.Name}'s rules for the Mercury plugin on {Request.HostLabel}.");
+            try { await writeRules(_stop.Token).ConfigureAwait(false); }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                // The member is in the group; its rules file follows on the next save or sync.
+                Set("Added", $"Its rules file wasn't written yet ({e.Message}); Mercury writes it on the next save or sync.");
+            }
         }
         Finish(CreationState.Done, null);
     }

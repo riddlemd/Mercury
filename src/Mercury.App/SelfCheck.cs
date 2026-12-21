@@ -998,7 +998,7 @@ internal static class SelfCheck
                     $"a message to a member Mercury can't reach is refused and goes nowhere ('{refused}')");
                 await SelfCheckConnections.RunAsync(window, connections, localAgent, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
                 GroupsService.CheckSouls = souls;
-                await SelfCheckCollab.GroupPageAsync(page, () => world.Text("studio"), localAgent, souls, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+                await SelfCheckCollab.GroupPageAsync(window, groups, world, () => world.Text("studio"), localAgent, souls, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
 
 
                 // Add member / Remove from group on the in-memory group. The dialog is filled in and read but never submitted:
@@ -1033,9 +1033,9 @@ internal static class SelfCheck
                     Check(root.TryGetProperty("name", out var nameText) && nameText.GetString() == wantName && wantName.StartsWith("studio-", StringComparison.Ordinal),
                         $"the new agent's name defaults to <group>-<machine> ('{filled}')");
                     Check(soul.StartsWith("You are a member of the “Studio” collaboration group", StringComparison.Ordinal)
-                        && soul.Contains("<!-- collab-group:studio -->", StringComparison.Ordinal) && soul.Contains("<!-- /collab-group:studio -->", StringComparison.Ordinal)
-                        && soul.Contains("## How to work together", StringComparison.Ordinal) && !soul.Contains("Now: testing", StringComparison.Ordinal),
-                        "the instructions start with an identity line and the group's rules between markers (not the board)");
+                        && !soul.Contains("collab-group", StringComparison.Ordinal) && !soul.Contains("## How to work together", StringComparison.Ordinal)
+                        && req.ValueKind == System.Text.Json.JsonValueKind.Object && req.GetProperty("rulesFile").GetBoolean(),
+                        "the instructions are the identity line only; the group's rules go to the member's rules file for the Mercury plugin");
                     Check(create.ValueKind == System.Text.Json.JsonValueKind.Object && create.GetProperty("name").GetString() == wantName && create.GetProperty("soul").GetString() == soul
                         && req.GetProperty("member").GetProperty("reach").GetString() == $"{host.ToLowerInvariant()}/{wantName}",
                         "the request it would send names the agent, carries the instructions, and writes reach machine/profile");
@@ -1169,7 +1169,7 @@ internal static class SelfCheck
 
         // The Mercury plugin's install from the machine menu, on a fake machine only (never a real machine's files or plugins).
         if (plugins is not null)
-            await SelfCheckPlugin.RunAsync(plugins, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+            await SelfCheckPlugin.RunAsync(window, plugins, tabs, hub, pool?.Hosts[0].Chats?.Catalog?.Profiles.FirstOrDefault()?.Profile.Name, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
 
         // Group settings › Board: the board saved in the group, the board watch on memory machines only (never a real one).
         // Runs before the store's steps, whose end state (its groups gone from the store with their tabs open) it doesn't need.

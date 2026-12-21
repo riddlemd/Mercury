@@ -1,0 +1,66 @@
+@implements IDisposable
+@using Mercury.Core.Plugin
+
+@* The setup card of a gated machine, shown in place of its agents in the chats panel and in place of any of its chats: Mercury
+   needs its plugin there. It lists each agent and what it lacks (not installed / vX → vY / turned off), with Install / Update /
+   Turn on, which opens the shared inline confirm (PluginFlow). While the first check runs it says so; a failed check offers
+   Check again. Rules: docs/mercury-plugin.md. *@
+<div class="plugin-gate" data-plugin-gate="@Plugin.Id" data-gate="@Plugin.Gate.ToString().ToLowerInvariant()" data-state="@Plugin.State.ToString().ToLowerInvariant()" data-sort-body="@(InPanel ? "" : null)">
+  @if (Plugin.Gate == PluginGate.Checking)
+  {
+    <p class="muted plugin-gate-checking" role="status"><span class="mver-spinner" aria-hidden="true"></span> Checking the Mercury plugin on @Plugin.Label…</p>
+  }
+  else
+  {
+    <strong class="plugin-gate-title" data-gate-title>@PluginWording.GateTitle(Plugin.Label)</strong>
+    <p class="muted plugin-gate-body">@PluginWording.GateBody</p>
+    @if (Plugin.State == PluginState.Failed)
+    {
+      <p class="conn-warn" data-gate-error role="alert">@Plugin.Error</p>
+    }
+    else
+    {
+      <ul class="plugin-gate-agents" data-gate-agents>
+        @foreach (var copy in Plugin.Pending)
+        {
+          <li data-gate-agent="@copy.Profile" data-gap="@copy.GapFor(Plugin.Bundled).ToString().ToLowerInvariant()"><span class="plugin-gate-agent">@copy.Profile</span> <span class="muted">@PluginWording.GapText(copy, Plugin.Bundled)</span></li>
+        }
+      </ul>
+    }
+    @if (Plugin.Phase is PluginPhase.None or PluginPhase.Failed)
+    {
+      <div class="plugin-gate-actions">
+        @if (Plugin.State is PluginState.NotInstalled or PluginState.Outdated or PluginState.TurnedOff)
+        {
+          <button class="btn primary" data-action="gate-install" @onclick="Plugin.RequestInstall">@PluginWording.Action(Plugin)</button>
+        }
+        <button class="btn quiet" data-action="gate-check" @onclick="() => _ = Plugin.CheckAsync()">Check again</button>
+      </div>
+    }
+    <PluginFlow Plugin="Plugin" />
+  }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public MachinePlugin Plugin { get; set; } = null!;
+
+    /// <summary>Drawn in the chats panel's machine section (a sortable body there).</summary>
+    [Parameter] public bool InPanel { get; set; }
+
+    private MachinePlugin? _bound;
+
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(_bound, Plugin)) return;
+        if (_bound is not null) _bound.Changed -= OnChanged;
+        _bound = Plugin;
+        Plugin.Changed += OnChanged;
+    }
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        if (_bound is not null) _bound.Changed -= OnChanged;
+    }
+}

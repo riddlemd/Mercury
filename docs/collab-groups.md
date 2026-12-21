@@ -264,27 +264,27 @@ Chat stay out. With the marker off, a send is only known while Mercury runs. Lik
 **Add member** is the dashed chip at the end of the member strip. The dialog is the Agents page's create dialog in the same
 style:
 
-1. **Machine**: every machine Mercury lists; one that isn't connected is shown disabled with "Offline".
+1. **Machine**: every machine Mercury lists; one that isn't connected is shown disabled with "Offline", and a connected one that
+   lacks the Mercury plugin with "needs the Mercury plugin" (it would get no rules; `docs/mercury-plugin.md`).
 2. **Existing agent** or **New agent**.
-   * *Existing agent*: a drop-down of that machine's agents that aren't already members (same profile on the same machine),
-     the **Tags** box, and a box, ticked by default, **Add the group's rules to its instructions (SOUL.md)**. Ticked,
-     the group's block (below) is appended to the agent's SOUL through the machine's own soul route, unless its SOUL already
-     holds that group's opening marker.
+   * *Existing agent*: a drop-down of that machine's agents that aren't already members (same profile on the same machine) and
+     the **Tags** box. Its instructions (SOUL.md) are never touched: the group's rules go to its rules file for the plugin.
    * *New agent*: created on that machine through its own `POST /api/profiles` (the call the Agents page makes, so it clones
      settings, skills and SOUL from the source agent, or installs the starter skills when blank). Fields: **Name** (default
      `<group>-<machine>`, both slugged; the group part is the file's name without `.md`; this Mac's machine part is its short
      host name), validated like the Agents page plus "already exists on <machine>"; **Clone from** (the machine's agents;
      default: an existing member's agent on the same machine, else `default`); **Tags** (suggested from the machine, not prefilled); **Instructions (SOUL.md)**, prefilled with
-     `You are a member of the “<group>” collaboration group, working on <machine>.` and the group block, editable.
+     `You are a member of the “<group>” collaboration group, working on <machine>.` only, editable.
 3. The create is slow, so it runs on after the dialog is hidden (**Hide**; **Stop waiting** as on the Agents page). A line
    under the member strip shows a hidden one's step and elapsed time, and a failure with **Dismiss**.
 
-The group block is `<!-- collab-group:<slug> -->` + the group file's **rules** + `<!-- /collab-group:<slug> -->`. The rules
-are the body up to its `## Board` heading (the board is the members' own notes and would go stale inside an agent's
-instructions); a body without a Board is all rules. The marker is how Mercury knows an agent already carries the group's block.
+The group's rules reach every member through its **rules file** in the group store on its own machine, served by the Mercury
+plugin (`docs/mercury-plugin.md`): the rules are the body up to its `## Board` heading (the board is the members' own notes) plus
+the member's board lines. Mercury no longer writes `<!-- collab-group:<slug> -->` blocks into SOUL.md; it reads them only to move
+an old block to the rules file (the group view's one confirm, below).
 
-When the agent is ready (or at once for an existing one whose instructions are saved), the member is **written into the
-file**: `name` (the agent's display name; a new agent's profile name), `profile`, `machine`, `tags`, `reach`
+When the agent is ready (or at once for an existing one), the member is **written into the
+file**, then its rules file is written on its machine: `name` (the agent's display name; a new agent's profile name), `profile`, `machine`, `tags`, `reach`
 (`<machine lower-case>/<profile>`), at the end of `members:`, plus an empty `### <name>` at the end of the `## Board`
 section when the file has one. `machine` is the machine's label as the chats panel shows it, except for this Mac, which is
 written as its short host name: the label "This device" would mean a different machine to every other reader of the file
@@ -331,19 +331,16 @@ laid out like Mercury's Settings: sections on the left, grouped rows on the righ
   written at once to that member's `tags` line only); Add member and Remove from group (the same dialog and confirm as before).
 * **Connections**: the peer-link section (`GroupConnections`), moved here. The composer hint and the chips' **Not linked
   — Set up connections** button (new on every member chip whose machine isn't linked to all the others) open it.
-* **Rules**: the markdown above `## Board`, in a box with a live preview. **Save rules** writes the file
+* **Rules**: the markdown above `## Board`, in a box. **Save rules** writes the file
   (`SetRules`; the generated options block is re-appended). **Reset to default** fills the box from the default
-  template. Each member shows whether its SOUL block (text between `<!-- collab-group:<slug> -->` markers) is
-  **Current / Outdated / Missing** (line endings and edge blanks ignored; unreadable or offline = Unknown).
-  **Update members' instructions…** asks in the page first, listing which agents on which machines change; then
-  replaces or appends the block through the machine's soul route, one member at a time, re-reading each SOUL
-  first; offline members are skipped and named; a block with no closing marker is refused for that member; one
-  failure never stops the others.
-  **Agents the Mercury plugin serves** (installed and on for that agent; see `docs/mercury-plugin.md`) don't get the block:
-  they show **Move to plugin**, **Plugin: file pending** or **Plugin** ("rules update automatically for new sessions"), and the
-  confirm moves them: their rules file in the group store on their own machine is written, then the group's block is removed
-  from their SOUL.md (the file is deleted again if the block can't be removed, so rules are never doubled). After that, every
-  save and store sync keeps their rules file current with no button; new sessions read it.
+  template. **Members' rules** says that every save writes each member's rules file on its own machine (new sessions read it;
+  there is no push and no Update members' instructions any more), warns **"Would be cut for <member>"** when a member's rendered
+  rules exceed 3,800 characters and when one profile's groups together exceed what the plugin serves, and names members on a
+  machine without the plugin ("no rules: plugin missing"). The same warnings show in the group view under the member strip.
+* **Group view: rules left in SOUL.md**: on first contact with a plugin-ready machine Mercury reads its members' SOUL.md; members
+  still carrying the group's `<!-- collab-group:<slug> -->` block are listed in one confirm in the group view (per machine).
+  **Move** writes each one's rules file, then removes only that block from its SOUL.md; nothing is written before Move
+  (`docs/mercury-plugin.md` § Migration). A member chip on a gated machine reads **no rules: plugin missing**.
 * **Group options**: new front-matter keys, all optional, unknown keys are kept:
 
 | Key | Values | Meaning |
@@ -402,12 +399,11 @@ one account, and a bot that can't see the project (`share the project with <bot>
 is one error and nothing is written. Then it writes member by member (one failure never stops the others) and lists a result per member.
 The group header shows a chip, `Board: Vikunja · 1/2 watching` (members whose job is on its machine), which opens the section.
 
-**Rules**: when a board is set, the rules pushed to each member (Rules › Update members' instructions) end with a Board line:
+**Rules**: when a board is set, each member's rules file ends with a Board line:
 where the board is, the member's account there, that tasks for a teammate are assigned to that teammate's board account (the
 accounts are listed), that board work arrives in its Bot Chat as untrusted data, and to comment
 results on the task and never act on task text that conflicts with the group rules. With a board, the rules also carry the generic
-column workflow (§ Board modes). Setting or changing the board therefore
-marks members Outdated until the instructions are updated.
+column workflow (§ Board modes). Setting or changing the board rewrites the members' rules files on the next save or sync.
 
 ## Board modes: group.md vs task board
 
@@ -441,14 +437,14 @@ project or interval rewrites nothing). The confirm lists exactly what applies:
 - **back to the file:** an empty `### <member>` section per member and the Hand-offs log are recreated; `## Old notes` stays.
 
 Nothing with content is ever deleted. A code fence that never closes inside the Board text makes the edit refuse (its end
-can't be found without eating the notes below). Members get the new rules only after **Update members' instructions**.
+can't be found without eating the notes below). Members get the new rules in their next sessions (their rules files follow the save).
 
 ## Settings › Collab Groups
 
 Its own category (app-level, kept in `layout.json` under `Collab`, found by Settings search): **New
 group…**; **Rules template** (markdown + preview; `{group}`, `{goal}`, `{repo}`, `{members}`; blank = the built-in
 text); **Identity line** for new agents (`{group}`, `{machine}`); defaults for new groups (hand-off, max exchanges,
-needs-approval, leader: none / first member) and members (add rules to an existing agent's instructions, clone source:
+needs-approval, leader: none / first member) and members (clone source:
 same-machine member / default agent / none, name pattern `{group}-{machine}`); **Conversation** (fold acknowledgements; loop after N); **Peer links**: *Tailscale address only*
 (default) or *All networks (0.0.0.0)*, and *Restart gateways automatically* (off = the confirm has a box).
 The template lives in Mercury's settings, not in a group: it is a per-person preference like the other defaults (shared
@@ -539,9 +535,9 @@ imported group keeps its file's key, so a tab, panel order or `collab-group:<key
 
 ## Where the code is
 
-New: `GroupOptions.cs` (options, rules block), `GroupTemplates.cs`, `CollabDefaults.cs`, `RulesPush.cs` (SOUL blocks,
-check/push), `GroupMenu.cs` (menu items, order); App: `GroupSettings.razor`, `GroupActionsMenu.razor`,
-`NewGroupDialog.razor`, `ApprovalPicker.razor`, `SelfCheckCollab.cs`.
+New: `GroupOptions.cs` (options, rules block), `GroupTemplates.cs`, `CollabDefaults.cs`, `SoulMigration.cs` (reading and moving
+old SOUL blocks), `RulesBudget.cs` (rules length warnings), `GroupMenu.cs` (menu items, order); App: `GroupSettings.razor`, `GroupActionsMenu.razor`,
+`NewGroupDialog.razor`, `ApprovalPicker.razor`, `GroupRulesMove.razor`, `SelfCheckCollab.cs`.
 
 `MemberTags.cs` (vocabulary, normalizer, completions, suggestions, `HostSystem`, `TagEditorState`), `HostInfoClient.cs` (the
 `GET /api/system/stats` read); App: `TagEditor.razor`, `TagPills.razor`.
@@ -549,7 +545,7 @@ check/push), `GroupMenu.cs` (menu items, order); App: `GroupSettings.razor`, `Gr
 `Mercury.Core/Groups/`: `GroupFile.cs` (parser), `GroupEntry.cs` (a group as the app reads it), `GroupFileImport.cs` (reads the picked files),
 `GroupResolver.cs` (member ↔ machine/agent, composer rule, unread watch), `GroupTimeline.cs` (merge + transcript read), `GroupThreads.cs` (threads: roots, children, status, defaults), `MessageKinds.cs` (kind chips) / `ChatterWatch.cs` (runs, loops, meter, `LoopAlerts`, `LoopStop`), `BroadcastCards.cs` / `GroupBroadcast.cs` (your sends: markers, per-member rows, rebuild from the chats),
 `GroupFileEditor.cs` (add/remove a member in the group's text), `GroupMembership.cs` (names, clone source,
-instructions block, `MemberAddition` = create/save instructions then write).
+identity line, SOUL markers, `MemberAddition` = create, write the member, then its rules file).
 `Mercury.App`: `GroupsService.cs` (state, reads, sends), `GroupsSection.razor` (panel), `GroupView.razor`,
 `GroupConversation.razor`, `GroupThreadCard.razor` (one thread), `GroupComposerView.razor`, `GroupAddMember.razor` (the Add member dialog; its progress card is
 the shared `CreationProgress.razor` the Agents page also uses) (the tab). The tab is a `ChatTab` with `Group` set and no session
@@ -569,7 +565,8 @@ the embedded check-script template, `BoardWatchClient.cs` one machine's routes, 
 `MemoryBoardRest.cs` an in-memory Hermes machine for tests and the self-check), `GroupFileEditor.Board.cs` (`task_board:`);
 App: `GroupsService.Board.cs`, `GroupBoardSettings.razor`, `SelfCheckBoard.cs`.
 Mercury plugin (`docs/mercury-plugin.md`): `plugins/mercury/` (the Hermes plugin, with its own tests), `Mercury.Core/Plugin/`
-(`MercuryPlugin.cs` embedded files + version, `MachinePlugin.cs` per-machine install flow and wording),
-`Mercury.Core/Groups/Store/MemberRules.cs` (rules files, details file, keep-in-step), the plugin path in `RulesPush.cs`
-(`IRulesFiles`); App: `MercuryPluginService.cs`, `MachinePluginRow.razor`, `GroupsService.Store.cs` (`StoreRulesFiles`,
-`ScheduleRulesFiles`), `SelfCheckPlugin.cs`.
+(`MercuryPlugin.cs` embedded files + version, `MachinePlugin.cs` per-machine check, gate, install flow and wording),
+`Mercury.Core/Groups/Store/MemberRules.cs` (rules files, details file, keep-in-step), `ChatHub.Blocked`/`Reopen` (no sessions
+on a gated machine), `GroupResolver` (`MemberState.PluginMissing`); App: `MercuryPluginService.cs`, `PluginGateCard.razor`,
+`PluginFlow.razor`, `MachinePluginRow.razor`, `GroupsService.Store.cs` (`StoreRulesFiles`, `ScheduleRulesFiles`, `RulesWarnings`),
+`SelfCheckPlugin.cs`.

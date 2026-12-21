@@ -19,6 +19,9 @@ public sealed record MachineMenuContext(string Label, bool Online, bool CanNudge
 {
     /// <summary>The Mercury plugin's row (install, update, or the installed version); null when its state isn't known.</summary>
     public Plugin.PluginMenuItem? Plugin { get; init; }
+
+    /// <summary>Why the machine is gated (the plugin is missing, old or off), or null: a new chat waits for the plugin.</summary>
+    public string? Gated { get; init; }
 }
 
 /// <summary>The machine menu's rows and which apply in which state (reference client: the machine heading's menu in
@@ -47,8 +50,8 @@ public static class MachineActions
         else if (version.CanUpdate)
             items.Add(new(MachineAction.Update, UpdateLabel(version), 0, c.Online, c.Online ? null : offline));
 
-        items.Add(new(MachineAction.NewChat, $"New chat on {c.Label}", 1, c.Online && c.HasAgent,
-            !c.Online ? offline : c.HasAgent ? null : "Its agents haven't loaded yet."));
+        items.Add(new(MachineAction.NewChat, $"New chat on {c.Label}", 1, c.Online && c.HasAgent && c.Gated is null,
+            !c.Online ? offline : c.Gated ?? (c.HasAgent ? null : "Its agents haven't loaded yet.")));
 
         if (!flow.Busy)
         {

@@ -69,7 +69,8 @@
         return new MachineMenuContext(host.Label, online, service is not null && host.Problem is null,
             service?.State == GatewayState.Connecting, DefaultAgent(host) is not null,
             update?.Version ?? MachineVersionStatus.None, update?.Flow ?? UpdateFlowState.Idle)
-        { Plugin = Plugins.Find(host.Id) is { } plugin ? Mercury.Core.Plugin.PluginWording.MenuItem(plugin) : null };
+        { Plugin = Plugins.Find(host.Id) is { } plugin ? Mercury.Core.Plugin.PluginWording.MenuItem(plugin) : null,
+          Gated = online && Plugins.Blocks(host.Id) ? Mercury.Core.Plugin.PluginWording.GateTitle(host.Label) + "." : null };
     }
 
     // A new chat on a machine starts with its default agent (the first one when none is marked).

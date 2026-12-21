@@ -123,6 +123,18 @@ def _block(entry):
     return "### " + entry["name"] + "\n\n" + entry["rules"]
 
 
+def soul_holds(root, profile, entry):
+    """Whether the profile's SOUL.md still carries this group's block (the marker Mercury names in the details file): its
+    rules are then served from there, and serving the file too would give the bot the rules twice."""
+    marker = str(entry["meta"].get("soul_marker") or "")
+    if not marker:
+        return False
+    profile = safe_profile(profile)
+    if profile is None:
+        return False
+    return marker in (_read(os.path.join(profile_home(str(root), profile), "SOUL.md")) or "")
+
+
 def pack(blocks):
     """Packs group blocks into the sections in order: each section holds whole blocks while they fit; a block too long
     for an empty section is cut with a note; blocks with no room left are named at the end of the last section."""
@@ -169,7 +181,7 @@ def _budget(index, lengths):
 
 def render(root, profile):
     """The text of every section for the profile (empty strings for unused sections)."""
-    blocks = [(e["name"], _block(e)) for e in entries(root, profile) if e["rules"]]
+    blocks = [(e["name"], _block(e)) for e in entries(root, profile) if e["rules"] and not soul_holds(root, profile, e)]
     return pack(blocks) if blocks else ["" for _ in SECTION_IDS]
 
 

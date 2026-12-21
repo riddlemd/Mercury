@@ -15,14 +15,20 @@ public class MachinePluginTests
         public List<string> Enabled { get; } = [];
         public HashSet<string> NeedsRestart { get; } = [];
         public string? ListFails { get; set; }
+        public HashSet<string> Off { get; } = [];
+        public string? OnFails { get; set; }
         public int Restarts { get; private set; }
 
         public Task<IReadOnlyList<PluginProfile>> ProfilesAsync(CancellationToken ct) =>
             ListFails is { } why ? throw new MachineFilesException(why) : Task.FromResult<IReadOnlyList<PluginProfile>>(Profiles);
 
+        public Task<bool> IsOnAsync(string profile, CancellationToken ct) =>
+            OnFails is { } why ? throw new InvalidOperationException(why) : Task.FromResult(!Off.Contains(profile));
+
         public Task<bool> EnableAsync(string profile, CancellationToken ct)
         {
             Enabled.Add(profile);
+            Off.Remove(profile);
             return Task.FromResult(NeedsRestart.Contains(profile));
         }
 
@@ -409,5 +415,179 @@ public class MachinePluginTests
         var row = Assert.Single(items, i => i.Action == MachineAction.MercuryPlugin);
         Assert.False(row.Enabled);
         Assert.Equal("Installed and up to date.", row.Reason);
+    }
+
+    [Fact]
+    public void Given_the_machine_is_gated_When_the_menu_is_built_Then_new_chat_is_disabled_saying_the_plugin_is_needed()
+    {
+        // Given / When
+        var items = MachineActions.Items(Ctx(new PluginMenuItem("Install Mercury plugin", true)) with { Gated = "Mercury needs its plugin on Tower." });
+        // Then
+        var row = Assert.Single(items, i => i.Action == MachineAction.NewChat);
+        Assert.False(row.Enabled);
+        Assert.Equal("Mercury needs its plugin on Tower.", row.Reason);
+    }
+
+    // ---- the gate: turned-off agents, what each agent misses, whether the machine is usable ----
+
+    [Fact]
+    public async Task Given_an_agent_with_the_plugin_turned_off_When_checked_Then_the_machine_needs_it_turned_on()
+    {
+        // Given
+        var machine = new FakeMachine();
+        foreach (var p in machine.Profiles) machine.Install(p.Home, "0.2.0");
+        machine.Off.Add("scribe");
+        var plugin = Plugin(machine);
+        // When
+        await plugin.CheckAsync();
+        // Then
+        Assert.Equal(PluginState.TurnedOff, plugin.State);
+        Assert.Equal("Turn on Mercury plugin", PluginWording.MenuLabel(plugin));
+        Assert.Equal("Turn on", PluginWording.Action(plugin));
+        Assert.Equal(["scribe: turn on"], PluginWording.PlanLines(plugin));
+        Assert.Equal(PluginGate.Blocked, plugin.Gate);
+    }
+
+    [Fact]
+    public async Task Given_a_turned_off_agent_When_confirmed_Then_it_is_turned_on_without_writing_any_file()
+    {
+        // Given
+        var machine = new FakeMachine();
+        foreach (var p in machine.Profiles) machine.Install(p.Home, "0.2.0");
+        machine.Off.Add("scribe");
+        var plugin = Plugin(machine);
+        await plugin.CheckAsync();
+        var writesBefore = machine.Memory.Writes.Count;
+        plugin.RequestInstall();
+        // When
+        await plugin.ConfirmAsync();
+        // Then
+        Assert.Equal(writesBefore, machine.Memory.Writes.Count);
+        Assert.Equal(["scribe"], machine.Enabled);
+        Assert.Equal(PluginState.Current, plugin.State);
+        Assert.Equal(PluginGate.Open, plugin.Gate);
+        Assert.False(plugin.RestartNeeded);
+    }
+
+    [Fact]
+    public async Task Given_agents_with_different_gaps_When_their_gaps_are_worded_Then_each_says_what_is_missing()
+    {
+        // Given
+        var machine = new FakeMachine();
+        machine.Profiles.Add(new("helper", "/u/.hermes/profiles/helper"));
+        machine.Install(machine.Profiles[0].Home, "0.1.0");
+        machine.Install(machine.Profiles[2].Home, "0.2.0");
+        machine.Off.Add("helper");
+        var plugin = Plugin(machine);
+        // When
+        await plugin.CheckAsync();
+        // Then
+        Assert.Equal(["default=v0.1.0 → v0.2.0", "scribe=not installed", "helper=turned off"], plugin.Copies.Select(c => $"{c.Profile}={PluginWording.GapText(c, plugin.Bundled)}"));
+        Assert.Equal("Update", PluginWording.Action(plugin));
+        Assert.Equal(PluginState.Outdated, plugin.State);
+    }
+
+    [Fact]
+    public async Task Given_only_missing_agents_beside_current_ones_When_worded_Then_the_action_is_install()
+    {
+        // Given
+        var machine = new FakeMachine();
+        machine.Install(machine.Profiles[0].Home, "0.2.0");
+        var plugin = Plugin(machine);
+        // When
+        await plugin.CheckAsync();
+        // Then
+        Assert.Equal("Install", PluginWording.Action(plugin));
+        Assert.Equal("Install Mercury plugin", PluginWording.MenuLabel(plugin));
+    }
+
+    [Fact]
+    public async Task Given_the_switch_state_cannot_be_read_When_checked_Then_the_check_failed_and_the_machine_is_gated()
+    {
+        // Given
+        var machine = new FakeMachine { OnFails = "no answer" };
+        foreach (var p in machine.Profiles) machine.Install(p.Home, "0.2.0");
+        var plugin = Plugin(machine);
+        // When
+        await plugin.CheckAsync();
+        // Then
+        Assert.Equal(PluginState.Failed, plugin.State);
+        Assert.Contains("no answer", plugin.Error);
+        Assert.Equal(PluginGate.Blocked, plugin.Gate);
+    }
+
+    [Fact]
+    public void Given_a_machine_that_is_not_connected_When_its_gate_is_read_Then_it_is_open()
+    {
+        // Given / When
+        var plugin = new MachinePlugin("h1", "Tower", () => null, "0.2.0", Package, connected: () => false);
+        // Then
+        Assert.Equal(PluginGate.Open, plugin.Gate);
+    }
+
+    [Fact]
+    public void Given_a_connected_machine_not_checked_yet_When_its_gate_is_read_Then_it_is_checking()
+    {
+        // Given / When
+        var plugin = new MachinePlugin("h1", "Tower", () => new FakeMachine(), "0.2.0", Package, connected: () => true);
+        // Then
+        Assert.Equal(PluginGate.Checking, plugin.Gate);
+    }
+
+    [Fact]
+    public async Task Given_a_current_machine_When_checked_again_Then_its_gate_stays_open_while_the_check_runs()
+    {
+        // Given
+        var machine = new FakeMachine();
+        foreach (var p in machine.Profiles) machine.Install(p.Home, "0.2.0");
+        var plugin = Plugin(machine);
+        await plugin.CheckAsync();
+        var gates = new List<PluginGate>();
+        plugin.Changed += () => gates.Add(plugin.Gate);
+        // When
+        await plugin.CheckAsync();
+        // Then
+        Assert.All(gates, g => Assert.Equal(PluginGate.Open, g));
+    }
+
+    [Fact]
+    public async Task Given_a_checked_machine_When_forgotten_on_a_new_connection_Then_it_is_checking_again_until_read()
+    {
+        // Given
+        var machine = new FakeMachine();
+        foreach (var p in machine.Profiles) machine.Install(p.Home, "0.2.0");
+        var plugin = new MachinePlugin("h1", "Tower", () => machine, "0.2.0", Package, connected: () => true);
+        await plugin.CheckAsync();
+        // When
+        plugin.Forget();
+        // Then
+        Assert.Equal(PluginGate.Checking, plugin.Gate);
+        Assert.Equal(PluginState.Unknown, plugin.State);
+        Assert.Empty(plugin.Copies);
+    }
+
+    [Fact]
+    public async Task Given_a_gated_machine_When_installing_Then_it_stays_gated_until_the_check_after_the_install()
+    {
+        // Given
+        var machine = new FakeMachine();
+        var plugin = Plugin(machine);
+        await plugin.CheckAsync();
+        plugin.RequestInstall();
+        var gates = new List<(PluginState, PluginGate)>();
+        plugin.Changed += () => gates.Add((plugin.State, plugin.Gate));
+        // When
+        await plugin.ConfirmAsync();
+        // Then
+        Assert.Contains(gates, g => g.Item1 == PluginState.Checking);
+        Assert.All(gates.Where(g => g.Item1 != PluginState.Current), g => Assert.Equal(PluginGate.Blocked, g.Item2));
+        Assert.Equal(PluginGate.Open, plugin.Gate);
+    }
+
+    [Fact]
+    public void Given_a_machine_When_its_gate_title_is_made_Then_it_names_the_machine()
+    {
+        // Given / When / Then
+        Assert.Equal("Mercury needs its plugin on Tower", PluginWording.GateTitle("Tower"));
     }
 }

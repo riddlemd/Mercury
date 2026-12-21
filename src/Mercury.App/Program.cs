@@ -79,19 +79,24 @@ services.AddSingleton(sp => new GroupsService(sp.GetRequiredService<GatewayPool>
 if (options.SelfCheck) GroupStoreService.CheckMachines = () => [];
 // Nor does a self-check's board watch (docs/board-watch-protocol.md): no real machine is read or written; its steps use memory machines.
 if (options.SelfCheck) GroupsService.CheckBoardClients = _ => null;
-// Nor does it ask a real gateway whether the Mercury plugin serves an agent, or keep rules files on any machine (docs/mercury-plugin.md).
-if (options.SelfCheck) { GroupsService.CheckPluginServed = _ => Task.FromResult(false); GroupsService.RulesFilesOff = true; }
+// Nor does it ask a real gateway for agents' instructions or keep rules files on any machine (docs/mercury-plugin.md); its steps use fakes.
+if (options.SelfCheck) GroupsService.RulesFilesOff = true;
 // Peer links between a group's machines (docs/peer-links-protocol.md): read when a group's Connections section shows.
 services.AddSingleton(sp => new GroupConnectionsService(sp.GetRequiredService<GatewayPool>(), layout));
-// The Mercury Hermes plugin on each machine (docs/mercury-plugin.md). A self-check reads no real machine's plugin; its step uses a fake.
-if (options.SelfCheck) MercuryPluginService.CheckMachine = _ => null;
+// The Mercury Hermes plugin, required on each machine (docs/mercury-plugin.md). A self-check reads no real machine's plugin: every machine
+// is a plugin-ready fake, so its other steps run as before; its plugin step swaps in a fake that lacks it.
+if (options.SelfCheck) MercuryPluginService.CheckMachine = host => new SelfCheckPlugin.ReadyMachine(host);
 services.AddSingleton(sp => new MercuryPluginService(sp.GetRequiredService<GatewayPool>()));
 var provider = services.BuildServiceProvider();
 var gateway = provider.GetRequiredService<GatewayService>();
 var chats = provider.GetRequiredService<ChatsService>();
 var hub = provider.GetRequiredService<ChatHub>();
 var pool = provider.GetRequiredService<GatewayPool>();
-_ = provider.GetRequiredService<MercuryPluginService>();
+var plugins = provider.GetRequiredService<MercuryPluginService>();
+// A gated machine's chats get no session (no chat traffic) until its gate opens.
+hub.Blocked = plugins.Blocks;
+plugins.GateOpened += hub.Reopen;
+provider.GetRequiredService<GroupsService>().WatchGate(plugins);
 
 app.Ready += (_, _) =>
 {

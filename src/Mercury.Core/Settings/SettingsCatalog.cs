@@ -64,7 +64,6 @@ public static class SettingsCatalog
                 new("collab-max-exchanges", "Messages before checking with you", "How many messages members may trade before they check with you. Empty means no limit.", Keywords: "collaboration group max exchanges limit"),
                 new("collab-needs-approval", "Needs your approval", "What new groups tell members to wait for your say-so on.", Keywords: "collaboration group merge push release issue delete approval", Below: true),
                 new("collab-leader", "Leader", "None, or the first member added to a new group leads it.", Keywords: "collaboration group lead"),
-                new("collab-add-rules", "Add rules to an existing agent", "Add member's box that adds the group's rules to an existing agent's instructions starts ticked.", Keywords: "collaboration group soul add member"),
                 new("collab-clone", "New agents copy", "Which agent a new member's agent is copied from.", Keywords: "collaboration group clone new agent"),
                 new("collab-name-pattern", "New agent name", "The name Add member suggests. Use {group} and {machine}.", Keywords: "collaboration group profile name pattern"),
             ]),
