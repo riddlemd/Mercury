@@ -134,6 +134,38 @@ public class MachinePluginTests
     }
 
     [Fact]
+    public async Task Given_not_installed_When_installed_from_the_card_Then_it_writes_without_a_second_confirm()
+    {
+        // Given
+        var machine = new FakeMachine();
+        var plugin = Plugin(machine);
+        await plugin.CheckAsync();
+
+        // When
+        await plugin.InstallAsync();
+
+        // Then
+        Assert.Equal(PluginState.Current, plugin.State);
+        Assert.NotEqual(PluginPhase.Confirm, plugin.Phase);
+    }
+
+    [Fact]
+    public async Task Given_the_plugin_is_current_When_installed_from_the_card_Then_nothing_happens()
+    {
+        // Given
+        var machine = new FakeMachine();
+        foreach (var p in machine.Profiles) machine.Install(p.Home, "0.9.0");
+        var plugin = Plugin(machine);
+        await plugin.CheckAsync();
+
+        // When
+        await plugin.InstallAsync();
+
+        // Then
+        Assert.Equal(PluginPhase.None, plugin.Phase);
+    }
+
+    [Fact]
     public async Task Given_a_restart_is_needed_When_it_is_confirmed_without_being_asked_Then_nothing_restarts()
     {
         // Given

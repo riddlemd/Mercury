@@ -13,6 +13,8 @@
   else
   {
     <strong class="plugin-gate-title" data-gate-title>@PluginWording.GateTitle(Plugin.Label)</strong>
+    @if (Plugin.Phase is PluginPhase.None or PluginPhase.Failed)
+    {
     <p class="muted plugin-gate-body">@PluginWording.GateBody</p>
     @if (Plugin.State == PluginState.Failed)
     {
@@ -27,12 +29,11 @@
         }
       </ul>
     }
-    @if (Plugin.Phase is PluginPhase.None or PluginPhase.Failed)
-    {
       <div class="plugin-gate-actions">
         @if (Plugin.State is PluginState.NotInstalled or PluginState.Outdated or PluginState.TurnedOff)
         {
-          <button class="btn primary" data-action="gate-install" @onclick="Plugin.RequestInstall">@PluginWording.Action(Plugin)</button>
+          @* The card lists what changes, so the button installs: no second confirm repeating the list. *@
+          <button class="btn primary" data-action="gate-install" @onclick="() => _ = Plugin.InstallAsync()">@PluginWording.Action(Plugin)</button>
         }
         <button class="btn quiet" data-action="gate-check" @onclick="() => _ = Plugin.CheckAsync()">Check again</button>
       </div>

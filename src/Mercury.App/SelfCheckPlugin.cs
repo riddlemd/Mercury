@@ -128,23 +128,23 @@ internal static class SelfCheckPlugin
                 """, null, 1).ConfigureAwait(false);
             check(menu == "true|Mercury needs its plugin on This device.|Install Mercury plugin", $"the machine menu's New chat waits for the plugin and the plugin row offers the install ('{menu}')");
 
-            // Install in the card: the inline confirm lists each agent and writes nothing before it is confirmed.
+            // Install in the card: the card already lists each agent, so its button installs straight away (no second list).
             var confirm = await js($$"""
                 (async () => {
                   {{Wait}}
                   const gate = document.querySelector('.device-group [data-plugin-gate="local"]');
+                  const agents = [...gate.querySelectorAll('[data-gate-agent]')].map(l => l.dataset.gateAgent).join(';');
                   gate.querySelector('[data-action="gate-install"]').click();
-                  const c = await wait(() => gate.querySelector('[data-confirm="plugin"]'), 5000);
-                  return c ? [...c.querySelectorAll('[data-plan-line]')].map(l => l.textContent.trim()).join(';') : 'no confirm';
+                  await new Promise(r => setTimeout(r, 100));
+                  return [agents, gate.querySelector('[data-confirm="plugin"]') ? 'second confirm' : 'none'].join('|');
                 })()
                 """, null, 1).ConfigureAwait(false);
-            check(confirm == $"default: install v{v};scribe: install v{v}" && fake.Memory.Writes.Count == 0 && fake.Enabled.Count == 0,
-                $"Install in the setup card opens the inline confirm listing each agent, and nothing is written before it ('{confirm}', {fake.Memory.Writes.Count} writes)");
+            check(confirm == "default;scribe|none",
+                $"the setup card lists each agent and its Install runs without a second confirm repeating the list ('{confirm}')");
 
             var done = await js($$"""
                 (async () => {
                   {{Wait}}
-                  document.querySelector('.device-group [data-plugin-gate="local"] [data-action="confirm-plugin"]').click();
                   const group = [...document.querySelectorAll('.device-group')].find(g => g.querySelector(':scope > .device-header[data-device="local"]'));
                   const open = await wait(() => !group.querySelector('[data-plugin-gate][data-gate="blocked"]') && group.querySelector('.profile-card'), 8000);
                   const chat = await wait(() => document.querySelector('.tabpane[data-tab="{{newTab.Id}}"] .chat'), 5000);

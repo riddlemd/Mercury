@@ -158,6 +158,13 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
         Set(() => (Phase, Error) = (PluginPhase.Confirm, null));
     }
 
+    /// <summary>The setup card's button: the card already lists what changes, so pressing it is the confirm.</summary>
+    public Task InstallAsync(CancellationToken ct = default)
+    {
+        RequestInstall();
+        return ConfirmAsync(ct);
+    }
+
     /// <summary>Closes the confirm or a result.</summary>
     public void Dismiss()
     {
@@ -272,15 +279,11 @@ public static class PluginWording
         }),
     ];
 
-    public const string ConfirmBody =
-        "Writes the plugin into each agent's plugins folder on that machine and turns it on there (Hermes's plugins.enabled). " +
-        "It serves group rules from the group store and adds board tools for groups with a task board. New sessions pick it up.";
+    public const string ConfirmBody = "Adds the plugin to each agent below and turns it on.";
 
-    public const string GateBody =
-        "Mercury serves each bot its group rules and board tools through this plugin, so it needs a current copy, turned on, for every agent. " +
-        "Until then this machine's chats stay closed and Mercury sends it nothing.";
+    public const string GateBody = "Group rules and board tools come through this plugin. This machine's chats stay closed until it's installed.";
 
-    public const string RestartBody = "Restarting the gateway interrupts running chats on that machine. New sessions then load the plugin.";
+    public const string RestartBody = "Running chats on that machine are interrupted.";
 
-    public static string RestartNote(string machineLabel) => $"Restart the gateway on {machineLabel} so it loads the new plugin.";
+    public static string RestartNote(string machineLabel) => $"Restart the gateway on {machineLabel} to load it.";
 }

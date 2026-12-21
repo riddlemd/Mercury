@@ -39,16 +39,12 @@
     break;
   case PluginPhase.Done:
     <div class="mver-result done" data-result="plugin-done" role="status">
-      <span>@(Plugin.Written.Count == 0 ? "Nothing to install" : $"Mercury plugin v{Plugin.Bundled} ready for {string.Join(", ", Plugin.Written)}")</span>
+      <span>@(Plugin.Written.Count == 0 ? "Nothing to install" : $"Plugin v{Plugin.Bundled} installed")</span>
       <button class="btn quiet" data-action="dismiss-plugin" @onclick="Plugin.Dismiss">Dismiss</button>
     </div>
     @if (Plugin.RestartNeeded)
     {
       <p class="mver-note warn" data-plugin-restart>@PluginWording.RestartNote(Plugin.Label) <button class="btn" data-action="restart-gateway" @onclick="Plugin.RequestRestart">Restart gateway…</button></p>
-    }
-    else
-    {
-      <p class="mver-note muted">New sessions on @Plugin.Label get the group rules and board tools.</p>
     }
     break;
   case PluginPhase.Failed:
