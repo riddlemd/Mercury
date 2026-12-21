@@ -372,7 +372,7 @@ public class BoardConfigTests
     }
 
     [Fact]
-    public void Given_a_store_group_with_a_board_When_the_rules_are_rendered_for_a_member_Then_the_board_line_follows_the_board_path_line()
+    public void Given_a_store_group_with_a_task_board_When_the_rules_are_rendered_for_a_member_Then_the_group_file_is_named_as_not_for_tasks_and_the_board_line_is_last()
     {
         // When
         var rules = StoreRules.For("Be kind.", "/h/mercury/groups/g/group.md", "Ada", BoardRules.Line(Vikunja(), "ada-board"));
@@ -380,8 +380,71 @@ public class BoardConfigTests
         // Then
         var lines = rules.Split('\n');
         Assert.Equal("Be kind.", lines[0]);
-        Assert.StartsWith("Your board is `/h/mercury/groups/g/group.md`", lines[2], StringComparison.Ordinal);
+        Assert.Equal(StoreRules.FileNotForTasksLine("/h/mercury/groups/g/group.md"), lines[2]);
         Assert.StartsWith("- Board: ", lines[^1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Given_a_task_board_When_the_rules_are_rendered_Then_the_member_is_not_told_to_edit_its_section_of_the_group_file()
+    {
+        // When
+        var rules = StoreRules.For("Be kind.", "/h/g/group.md", "Ada", BoardRules.Line(Vikunja(), "ada-board"));
+
+        // Then
+        Assert.DoesNotContain("### Ada", rules, StringComparison.Ordinal);
+        Assert.Contains("don't write tasks, progress or hand-offs", rules, StringComparison.Ordinal);
+        Assert.Contains("The group file `/h/g/group.md` (on your own machine)", rules, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Given_a_task_board_and_the_template_board_rule_When_the_rules_are_rendered_Then_that_rule_points_at_the_task_board()
+    {
+        // Given
+        var groupRules = "- Ask first.\n" + StoreRules.FileBoardRule + "\n- Shared work lands in the repo.";
+
+        // When
+        var rules = StoreRules.For(groupRules, "/h/g/group.md", "Ada", BoardRules.Line(Vikunja(), "ada-board"));
+
+        // Then
+        Assert.DoesNotContain(StoreRules.FileBoardRule, rules, StringComparison.Ordinal);
+        Assert.StartsWith("- Ask first.\n" + StoreRules.TaskBoardRule + "\n- Shared work lands in the repo.", rules, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Given_an_empty_task_board_line_When_the_rules_are_rendered_Then_they_are_as_without_a_board()
+    {
+        // When
+        var rules = StoreRules.For(StoreRules.FileBoardRule, "/p", "Ada", "");
+
+        // Then
+        Assert.Equal(StoreRules.For(StoreRules.FileBoardRule, "/p", "Ada"), rules);
+    }
+
+    [Fact]
+    public void Given_a_task_board_and_the_template_board_rule_When_the_rules_are_rendered_Then_members_are_told_to_comment_on_the_task()
+    {
+        // When
+        var rules = StoreRules.For(StoreRules.FileBoardRule, "/p", "Ada", BoardRules.Line(Vikunja(), "ada-board"));
+
+        // Then
+        Assert.StartsWith("- Track your work on the task board, not in the group file: comment on the task", rules, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Given_no_task_board_and_the_template_board_rule_When_the_rules_are_rendered_Then_that_rule_is_kept()
+    {
+        // When
+        var rules = StoreRules.For(StoreRules.FileBoardRule, "/h/g/group.md", "Ada", null);
+
+        // Then
+        Assert.StartsWith(StoreRules.FileBoardRule + "\n\nYour board is `/h/g/group.md`", rules, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Given_the_group_template_When_compared_Then_its_board_rule_is_the_one_swapped_for_a_task_board()
+    {
+        // Then
+        Assert.Contains(StoreRules.FileBoardRule, GroupTemplates.DefaultRules, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -13,7 +13,20 @@ public static class StoreRules
     public static string For(string rules, string? boardPath, string memberName) =>
         rules.TrimEnd() + "\n\n" + BoardLine(boardPath, memberName);
 
+    /// <summary>The template's rule that sends progress to the member's section of the group file.</summary>
+    public const string FileBoardRule = "- Keep your Board section below current: update it when you start, finish or get blocked.";
+
+    /// <summary>What <see cref="FileBoardRule"/> becomes when the group has a task board.</summary>
+    public const string TaskBoardRule = "- Track your work on the task board, not in the group file: comment on the task when you start, finish or get blocked.";
+
+    /// <summary>Replaces the group-file board line when the group has a task board: the file is for rules and members only.</summary>
+    public static string FileNotForTasksLine(string? boardPath) =>
+        (boardPath is { Length: > 0 } ? $"The group file `{boardPath}` (on your own machine)" : "The group's `group.md`")
+        + " holds the rules and members only: don't write tasks, progress or hand-offs there. They go on the task board below.";
+
     /// <summary>As above, with the group's task-board line (<see cref="Board.BoardRules.Line"/>) last when a board is set.</summary>
     public static string For(string rules, string? boardPath, string memberName, string? taskBoardLine) =>
-        taskBoardLine is { Length: > 0 } line ? For(rules, boardPath, memberName) + "\n\n" + line : For(rules, boardPath, memberName);
+        taskBoardLine is { Length: > 0 } line
+            ? rules.Replace(FileBoardRule, TaskBoardRule, StringComparison.Ordinal).TrimEnd() + "\n\n" + FileNotForTasksLine(boardPath) + "\n\n" + line
+            : For(rules, boardPath, memberName);
 }
