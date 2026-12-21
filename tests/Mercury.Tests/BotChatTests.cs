@@ -630,6 +630,45 @@ public class BotChatTests
     }
 
     [Fact]
+    public async Task Given_an_open_bot_chat_When_it_is_started_over_Then_it_is_archived_first_and_the_tab_moves_to_a_fresh_one()
+    {
+        // Given
+        var rpc = new FakeRpc();
+        var order = new List<string>();
+        rpc.Answers["session.list"] = _ => { order.Add("lookup"); return Obj("""{"sessions":[]}"""); };
+        rpc.Answers["session.create"] = _ => Obj("""{"session_id":"r","stored_session_id":"fresh"}""");
+        var tabs = new TabStore();
+        var old = tabs.OpenSession(new SessionRef("bot", "old"), "Bot Chat");
+        var reloaded = new List<Guid>();
+        var opener = new BotChatOpener(Client(rpc), tabs, _ => false, id => { reloaded.Add(id); return Task.CompletedTask; });
+
+        // When
+        var shown = await opener.StartOverAsync("local", "bot", () => { order.Add("archive"); return Task.CompletedTask; });
+
+        // Then
+        Assert.Equal(["archive", "lookup"], order);
+        Assert.Equal(old.Id, shown!.Id);
+        Assert.Equal("fresh", tabs.Find(old.Id)!.Session!.SessionId);
+        Assert.Equal([old.Id], reloaded);
+    }
+
+    [Fact]
+    public async Task Given_the_archive_fails_When_a_bot_chat_is_started_over_Then_no_new_chat_is_made()
+    {
+        // Given
+        var rpc = new FakeRpc();
+        rpc.Answers["session.create"] = _ => Obj("""{"session_id":"r","stored_session_id":"fresh"}""");
+        var opener = new BotChatOpener(Client(rpc), new TabStore(), _ => false, _ => Task.CompletedTask);
+
+        // When
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => opener.StartOverAsync("local", "bot", () => throw new InvalidOperationException("refused")));
+
+        // Then
+        Assert.Equal("refused", error.Message);
+        Assert.DoesNotContain(rpc.Calls, c => c.Method == "session.create");
+    }
+
+    [Fact]
     public async Task Given_no_bot_chat_yet_When_clicked_Then_it_is_created_and_opens_in_one_tab()
     {
         // Given

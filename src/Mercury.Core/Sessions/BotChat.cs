@@ -288,6 +288,15 @@ public sealed class BotChatOpener(BotChatClient client, TabStore tabs, Func<Sess
         if (repointed) await reload(tab.Id).ConfigureAwait(false);
         return tab;
     }
+
+    /// <summary>Retires the bot's chat and opens a fresh one, which starts from the agent's current instructions. Archiving is what
+    /// retires it (Hermes clears the canonical title in the same write), so the lookup after it finds none and creates; an open
+    /// Bot Chat tab moves to the new chat.</summary>
+    public async Task<ChatTab?> StartOverAsync(string gateway, string profile, Func<Task> archive, CancellationToken ct = default)
+    {
+        await archive().ConfigureAwait(false);
+        return await OpenAsync(gateway, profile, null, ct).ConfigureAwait(false);
+    }
 }
 
 /// <summary>
