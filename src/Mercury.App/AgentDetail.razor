@@ -85,6 +85,7 @@
     private IReadOnlyList<ChatAppRow>? _chatApps;
     private IReadOnlyList<PluginRow>? _plugins;
     private IReadOnlyList<ModelProvider>? _models;
+    private bool _modelMenuOpen;
     private AuxRoute? _aux;
     private ModelRoutesModel? _routes;
     private (string Provider, string Model)? _pendingModel, _pendingAux;
@@ -410,12 +411,22 @@
     {
         if (_models is null) return Wait("models");
         var provider = _models.FirstOrDefault(p => p.IsCurrent)?.Slug ?? "";
-        var current = SettingValues.RouteValue(provider, h.Model);
-        var listed = _models.Any(p => p.Slug == provider && p.Models.Contains(h.Model ?? ""));
         return @<span class="setting-stack">
-            <select @key="Rev(row)" class="setting-model" aria-label="Default Model" value="@current" @onchange="e => PickModel(Text(e))">
-              @ModelOptions(current, listed, h.Model ?? "Not set")
-            </select>
+            <span class="route-picker model-field" data-popup-open="@(_modelMenuOpen ? "" : null)">
+              <button class="popup-close" data-popup-close hidden @onclick="() => _modelMenuOpen = false"></button>
+              <button @key="Rev(row)" type="button" class="setting-model model-field-button" data-route="default-model" aria-label="Default Model" aria-haspopup="menu"
+                      title="@(h.Model ?? "Not set")" @onclick="() => _modelMenuOpen = !_modelMenuOpen">
+                <span>@(h.Model is { } m ? ActivityWording.ModelName(m) : "Not set")</span>
+                @if (provider.Length > 0) { <span class="muted">@(_models.FirstOrDefault(p => p.Slug == provider)?.Name)</span> }
+                <svg class="caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+              </button>
+              @if (_modelMenuOpen)
+              {
+                <ModelMenu Class="drop" Catalog="ModelCatalog.From(_models, h.Model)" CurrentProvider="@(provider.Length > 0 ? provider : null)" CurrentModel="@h.Model"
+                           OnPick='m => { _modelMenuOpen = false; if (m.Provider != provider || m.Id != h.Model) SetModel(m.Provider, m.Id, confirmed: false); }'
+                           OnClose="() => _modelMenuOpen = false" />
+              }
+            </span>
             @if (_pendingModel is { } pending)
             {
               <span class="setting-confirm">
@@ -424,12 +435,6 @@
               </span>
             }
           </span>;
-    }
-
-    private void PickModel(string? value)
-    {
-        if (SettingValues.ParseRoute(value) is not ({ Length: > 0 } provider, var model)) return;
-        SetModel(provider, model, confirmed: false);
     }
 
     private void SetModel(string provider, string model, bool confirmed) => _ = Save("default-model", async c =>

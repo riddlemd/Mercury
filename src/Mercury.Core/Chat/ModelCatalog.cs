@@ -72,6 +72,11 @@ public sealed record ModelCatalog(IReadOnlyList<ProviderModels> Providers, strin
     public ModelChoice? Find(string? provider, string? model) =>
         Providers.SelectMany(p => p.Models).FirstOrDefault(m => m.Id == model && (provider is null || m.Provider == provider));
 
+    /// <summary>An agent's own model list (<c>/api/model/options</c>, what its Settings page offers) as a picker catalog.</summary>
+    public static ModelCatalog From(IReadOnlyList<Agents.ModelProvider> options, string? currentModel) =>
+        new([.. options.Select(p => new ProviderModels(p.Slug, p.Name, [.. p.Models.Select(m => new ModelChoice(p.Slug, m, Reasoning: true))]))],
+            options.FirstOrDefault(p => p.IsCurrent)?.Slug, currentModel);
+
     /// <summary>The picker's groups for a search: a folded vendor shows only its header, unless a search is typed.</summary>
     public IReadOnlyList<ModelMenuGroup> Menu(string? filter, IReadOnlySet<string> collapsed)
     {

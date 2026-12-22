@@ -1,5 +1,4 @@
 @implements IDisposable
-@inject ShellLayoutStore Layout
 
 @* This chat's model and effort, under the composer's text. Both act on this chat only. *@
 <div class="route-bar">
@@ -12,36 +11,7 @@
     </button>
     @if (_open == Menu.Model)
     {
-      <span class="route-menu models" role="menu">
-        <input class="route-search" placeholder="Search models" @bind="_filter" @bind:event="oninput" @onkeydown="OnSearchKey" @ref="_search" />
-        @if (_catalog is null)
-        {
-          <span class="route-note muted">@(_loading ? "Loading models…" : "No models listed")</span>
-        }
-        else
-        {
-          @foreach (var group in _catalog.Menu(_filter, Layout.Layout.CollapsedModelVendors))
-          {
-            var provider = group.Provider;
-            <button type="button" class="route-group @(group.Open ? "open" : "")" data-vendor="@provider.Slug" aria-expanded="@(group.Open ? "true" : "false")"
-                    title="@(group.Open ? "Fold" : "Unfold")" @onclick="() => Layout.Update(l => l.ToggleModelVendor(provider.Slug))">
-              <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-              <span>@provider.Name</span>
-              <span class="count">@provider.Models.Count</span>
-            </button>
-            @if (!group.Open) { continue; }
-            @foreach (var model in provider.Models)
-            {
-              var current = model.Id == Session?.Model && (Session?.Provider is null || model.Provider == Session.Provider);
-              <button role="menuitemradio" aria-checked="@current" class="@(current ? "current" : "")" data-model="@model.Id" title="@model.Id"
-                      @onclick="() => PickModel(model)">
-                <span>@model.Label</span>
-                @if (model.Label != model.Id && model.Id.Length <= 40) { <span class="muted">@model.Id</span> }
-              </button>
-            }
-          }
-        }
-      </span>
+      <ModelMenu Catalog="_catalog" Loading="_loading" CurrentProvider="@Session?.Provider" CurrentModel="@Session?.Model" OnPick="PickModel" OnClose="Close" />
     }
   </span>
 
@@ -75,9 +45,6 @@
     private Menu _open;
     private ModelCatalog? _catalog;
     private bool _loading;
-    private string _filter = "";
-    private ElementReference _search;
-    private bool _focusSearch;
 
     // A model the catalog says cannot reason has no effort to pick; unknown is offered one.
     private bool Reasons => _catalog?.Find(Session?.Provider, Session?.Model)?.Reasoning ?? true;
@@ -107,8 +74,6 @@
     {
         if (_open == Menu.Model) { _open = Menu.None; return; }
         _open = Menu.Model;
-        _filter = "";
-        _focusSearch = true;
         if (Session is null) return;
         _loading = true;
         StateHasChanged();
@@ -134,20 +99,6 @@
     {
         _open = Menu.None;
         if (Session is not null && level != Session.Effort) _ = Session.SetEffortAsync(level);
-    }
-
-    private void OnSearchKey(KeyboardEventArgs e)
-    {
-        if (e.Key == "Escape") _open = Menu.None;
-        // Enter takes the first match, so a typed name and Enter is a switch.
-        else if (e.Key == "Enter" && _catalog?.FirstShown(_filter, Layout.Layout.CollapsedModelVendors) is { } first) PickModel(first);
-    }
-
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        if (!_focusSearch || _open != Menu.Model) return;
-        _focusSearch = false;
-        try { await _search.FocusAsync(); } catch (InvalidOperationException) { }
     }
 
     public void Dispose() { }

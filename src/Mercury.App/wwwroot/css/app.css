@@ -85,7 +85,7 @@ body.sorting .panel-body { pointer-events: none; }
 .session-list { display: flex; flex-direction: column; gap: 1px; padding: 4px 0 2px; }
 
 /* Session rows */
-.session-row { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px 0 10px; border-radius: 7px; color: var(--foreground); cursor: pointer; user-select: none; contain: layout paint; }
+.session-row { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 7px; color: var(--foreground); cursor: pointer; user-select: none; contain: layout paint; }
 .session-row:hover { background: var(--muted); }
 .session-row.active { background: var(--accent); }
 .session-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
@@ -1790,3 +1790,11 @@ span.group-repo { color: var(--muted-foreground); }
 .route-group .chevron { flex: none; color: inherit; width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; }
 .route-group.open .chevron { transform: none; }
 .route-group .count { margin-left: auto; font-weight: 500; letter-spacing: 0; }
+/* Agent page Default model: the composer's model picker, opening downward from a field styled like the page's selects. */
+.model-field { display: inline-block; }
+.model-field-button { display: inline-flex; align-items: center; gap: 8px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--input); color: var(--foreground); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.model-field-button:focus-visible, .model-field[data-popup-open] .model-field-button { border-color: var(--ring); outline: none; }
+.model-field-button > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-field-button .muted { flex: none; font-size: 11.5px; }
+.model-field-button .caret { flex: none; width: 14px; height: 14px; margin-left: auto; fill: none; stroke: currentColor; stroke-width: 2; color: var(--muted-foreground); }
+.route-menu.drop { top: calc(100% + 6px); bottom: auto; left: 0; right: auto; }

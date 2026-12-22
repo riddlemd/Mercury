@@ -1,0 +1,62 @@
+@inject ShellLayoutStore Layout
+
+@* The model list both pickers share (a chat's model under the composer, an agent's default model): search, vendors that
+   fold under their header (kept in layout.json), Enter takes the first model shown. *@
+<span class="route-menu models @Class" role="menu">
+  <input class="route-search" placeholder="Search models" @bind="_filter" @bind:event="oninput" @onkeydown="OnSearchKey" @ref="_search" />
+  @if (Catalog is null)
+  {
+    <span class="route-note muted">@(Loading ? "Loading models…" : "No models listed")</span>
+  }
+  else
+  {
+    @foreach (var group in Catalog.Menu(_filter, Layout.Layout.CollapsedModelVendors))
+    {
+      var provider = group.Provider;
+      <button type="button" class="route-group @(group.Open ? "open" : "")" data-vendor="@provider.Slug" aria-expanded="@(group.Open ? "true" : "false")"
+              title="@(group.Open ? "Fold" : "Unfold")" @onclick="() => Layout.Update(l => l.ToggleModelVendor(provider.Slug))">
+        <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        <span>@provider.Name</span>
+        <span class="count">@provider.Models.Count</span>
+      </button>
+      @if (!group.Open) { continue; }
+      @foreach (var model in provider.Models)
+      {
+        var current = model.Id == CurrentModel && (CurrentProvider is null || model.Provider == CurrentProvider);
+        <button role="menuitemradio" aria-checked="@current" class="@(current ? "current" : "")" data-model="@model.Id" title="@model.Id"
+                @onclick="() => OnPick.InvokeAsync(model)">
+          <span>@model.Label</span>
+          @if (model.Label != model.Id && model.Id.Length <= 40) { <span class="muted">@model.Id</span> }
+        </button>
+      }
+    }
+  }
+</span>
+
+@code {
+    [Parameter] public ModelCatalog? Catalog { get; set; }
+    [Parameter] public bool Loading { get; set; }
+    [Parameter] public string? CurrentProvider { get; set; }
+    [Parameter] public string? CurrentModel { get; set; }
+    [Parameter] public EventCallback<ModelChoice> OnPick { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    /// <summary>Extra class for placement (the composer's menu opens upward, a settings row's downward).</summary>
+    [Parameter] public string? Class { get; set; }
+
+    private string _filter = "";
+    private ElementReference _search;
+
+    private async Task OnSearchKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") await OnClose.InvokeAsync();
+        // Enter takes the first match, so a typed name and Enter is a switch.
+        else if (e.Key == "Enter" && Catalog?.FirstShown(_filter, Layout.Layout.CollapsedModelVendors) is { } first) await OnPick.InvokeAsync(first);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try { await _search.FocusAsync(); } catch (InvalidOperationException) { }
+    }
+}

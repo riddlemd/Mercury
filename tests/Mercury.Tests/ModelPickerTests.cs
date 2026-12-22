@@ -44,6 +44,26 @@ public class ModelPickerTests
     }
 
     [Fact]
+    public void Given_an_agents_model_options_When_turned_into_a_picker_catalog_Then_vendors_keep_their_order_and_the_current_route_is_marked()
+    {
+        // Given
+        IReadOnlyList<Mercury.Core.Agents.ModelProvider> options =
+        [
+            new("local-mlx", "Local MLX", false, ["qwen-4b"]),
+            new("anthropic", "Anthropic", true, ["claude-opus-5-5", "claude-sonnet-5-5"]),
+        ];
+
+        // When
+        var catalog = ModelCatalog.From(options, "claude-sonnet-5-5");
+
+        // Then
+        Assert.Equal(["local-mlx", "anthropic"], catalog.Providers.Select(p => p.Slug));
+        Assert.Equal(("anthropic", "claude-sonnet-5-5"), (catalog.CurrentProvider, catalog.CurrentModel));
+        Assert.Equal([("anthropic", "claude-opus-5-5"), ("anthropic", "claude-sonnet-5-5")], catalog.Providers[1].Models.Select(m => (m.Provider, m.Id)));
+        Assert.Equal("Local MLX", catalog.Providers[0].Name);
+    }
+
+    [Fact]
     public void Given_a_collapsed_vendor_When_the_menu_is_built_without_a_search_Then_only_that_vendor_is_folded_and_counts_its_models()
     {
         // Given
