@@ -1850,3 +1850,9 @@ span.group-repo { color: var(--muted-foreground); }
 .library-viewer { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .library-empty { margin-top: 48px; }
 @media (max-width: 700px) { .library-controls { flex-wrap: wrap; padding: 0 16px; } }
+/* ── Scheduled jobs: foldable machine and agent sections ── */
+.schedule-fold { appearance: none; background: none; border: 0; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; width: 100%; }
+.schedule-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+.schedule-fold .chevron { flex: none; width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; opacity: .6; transition: transform .12s ease; }
+.schedule-fold[aria-expanded="true"] .chevron { transform: none; }
+.schedule-fold:hover .chevron { opacity: 1; }

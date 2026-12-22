@@ -45,6 +45,30 @@ public class ShellLayoutDeviceTests
     }
 
     [Fact]
+    public void Given_a_folded_schedule_section_When_the_layout_is_reloaded_Then_it_stays_folded_until_toggled_again()
+    {
+        // Given
+        var path = Path.Combine(Path.GetTempPath(), $"mercury-layout-{Guid.NewGuid():N}.json");
+        try
+        {
+            new ShellLayoutStore(path).Update(l => l.ToggleScheduleSection("m:tower").ToggleScheduleSection("a:tower/coder"));
+
+            // When
+            var reloaded = new ShellLayoutStore(path);
+            var unfolded = reloaded.Layout.ToggleScheduleSection("m:tower");
+
+            // Then
+            Assert.Equal(["a:tower/coder", "m:tower"], reloaded.Layout.CollapsedScheduleSections.Order());
+            Assert.Empty(reloaded.Layout.CollapsedModelVendors);
+            Assert.Equal(["a:tower/coder"], unfolded.CollapsedScheduleSections);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void Given_two_device_groups_When_one_is_minimized_Then_the_other_stays_open()
     {
         // Given / When

@@ -27,13 +27,17 @@
       var online = host.Chats?.Agents is not null;
       var machine = Pool.MachineName(host);
       <section @key="host.Id" class="agents-machine" data-machine="@host.Id">
-        <div class="agents-machine-head">
+        @{ var machineOpen = !Layout.Layout.CollapsedScheduleSections.Contains("m:" + host.Id); }
+        <button type="button" class="agents-machine-head schedule-fold" aria-expanded="@(machineOpen ? "true" : "false")" data-fold="machine"
+                title="@(machineOpen ? "Fold" : "Unfold")" @onclick='() => Layout.Update(l => l.ToggleScheduleSection("m:" + host.Id))'>
+          <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
           <span class="device-dot @(online ? "" : "off")"></span>
           <h2>@host.Label</h2>
           @if (machine != host.Label) { <span class="muted">@machine</span> }
           @if (!online) { <span class="muted" data-offline>offline</span> }
-        </div>
-        @if (host.Problem is { } problem)
+        </button>
+        @if (!machineOpen) { }
+        else if (host.Problem is { } problem)
         {
           <p class="muted agents-note">@problem</p>
         }
@@ -59,11 +63,16 @@
           @foreach (var group in groups)
           {
             <div @key="group.Agent.Name" class="schedule-agent" data-agent="@group.Agent.Name">
-              <div class="schedule-agent-head">
+              @{ var agentKey = $"a:{host.Id}/{group.Agent.Name}"; var agentOpen = !Layout.Layout.CollapsedScheduleSections.Contains(agentKey); }
+              <button type="button" class="schedule-agent-head schedule-fold" aria-expanded="@(agentOpen ? "true" : "false")" data-fold="agent"
+                      title="@(agentOpen ? "Fold" : "Unfold")" @onclick="() => Layout.Update(l => l.ToggleScheduleSection(agentKey))">
+                <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
                 <AgentOrb Agent="Row(group.Agent)" Size="22" />
                 <strong>@group.Agent.Label</strong>
                 <span class="muted">@(group.Jobs.Count == 1 ? "1 job" : $"{group.Jobs.Count} jobs")</span>
-              </div>
+              </button>
+              @if (agentOpen)
+              {
               <ul class="schedule-list">
                 @foreach (var job in group.Jobs)
                 {
@@ -111,6 +120,7 @@
                   </li>
                 }
               </ul>
+              }
             </div>
           }
         }

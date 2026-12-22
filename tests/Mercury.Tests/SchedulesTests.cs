@@ -21,10 +21,44 @@ public class ScheduleParseTests
         var jobs = AgentParse.Routines(body);
 
         // Then
-        Assert.Equal(["a:False:telegram:0 9 * * *", "b:True:local:every 120m", "c:False:local:2026-12-24T09:00:00+00:00"],
+        Assert.Equal(["a:False:telegram:0 9 * * *", "b:True:local:every 2h", "c:False:local:2026-12-24T09:00:00+00:00"],
             jobs.Select(j => $"{j.Id}:{j.NoAgent}:{j.Deliver}:{j.ScheduleText}"));
         Assert.Equal("watch.py", jobs[1].Script);
         Assert.Equal(["At 09:00", "every 2h"], [jobs[0].Schedule, jobs[1].Schedule]);
+    }
+
+    [Theory]
+    [InlineData(1, "every 1m")]
+    [InlineData(90, "every 90m")]
+    [InlineData(120, "every 2h")]
+    [InlineData(2160, "every 36h")]
+    [InlineData(1440, "every 1d")]
+    [InlineData(10080, "every 7d")]
+    public void Given_an_interval_in_minutes_When_worded_Then_it_uses_the_largest_whole_unit(long minutes, string expected)
+    {
+        // Given
+        var body = JsonNode.Parse($$$"""[{"id":"a","schedule":{"kind":"interval","minutes":{{{minutes}}},"display":"every {{{minutes}}}m"}}]""");
+
+        // When
+        var job = AgentParse.Routines(body)[0];
+
+        // Then
+        Assert.Equal(expected, job.ScheduleText);
+        Assert.Equal(expected, job.Schedule);
+    }
+
+    [Fact]
+    public void Given_a_cron_schedule_that_also_carries_minutes_When_parsed_Then_it_is_not_worded_as_an_interval()
+    {
+        // Given
+        var body = JsonNode.Parse("""[{"id":"a","schedule":{"kind":"cron","expr":"0 9 * * *","minutes":60,"display":"At 09:00"}}]""");
+
+        // When
+        var job = AgentParse.Routines(body)[0];
+
+        // Then
+        Assert.Equal("0 9 * * *", job.ScheduleText);
+        Assert.Equal("At 09:00", job.Schedule);
     }
 
     [Fact]

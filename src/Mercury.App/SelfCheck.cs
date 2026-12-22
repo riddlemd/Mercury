@@ -546,13 +546,21 @@ internal static class SelfCheck
                   const settled = !!await wait(() => !document.querySelector('.schedules-page .agents-machine[data-machine=local] .agents-note')?.textContent.includes('Loading'), 15000);
                   const covers = getComputedStyle(document.querySelector('.shell > .main')).visibility === 'hidden';
                   const active = document.querySelector('#rail-schedules').classList.contains('active');
+                  const local = () => document.querySelector('.schedules-page .agents-machine[data-machine=local]');
+                  const fold = () => local().querySelector('[data-fold=machine]');
+                  const body = () => local().querySelectorAll('.schedule-agent, .agents-note, .agents-error').length;
+                  const before = body() > 0 && fold().getAttribute('aria-expanded') === 'true';
+                  fold().click();
+                  const folded = !!await wait(() => body() === 0 && fold().getAttribute('aria-expanded') === 'false', 3000);
+                  fold().click();
+                  const unfolded = !!await wait(() => body() > 0 && fold().getAttribute('aria-expanded') === 'true', 3000);
                   document.querySelector('#rail-chats').click();
                   await wait(() => !document.querySelector('.schedules-page'), 3000);
-                  return [head, section, settled, covers, active, !document.querySelector('.schedules-page')].join('|');
+                  return [head, section, settled, covers, active, `${before}:${folded}:${unfolded}`, !document.querySelector('.schedules-page')].join('|');
                 })()
                 """).ConfigureAwait(false);
-            Check(schedulesPage == "Scheduled jobs|true|true|true|true|true",
-                $"the Scheduled jobs page opens from the rail over the chats, lists this device's section and gives the chats back ('{schedulesPage}')");
+            Check(schedulesPage == "Scheduled jobs|true|true|true|true|true:true:true|true",
+                $"the Scheduled jobs page opens from the rail over the chats, lists this device's section, folds and unfolds it, and gives the chats back ('{schedulesPage}')");
             // The Library: lists what the agents' recent chats made, counts per tab, a search narrows the rows (read only).
             var libraryPage = await Js(SelfCheckLibrary.Script).ConfigureAwait(false);
             Check(SelfCheckLibrary.Passed(libraryPage), $"the Library page shows its header and tabs with counts, reading ends, a search narrows the rows and the chats come back ('{libraryPage}')");
