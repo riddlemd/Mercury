@@ -33,7 +33,7 @@ else if (Part == "sources")
             }
             @if (s.Name != "local")
             {
-              <input type="checkbox" class="setting-switch" role="switch" aria-label="@s.DisplayName" checked="@s.Enabled" disabled="@(!s.Installed && !s.Enabled)" @onchange="e => Enable(s, e.Value is true)" />
+              <input @key="Flip(s.Name)" type="checkbox" class="setting-switch" role="switch" aria-label="@s.DisplayName" checked="@s.Enabled" disabled="@(!s.Installed && !s.Enabled)" @onchange="e => Enable(s, e.Value is true)" />
             }
           </div>
           @if (_unlocking == s.Name)
@@ -136,12 +136,17 @@ else
 
     private Task SourcesChanged() => OnSourcesChanged.InvokeAsync();
 
+    // A refused switch leaves the model as it was, so Blazor sees no change; a new key makes it draw the model's state again.
+    private readonly Dictionary<string, int> _flips = [];
+
+    private string Flip(string source) => $"{source}:{_flips.GetValueOrDefault(source)}";
+
     private void Enable(VaultSource s, bool on) => _ = Page.SaveAsync($"vault:{s.Name}", async () =>
     {
         await Client.SetVaultSourceAsync(Agent, s.Name, on);
         _sources = await Client.VaultSourcesAsync(Agent);
         await SourcesChanged();
-    }, StateHasChanged);
+    }, () => { _flips[s.Name] = _flips.GetValueOrDefault(s.Name) + 1; StateHasChanged(); });
 
     private void Unlock(VaultSource s)
     {
