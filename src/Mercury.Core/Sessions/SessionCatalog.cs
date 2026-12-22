@@ -145,14 +145,18 @@ public sealed class SessionCatalog : IAsyncDisposable
     /// <summary>Re-reads every profile's live status (a poll; change events cover row changes).</summary>
     public async Task RefreshStatusAsync(CancellationToken ct = default)
     {
+        if (_stop.IsCancellationRequested) return;
+        // Disposing the catalog ends a poll in flight, like it ends a fetch.
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _stop.Token);
         await Task.WhenAll(Profiles.Select(async p =>
         {
             try
             {
-                var status = await _source.ActiveAsync(p.Profile, ct).ConfigureAwait(false);
+                var status = await _source.ActiveAsync(p.Profile, linked.Token).ConfigureAwait(false);
                 Update(p.Profile.Name, s => SameStatus(s.Status, status) ? s : s with { Status = status.ToImmutableDictionary() });
             }
-            catch (Exception e) when (e is not OperationCanceledException) { } // The next poll retries; rows stay as they are.
+            // An HTTP timeout is also an OperationCanceledException: only the caller's or the catalog's own stop propagates.
+            catch (Exception e) when (e is not OperationCanceledException || !linked.IsCancellationRequested) { } // The next poll retries; rows stay as they are.
         })).ConfigureAwait(false);
     }
 
