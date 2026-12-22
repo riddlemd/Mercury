@@ -490,12 +490,17 @@ internal static class SelfCheck
                   const soul = !!await wait(() => document.querySelector('#soul-text'), 15000);
                   document.querySelector('.agents-page .settings-area-btn[data-area="thinks"]').click();
                   const threshold = await wait(() => { const v = document.querySelector('[data-row="compression-threshold"] input')?.value; return v && /^\d+$/.test(v) ? v : null; }, 15000);
-                  const models = !!await wait(() => document.querySelector('[data-row="default-model"] .model-field-button') && document.querySelector('[data-row="compression-model"] select') && document.querySelector('[data-row="delegation-model"] select'), 15000);
+                  const models = !!await wait(() => document.querySelector('[data-row="default-model"] .model-field-button') && document.querySelector('[data-row="compression-model"] .model-field-button') && document.querySelector('[data-row="delegation-model"] .model-field-button'), 15000);
                   // Opened and closed only: picking would rewrite the real agent's default model.
                   document.querySelector('[data-row="default-model"] .model-field-button')?.click();
                   const picker = await wait(() => { const m = document.querySelector('[data-row="default-model"] .route-menu.models'); return m && m.querySelector('.route-group[data-vendor]') && m.querySelector('[data-model]') ? m.querySelectorAll('.route-group').length + ':' + (document.activeElement === m.querySelector('.route-search')) : null; }, 5000) || 'no menu';
                   key(document.querySelector('[data-row="default-model"] .route-search'), 'Escape');
                   const pickerClosed = !!await wait(() => !document.querySelector('[data-row="default-model"] .route-menu'), 3000);
+                  // Compression's picker leads with its "Auto (main model)" row; opened and closed only.
+                  document.querySelector('[data-row="compression-model"] .model-field-button')?.click();
+                  const auto = await wait(() => document.querySelector('[data-row="compression-model"] .route-menu [data-model-auto]')?.textContent.trim(), 5000) || 'no auto row';
+                  key(document.querySelector('[data-row="compression-model"] .route-search'), 'Escape');
+                  const autoClosed = !!await wait(() => !document.querySelector('[data-row="compression-model"] .route-menu'), 3000);
                   const jumps = document.querySelectorAll('.agents-page .settings-jump').length;
                   const failed = [...document.querySelectorAll('.agents-page .setting-value.failed, .agents-page .setting-error')].map(v => v.closest('[data-row]')?.dataset.row).join(',');
                   const search = document.querySelector('#agent-search');
@@ -513,19 +518,21 @@ internal static class SelfCheck
                   search.blur();
                   document.querySelector('#rail-chats').click();
                   await new Promise(z => setTimeout(z, 150));
-                  return [cards, listed, areas, soul, threshold, models, jumps, failed || 'none', found, cleared, !document.querySelector('.agents-page'), pers, picker, pickerClosed].join('|');
+                  return [cards, listed, areas, soul, threshold, models, jumps, failed || 'none', found, cleared, !document.querySelector('.agents-page'), pers, picker, pickerClosed && autoClosed, auto].join('|');
                 })()
                 """).ConfigureAwait(false);
             var ap = agentsPage.Split('|');
-            Check(ap.Length == 14 && int.TryParse(ap[0], out var agentCards) && agentCards > 0 && ap[2] == "5" && ap[3] == "true" && ap[4].Length > 0 && ap[5] == "true"
+            Check(ap.Length == 15 && int.TryParse(ap[0], out var agentCards) && agentCards > 0 && ap[2] == "5" && ap[3] == "true" && ap[4].Length > 0 && ap[5] == "true"
                 && ap[6] == "6" && ap[7] == "none" && ap[8] == "4" && ap[9] == "true" && ap[10] == "true",
                 $"the Agents page lists this device's agents; an agent opens in the Settings layout, reads its rows, searches them and gives the chats back ('{agentsPage}')");
-            var persParts = ap.Length == 14 ? ap[11].Split(':') : [];
+            var persParts = ap.Length == 15 ? ap[11].Split(':') : [];
             Check(persParts.Length == 3 && persParts[0] == "None" && persParts[1] == "true" && int.TryParse(persParts[2], out var persCount) && persCount >= 15,
-                $"the agent's Personality is a dropdown: None, then the built-ins and any custom ones ('{(ap.Length == 14 ? ap[11] : agentsPage)}')");
-            var pickerParts = ap.Length == 14 ? ap[12].Split(':') : [];
+                $"the agent's Personality is a dropdown: None, then the built-ins and any custom ones ('{(ap.Length == 15 ? ap[11] : agentsPage)}')");
+            var pickerParts = ap.Length == 15 ? ap[12].Split(':') : [];
             Check(pickerParts.Length == 2 && int.TryParse(pickerParts[0], out var vendors) && vendors > 0 && pickerParts[1] == "true" && ap[13] == "true",
-                $"the agent's Default model opens the composer's model picker (vendor headers, search focused) and Escape closes it ('{(ap.Length == 14 ? ap[12] + "|" + ap[13] : agentsPage)}')");
+                $"the agent's Default model opens the composer's model picker (vendor headers, search focused) and Escape closes it ('{(ap.Length == 15 ? ap[12] + "|" + ap[13] : agentsPage)}')");
+            Check(ap.Length == 15 && ap[14] == "Auto (main model)",
+                $"the agent's Compression model uses the same picker with its Auto row first ('{(ap.Length == 15 ? ap[14] : agentsPage)}')");
             // Settings: the gear opens the page over the chats; a footer switch saves to the layout at once; agent settings
             // are not here, only a pointer to the Agents page (a search for one finds it); Escape clears the search, then
             // closes the page.

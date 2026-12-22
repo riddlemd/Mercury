@@ -85,7 +85,6 @@
     private IReadOnlyList<ChatAppRow>? _chatApps;
     private IReadOnlyList<PluginRow>? _plugins;
     private IReadOnlyList<ModelProvider>? _models;
-    private bool _modelMenuOpen;
     private AuxRoute? _aux;
     private ModelRoutesModel? _routes;
     private (string Provider, string Model)? _pendingModel, _pendingAux;
@@ -371,23 +370,6 @@
           </div>;
     }
 
-    private RenderFragment ModelOptions(string? current, bool listed, string currentLabel) =>
-        @<text>
-          @if (!listed)
-          {
-            <option value="@current">@currentLabel</option>
-          }
-          @foreach (var p in _models!)
-          {
-            <optgroup label="@p.Name">
-              @foreach (var m in p.Models)
-              {
-                <option value="@SettingValues.RouteValue(p.Slug, m)">@m</option>
-              }
-            </optgroup>
-          }
-        </text>;
-
     // A dropdown, not free text: Hermes resolves only listed names, and an unknown one silently means no personality.
     // A saved name Hermes can't resolve stays visible, marked, so picking another is a choice rather than a surprise.
     private RenderFragment PersonalitySelect(string row, AgentSettings a)
@@ -412,21 +394,10 @@
         if (_models is null) return Wait("models");
         var provider = _models.FirstOrDefault(p => p.IsCurrent)?.Slug ?? "";
         return @<span class="setting-stack">
-            <span class="route-picker model-field" data-popup-open="@(_modelMenuOpen ? "" : null)">
-              <button class="popup-close" data-popup-close hidden @onclick="() => _modelMenuOpen = false"></button>
-              <button @key="Rev(row)" type="button" class="setting-model model-field-button" data-route="default-model" aria-label="Default Model" aria-haspopup="menu"
-                      title="@(h.Model ?? "Not set")" @onclick="() => _modelMenuOpen = !_modelMenuOpen">
-                <span>@(h.Model is { } m ? ActivityWording.ModelName(m) : "Not set")</span>
-                @if (provider.Length > 0) { <span class="muted">@(_models.FirstOrDefault(p => p.Slug == provider)?.Name)</span> }
-                <svg class="caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
-              </button>
-              @if (_modelMenuOpen)
-              {
-                <ModelMenu Class="drop" Catalog="ModelCatalog.From(_models, h.Model)" CurrentProvider="@(provider.Length > 0 ? provider : null)" CurrentModel="@h.Model"
-                           OnPick='m => { _modelMenuOpen = false; if (m.Provider != provider || m.Id != h.Model) SetModel(m.Provider, m.Id, confirmed: false); }'
-                           OnClose="() => _modelMenuOpen = false" />
-              }
-            </span>
+            <ModelField @key="Rev(row)" Route="default-model" AriaLabel="Default Model" Catalog="ModelCatalog.From(_models, h.Model)"
+                        Label="@(h.Model is { } m ? ActivityWording.ModelName(m) : "Not set")" Title="@(h.Model ?? "Not set")" Detail="@VendorName(provider)"
+                        CurrentProvider="@(provider.Length > 0 ? provider : null)" CurrentModel="@h.Model"
+                        OnPick="m => SetModel(m.Provider, m.Id, confirmed: false)" />
             @if (_pendingModel is { } pending)
             {
               <span class="setting-confirm">
@@ -456,13 +427,11 @@
     {
         if (_models is null || _aux is null) return Wait("models", "compression-model");
         var aux = _aux;
-        var current = aux.IsAuto ? "auto" : SettingValues.RouteValue(aux.Provider, aux.Model);
-        var listed = aux.IsAuto || _models.Any(p => p.Slug == aux.Provider && p.Models.Contains(aux.Model));
         return @<span class="setting-stack">
-            <select @key="Rev(row)" class="setting-model" aria-label="Compression model" value="@current" @onchange="e => PickAux(Text(e))">
-              <option value="auto">Auto (main model)</option>
-              @ModelOptions(current, listed, aux.Text)
-            </select>
+            <ModelField @key="Rev(row)" Route="compression-model" AriaLabel="Compression model" Catalog="ModelCatalog.From(_models, aux.Model)"
+                        Label="@(aux.IsAuto ? AutoMain : ActivityWording.ModelName(aux.Model))" Title="@(aux.IsAuto ? AutoMain : aux.Model)" Detail="@(aux.IsAuto ? null : VendorName(aux.Provider))"
+                        CurrentProvider="@aux.Provider" CurrentModel="@aux.Model" AutoLabel="@AutoMain" AutoCurrent="aux.IsAuto"
+                        OnAuto='() => SetAux("auto", "", confirmed: false)' OnPick="m => SetAux(m.Provider, m.Id, confirmed: false)" />
             @if (_pendingAux is { } pending)
             {
               <span class="setting-confirm">
@@ -471,12 +440,6 @@
               </span>
             }
           </span>;
-    }
-
-    private void PickAux(string? value)
-    {
-        if (value == "auto") SetAux("auto", "", confirmed: false);
-        else if (SettingValues.ParseRoute(value) is ({ Length: > 0 } provider, var model)) SetAux(provider, model, confirmed: false);
     }
 
     private void SetAux(string provider, string model, bool confirmed)
@@ -498,13 +461,18 @@
     private RenderFragment DelegationSelect(string row, HermesSettings h)
     {
         if (_models is null) return Wait("models");
-        var current = SettingValues.RouteValue(h.DelegationProvider, h.DelegationModel);
-        var listed = current == SettingValues.Inherit || _models.Any(p => p.Slug == h.DelegationProvider && p.Models.Contains(h.DelegationModel ?? ""));
-        return @<select @key="Rev(row)" class="setting-model" aria-label="Subagent Model" value="@current" @onchange="e => PickDelegation(Text(e))">
-            <option value="@SettingValues.Inherit">Inherit main model</option>
-            @ModelOptions(current, listed, h.DelegationProvider is { } p ? $"{h.DelegationModel} · {p}" : h.DelegationModel ?? "")
-          </select>;
+        var inherits = SettingValues.RouteValue(h.DelegationProvider, h.DelegationModel) == SettingValues.Inherit;
+        return @<ModelField @key="Rev(row)" Route="delegation-model" AriaLabel="Subagent Model" Catalog="ModelCatalog.From(_models, h.DelegationModel)"
+                            Label="@(inherits ? InheritMain : ActivityWording.ModelName(h.DelegationModel ?? ""))" Title="@(inherits ? InheritMain : h.DelegationModel)"
+                            Detail="@(inherits ? null : VendorName(h.DelegationProvider))" CurrentProvider="@h.DelegationProvider" CurrentModel="@h.DelegationModel"
+                            AutoLabel="@InheritMain" AutoCurrent="inherits"
+                            OnAuto="() => PickDelegation(SettingValues.Inherit)" OnPick="m => PickDelegation(SettingValues.RouteValue(m.Provider, m.Id))" />;
     }
+
+    private const string AutoMain = "Auto (main model)";
+    private const string InheritMain = "Inherit main model";
+
+    private string? VendorName(string? slug) => _models?.FirstOrDefault(p => p.Slug == slug)?.Name ?? slug;
 
     private void PickDelegation(string? value)
     {

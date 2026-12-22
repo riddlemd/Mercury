@@ -1,0 +1,49 @@
+@* A settings row's model choice: a field showing the current pick that opens the shared model picker below it. Rows
+   whose setting can also follow another model (compression's "Auto", subagents' "Inherit") pass AutoLabel. *@
+<span class="route-picker model-field" data-popup-open="@(_open ? "" : null)">
+  <button class="popup-close" data-popup-close hidden @onclick="Close"></button>
+  <button type="button" class="setting-model model-field-button" data-route="@Route" aria-label="@AriaLabel" aria-haspopup="menu" title="@(Title ?? Label)"
+          @onclick="() => _open = !_open">
+    <span>@Label</span>
+    @if (Detail is { Length: > 0 }) { <span class="muted">@Detail</span> }
+    <svg class="caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+  </button>
+  @if (_open)
+  {
+    <ModelMenu Class="drop" Catalog="Catalog" CurrentProvider="@(AutoCurrent ? null : CurrentProvider)" CurrentModel="@(AutoCurrent ? null : CurrentModel)"
+               AutoLabel="@AutoLabel" AutoCurrent="AutoCurrent" OnAuto="PickAuto" OnPick="Pick" OnClose="Close" />
+  }
+</span>
+
+@code {
+    [Parameter, EditorRequired] public ModelCatalog? Catalog { get; set; }
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter] public string? Detail { get; set; }
+    [Parameter] public string? Title { get; set; }
+    [Parameter] public string? AriaLabel { get; set; }
+    /// <summary>The row's key, so self-checks and styles can tell the fields apart.</summary>
+    [Parameter] public string? Route { get; set; }
+    [Parameter] public string? CurrentProvider { get; set; }
+    [Parameter] public string? CurrentModel { get; set; }
+    [Parameter] public string? AutoLabel { get; set; }
+    [Parameter] public bool AutoCurrent { get; set; }
+    [Parameter] public EventCallback<ModelChoice> OnPick { get; set; }
+    [Parameter] public EventCallback OnAuto { get; set; }
+
+    private bool _open;
+
+    private void Close() => _open = false;
+
+    // Choosing what is already chosen closes the menu and writes nothing.
+    private async Task Pick(ModelChoice model)
+    {
+        _open = false;
+        if (AutoCurrent || model.Provider != CurrentProvider || model.Id != CurrentModel) await OnPick.InvokeAsync(model);
+    }
+
+    private async Task PickAuto()
+    {
+        _open = false;
+        if (!AutoCurrent) await OnAuto.InvokeAsync();
+    }
+}

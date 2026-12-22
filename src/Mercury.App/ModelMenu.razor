@@ -1,9 +1,15 @@
 @inject ShellLayoutStore Layout
 
-@* The model list both pickers share (a chat's model under the composer, an agent's default model): search, vendors that
+@* The model list every model picker shares (a chat's model under the composer, an agent's model rows): search, vendors that
    fold under their header (kept in layout.json), Enter takes the first model shown. *@
 <span class="route-menu models @Class" role="menu">
   <input class="route-search" placeholder="Search models" @bind="_filter" @bind:event="oninput" @onkeydown="OnSearchKey" @ref="_search" />
+  @if (AutoLabel is { } auto && (string.IsNullOrWhiteSpace(_filter) || auto.Contains(_filter.Trim(), StringComparison.OrdinalIgnoreCase)))
+  {
+    <button role="menuitemradio" aria-checked="@AutoCurrent" class="route-auto @(AutoCurrent ? "current" : "")" data-model-auto @onclick="() => OnAuto.InvokeAsync()">
+      <span>@auto</span>
+    </button>
+  }
   @if (Catalog is null)
   {
     <span class="route-note muted">@(Loading ? "Loading models…" : "No models listed")</span>
@@ -40,6 +46,12 @@
     [Parameter] public string? CurrentModel { get; set; }
     [Parameter] public EventCallback<ModelChoice> OnPick { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
+
+    /// <summary>A first row that isn't a model ("Auto (main model)", "Inherit main model"), for settings that can follow
+    /// another model; picking it calls <see cref="OnAuto"/>.</summary>
+    [Parameter] public string? AutoLabel { get; set; }
+    [Parameter] public bool AutoCurrent { get; set; }
+    [Parameter] public EventCallback OnAuto { get; set; }
 
     /// <summary>Extra class for placement (the composer's menu opens upward, a settings row's downward).</summary>
     [Parameter] public string? Class { get; set; }
