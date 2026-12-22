@@ -761,6 +761,22 @@ internal static class SelfCheck
                     """).ConfigureAwait(false);
                 var restored = await Js("String(document.querySelectorAll('.session-row').length)", v => v != "0").ConfigureAwait(false);
                 Check(filtered == "0" && restored != "0", $"search filters the rows and clearing it brings them back ({filtered} -> {restored})");
+
+                // A window of its own has a separate service container: a service its components inject but it lacks renders it empty.
+                // Runs on the opened existing chat (no prompt sent), so the plain self-check catches that break.
+                if (windows is not null && tabs.Find(openedTab)?.Session is { } liveRef)
+                {
+                    var own = windows.Open(liveRef, "Self-check window");
+                    var moved = await PollStore(() => tabs.FindBySession(liveRef) is null).ConfigureAwait(false);
+                    var rendered = await Poll(own.WebContents, """
+                        (() => document.querySelector('.shell.detached') && !document.querySelector('.chats-panel')
+                          && document.querySelectorAll('.tabpane.active .message').length > 0 ? 'ok' : '')()
+                        """, v => v == "ok").ConfigureAwait(false);
+                    Check(moved && rendered == "ok" && windows.IsOpen(liveRef), $"New window moves the chat out of the tabs into a window that shows it alone (moved={moved}, page='{rendered}')");
+                    own.Close();
+                    var closed = await PollStore(() => !windows.IsOpen(liveRef)).ConfigureAwait(false);
+                    Check(closed, "closing the chat's window lets it go");
+                }
             }
 
             await SourceGroupsAsync(page, tabs, layout, hub, pool, Check).ConfigureAwait(false);
@@ -956,19 +972,6 @@ internal static class SelfCheck
                 await page.ExecuteJavaScriptAsync("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))").ConfigureAwait(false);
                 var menuGone = await Js("document.querySelector('.chat-actions-menu') ? '' : 'gone'", v => v == "gone", 30).ConfigureAwait(false);
                 Check(menuGone == "gone", "Escape closes the chat actions menu");
-                if (windows is not null && tabs.Find(liveTab)?.Session is { } liveRef)
-                {
-                    var own = windows.Open(liveRef, "Self-check window");
-                    var moved = await PollStore(() => tabs.FindBySession(liveRef) is null).ConfigureAwait(false);
-                    var rendered = await Poll(own.WebContents, """
-                        (() => document.querySelector('.shell.detached') && !document.querySelector('.chats-panel')
-                          && document.querySelectorAll('.tabpane.active .message').length > 0 ? 'ok' : '')()
-                        """, v => v == "ok").ConfigureAwait(false);
-                    Check(moved && rendered == "ok" && windows.IsOpen(liveRef), $"New window moves the chat out of the tabs into a window that shows it alone (moved={moved}, page='{rendered}')");
-                    own.Close();
-                    var closed = await PollStore(() => !windows.IsOpen(liveRef)).ConfigureAwait(false);
-                    Check(closed, "closing the chat's window lets it go");
-                }
             }
             if (liveApproval)
             {
