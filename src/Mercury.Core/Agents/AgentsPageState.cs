@@ -187,12 +187,16 @@ public sealed class AgentsPageState
     }
 
     /// <summary>The instructions were (re)loaded from the gateway; an unsaved draft is dropped with the old text.</summary>
-    public void Loaded(string saved)
+    public void Loaded(string saved, AgentsView? owner = null)
     {
+        if (!Shown(owner)) return;
         _saved = saved;
         _draft = null;
         Changed?.Invoke();
     }
+
+    // A read or save answers for the agent it started on; once the page shows another agent, its answer is not that agent's text.
+    private bool Shown(AgentsView? owner) => owner is null || View.IsDirectory || owner == View;
 
     /// <summary>The person typed; typing back to the saved text is not a change.</summary>
     public void Edit(string text)
@@ -207,8 +211,9 @@ public sealed class AgentsPageState
 
     /// <summary>A save of <paramref name="text"/> started at <paramref name="revision"/> finished: it is the saved text now,
     /// and the draft clears only if nothing was typed meanwhile.</summary>
-    public void Saved(string text, int revision)
+    public void Saved(string text, int revision, AgentsView? owner = null)
     {
+        if (!Shown(owner)) return;
         _saved = text;
         if (revision == _revision) _draft = null;
         else if (_draft == text) _draft = null;

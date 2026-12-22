@@ -119,7 +119,13 @@
             _jumpPanel = jump.Panel;
         }
         _ = Load("settings", async c => _config = await c.GetConfigAsync(Agent.Name));
-        _ = Load("instructions", async c => { var (text, exists) = await c.GetSoulAsync(Agent.Name); (_soul, _soulExists) = (text, exists); Nav.Loaded(text); });
+        _ = Load("instructions", async c =>
+        {
+            var owner = AgentsView.Of(Host.Id, Agent.Name);
+            var (text, exists) = await c.GetSoulAsync(owner.Agent!);
+            (_soul, _soulExists) = (text, exists);
+            Nav.Loaded(text, owner);
+        });
         LoadShownAreas();
     }
 
@@ -592,11 +598,13 @@
     private void SaveSoul()
     {
         var (text, revision) = (Nav.Text, Nav.Revision);
+        var owner = AgentsView.Of(Host.Id, Agent.Name);
         _ = Save("instructions", async c =>
         {
-            await c.SaveSoulAsync(Agent.Name, text);
+            await c.SaveSoulAsync(owner.Agent!, text);
             (_soul, _soulExists) = (text, true);
-            Nav.Saved(text, revision);
+            // The draft belongs to this agent: an answer after the page moved on must not reach the agent now shown.
+            Nav.Saved(text, revision, owner);
         });
     }
 
