@@ -93,14 +93,15 @@ public sealed partial class ChatSession
         {
             answer = await _rpc.RequestAsync("process.list", Scoped(new JsonObject { ["session_id"] = id }), TimeSpan.FromSeconds(10)).ConfigureAwait(false);
         }
-        catch (GatewayRpcException)
+        catch (GatewayRpcException e) when (e.Reason != "request_timeout")
         {
             // The gateway refused (the runtime is gone): polling it again would only repeat the refusal.
             lock (_lock) { _processPoll?.Dispose(); _processPoll = null; }
             return;
         }
-        catch (Exception e) when (e is GatewayDisconnectedException or GatewayConnectException or TimeoutException)
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
         {
+            // A timeout or a drop says nothing about the runtime: the next poll asks again.
             return;
         }
         bool changed;
