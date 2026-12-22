@@ -363,18 +363,8 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
         try
         {
             // Compare: the home's copy must be the one this Mercury read (same file stamp, same revision).
-            var stat = await home.Files.StatAsync(StorePaths.GroupFile(homePath, id), ct).ConfigureAwait(false);
-            var meta = GroupMeta.Parse(await home.Files.ReadTextAsync(StorePaths.Meta(homePath, id), ct).ConfigureAwait(false))
-                ?? new GroupMeta(id, 0, "", "", null, null, new Dictionary<string, string>());
-            if (stat?.Stamp != seen.GroupStamp || meta.Rev != seen.Rev)
-            {
-                var byOther = meta.Rev != seen.Rev && meta.InstanceName.Length > 0;
-                var by = byOther ? meta.InstanceName : $"an edit on {home.Label} outside Mercury";
-                DateTimeOffset? at = byOther ? meta.UpdatedAt : stat is { MtimeMs: > 0 } s ? DateTimeOffset.FromUnixTimeMilliseconds((long)s.MtimeMs) : null;
-                var conflict = new StoreConflict(by, at, $"Changed by {by} {StoreText.Ago(at, _now())}: reload, then make your change again.".Replace("  ", " "));
-                lock (_lock) _conflicts[id] = conflict;
-                return new(conflict.Message, conflict);
-            }
+            var (meta, refused) = await CompareHomeAsync(home, homePath, id, seen, ct).ConfigureAwait(false);
+            if (refused is not null) return refused;
 
             string changed;
             try { changed = change(seen.Text); }
@@ -391,6 +381,9 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
                 }
                 catch (MachineFilesException) { }
             }
+            // The mirror reads above are slow: compare again right before the write so an edit landing meanwhile is a conflict.
+            (meta, refused) = await CompareHomeAsync(home, homePath, id, seen, ct).ConfigureAwait(false);
+            if (refused is not null) return refused;
             var merged = BoardMerge.Merge(changed, mirrors, meta.Boards);
             var text = merged.Text;
             if (text == seen.Text && !force) return StoreWriteResult.Done;
@@ -418,6 +411,20 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
         {
             return new($"Couldn't write to {home.Label}: {e.Message}");
         }
+    }
+
+    private async Task<(GroupMeta Meta, StoreWriteResult? Refused)> CompareHomeAsync(StoreMachine home, string homePath, string id, StoreCopy seen, CancellationToken ct)
+    {
+        var stat = await home.Files.StatAsync(StorePaths.GroupFile(homePath, id), ct).ConfigureAwait(false);
+        var meta = GroupMeta.Parse(await home.Files.ReadTextAsync(StorePaths.Meta(homePath, id), ct).ConfigureAwait(false))
+            ?? new GroupMeta(id, 0, "", "", null, null, new Dictionary<string, string>());
+        if (stat?.Stamp == seen.GroupStamp && meta.Rev == seen.Rev) return (meta, null);
+        var byOther = meta.Rev != seen.Rev && meta.InstanceName.Length > 0;
+        var by = byOther ? meta.InstanceName : $"an edit on {home.Label} outside Mercury";
+        DateTimeOffset? at = byOther ? meta.UpdatedAt : stat is { MtimeMs: > 0 } s ? DateTimeOffset.FromUnixTimeMilliseconds((long)s.MtimeMs) : null;
+        var conflict = new StoreConflict(by, at, $"Changed by {by} {StoreText.Ago(at, _now())}: reload, then make your change again.".Replace("  ", " "));
+        lock (_lock) _conflicts[id] = conflict;
+        return (meta, new(conflict.Message, conflict));
     }
 
     // Every member machine and every machine that already holds a copy, except the home and split-brain rivals, that answers now.
