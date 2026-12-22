@@ -71,6 +71,9 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
 
     public PluginState State { get; private set; }
 
+    /// <summary>How long one check may take before it fails as "didn't answer" (a dropped request otherwise left it Checking).</summary>
+    public TimeSpan CheckTimeout { get; set; } = TimeSpan.FromSeconds(45);
+
     public PluginPhase Phase { get; private set; }
 
     /// <summary>Why the check or the install failed, in plain words.</summary>
@@ -125,14 +128,17 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
             return;
         }
         Set(() => State = PluginState.Checking);
+        // A dropped request can hang or arrive as a "cancelled" error; only the caller's own cancel may leave the check unfinished.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(CheckTimeout);
         try
         {
-            var profiles = await m.ProfilesAsync(ct).ConfigureAwait(false);
+            var profiles = await m.ProfilesAsync(deadline.Token).ConfigureAwait(false);
             var copies = new List<PluginCopy>();
             foreach (var p in profiles)
             {
-                var version = PluginManifest.Version(await m.Files.ReadTextAsync(PluginPaths.File(p.Home, "plugin.yaml"), ct).ConfigureAwait(false));
-                copies.Add(new PluginCopy(p.Name, p.Home, version, version is not null && await m.IsOnAsync(p.Name, ct).ConfigureAwait(false)));
+                var version = PluginManifest.Version(await m.Files.ReadTextAsync(PluginPaths.File(p.Home, "plugin.yaml"), deadline.Token).ConfigureAwait(false));
+                copies.Add(new PluginCopy(p.Name, p.Home, version, version is not null && await m.IsOnAsync(p.Name, deadline.Token).ConfigureAwait(false)));
             }
             lock (_lock) _copies = copies;
             var gaps = copies.Select(c => c.GapFor(_bundled)).ToList();
@@ -143,7 +149,11 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
                 : PluginState.Outdated;
             Set(() => (State, _settled, Error) = (state, state, copies.Count == 0 ? $"{label} reported no agents." : null));
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            Set(() => (State, _settled, Error) = (PluginState.Failed, PluginState.Failed, $"{label} didn't answer the plugin check in {CheckTimeout.TotalSeconds:0} s."));
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
         {
             Set(() => (State, _settled, Error) = (PluginState.Failed, PluginState.Failed, $"Couldn't read the plugin on {label}: {e.Message}"));
         }

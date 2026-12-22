@@ -1004,6 +1004,12 @@ internal static class SelfCheck
                 Check(putStudio is null, $"the check group is in the in-memory group store ({putStudio})");
                 var row = await Js("document.querySelector('.group-row[data-group=studio] .group-name')?.textContent ?? ''", v => v == "Studio", 100).ConfigureAwait(false);
                 Check(row == "Studio", $"the panel lists the group from the group store ('{row}')");
+                groups.Shared.SetStalledForCheck(true);
+                var stalledNote = await Js("document.querySelector('[data-groups] [data-store-stalled]')?.textContent.trim() ?? ''", v => v.Length > 0, 100).ConfigureAwait(false);
+                groups.Shared.SetStalledForCheck(false);
+                var cleared = await Js("document.querySelector('[data-groups] [data-store-stalled]') ? 'still' : 'gone'", v => v == "gone", 100).ConfigureAwait(false);
+                Check(stalledNote.Contains("Restart Mercury", StringComparison.Ordinal) && cleared == "gone",
+                    $"a stuck group-store loop shows a restart notice in Collab Groups, gone once it recovers ('{stalledNote}', {cleared})");
                 var faces = await Js("[...document.querySelectorAll('.group-row[data-group=studio] .group-face')].map(f => f.dataset.state).join(',')", v => v.Length > 0, 100).ConfigureAwait(false);
                 Check(faces is "online,offline" or "working,offline", $"each member face has a status dot: connected agent up, unknown machine offline ('{faces}')");
                 await page.ExecuteJavaScriptAsync("document.querySelector('.group-row[data-group=studio]').click()").ConfigureAwait(false);

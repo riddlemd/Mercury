@@ -23,6 +23,10 @@
       </button>
       <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
     </div>
+    @if (Groups.StoreStalled)
+    {
+      <p class="conn-warn groups-stalled" role="alert" data-store-stalled>Collab Groups stopped updating. Restart Mercury to see current groups.</p>
+    }
     @if (open)
     {
       @* The rows reorder by dragging (mercury.js, the same drag as machines and agents); the saved order is the file keys. *@

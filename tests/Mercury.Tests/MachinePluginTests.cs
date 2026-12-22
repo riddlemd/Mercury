@@ -15,12 +15,16 @@ public class MachinePluginTests
         public List<string> Enabled { get; } = [];
         public HashSet<string> NeedsRestart { get; } = [];
         public string? ListFails { get; set; }
+        public Func<CancellationToken, Task>? ListHook { get; set; }
         public HashSet<string> Off { get; } = [];
         public string? OnFails { get; set; }
         public int Restarts { get; private set; }
 
-        public Task<IReadOnlyList<PluginProfile>> ProfilesAsync(CancellationToken ct) =>
-            ListFails is { } why ? throw new MachineFilesException(why) : Task.FromResult<IReadOnlyList<PluginProfile>>(Profiles);
+        public async Task<IReadOnlyList<PluginProfile>> ProfilesAsync(CancellationToken ct)
+        {
+            if (ListHook is { } hook) await hook(ct);
+            return ListFails is { } why ? throw new MachineFilesException(why) : Profiles;
+        }
 
         public Task<bool> IsOnAsync(string profile, CancellationToken ct) =>
             OnFails is { } why ? throw new InvalidOperationException(why) : Task.FromResult(!Off.Contains(profile));
@@ -555,6 +559,53 @@ public class MachinePluginTests
         var plugin = new MachinePlugin("h1", "Tower", () => null, "0.2.0", Package, connected: () => false);
         // Then
         Assert.Equal(PluginGate.Open, plugin.Gate);
+    }
+
+    [Fact]
+    public async Task Given_a_machine_whose_agent_list_times_out_When_checked_Then_the_check_fails_instead_of_staying_checking()
+    {
+        // Given
+        var machine = new FakeMachine { ListHook = _ => throw new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout") };
+        var plugin = Plugin(machine);
+
+        // When
+        await plugin.CheckAsync();
+
+        // Then
+        Assert.Equal(PluginState.Failed, plugin.State);
+        Assert.Contains("Tower", plugin.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Given_a_machine_that_never_answers_When_checked_Then_the_check_fails_at_its_deadline()
+    {
+        // Given
+        var machine = new FakeMachine { ListHook = ct => Task.Delay(Timeout.Infinite, ct) };
+        var plugin = Plugin(machine);
+        plugin.CheckTimeout = TimeSpan.FromMilliseconds(50);
+
+        // When
+        await plugin.CheckAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Then
+        Assert.Equal(PluginState.Failed, plugin.State);
+        Assert.Contains("didn't answer", plugin.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Given_a_check_the_caller_cancels_When_it_stops_Then_the_cancel_reaches_the_caller()
+    {
+        // Given
+        using var cancel = new CancellationTokenSource();
+        var machine = new FakeMachine { ListHook = ct => { cancel.Cancel(); ct.ThrowIfCancellationRequested(); return Task.CompletedTask; } };
+        var plugin = Plugin(machine);
+
+        // When
+        var thrown = await Record.ExceptionAsync(() => plugin.CheckAsync(cancel.Token));
+
+        // Then
+        Assert.IsAssignableFrom<OperationCanceledException>(thrown);
+        Assert.NotEqual(PluginState.Failed, plugin.State);
     }
 
     [Fact]

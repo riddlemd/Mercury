@@ -20,16 +20,22 @@ public sealed partial class GroupsService
     {
         _shared = new GroupStoreService(_pool, _layout);
         _shared.Changed += Rebuild;
+        _shared.HealthChanged += OnStoreHealth;
         GroupConnectionsService.Activity += Log;
     }
 
     private void DisposeStore()
     {
         GroupConnectionsService.Activity -= Log;
-        if (_shared is { } shared) { shared.Changed -= Rebuild; shared.Dispose(); }
+        if (_shared is { } shared) { shared.Changed -= Rebuild; shared.HealthChanged -= OnStoreHealth; shared.Dispose(); }
     }
 
     private IEnumerable<GroupEntry> AllEntries() => _shared?.Entries ?? [];
+
+    /// <summary>The store's sync loop is stuck even after a restart, so the groups shown may be stale.</summary>
+    public bool StoreStalled => _shared?.Stalled == true;
+
+    private void OnStoreHealth() => Changed?.Invoke();
 
     /// <summary>The group is in the store (every listed group is; false once it was removed from every machine).</summary>
     public bool IsStoreGroup(string key) => _shared?.IsStore(key) == true;

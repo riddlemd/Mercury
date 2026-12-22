@@ -1,3 +1,4 @@
+using Mercury.Core;
 using Mercury.Core.Gateway;
 using Mercury.Core.Groups;
 using Mercury.Core.Groups.Store;
@@ -50,7 +51,9 @@ public sealed class GroupStoreService : IDisposable
         pool.Changed += OnMachines;
         foreach (var host in pool.Hosts)
             if (host.IsLocal && host.Service is { } local) local.Changed += OnMachines;
-        _ = Task.Run(LoopAsync);
+        _loop = NewLoop();
+        _ = Task.Run(() => _loop.RunAsync(_stop.Token));
+        _watchdog = new Timer(_ => Watch(), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
     }
 
     public HermesGroupStore Engine { get; }
@@ -97,16 +100,30 @@ public sealed class GroupStoreService : IDisposable
     /// <summary>Reads the store now (and the shared settings).</summary>
     public async Task RefreshAsync()
     {
+        // A dropped request can hang a read or surface as a "cancelled" error; only Mercury closing may cut a read short silently.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+        deadline.CancelAfter(ReadTimeout);
         try
         {
-            await Engine.RefreshAsync(_stop.Token).ConfigureAwait(false);
+            await Engine.RefreshAsync(deadline.Token).ConfigureAwait(false);
             await SyncSettingsAsync().ConfigureAwait(false);
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        catch (Exception e) when (!_stop.IsCancellationRequested)
         {
-            PeerLog.Write("group-store", $"refresh failed: {e.GetType().Name}: {e.Message}");
+            PeerLog.Write("group-store", deadline.IsCancellationRequested
+                ? $"refresh timed out after {ReadTimeout.TotalSeconds:0} s"
+                : $"refresh failed: {e.GetType().Name}: {e.Message}");
         }
     }
+
+    /// <summary>How long one read of the store may take.</summary>
+    public static TimeSpan ReadTimeout { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>The sync loop stopped coming round even after one restart: the groups shown may be stale until Mercury restarts.</summary>
+    public bool Stalled { get; private set; }
+
+    /// <summary>Raised when <see cref="Stalled"/> changes.</summary>
+    public event Action? HealthChanged;
 
     private readonly StoreConnectWatch _connects = new();
 
@@ -121,19 +138,57 @@ public sealed class GroupStoreService : IDisposable
         try { _nudge.Release(); } catch (SemaphoreFullException) { }
     }
 
-    private async Task LoopAsync()
+    private BackgroundLoop NewLoop()
     {
-        while (!_stop.IsCancellationRequested)
+        var loop = new BackgroundLoop(async _ =>
         {
+            if (Stalled) SetStalled(false);
             if (!Paused) await RefreshAsync().ConfigureAwait(false);
-            try
-            {
-                // A machine connecting reads the store a moment later; otherwise every Interval.
-                if (await _nudge.WaitAsync(Interval, _stop.Token).ConfigureAwait(false)) await Task.Delay(1500, _stop.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) { return; }
+        }, WaitAsync);
+        loop.Failed += e => PeerLog.Write("group-store", $"sync loop step failed: {e.GetType().Name}: {e.Message}");
+        return loop;
+    }
+
+    // A machine connecting reads the store a moment later; otherwise every Interval.
+    private async Task WaitAsync(CancellationToken ct)
+    {
+        if (await _nudge.WaitAsync(Interval, ct).ConfigureAwait(false)) await Task.Delay(1500, ct).ConfigureAwait(false);
+    }
+
+    private BackgroundLoop _loop = null!;
+    private bool _restarted;
+    private Timer? _watchdog;
+
+    // The loop beats every pass; one that hasn't come round in two intervals plus a read's deadline is stuck. Start a fresh loop
+    // once; if that one stalls too, say so rather than show stale groups as current.
+    private void Watch()
+    {
+        if (_stop.IsCancellationRequested) return;
+        var stalled = _loop.Stalled(DateTimeOffset.Now, Interval * 2 + ReadTimeout + TimeSpan.FromSeconds(30));
+        switch (BackgroundLoop.Decide(stalled, _restarted, Stalled))
+        {
+            case WatchAction.Restart:
+                _restarted = true;
+                PeerLog.Write("group-store", $"sync loop stalled since {_loop.LastBeat.ToLocalTime():HH:mm:ss}; starting a new one");
+                _loop = NewLoop();
+                _ = Task.Run(() => _loop.RunAsync(_stop.Token));
+                break;
+            case WatchAction.Tell:
+                PeerLog.Write("group-store", "sync loop stalled again after a restart; asking for a Mercury restart");
+                SetStalled(true);
+                break;
         }
     }
+
+    private void SetStalled(bool stalled)
+    {
+        Stalled = stalled;
+        if (!stalled) _restarted = false;
+        HealthChanged?.Invoke();
+    }
+
+    /// <summary>Self-check only: show or clear the stuck-loop notice without waiting minutes for a real stall.</summary>
+    internal void SetStalledForCheck(bool stalled) => SetStalled(stalled);
 
     // ---- what the rest of the app sees ----
 
@@ -267,6 +322,7 @@ public sealed class GroupStoreService : IDisposable
         _pool.Changed -= OnMachines;
         foreach (var host in _pool.Hosts)
             if (host.IsLocal && host.Service is { } local) local.Changed -= OnMachines;
+        _watchdog?.Dispose();
         _stop.Cancel();
     }
 }
