@@ -32,7 +32,8 @@ public sealed class MercuryPluginService : IDisposable
             var plugin = new MachinePlugin(host.Id, host.Label, () => MachineFor(host), connected: () => host.Service?.State == GatewayState.Connected);
             plugin.Changed += () => OnPluginChanged(plugin);
             _plugins[host.Id] = plugin;
-            if (host.Chats is { } chats) chats.Changed += Observe;
+            // A remote's chat changes already reach pool.Changed; only this device's don't.
+            if (host.IsLocal && host.Chats is { } chats) chats.Changed += Observe;
         }
         pool.Changed += Observe;
         Observe();
@@ -113,7 +114,7 @@ public sealed class MercuryPluginService : IDisposable
     {
         _pool.Changed -= Observe;
         foreach (var host in _pool.Hosts)
-            if (host.Chats is { } chats) chats.Changed -= Observe;
+            if (host.IsLocal && host.Chats is { } chats) chats.Changed -= Observe;
     }
 
     /// <summary>One connected machine: its agents (profiles and homes), files, plugin switch and gateway restart.</summary>

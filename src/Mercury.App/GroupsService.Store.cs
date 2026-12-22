@@ -27,6 +27,7 @@ public sealed partial class GroupsService
     private void DisposeStore()
     {
         GroupConnectionsService.Activity -= Log;
+        if (_plugins is { } plugins) plugins.Changed -= Rebuild;
         if (_shared is { } shared) { shared.Changed -= Rebuild; shared.HealthChanged -= OnStoreHealth; shared.Dispose(); }
     }
 

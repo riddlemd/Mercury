@@ -59,8 +59,9 @@ public sealed partial class GroupsService : IDisposable
         (_pool, _layout, _tabs, _hub, _windows) = (pool, layout, tabs, hub, windows);
         layout.Changed += OnLayout;
         pool.Changed += Rebuild;
+        // A remote's chat changes already reach pool.Changed; only this device's don't.
         foreach (var host in pool.Hosts)
-            if (host.Chats is { } chats) chats.Changed += Rebuild;
+            if (host.IsLocal && host.Chats is { } chats) chats.Changed += Rebuild;
         InitStore();
         Rebuild();
     }
@@ -547,7 +548,7 @@ public sealed partial class GroupsService : IDisposable
         _layout.Changed -= OnLayout;
         _pool.Changed -= Rebuild;
         foreach (var host in _pool.Hosts)
-            if (host.Chats is { } chats) chats.Changed -= Rebuild;
+            if (host.IsLocal && host.Chats is { } chats) chats.Changed -= Rebuild;
         lock (_lock) foreach (var cts in _pending.Values) cts.Cancel();
         DisposeStore();
     }
