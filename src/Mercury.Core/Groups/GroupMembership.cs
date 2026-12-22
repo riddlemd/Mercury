@@ -105,6 +105,7 @@ public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents
 {
     private readonly CancellationTokenSource _stop = new();
     private AgentCreation? _creation;
+    private bool _added;
 
     public AddMemberRequest Request { get; } = request;
 
@@ -134,10 +135,17 @@ public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents
     public async Task RunAsync()
     {
         try { await RunCoreAsync().ConfigureAwait(false); }
-        catch (Exception e) when (State == CreationState.Running && e is not OperationCanceledException)
+        // An HTTP timeout is also an OperationCanceledException: only our own stop ends Stopped, a timeout is a failure.
+        catch (OperationCanceledException) when (State == CreationState.Running && _stop.IsCancellationRequested)
+        {
+            Finish(CreationState.Stopped, _added
+                ? $"Stopped waiting. {Request.DisplayName} is already in the group; Mercury writes its rules file on the next save or sync."
+                : "Stopped waiting. The group file was not changed.");
+        }
+        catch (Exception e) when (State == CreationState.Running)
         {
             // Never leave the person watching a spinner that will not end.
-            Finish(CreationState.Failed, $"Couldn't add {Request.DisplayName}: {e.Message}");
+            Finish(CreationState.Failed, $"Couldn't add {Request.DisplayName}: {Why(e)}");
         }
     }
 
@@ -185,18 +193,21 @@ public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents
                 : e.Message);
             return;
         }
+        _added = true;
         if (writeRules is not null)
         {
             Set("Writing its rules file…", $"Writing {member.Name}'s rules for the Mercury plugin on {Request.HostLabel}.");
             try { await writeRules(_stop.Token).ConfigureAwait(false); }
-            catch (Exception e) when (e is not OperationCanceledException)
+            catch (Exception e) when (!_stop.IsCancellationRequested)
             {
                 // The member is in the group; its rules file follows on the next save or sync.
-                Set("Added", $"Its rules file wasn't written yet ({e.Message}); Mercury writes it on the next save or sync.");
+                Set("Added", $"Its rules file wasn't written yet ({Why(e)}); Mercury writes it on the next save or sync.");
             }
         }
         Finish(CreationState.Done, null);
     }
+
+    private static string Why(Exception e) => e is OperationCanceledException ? "the machine didn't answer in time" : e.Message;
 
     private void Set(string step, string detail)
     {
