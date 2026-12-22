@@ -51,8 +51,8 @@ public sealed class GroupStoreService : IDisposable
         pool.Changed += OnMachines;
         foreach (var host in pool.Hosts)
             if (host.IsLocal && host.Service is { } local) local.Changed += OnMachines;
-        _loop = NewLoop();
-        _ = Task.Run(() => _loop.RunAsync(_stop.Token));
+        _loop = new SupervisedLoop(NewLoop, _stop.Token);
+        _loop.Start();
         _watchdog = new Timer(_ => Watch(), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
     }
 
@@ -155,8 +155,7 @@ public sealed class GroupStoreService : IDisposable
         if (await _nudge.WaitAsync(Interval, ct).ConfigureAwait(false)) await Task.Delay(1500, ct).ConfigureAwait(false);
     }
 
-    private BackgroundLoop _loop = null!;
-    private bool _restarted;
+    private readonly SupervisedLoop _loop;
     private Timer? _watchdog;
 
     // The loop beats every pass; one that hasn't come round in two intervals plus a read's deadline is stuck. Start a fresh loop
@@ -164,14 +163,11 @@ public sealed class GroupStoreService : IDisposable
     private void Watch()
     {
         if (_stop.IsCancellationRequested) return;
-        var stalled = _loop.Stalled(DateTimeOffset.Now, Interval * 2 + ReadTimeout + TimeSpan.FromSeconds(30));
-        switch (BackgroundLoop.Decide(stalled, _restarted, Stalled))
+        var (action, lastBeat) = _loop.Watch(DateTimeOffset.Now, Interval * 2 + ReadTimeout + TimeSpan.FromSeconds(30), Stalled);
+        switch (action)
         {
             case WatchAction.Restart:
-                _restarted = true;
-                PeerLog.Write("group-store", $"sync loop stalled since {_loop.LastBeat.ToLocalTime():HH:mm:ss}; starting a new one");
-                _loop = NewLoop();
-                _ = Task.Run(() => _loop.RunAsync(_stop.Token));
+                PeerLog.Write("group-store", $"sync loop stalled since {lastBeat.ToLocalTime():HH:mm:ss}; starting a new one");
                 break;
             case WatchAction.Tell:
                 PeerLog.Write("group-store", "sync loop stalled again after a restart; asking for a Mercury restart");
@@ -183,7 +179,7 @@ public sealed class GroupStoreService : IDisposable
     private void SetStalled(bool stalled)
     {
         Stalled = stalled;
-        if (!stalled) _restarted = false;
+        if (!stalled) _loop.ClearRestarted();
         HealthChanged?.Invoke();
     }
 
