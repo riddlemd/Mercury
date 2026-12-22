@@ -106,7 +106,7 @@ public sealed class GroupStoreService : IDisposable
         try
         {
             await Engine.RefreshAsync(deadline.Token).ConfigureAwait(false);
-            await SyncSettingsAsync().ConfigureAwait(false);
+            await SyncSettingsAsync(deadline.Token).ConfigureAwait(false);
         }
         catch (Exception e) when (!_stop.IsCancellationRequested)
         {
@@ -281,10 +281,11 @@ public sealed class GroupStoreService : IDisposable
 
     // ---- shared Collab settings ----
 
-    private async Task SyncSettingsAsync()
+    private async Task SyncSettingsAsync(CancellationToken ct)
     {
         if (SettingsSyncOff) return;
-        var read = await SharedSettings.LoadAsync(Machines(), _stop.Token).ConfigureAwait(false);
+        // The caller's read deadline, so a hung machine can't hold the settings read past the watchdog.
+        var read = await SharedSettings.LoadAsync(Machines(), ct).ConfigureAwait(false);
         if (read.Best is not { } best || best.Rev <= _settingsRev) return;
         _settingsRev = best.Rev;
         if (best.Collab == _layout.Layout.Collab) { _syncedCollab = best.Collab; return; }
