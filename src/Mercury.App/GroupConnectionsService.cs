@@ -172,14 +172,35 @@ public sealed class GroupConnectionsService
         _ = RefreshAsync(group);
     }
 
-    public async Task RefreshAsync(GroupState group, CancellationToken ct = default)
+    /// <summary>Reads the group's links. A read already running isn't doubled up: the newest group state is read again when it ends,
+    /// so a change of machines made mid-read is never left unread.</summary>
+    public Task RefreshAsync(GroupState group, CancellationToken ct = default)
+    {
+        LatestWins<GroupState> reads;
+        lock (_lock) reads = _reads.TryGetValue(group.Key, out var known) ? known : _reads[group.Key] = new LatestWins<GroupState>(ReadOnceAsync);
+        return reads.RequestAsync(group, ct);
+    }
+
+    private readonly Dictionary<string, LatestWins<GroupState>> _reads = [];
+
+    private async Task ReadOnceAsync(GroupState group, CancellationToken ct)
     {
         var (machines, unplaced) = MachinesOf(group);
-        if (Get(group.Key).Reading || Get(group.Key).Running) return;
+        if (Get(group.Key).Running) return;
         Set(group.Key, s => s with { Machines = machines, Unplaced = unplaced, Reading = true });
-        var states = await ReadAsync(machines, ct).ConfigureAwait(false);
-        lock (_lock) _read[group.Key] = states;
-        Set(group.Key, s => s with { Plan = PeerPlanner.Plan(machines, states, Refused(group.Key), Settings), Reading = false, Read = true });
+        var done = false;
+        try
+        {
+            var states = await ReadAsync(machines, ct).ConfigureAwait(false);
+            lock (_lock) _read[group.Key] = states;
+            Set(group.Key, s => s with { Plan = PeerPlanner.Plan(machines, states, Refused(group.Key), Settings), Reading = false, Read = true });
+            done = true;
+        }
+        finally
+        {
+            // An unexpected failure must not leave the section reading for ever.
+            if (!done) Set(group.Key, s => s with { Reading = false });
+        }
     }
 
     private async Task<Dictionary<string, MachinePeerState>> ReadAsync(IReadOnlyList<PeerMachine> machines, CancellationToken ct)
