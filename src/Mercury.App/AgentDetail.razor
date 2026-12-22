@@ -197,20 +197,25 @@
     private void SaveConfig(string row, string path, JsonNode? value, Func<AgentSettings, AgentSettings> apply)
     {
         if (_config is not { } before) return;
-        _config = before with { Agent = apply(before.Agent) };
-        _ = Save(row, c => c.SetConfigAsync(Agent.Name, path, value), () => _config = before);
+        var applied = apply(before.Agent);
+        _config = before with { Agent = applied };
+        // Only this field goes back: other edits made while the write was out stay.
+        _ = Save(row, c => c.SetConfigAsync(Agent.Name, path, value),
+            () => _config = _config is { } now ? now with { Agent = OptimisticRevert.Fields(now.Agent, before.Agent, applied) } : before);
     }
 
     // A Hermes settings field: applied on screen at once, written as a sparse patch, put back if refused.
     private void SaveHermes(string row, Func<HermesSettings, (HermesSettings Next, JsonObject Patch)> change)
     {
         if (_config is not { } before) return;
+        HermesSettings? applied = null;
         _ = Save(row, async c =>
         {
             var (next, patch) = change(before.Hermes);
+            applied = next;
             _config = before with { Hermes = next };
             await c.PatchConfigAsync(Agent.Name, patch);
-        }, () => _config = before);
+        }, () => _config = _config is { } now && applied is not null ? now with { Hermes = OptimisticRevert.Fields(now.Hermes, before.Hermes, applied) } : before);
     }
 
     private RenderFragment Toggle(string row, bool on, Action<bool> set, string? label = null) =>
@@ -573,14 +578,14 @@
     {
         var before = _skills;
         _skills = [.. _skills!.Select(s => s.Name == skill.Name ? s with { Enabled = on } : s)];
-        _ = Save($"skill:{skill.Name}", c => c.SetSkillAsync(Agent.Name, skill.Name, on), () => _skills = before);
+        _ = Save($"skill:{skill.Name}", c => c.SetSkillAsync(Agent.Name, skill.Name, on), () => _skills = OptimisticRevert.Item(_skills, before, s => s.Name == skill.Name));
     }
 
     private void SetToolset(ToolsetRow toolset, bool on)
     {
         var before = _toolsets;
         _toolsets = [.. _toolsets!.Select(t => t.Name == toolset.Name ? t with { Enabled = on } : t)];
-        _ = Save($"toolset:{toolset.Name}", c => c.SetToolsetAsync(Agent.Name, toolset.Name, on), () => _toolsets = before);
+        _ = Save($"toolset:{toolset.Name}", c => c.SetToolsetAsync(Agent.Name, toolset.Name, on), () => _toolsets = OptimisticRevert.Item(_toolsets, before, t => t.Name == toolset.Name));
     }
 
     private void SetPlugin(PluginRow plugin, bool on) => _ = Save($"plugin:{plugin.Key}", async c =>
