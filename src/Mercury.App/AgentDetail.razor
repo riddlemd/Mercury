@@ -72,7 +72,12 @@
     [Parameter] public EventCallback OnDuplicate { get; set; }
 
     private readonly SettingsPageState _rows = new(AgentSettingsCatalog.Areas);
-    private readonly Dictionary<string, string> _failed = [];
+    private readonly AgentPageReads _reads = new();
+    private readonly Dictionary<string, Func<AgentsClient, Task>> _readers = [];
+    private IReadOnlyDictionary<string, string> _failed => _reads.Failed;
+    private bool _started;
+    private GatewayService? _watchedService;
+    private ChatsService? _watchedChats;
     private readonly Dictionary<string, int> _rev = [];
     private readonly HashSet<string> _areasLoaded = [];
     private readonly HashSet<string> _restart = [];
@@ -118,15 +123,44 @@
             _rows.Show(jump.Area);
             _jumpPanel = jump.Panel;
         }
-        _ = Load("settings", async c => _config = await c.GetConfigAsync(Agent.Name));
-        _ = Load("instructions", async c =>
+        (_watchedService, _watchedChats) = (Host.Service, Host.Chats);
+        if (_watchedService is not null) _watchedService.Changed += OnMachine;
+        if (_watchedChats is not null) _watchedChats.Changed += OnMachine;
+        StartReads();
+    }
+
+    // The machine connecting (or reconnecting) starts what never ran while it was offline and reads again what failed.
+    private void OnMachine() => InvokeAsync(() =>
+    {
+        StartReads();
+        StateHasChanged();
+    });
+
+    private void StartReads()
+    {
+        if (!Online) return;
+        if (!_started)
         {
-            var owner = AgentsView.Of(Host.Id, Agent.Name);
-            var (text, exists) = await c.GetSoulAsync(owner.Agent!);
-            (_soul, _soulExists) = (text, exists);
-            Nav.Loaded(text, owner);
-        });
+            _started = true;
+            _ = Load("settings", async c => _config = await c.GetConfigAsync(Agent.Name));
+            _ = Load("instructions", async c =>
+            {
+                var owner = AgentsView.Of(Host.Id, Agent.Name);
+                var (text, exists) = await c.GetSoulAsync(owner.Agent!);
+                (_soul, _soulExists) = (text, exists);
+                Nav.Loaded(text, owner);
+            });
+        }
         LoadShownAreas();
+        foreach (var key in _reads.ToRetry())
+            if (_readers.TryGetValue(key, out var read)) _ = Load(key, read);
+    }
+
+    private void RetryFailed(string[] keys)
+    {
+        foreach (var key in _reads.ToRetry().Where(keys.Contains))
+            if (_readers.TryGetValue(key, out var read)) _ = Load(key, read);
+        StateHasChanged();
     }
 
     private void OnNav() => InvokeAsync(StateHasChanged);
@@ -140,6 +174,8 @@
     // Each area reads what its rows need the first time it shows (picked, or found by a search).
     private void LoadShownAreas()
     {
+        // Offline, an area stays unread so it loads when the machine is back.
+        if (!Online) return;
         foreach (var area in _rows.Sections().Select(s => s.Area.Key))
         {
             if (!_areasLoaded.Add(area)) continue;
@@ -167,15 +203,15 @@
     private async Task Load(string key, Func<AgentsClient, Task> read)
     {
         if (Client is not { } client) return;
-        try
-        {
-            await read(client);
-            _failed.Remove(key);
-        }
+        _readers[key] = read;
+        if (!_reads.Start(key)) return;
+        string? error = null;
+        try { await read(client); }
         catch (Exception e) when (SettingsPageState.IsRefusal(e))
         {
-            _failed[key] = e is GatewayRpcException rpc ? rpc.Reason : e.Message;
+            error = e is GatewayRpcException rpc ? rpc.Reason : e.Message;
         }
+        finally { _reads.Finish(key, error); }
         await InvokeAsync(StateHasChanged);
     }
 
@@ -232,7 +268,7 @@
         </span>;
 
     private RenderFragment Wait(params string[] keys) => _failed.FirstOrDefault(f => keys.Contains(f.Key)) is { Key: not null } failed
-        ? @<span class="setting-value failed" title="@failed.Value">Couldn't load: @failed.Value</span>
+        ? @<span class="setting-value failed" title="@failed.Value">Couldn't load: @failed.Value <button class="link" data-action="retry-load" @onclick="() => RetryFailed(keys)">Retry</button></span>
         : @<span class="muted setting-value">Loading…</span>;
 
     private static readonly string[] s_configRows = ["agent-color", "personality", "voice", "default-model", "compression-enabled", "compression-threshold",
@@ -676,5 +712,7 @@
     {
         Nav.Changed -= OnNav;
         _rows.Changed -= OnRows;
+        if (_watchedService is not null) _watchedService.Changed -= OnMachine;
+        if (_watchedChats is not null) _watchedChats.Changed -= OnMachine;
     }
 }
