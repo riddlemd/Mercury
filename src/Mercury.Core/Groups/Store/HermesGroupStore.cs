@@ -304,7 +304,7 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
             }
             if (await CurrentAsync().ConfigureAwait(false) is not { } meta) return;
             var targets = g.StaleMachines.Select(Machine).OfType<StoreMachine>().ToList();
-            var (boards, _) = await MirrorAsync(g.Id, targets, g.Text, meta, g.Group, ct, async () => await CurrentAsync().ConfigureAwait(false) is not null).ConfigureAwait(false);
+            var (boards, _) = await MirrorAsync(g.Id, targets, g.Text, meta, g.Group, ct, async () => await CurrentAsync().ConfigureAwait(false) is not null, CachedStamps(g.Id)).ConfigureAwait(false);
             if (!boards.OrderBy(p => p.Key).SequenceEqual(meta.Boards.OrderBy(p => p.Key)) && await CurrentAsync().ConfigureAwait(false) is not null)
             {
                 var updated = meta with { Boards = boards };
@@ -315,10 +315,16 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
         catch (MachineFilesException) { }
     }
 
+    // The group file stamp of each machine's copy as last read.
+    private Dictionary<string, string> CachedStamps(string id)
+    {
+        lock (_lock) return _copies.Where(c => c.Key.Item1 == id).ToDictionary(c => c.Key.Item2, c => c.Value.GroupStamp);
+    }
+
     private StoreCopy? Seen(StoreGroup g) { lock (_lock) return _copies.GetValueOrDefault((g.Id, g.SourceMachineId)); }
 
     // Writes the text and meta to each target machine; returns the boards map with the hashes of what landed, and the failures.
-    private async Task<(Dictionary<string, string> Boards, List<string> Failed)> MirrorAsync(string id, IReadOnlyList<StoreMachine> targets, string text, GroupMeta meta, GroupFile? group, CancellationToken ct, Func<Task<bool>>? stillCurrent = null)
+    private async Task<(Dictionary<string, string> Boards, List<string> Failed)> MirrorAsync(string id, IReadOnlyList<StoreMachine> targets, string text, GroupMeta meta, GroupFile? group, CancellationToken ct, Func<Task<bool>>? stillCurrent = null, IReadOnlyDictionary<string, string>? readStamps = null)
     {
         var boards = new Dictionary<string, string>(meta.Boards, StringComparer.Ordinal);
         var failed = new List<string>();
@@ -330,6 +336,13 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
                 var home = await m.Files.HomeAsync(ct).ConfigureAwait(false);
                 lock (_lock) _homes[m.Id] = home;
                 await m.Files.MkdirAsync(StorePaths.GroupDir(home, id), ct).ConfigureAwait(false);
+                // A mirror changed since it was read (its bot edited its section): left for the next merge pass, never overwritten.
+                if (readStamps is not null && readStamps.TryGetValue(m.Id, out var readStamp)
+                    && (await m.Files.StatAsync(StorePaths.GroupFile(home, id), ct).ConfigureAwait(false))?.Stamp != readStamp)
+                {
+                    failed.Add($"{m.Label} (edited there meanwhile; merged next pass)");
+                    continue;
+                }
                 await m.Files.WriteTextAsync(StorePaths.GroupFile(home, id), text, ct).ConfigureAwait(false);
                 await m.Files.WriteTextAsync(StorePaths.Meta(home, id), meta.ToText(), ct).ConfigureAwait(false);
                 // Only what really landed on a machine is recorded: a failed copy keeps the old hash, so the stale text
@@ -377,12 +390,15 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
             catch (GroupEditException e) { return new(e.Message); }
             // Fold in bots' own board sections from their machines (read now, so a write never covers one).
             var mirrors = new List<MirrorBoard>();
+            var readStamps = CachedStamps(id);
             foreach (var member in g.Group?.Members ?? [])
             {
                 if (Machine(member.Machine) is not { } m || m.Id == home.Id || !m.Online) continue;
                 try
                 {
                     var mHome = await m.Files.HomeAsync(ct).ConfigureAwait(false);
+                    // Stat first: an edit landing after this read moves the stamp, and the copy below then skips this mirror.
+                    if ((await m.Files.StatAsync(StorePaths.GroupFile(mHome, id), ct).ConfigureAwait(false))?.Stamp is { } stamp) readStamps[m.Id] = stamp;
                     if (await m.Files.ReadTextAsync(StorePaths.GroupFile(mHome, id), ct).ConfigureAwait(false) is { } t) mirrors.Add(new MirrorBoard(MemberKey(member), member.Name, t));
                 }
                 catch (MachineFilesException) { }
@@ -401,7 +417,7 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
             var newStat = await home.Files.StatAsync(StorePaths.GroupFile(homePath, id), ct).ConfigureAwait(false);
             var next = new GroupMeta(id, meta.Rev + 1, me1.Id, me1.Name, _now(), newStat?.Stamp, meta.Boards, meta.HomeSinceRev, meta.ImportedFrom);
             var targets = MirrorTargets(g, parsed.Group, home.Id);
-            var (boards, failed) = await MirrorAsync(id, targets, text, next, parsed.Group, ct).ConfigureAwait(false);
+            var (boards, failed) = await MirrorAsync(id, targets, text, next, parsed.Group, ct, readStamps: readStamps).ConfigureAwait(false);
             next = next with { Boards = boards };
             await home.Files.WriteTextAsync(StorePaths.Meta(homePath, id), next.ToText(), ct).ConfigureAwait(false);
             lock (_lock) _conflicts.Remove(id);
