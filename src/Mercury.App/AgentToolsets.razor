@@ -93,8 +93,14 @@ else
         if (_open == t.Name) { _open = null; return; }
         (_open, _setup, _setupError) = (t.Name, null, null);
         _values.Clear();
-        try { _setup = await Client.ToolsetSetupAsync(Agent, t.Name); }
-        catch (Exception e) when (SettingsPageState.IsRefusal(e)) { _setupError = SettingsPageState.Why(e); }
+        var name = t.Name;
+        try
+        {
+            var setup = await Client.ToolsetSetupAsync(Agent, name);
+            // A slow answer for a toolset the person has since closed or swapped must not show (or save) under another.
+            if (_open == name) _setup = setup;
+        }
+        catch (Exception e) when (SettingsPageState.IsRefusal(e)) { if (_open == name) _setupError = SettingsPageState.Why(e); }
     }
 
     private void Pick(ToolsetRow t, string? provider)
@@ -103,7 +109,8 @@ else
         _ = Page.SaveAsync($"setup:{t.Name}", async () =>
         {
             await Client.SetToolsetProviderAsync(Agent, t.Name, provider);
-            _setup = await Client.ToolsetSetupAsync(Agent, t.Name);
+            var setup = await Client.ToolsetSetupAsync(Agent, t.Name);
+            if (_open == t.Name) _setup = setup;
             await OnSetUp.InvokeAsync();
         });
     }
@@ -115,7 +122,8 @@ else
         _ = Page.SaveAsync($"setup:{t.Name}", async () =>
         {
             await Client.SetToolsetEnvAsync(Agent, t.Name, env);
-            _setup = await Client.ToolsetSetupAsync(Agent, t.Name);
+            var setup = await Client.ToolsetSetupAsync(Agent, t.Name);
+            if (_open == t.Name) _setup = setup;
             await OnSetUp.InvokeAsync();
         });
     }
