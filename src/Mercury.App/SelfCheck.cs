@@ -535,6 +535,24 @@ internal static class SelfCheck
                 $"the agent's Default model opens the composer's model picker (vendor headers, search focused) and Escape closes it ('{(ap.Length == 15 ? ap[12] + "|" + ap[13] : agentsPage)}')");
             Check(ap.Length == 15 && ap[14] == "Auto (main model)",
                 $"the agent's Compression model uses the same picker with its Auto row first ('{(ap.Length == 15 ? ap[14] : agentsPage)}')");
+            // Scheduled jobs: the rail opens the page over the chats and the machine's section appears. Read only: the
+            // check never creates, edits, runs or deletes a real job.
+            var schedulesPage = await Js("""
+                (async () => {
+                  const wait = (f, ms) => new Promise(res => { const s = performance.now(); const t = () => { const v = f(); if (v || performance.now() - s > ms) res(v); else setTimeout(t, 50); }; t(); });
+                  document.querySelector('#rail-schedules').click();
+                  const head = await wait(() => document.querySelector('.schedules-page h1')?.textContent.trim(), 5000);
+                  const section = !!await wait(() => document.querySelector('.schedules-page .agents-machine[data-machine=local]'), 15000);
+                  const settled = !!await wait(() => !document.querySelector('.schedules-page .agents-machine[data-machine=local] .agents-note')?.textContent.includes('Loading'), 15000);
+                  const covers = getComputedStyle(document.querySelector('.shell > .main')).visibility === 'hidden';
+                  const active = document.querySelector('#rail-schedules').classList.contains('active');
+                  document.querySelector('#rail-chats').click();
+                  await wait(() => !document.querySelector('.schedules-page'), 3000);
+                  return [head, section, settled, covers, active, !document.querySelector('.schedules-page')].join('|');
+                })()
+                """).ConfigureAwait(false);
+            Check(schedulesPage == "Scheduled jobs|true|true|true|true|true",
+                $"the Scheduled jobs page opens from the rail over the chats, lists this device's section and gives the chats back ('{schedulesPage}')");
             // Settings: the gear opens the page over the chats; a footer switch saves to the layout at once; agent settings
             // are not here, only a pointer to the Agents page (a search for one finds it); Escape clears the search, then
             // closes the page.

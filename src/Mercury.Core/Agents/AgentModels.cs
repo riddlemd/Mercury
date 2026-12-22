@@ -28,11 +28,15 @@ public sealed record ToolsetRow(string Name, string Label, string Description, b
 
 /// <summary>A routine (cron job) the agent runs on its own.</summary>
 public sealed record RoutineRow(string Id, string Name, string Schedule, bool Enabled, string State, string? LastStatus, string? LastError,
-    DateTimeOffset? NextRunAt, DateTimeOffset? LastRunAt, string Prompt)
+    DateTimeOffset? NextRunAt, DateTimeOffset? LastRunAt, string Prompt,
+    bool NoAgent = false, string? Script = null, string Deliver = "local", string? ScheduleText = null)
 {
     public bool Paused => State == "paused" || !Enabled;
     public bool Failing => LastStatus == "error" || State == "error";
 }
+
+/// <summary>Where a job's output can go (<c>GET /api/cron/delivery-targets</c>); <c>local</c> only saves it.</summary>
+public sealed record DeliveryTarget(string Id, string Name, bool HomeTargetSet);
 
 /// <summary>A chat app (messaging platform) the agent can be reached on, with the fields its setup asks for.</summary>
 public sealed record ChatAppRow(string Id, string Name, string Description, bool Enabled, bool Configured, string State, string? Error,
@@ -161,8 +165,27 @@ public static class AgentParse
             .Select(j => new RoutineRow(Str(j, "id")!, Str(j, "name") ?? Str(j, "id")!,
                 Str(j, "schedule_display") ?? Str(j, "schedule") ?? j["schedule"]?["display"]?.ToString() ?? "",
                 j["enabled"] is null || Bool(j, "enabled"), Str(j, "state") ?? "scheduled", Str(j, "last_status"), Str(j, "last_error"),
-                Time(j["next_run_at"]), Time(j["last_run_at"]), Str(j, "prompt") ?? ""))];
+                Time(j["next_run_at"]), Time(j["last_run_at"]), Str(j, "prompt") ?? "",
+                Bool(j, "no_agent"), Str(j, "script"), Str(j, "deliver") is { Length: > 0 } d ? d : "local", ScheduleText(j)))];
     }
+
+    // What the schedule box shows when editing: the string Hermes's own parser takes back (a cron expression, "every Nm",
+    // a timestamp), not the display wording ("once at …") it can't parse.
+    private static string? ScheduleText(JsonObject j)
+    {
+        if (j["schedule"] is not JsonObject s) return Str(j, "schedule");
+        return Str(s, "kind") switch
+        {
+            "cron" when Str(s, "expr") is { Length: > 0 } expr => expr,
+            "interval" when JsonNumber.Long(s["minutes"]) is > 0 and var mins => $"every {mins}m",
+            "once" when Str(s, "run_at") is { Length: > 0 } at => at,
+            _ => Str(s, "display"),
+        };
+    }
+
+    public static IReadOnlyList<DeliveryTarget> DeliveryTargets(JsonNode? body) =>
+        [.. (body?["targets"] as JsonArray ?? []).OfType<JsonObject>().Where(t => Str(t, "id") is { Length: > 0 })
+            .Select(t => new DeliveryTarget(Str(t, "id")!, Str(t, "name") ?? Str(t, "id")!, t["home_target_set"] is null || Bool(t, "home_target_set")))];
 
     public static IReadOnlyList<ChatAppRow> ChatApps(JsonNode? body) =>
         [.. (body?["platforms"] as JsonArray ?? []).OfType<JsonObject>().Where(p => Str(p, "id") is { Length: > 0 })

@@ -302,16 +302,28 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
         http.SendAsync(HttpMethod.Put, $"/api/tools/toolsets/{P(toolset)}?{Q(profile)}", new JsonObject { ["enabled"] = enabled, ["profile"] = profile }, Home(profile), ct);
 
     public async Task<IReadOnlyList<RoutineRow>> RoutinesAsync(string profile, CancellationToken ct = default) =>
-        AgentParse.Routines((await http.GetAsync($"/api/cron/jobs?{Q(profile)}", Home(profile), ct: ct).ConfigureAwait(false)).Body);
+        AgentParse.Routines((await http.GetAsync($"/api/cron/jobs?{Q(profile)}", await HomeAsync(profile, ct).ConfigureAwait(false), ct: ct).ConfigureAwait(false)).Body);
 
     /// <summary>Pauses, resumes or runs a routine now (<c>pause</c>, <c>resume</c>, <c>trigger</c>).</summary>
-    public Task RoutineActionAsync(string profile, string id, string action, CancellationToken ct = default) =>
-        action is "pause" or "resume" or "trigger"
-            ? http.SendAsync(HttpMethod.Post, $"/api/cron/jobs/{P(id)}/{action}?{Q(profile)}", new JsonObject(), Home(profile), ct)
-            : throw new ArgumentOutOfRangeException(nameof(action));
+    public async Task RoutineActionAsync(string profile, string id, string action, CancellationToken ct = default)
+    {
+        if (action is not ("pause" or "resume" or "trigger")) throw new ArgumentOutOfRangeException(nameof(action));
+        await http.SendAsync(HttpMethod.Post, $"/api/cron/jobs/{P(id)}/{action}?{Q(profile)}", new JsonObject(), await HomeAsync(profile, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+    }
 
-    public Task DeleteRoutineAsync(string profile, string id, CancellationToken ct = default) =>
-        http.SendAsync(HttpMethod.Delete, $"/api/cron/jobs/{P(id)}?{Q(profile)}", null, Home(profile), ct);
+    public async Task DeleteRoutineAsync(string profile, string id, CancellationToken ct = default) =>
+        await http.SendAsync(HttpMethod.Delete, $"/api/cron/jobs/{P(id)}?{Q(profile)}", null, await HomeAsync(profile, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+
+    /// <summary>Creates a routine from a <c>CronJobCreate</c> body (see <c>ScheduleDraft.CreateBody</c>).</summary>
+    public async Task CreateRoutineAsync(string profile, JsonObject body, CancellationToken ct = default) =>
+        await http.SendAsync(HttpMethod.Post, $"/api/cron/jobs?{Q(profile)}", body, await HomeAsync(profile, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+
+    /// <summary>Changes only the given fields of a routine (<c>PUT</c> with <c>{"updates": …}</c>).</summary>
+    public async Task UpdateRoutineAsync(string profile, string id, JsonObject updates, CancellationToken ct = default) =>
+        await http.SendAsync(HttpMethod.Put, $"/api/cron/jobs/{P(id)}?{Q(profile)}", new JsonObject { ["updates"] = updates }, await HomeAsync(profile, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+
+    public async Task<IReadOnlyList<DeliveryTarget>> DeliveryTargetsAsync(string profile, CancellationToken ct = default) =>
+        AgentParse.DeliveryTargets((await http.GetAsync($"/api/cron/delivery-targets?{Q(profile)}", await HomeAsync(profile, ct).ConfigureAwait(false), ct: ct).ConfigureAwait(false)).Body);
 
     public async Task<IReadOnlyList<ChatAppRow>> ChatAppsAsync(string profile, CancellationToken ct = default) =>
         AgentParse.ChatApps((await http.GetAsync($"/api/messaging/platforms?{Q(profile)}", Home(profile), ct: ct).ConfigureAwait(false)).Body);

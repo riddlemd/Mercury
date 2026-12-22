@@ -1802,3 +1802,25 @@ span.group-repo { color: var(--muted-foreground); }
 .groups-stalled { margin: 2px 12px 6px; font-size: 12px; line-height: 1.4; }
 /* Agent names: the machine added after a tab's title when another machine has an agent of the same name. */
 .tab-machine { flex: none; margin-left: -2px; color: var(--muted-foreground); white-space: nowrap; }
+/* Scheduled jobs page: one card list per agent under each machine (the page wears the Agents page's shell classes). */
+.schedule-agent { margin-bottom: 18px; }
+.schedule-agent-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 13px; }
+.schedule-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.schedule-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 6px 16px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+.schedule-row.failing { border-color: color-mix(in srgb, var(--destructive, #e5484d) 55%, var(--border)); }
+.schedule-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.schedule-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.schedule-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.schedule-when { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.schedule-tag { flex: none; padding: 1px 7px; border: 1px solid var(--border); border-radius: 10px; font-size: 11px; color: var(--muted-foreground); }
+.schedule-chip { flex: none; min-width: 72px; text-align: center; padding: 2px 9px; border-radius: 10px; background: var(--muted); font-size: 11.5px; color: var(--muted-foreground); }
+.schedule-chip[data-chip="Scheduled"] { background: color-mix(in srgb, var(--success, #30a46c) 22%, transparent); color: var(--foreground); }
+.schedule-chip[data-chip="Failing"] { background: color-mix(in srgb, var(--destructive, #e5484d) 22%, transparent); color: var(--foreground); }
+.schedule-times { min-width: 150px; display: flex; flex-direction: column; gap: 1px; font-size: 12px; white-space: nowrap; }
+.schedule-actions { display: flex; gap: 6px; justify-content: flex-end; }
+.schedule-actions .btn { padding: 3px 10px; font-size: 12.5px; }
+.schedule-actions .btn:disabled { opacity: .5; cursor: default; }
+.schedule-actions .setting-confirm { margin: 0; }
+.schedule-error { grid-column: 1 / -1; margin: 0; }
+.agents-dialog textarea#sched-prompt { resize: vertical; }
+.schedules-page .agents-header .spacer { flex: 1; }

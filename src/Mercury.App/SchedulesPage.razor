@@ -1,0 +1,372 @@
+@implements IDisposable
+@using Mercury.Core.Agents
+@using Mercury.Core.Schedules
+@using Mercury.Core.Settings
+@using Mercury.Core.Sessions
+@inject GatewayPool Pool
+@inject ShellLayoutStore Layout
+
+@* The Scheduled jobs page: every agent's cron jobs on every machine. It covers the chats panel and the chat like the
+   Agents page (it wears that page's classes); the chats stay mounted underneath. *@
+<section class="agents-page schedules-page" aria-label="Scheduled jobs">
+  <div class="titlebar-drag"></div>
+  <header class="agents-header">
+    <div>
+      <h1>Scheduled jobs</h1>
+      <p class="muted">What your agents run on their own, on this device and the machines you connect. Run, pause, edit or remove a job here, or add one.</p>
+    </div>
+    <span class="spacer"></span>
+    <button class="btn" id="schedules-refresh" @onclick="RefreshAll">Refresh</button>
+    <button class="btn primary" id="schedules-new" @onclick="() => OpenForm(null, null, null)">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg> New job
+    </button>
+  </header>
+  <div class="agents-body" id="schedules-body">
+    @foreach (var host in ManualOrder.Apply(Pool.Hosts, h => h.Id, Layout.Layout.OrderOf(ShellLayout.DevicesList)))
+    {
+      var online = host.Chats?.Agents is not null;
+      var machine = Pool.MachineName(host);
+      <section @key="host.Id" class="agents-machine" data-machine="@host.Id">
+        <div class="agents-machine-head">
+          <span class="device-dot @(online ? "" : "off")"></span>
+          <h2>@host.Label</h2>
+          @if (machine != host.Label) { <span class="muted">@machine</span> }
+          @if (!online) { <span class="muted" data-offline>offline</span> }
+        </div>
+        @if (host.Problem is { } problem)
+        {
+          <p class="muted agents-note">@problem</p>
+        }
+        else if (!online)
+        {
+          <p class="muted agents-note">@(host.Service?.State == GatewayState.Failed ? $"{host.Label} is offline. Its jobs show again once it reconnects." : "Connecting…")</p>
+        }
+        else if (!_loaded.Contains(host.Id))
+        {
+          <p class="muted agents-note">Loading…</p>
+        }
+        else
+        {
+          var groups = Groups(host);
+          @foreach (var (agent, error) in Failures(host))
+          {
+            <p class="agents-error">Couldn't load @agent's jobs. <span class="muted">@error</span></p>
+          }
+          @if (groups.Count == 0 && !Failures(host).Any())
+          {
+            <p class="muted agents-note" data-empty>No scheduled jobs on this machine.</p>
+          }
+          @foreach (var group in groups)
+          {
+            <div @key="group.Agent.Name" class="schedule-agent" data-agent="@group.Agent.Name">
+              <div class="schedule-agent-head">
+                <AgentOrb Agent="Row(group.Agent)" Size="22" />
+                <strong>@group.Agent.Label</strong>
+                <span class="muted">@(group.Jobs.Count == 1 ? "1 job" : $"{group.Jobs.Count} jobs")</span>
+              </div>
+              <ul class="schedule-list">
+                @foreach (var job in group.Jobs)
+                {
+                  var key = Key(host, group.Agent.Name, job.Id);
+                  var state = ScheduleWording.StateOf(job);
+                  <li @key="key" class="schedule-row @(state == JobState.Failing ? "failing" : "")" data-job="@job.Id" data-state="@state">
+                    <div class="schedule-main">
+                      <span class="schedule-name">
+                        <strong>@job.Name</strong>
+                        @if (job.NoAgent) { <span class="schedule-tag" title="Runs a script, not a prompt">Script</span> }
+                      </span>
+                      <span class="muted schedule-when">@job.Schedule</span>
+                    </div>
+                    <span class="schedule-chip" data-chip="@state" title="@ScheduleWording.Title(job)">@ScheduleWording.Label(state)</span>
+                    <span class="schedule-times muted">
+                      @if (ScheduleWording.NextRun(job, _now) is { Length: > 0 } next) { <span>Next @next</span> }
+                      <span>Last: @ScheduleWording.LastRun(job, _now)</span>
+                    </span>
+                    <span class="schedule-actions">
+                      @if (_confirm == key)
+                      {
+                        <span class="setting-confirm">
+                          <button class="btn" data-action="cancel-delete" @onclick="() => _confirm = null">Cancel</button>
+                          <button class="btn danger" data-action="confirm-delete" @onclick="() => DeleteAsync(host, group.Agent.Name, job)">Confirm</button>
+                        </span>
+                      }
+                      else
+                      {
+                        <button class="btn" data-action="run" disabled="@_busy.Contains(key)" @onclick='() => ActAsync(host, group.Agent.Name, job, "trigger")'>Run now</button>
+                        @if (ScheduleWording.CanToggle(job))
+                        {
+                          <button class="btn" data-action="toggle" disabled="@_busy.Contains(key)" @onclick='() => ActAsync(host, group.Agent.Name, job, state == JobState.Paused ? "resume" : "pause")'>@(state == JobState.Paused ? "Resume" : "Pause")</button>
+                        }
+                        @if (ScheduleWording.CanEdit(job))
+                        {
+                          <button class="btn" data-action="edit" @onclick="() => OpenForm(host, group.Agent.Name, job)">Edit</button>
+                        }
+                        <button class="btn" data-action="delete" @onclick="() => _confirm = key">Delete</button>
+                      }
+                    </span>
+                    @if (_errors.GetValueOrDefault(key) is { } err)
+                    {
+                      <p class="agents-error schedule-error" role="alert">@err <button class="link" data-action="dismiss-error" @onclick="() => _errors.Remove(key)">Dismiss</button></p>
+                    }
+                  </li>
+                }
+              </ul>
+            </div>
+          }
+        }
+      </section>
+    }
+  </div>
+
+  @if (_form is { } form)
+  {
+    <div class="agents-dialog-backdrop" @onclick="CloseForm"></div>
+    <form class="agents-dialog" role="dialog" aria-label="@(form.Editing is null ? "New job" : "Edit job")" @onsubmit="SaveAsync" @onsubmit:preventDefault>
+      <h2>@(form.Editing is null ? "New job" : "Edit job")</h2>
+      <label>Machine
+        <select id="sched-machine" disabled="@(form.Editing is not null)" value="@form.Host.Id" @onchange="e => PickHost(form, e.Value?.ToString())">
+          @foreach (var h in Pool.Hosts.Where(h => h.Chats?.Agents is not null || h.Id == form.Host.Id))
+          {
+            <option value="@h.Id">@h.Label</option>
+          }
+        </select>
+      </label>
+      <label>Agent
+        <select id="sched-agent" disabled="@(form.Editing is not null)" value="@form.Agent" @onchange="e => PickAgent(form, e.Value?.ToString())">
+          @foreach (var a in Roster(form.Host))
+          {
+            <option value="@a.Name">@a.Label</option>
+          }
+        </select>
+      </label>
+      <label>Name (optional)
+        <input id="sched-name" value="@form.Draft.Name" placeholder="Morning summary" autocomplete="off" @oninput="e => form.Draft = form.Draft with { Name = e.Value?.ToString() ?? string.Empty }" />
+      </label>
+      <label>Prompt
+        <textarea id="sched-prompt" rows="5" value="@form.Draft.Prompt" placeholder="What should the agent do each time?" @oninput="e => form.Draft = form.Draft with { Prompt = e.Value?.ToString() ?? string.Empty }"></textarea>
+      </label>
+      <label>Schedule
+        <input id="sched-schedule" value="@form.Draft.Schedule" placeholder="every 2h" autocomplete="off" @oninput="e => form.Draft = form.Draft with { Schedule = e.Value?.ToString() ?? string.Empty }" />
+      </label>
+      <p class="muted hint">Examples: <code>every 2h</code>, <code>0 9 * * *</code> (every day at 9:00), <code>30m</code> (once, in 30 minutes).</p>
+      <label>Deliver the result to
+        <select id="sched-deliver" value="@form.Draft.Deliver" @onchange="e => form.Draft = form.Draft with { Deliver = e.Value?.ToString() ?? LocalId }">
+          @foreach (var t in Targets(form))
+          {
+            <option value="@t.Id">@t.Name@(t.HomeTargetSet ? "" : " (no home channel set)")</option>
+          }
+        </select>
+      </label>
+      @if (form.Error is { } formError)
+      {
+        <p class="agents-error" role="alert">@formError</p>
+      }
+      <div class="agents-dialog-actions">
+        <button type="button" class="btn" @onclick="CloseForm">Cancel</button>
+        <button type="submit" class="btn primary" id="sched-save" disabled="@form.Saving">@(form.Editing is null ? "Create job" : "Save")</button>
+      </div>
+    </form>
+  }
+</section>
+
+@code {
+    private sealed class AgentJobsState
+    {
+        public IReadOnlyList<RoutineRow> Jobs = [];
+        public string? Error;
+    }
+
+    private sealed class Form(GatewayHost host, string agent, RoutineRow? editing, ScheduleDraft draft)
+    {
+        public GatewayHost Host = host;
+        public string Agent = agent;
+        public readonly RoutineRow? Editing = editing;
+        public ScheduleDraft Draft = draft;
+        public IReadOnlyList<DeliveryTarget> Targets = [];
+        public string? Error;
+        public bool Saving;
+    }
+
+    private const string LocalId = "local";
+    private static readonly DeliveryTarget Local = new(LocalId, "Local (save only)", true);
+
+    private readonly Dictionary<string, AgentJobsState> _jobs = [];
+    private readonly HashSet<string> _loaded = [], _loading = [], _busy = [], _online = [];
+    private readonly Dictionary<string, string> _errors = [];
+    private string? _confirm;
+    private Form? _form;
+    private DateTimeOffset _now = DateTimeOffset.UtcNow;
+
+    private static string Key(GatewayHost host, string agent, string id) => $"{host.Id}/{agent}/{id}";
+
+    private static string Slot(GatewayHost host, string agent) => $"{host.Id}/{agent}";
+
+    private static AgentRow Row(ProfileInfo p) => new(p.Name, p.Home, p.IsDefault, null, null, 0, p.Label, null, null, p.Color);
+
+    private static IReadOnlyList<ProfileInfo> Roster(GatewayHost host) => [.. host.Chats?.Catalog?.Profiles.Select(p => p.Profile) ?? []];
+
+    protected override void OnInitialized()
+    {
+        Pool.Changed += OnPool;
+        RefreshAll();
+    }
+
+    // A machine that connects (or reconnects) after the page opened lists its jobs then; no timer polls.
+    private void OnPool() => InvokeAsync(() =>
+    {
+        foreach (var host in Pool.Hosts)
+        {
+            var up = host.Chats?.Agents is not null;
+            if (up && _online.Add(host.Id)) _ = LoadAsync(host);
+            else if (!up) _online.Remove(host.Id);
+        }
+        StateHasChanged();
+    });
+
+    private void RefreshAll()
+    {
+        foreach (var host in Pool.Hosts)
+        {
+            if (host.Chats?.Agents is not null) _online.Add(host.Id);
+            _ = LoadAsync(host);
+        }
+    }
+
+    private IReadOnlyList<AgentJobs> Groups(GatewayHost host) =>
+        ScheduleGroups.Build(Roster(host), _jobs.Where(j => j.Key.StartsWith(host.Id + "/", StringComparison.Ordinal) && j.Value.Error is null)
+            .ToDictionary(j => j.Key[(host.Id.Length + 1)..], j => j.Value.Jobs));
+
+    private IEnumerable<(string Agent, string Error)> Failures(GatewayHost host) =>
+        _jobs.Where(j => j.Key.StartsWith(host.Id + "/", StringComparison.Ordinal) && j.Value.Error is not null)
+            .Select(j => (j.Key[(host.Id.Length + 1)..], j.Value.Error!));
+
+    private async Task LoadAsync(GatewayHost host)
+    {
+        if (host.Chats?.Agents is not { } agents || !_loading.Add(host.Id)) return;
+        try
+        {
+            var roster = Roster(host);
+            if (roster.Count == 0 && host.Chats is { } chats) { await chats.ReloadAgentsAsync(); roster = Roster(host); }
+            await Task.WhenAll(roster.Select(a => LoadAgentAsync(host, agents, a.Name)));
+            _now = DateTimeOffset.UtcNow;
+            _loaded.Add(host.Id);
+        }
+        finally { _loading.Remove(host.Id); }
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task LoadAgentAsync(GatewayHost host, AgentsClient agents, string agent)
+    {
+        var state = _jobs.GetValueOrDefault(Slot(host, agent)) ?? (_jobs[Slot(host, agent)] = new AgentJobsState());
+        try
+        {
+            state.Jobs = await agents.RoutinesAsync(agent);
+            state.Error = null;
+        }
+        catch (Exception e) when (SettingsPageState.IsRefusal(e)) { state.Error = SettingsPageState.Why(e); }
+    }
+
+    private async Task ReloadAgentAsync(GatewayHost host, string agent)
+    {
+        if (host.Chats?.Agents is { } agents) await LoadAgentAsync(host, agents, agent);
+        _now = DateTimeOffset.UtcNow;
+    }
+
+    private async Task ActAsync(GatewayHost host, string agent, RoutineRow job, string action)
+    {
+        if (host.Chats?.Agents is not { } agents) return;
+        var key = Key(host, agent, job.Id);
+        _errors.Remove(key);
+        _busy.Add(key);
+        try
+        {
+            await agents.RoutineActionAsync(agent, job.Id, action);
+            await ReloadAgentAsync(host, agent);
+        }
+        catch (Exception e) when (SettingsPageState.IsRefusal(e)) { _errors[key] = SettingsPageState.Why(e); }
+        finally { _busy.Remove(key); }
+    }
+
+    private async Task DeleteAsync(GatewayHost host, string agent, RoutineRow job)
+    {
+        var key = Key(host, agent, job.Id);
+        _confirm = null;
+        if (host.Chats?.Agents is not { } agents) return;
+        _errors.Remove(key);
+        try
+        {
+            await agents.DeleteRoutineAsync(agent, job.Id);
+            await ReloadAgentAsync(host, agent);
+        }
+        catch (Exception e) when (SettingsPageState.IsRefusal(e)) { _errors[key] = SettingsPageState.Why(e); }
+    }
+
+    private void OpenForm(GatewayHost? host, string? agent, RoutineRow? job)
+    {
+        host ??= Pool.Hosts.FirstOrDefault(h => h.Chats?.Agents is not null);
+        if (host is null) return;
+        agent ??= Roster(host).FirstOrDefault(p => p.IsDefault)?.Name ?? Roster(host).FirstOrDefault()?.Name ?? "default";
+        _form = new Form(host, agent, job, job is null ? new ScheduleDraft("", "", "", "local") : ScheduleDraft.From(job));
+        _ = LoadTargetsAsync(_form);
+    }
+
+    private void CloseForm() => _form = null;
+
+    private void PickHost(Form form, string? id)
+    {
+        if (Pool.Find(id ?? "") is not { } host) return;
+        form.Host = host;
+        form.Agent = Roster(host).FirstOrDefault(p => p.IsDefault)?.Name ?? Roster(host).FirstOrDefault()?.Name ?? "default";
+        _ = LoadTargetsAsync(form);
+    }
+
+    private void PickAgent(Form form, string? agent)
+    {
+        form.Agent = agent ?? form.Agent;
+        _ = LoadTargetsAsync(form);
+    }
+
+    private async Task LoadTargetsAsync(Form form)
+    {
+        if (form.Host.Chats?.Agents is not { } agents) return;
+        var (host, agent) = (form.Host, form.Agent);
+        try
+        {
+            var targets = await agents.DeliveryTargetsAsync(agent);
+            if (form.Host == host && form.Agent == agent) form.Targets = targets;
+        }
+        catch (Exception e) when (SettingsPageState.IsRefusal(e)) { form.Targets = []; }
+        await InvokeAsync(StateHasChanged);
+    }
+
+    // "local" always leads; a target the job already uses stays selectable even if the machine no longer lists it.
+    private static IReadOnlyList<DeliveryTarget> Targets(Form form)
+    {
+        var list = form.Targets.Count == 0 ? [Local] : form.Targets;
+        var current = form.Draft.Deliver;
+        return current.Length == 0 || list.Any(t => t.Id == current) ? list : [.. list, new DeliveryTarget(current, current, true)];
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_form is not { Saving: false } form) return;
+        if (form.Draft.Problem() is { } problem) { form.Error = problem; return; }
+        if (form.Host.Chats?.Agents is not { } agents) { form.Error = $"{form.Host.Label} is offline."; return; }
+        form.Error = null;
+        form.Saving = true;
+        try
+        {
+            if (form.Editing is { } job)
+            {
+                if (form.Draft.UpdateBody(job) is { } updates) await agents.UpdateRoutineAsync(form.Agent, job.Id, updates);
+            }
+            else await agents.CreateRoutineAsync(form.Agent, form.Draft.CreateBody());
+            await ReloadAgentAsync(form.Host, form.Agent);
+            _form = null;
+        }
+        catch (Exception e) when (SettingsPageState.IsRefusal(e)) { form.Error = SettingsPageState.Why(e); }
+        finally { form.Saving = false; }
+    }
+
+    public void Dispose() => Pool.Changed -= OnPool;
+}

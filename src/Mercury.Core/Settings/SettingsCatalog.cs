@@ -254,7 +254,7 @@ public static class AgentSettingsCatalog
             ]),
             new("routines", "Routines", "clock",
             [
-                new("routines", "Routines", "Tasks it runs on a schedule. Ask the agent in a chat to schedule one.", Keywords: "cron schedule jobs", Below: true),
+                new("routines", "Routines", "Tasks it runs on a schedule. Manage them on the Scheduled jobs page.", Keywords: "cron schedule jobs", Below: true),
             ]),
             new("approvals", "Ask before acting", "shield",
             [

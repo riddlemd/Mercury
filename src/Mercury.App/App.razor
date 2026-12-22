@@ -23,12 +23,16 @@
 }
 else
 {
-<div class="shell @(Layout.Layout.ChatsCollapsed ? "chats-collapsed" : "") @(AgentsOpen ? "agents-open" : "") @(SettingsOpen ? "settings-open" : "")" style="--chats-width: @(Layout.Layout.ChatsWidth)px">
+<div class="shell @(Layout.Layout.ChatsCollapsed ? "chats-collapsed" : "") @(AgentsOpen ? "agents-open" : "") @(SettingsOpen ? "settings-open" : "") @(SchedulesOpen ? "agents-open schedules-open" : "")" style="--chats-width: @(Layout.Layout.ChatsWidth)px">
   <IconRail />
   @* The Agents page covers the panel and the chat; they stay mounted (hidden) underneath, so leaving it reloads nothing. *@
   @if (AgentsOpen)
   {
     <AgentsPage />
+  }
+  @if (SchedulesOpen)
+  {
+    <SchedulesPage />
   }
   @* Settings covers them the same way. *@
   @if (SettingsOpen)
@@ -60,6 +64,8 @@ else
 
     private bool AgentsOpen => Layout.Layout.Section == ShellSection.Agents;
 
+    private bool SchedulesOpen => Layout.Layout.Section == ShellSection.Schedules;
+
     private bool SettingsOpen => Layout.Layout.Section == ShellSection.Settings;
 
     protected override void OnInitialized() => Layout.Changed += OnChanged;
@@ -71,7 +77,7 @@ else
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         // Back from the Agents or Settings page the chat is shown again: its composer takes focus, as on a tab switch.
-        var covered = AgentsOpen || SettingsOpen;
+        var covered = AgentsOpen || SettingsOpen || SchedulesOpen;
         if (_agentsWereOpen && !covered) await JS.InvokeVoidAsync("mercury.focusComposer", Tabs.ActiveId?.ToString());
         _agentsWereOpen = covered;
         if (!firstRender) return;
