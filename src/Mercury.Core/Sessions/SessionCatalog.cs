@@ -220,7 +220,7 @@ public sealed class SessionCatalog : IAsyncDisposable
             var page = await _source.ListSessionsAsync(state.Profile, state.Limit, etag, _stop.Token).ConfigureAwait(false);
             IReadOnlyDictionary<string, SessionStatus>? status = null;
             try { status = await _source.ActiveAsync(state.Profile, _stop.Token).ConfigureAwait(false); }
-            catch (Exception e) when (e is not OperationCanceledException) { }
+            catch (Exception) when (!_stop.IsCancellationRequested) { }
             lock (_lock) _etags[profile] = page.ETag;
             Update(profile, s =>
             {
@@ -230,10 +230,12 @@ public sealed class SessionCatalog : IAsyncDisposable
                 return next;
             });
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        // An HTTP timeout is also an OperationCanceledException: only the catalog's own stop ends the refresh quietly,
+        // and any other failure is caught even while stopping, or it escapes DisposeAsync.
+        catch (Exception e) when (e is not OperationCanceledException || !_stop.IsCancellationRequested)
         {
             // Keep the rows already shown: a failed refresh must not blank the panel.
-            Update(profile, s => s with { Loaded = true, Error = e.Message });
+            Update(profile, s => s with { Loaded = true, Error = e is OperationCanceledException ? "the machine didn't answer in time" : e.Message });
         }
     }
 
