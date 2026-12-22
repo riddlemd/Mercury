@@ -394,10 +394,18 @@
         _busy = true;
         _problem = null;
         Repaint();
-        var (child, problem) = await Session!.BranchAsync(Message);
-        _busy = false;
-        _problem = problem;
-        Repaint();
+        string? child, problem;
+        try
+        {
+            (child, problem) = await Session!.BranchAsync(Message);
+            _problem = problem;
+        }
+        finally
+        {
+            // An escaped exception must not leave the spinner on.
+            _busy = false;
+            Repaint();
+        }
         if (child is null) return;
         var title = Tabs.Find(tab.Id)?.Title ?? tab.Title;
         Tabs.OpenSession(new SessionRef(tab.Profile, child, tab.Gateway), $"{title} (branch)");
