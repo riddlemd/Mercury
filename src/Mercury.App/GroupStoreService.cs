@@ -45,7 +45,11 @@ public sealed class GroupStoreService : IDisposable
         Engine = new HermesGroupStore(Machines, () => Identity);
         Engine.Changed += () => Changed?.Invoke();
         layout.Changed += OnLayout;
-        pool.Changed += Nudge;
+        // The pool reports remotes only; This device's own connection must reach the watch too, or a Mercury with no remote
+        // (or a fresh start) waits a whole Interval before its first real read.
+        pool.Changed += OnMachines;
+        foreach (var host in pool.Hosts)
+            if (host.IsLocal && host.Service is { } local) local.Changed += OnMachines;
         _ = Task.Run(LoopAsync);
     }
 
@@ -102,6 +106,14 @@ public sealed class GroupStoreService : IDisposable
         {
             PeerLog.Write("group-store", $"refresh failed: {e.GetType().Name}: {e.Message}");
         }
+    }
+
+    private readonly StoreConnectWatch _connects = new();
+
+    // Only a machine coming online reads the store early; a connected machine's chat-list churn waits for the next Interval.
+    private void OnMachines()
+    {
+        if (_connects.Update(_pool.Hosts.Where(h => h.Service?.State == GatewayState.Connected).Select(h => h.Id))) Nudge();
     }
 
     private void Nudge()
@@ -252,7 +264,9 @@ public sealed class GroupStoreService : IDisposable
     public void Dispose()
     {
         _layout.Changed -= OnLayout;
-        _pool.Changed -= Nudge;
+        _pool.Changed -= OnMachines;
+        foreach (var host in _pool.Hosts)
+            if (host.IsLocal && host.Service is { } local) local.Changed -= OnMachines;
         _stop.Cancel();
     }
 }
