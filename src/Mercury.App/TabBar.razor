@@ -29,6 +29,11 @@
           <span class="avatar tab-face" data-owner="@face.Initial" style="--avatar: @face.Color" aria-hidden="true">@face.Initial</span>
         }
         <span class="tab-title">@BotChat.TabLabel(tab.Title, Agent(tab))</span>
+        @if (!BotChat.IsTitle(tab.Title) && Pool.SharedNameMachine(tab.Session) is { } machine)
+        {
+          @* Beside the title, not inside it: a long title truncates, the machine must stay readable. *@
+          <span class="tab-machine">@(AgentLabels.Separator.TrimStart() + machine)</span>
+        }
         <button class="tab-close" title="Close (⌘W)" aria-label="Close tab" @onclick:stopPropagation @onclick="() => Tabs.Close(tab.Id)">
           <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg>
         </button>
@@ -98,7 +103,7 @@
 
     private string _faceKey = "";
 
-    private string FaceKey() => string.Join('|', _tabs.Select(t => $"{Face(t)}{Agent(t)}{Pool.OwnerOf(t.Session)?.IsRemote}"));
+    private string FaceKey() => string.Join('|', _tabs.Select(t => $"{Face(t)}{Agent(t)}{Pool.OwnerOf(t.Session)?.IsRemote}{Pool.SharedNameMachine(t.Session)}"));
 
     private void OnCatalog() => InvokeAsync(() =>
     {
@@ -124,7 +129,7 @@
 
     // The agent a Bot Chat tab belongs to, by its display name; null for other tabs.
     private string? Agent(ChatTab tab) =>
-        BotChat.IsTitle(tab.Title) && tab.Session is { } s ? Pool.AgentLabel(s) : null;
+        BotChat.IsTitle(tab.Title) && tab.Session is { } s ? Pool.DistinctAgentLabel(s) : null;
 
     private void Snapshot()
     {

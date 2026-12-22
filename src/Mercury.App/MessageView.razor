@@ -1,4 +1,5 @@
 @implements IDisposable
+@inject GatewayPool Pool
 
 <div class="message @RoleClass @(Message.Pending ? "pending" : "") @(Message.Unconfirmed ? "unconfirmed" : "") @(Message.Error is not null ? "failed" : "")"
      data-message="@Message.Id">
@@ -8,7 +9,7 @@
     {
       @* Hermes desktop's agent relay note: a quiet centred line, the delivered text one click away. *@
       <div class="agent-note" data-attribution="agent">
-        <span class="agent-note-line"><span class="agent-note-glyph" aria-hidden="true">🤖</span><span>Message from @att.Sender</span></span>
+        <span class="agent-note-line"><span class="agent-note-glyph" aria-hidden="true">🤖</span><span>Message from @AgentLabels.Sender(att.Sender, att.Handle, Pool.AgentPlaces())</span></span>
         @if (att.Body.Length > 0)
         {
           <details class="agent-note-body">

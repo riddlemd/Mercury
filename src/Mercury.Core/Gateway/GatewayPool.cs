@@ -64,6 +64,29 @@ public sealed class GatewayPool : IAsyncDisposable
     /// <summary>The display name of the chat's agent (its card label), else the profile name before the agent list loads.</summary>
     public string AgentLabel(Tabs.SessionRef chat) => ChatsFor(chat.Gateway)?.Catalog?.Find(chat.Profile)?.Profile?.Label ?? chat.Profile;
 
+    /// <summary>This device's own name (its host name, e.g. "Tower"): what other places call this machine where "This device"
+    /// would be ambiguous. Null keeps the host's label.</summary>
+    public string? LocalMachineName { get; set; }
+
+    /// <summary>The machine's own name: This device's host name, a remote's label.</summary>
+    public string MachineName(GatewayHost host) => host.IsLocal && LocalMachineName is { Length: > 0 } name ? name : host.Label;
+
+    /// <summary>Every agent each machine last listed, with its machine's own name.</summary>
+    public IReadOnlyList<AgentPlace> AgentPlaces() =>
+        [.. _hosts.SelectMany(h => (h.Chats?.Catalog?.Profiles ?? []).Select(p => new AgentPlace(h.Id, MachineName(h), p.Profile.Name, p.Profile.Label)))];
+
+    /// <summary>The chat's agent as shown outside its machine's section: its name, plus its machine when another machine has an
+    /// agent of the same name (<see cref="AgentLabels"/>).</summary>
+    public string DistinctAgentLabel(Tabs.SessionRef chat) => AgentLabels.Distinct(chat.Gateway, chat.Profile, AgentPlaces());
+
+    /// <summary>The machine to add after anything of the chat's (a tab's title): its own name when its agent's name is shared
+    /// with an agent on another machine, else null.</summary>
+    public string? SharedNameMachine(Tabs.SessionRef? chat)
+    {
+        if (chat is null || Find(chat.Gateway) is not { } host) return null;
+        return AgentLabels.Shares(chat.Gateway, chat.Profile, AgentPlaces()) ? MachineName(host) : null;
+    }
+
     /// <summary>The agent <paramref name="chat"/> belongs to, from its machine's last roster (kept while the machine is offline).</summary>
     public Sessions.ChatOwner? OwnerOf(Tabs.SessionRef? chat) =>
         chat is null || Find(chat.Gateway) is not { } host ? null

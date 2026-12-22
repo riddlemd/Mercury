@@ -13,7 +13,7 @@
   <span class="footer-items" data-sort="@ShellLayout.FooterList" data-sort-axis="x">
     @foreach (var id in Layout.Layout.FooterShown)
     {
-      @if (id == FooterItems.Machine && _session is not null && MachineBadge.For(Pool.Find(_gateway), _profile) is { } machine)
+      @if (id == FooterItems.Machine && _session is not null && MachineBadge.For(Pool.Find(_gateway), _profile, Pool.Find(_gateway) is { } badgeHost ? Pool.MachineName(badgeHost) : null) is { } machine)
       {
         @* Which machine this chat is on and which agent owns it (named as the chats panel's group header); first, it
            sits at the far left. The agent opens its Bot Chat, as its orb does on its card. *@

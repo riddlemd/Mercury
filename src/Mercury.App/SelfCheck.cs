@@ -463,16 +463,18 @@ internal static class SelfCheck
             Check(footer == $"{FooterItems.All.Count}|true|false" && !layout.Layout.FooterShown.Contains(FooterItems.Cache),
                 $"right-clicking the footer lists its {FooterItems.All.Count} items inside the window; unticking hides one and Escape closes ('{footer}')");
             layout.Update(l => l with { Footer = null });
-            // The machine item names the active chat's machine as the panel's header does, at the footer's far left.
+            // The machine item names the active chat's machine by its own name (the host name, not "This device", so it matches
+            // the "· machine" tabs and cards add), at the footer's far left.
+            var ownName = GroupsService.LocalNames.Count > 0 ? Mercury.Core.Groups.GroupMembership.ShortHost(GroupsService.LocalNames[0]) : "This device";
             var machine = await Js("""
                 (() => {
                   const bar = document.querySelector('.statusbar'), m = bar?.querySelector('.footer-item.machine');
                   if (!m) return 'none';
                   return (m.querySelector('.machine-name')?.textContent.trim() ?? '') + '|' + (m.getBoundingClientRect().left - bar.getBoundingClientRect().left < 40) + '|' + m.title;
                 })()
-                """, v => v.StartsWith("This device|", StringComparison.Ordinal)).ConfigureAwait(false);
-            Check(machine.StartsWith("This device|true|This device · ", StringComparison.Ordinal),
-                $"the footer's far left names the chat's machine as the panel does, agent in the tooltip ('{machine}')");
+                """, v => v.StartsWith(ownName + "|", StringComparison.Ordinal)).ConfigureAwait(false);
+            Check(machine.StartsWith($"{ownName}|true|{ownName} · ", StringComparison.Ordinal),
+                $"the footer's far left names the chat's machine by its own name, agent in the tooltip ('{machine}')");
             // The Agents page lists this device's agents; the default agent opens in the Settings layout (its areas in the
             // rail, the shown area's panels as jumps), fills its rows from its own config (read only: the check never
             // writes an agent's settings), searches its own rows, and gives the chats back.

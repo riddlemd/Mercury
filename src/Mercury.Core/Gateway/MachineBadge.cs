@@ -10,7 +10,9 @@ public sealed record MachineBadge(string Name, string State, string Tooltip)
 
     /// <summary>The badge for a chat on <paramref name="host"/> with <paramref name="profile"/>; null when the chat's
     /// machine isn't known (no chat open).</summary>
-    public static MachineBadge? For(GatewayHost? host, string profile)
+    /// <paramref name="machineName"/> is the machine's own name (This device's host name), shown instead of the panel label
+    /// so the footer reads the same machine name as tabs and cards do.
+    public static MachineBadge? For(GatewayHost? host, string profile, string? machineName = null)
     {
         if (host is null) return null;
         var state = host switch
@@ -25,6 +27,7 @@ public sealed record MachineBadge(string Name, string State, string Tooltip)
             _ => Online,
         };
         var agent = host.Chats?.Catalog?.Find(profile)?.Profile.Label ?? profile;
-        return new MachineBadge(host.Label, state, $"{host.Label} · {agent}");
+        var name = machineName is { Length: > 0 } own ? own : host.Label;
+        return new MachineBadge(name, state, $"{name} · {agent}");
     }
 }

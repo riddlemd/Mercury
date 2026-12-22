@@ -24,6 +24,7 @@ public sealed record PaletteSnapshot(IReadOnlyList<PaletteMachine> Machines, boo
     public static PaletteSnapshot Capture(GatewayPool pool, TabStore tabs, ChatHub hub, bool chatsPanelShown, bool previewPaneShown = false)
     {
         var machines = new List<PaletteMachine>();
+        var places = pool.AgentPlaces();
         foreach (var host in pool.Hosts)
         {
             var catalog = host.Chats?.Catalog;
@@ -31,7 +32,7 @@ public sealed record PaletteSnapshot(IReadOnlyList<PaletteMachine> Machines, boo
             var reason = host.Problem ?? host.Service?.Error ?? (host.Service is { State: GatewayState.Connecting } ? "Connecting…" : "Not connected");
             var canReconnect = !online && host.Problem is null && host.Service is not null;
             var agents = (catalog?.Profiles ?? [])
-                .Select(p => new PaletteAgent(p.Profile.Name, p.Profile.Label, p.Profile.IsDefault, [.. p.Rows, .. p.Sourced]) { Color = p.Profile.Color })
+                .Select(p => new PaletteAgent(p.Profile.Name, AgentLabels.Distinct(host.Id, p.Profile.Name, places), p.Profile.IsDefault, [.. p.Rows, .. p.Sourced]) { Color = p.Profile.Color })
                 .ToList();
             machines.Add(new PaletteMachine(host.Id, host.Label, host.IsLocal, online, online ? null : reason, canReconnect, agents));
         }

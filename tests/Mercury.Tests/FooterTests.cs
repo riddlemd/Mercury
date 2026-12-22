@@ -445,6 +445,19 @@ public class FooterMachineTests
     }
 
     [Fact]
+    public void Given_this_device_with_its_own_name_known_When_the_badge_is_built_Then_it_reads_that_name()
+    {
+        // Given
+        var host = new GatewayHost(GatewayRegistry.LocalId, "This device", null, null, null);
+
+        // When
+        var badge = MachineBadge.For(host, "coder", "Tower");
+
+        // Then
+        Assert.Equal(new MachineBadge("Tower", MachineBadge.Online, "Tower · coder"), badge);
+    }
+
+    [Fact]
     public async Task Given_remotes_in_each_state_When_badges_are_built_Then_the_dot_follows_the_chats_panel_header()
     {
         // Given
