@@ -295,12 +295,17 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
         var homePath = HomeOf(home.Id)!;
         try
         {
-            if ((await home.Files.StatAsync(StorePaths.GroupFile(homePath, g.Id), ct).ConfigureAwait(false))?.Stamp != Seen(g)?.GroupStamp) return;
-            var meta = GroupMeta.Parse(await home.Files.ReadTextAsync(StorePaths.Meta(homePath, g.Id), ct).ConfigureAwait(false));
-            if (meta is null || meta.Rev != g.Rev) return;
+            // The home is re-checked before every write: a commit that lands meanwhile makes this pass stale, and the next one redoes it.
+            async Task<GroupMeta?> CurrentAsync()
+            {
+                if ((await home.Files.StatAsync(StorePaths.GroupFile(homePath, g.Id), ct).ConfigureAwait(false))?.Stamp != Seen(g)?.GroupStamp) return null;
+                var m = GroupMeta.Parse(await home.Files.ReadTextAsync(StorePaths.Meta(homePath, g.Id), ct).ConfigureAwait(false));
+                return m is null || m.Rev != g.Rev ? null : m;
+            }
+            if (await CurrentAsync().ConfigureAwait(false) is not { } meta) return;
             var targets = g.StaleMachines.Select(Machine).OfType<StoreMachine>().ToList();
-            var (boards, _) = await MirrorAsync(g.Id, targets, g.Text, meta, g.Group, ct).ConfigureAwait(false);
-            if (!boards.OrderBy(p => p.Key).SequenceEqual(meta.Boards.OrderBy(p => p.Key)))
+            var (boards, _) = await MirrorAsync(g.Id, targets, g.Text, meta, g.Group, ct, async () => await CurrentAsync().ConfigureAwait(false) is not null).ConfigureAwait(false);
+            if (!boards.OrderBy(p => p.Key).SequenceEqual(meta.Boards.OrderBy(p => p.Key)) && await CurrentAsync().ConfigureAwait(false) is not null)
             {
                 var updated = meta with { Boards = boards };
                 await home.Files.WriteTextAsync(StorePaths.Meta(homePath, g.Id), updated.ToText(), ct).ConfigureAwait(false);
@@ -313,7 +318,7 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
     private StoreCopy? Seen(StoreGroup g) { lock (_lock) return _copies.GetValueOrDefault((g.Id, g.SourceMachineId)); }
 
     // Writes the text and meta to each target machine; returns the boards map with the hashes of what landed, and the failures.
-    private async Task<(Dictionary<string, string> Boards, List<string> Failed)> MirrorAsync(string id, IReadOnlyList<StoreMachine> targets, string text, GroupMeta meta, GroupFile? group, CancellationToken ct)
+    private async Task<(Dictionary<string, string> Boards, List<string> Failed)> MirrorAsync(string id, IReadOnlyList<StoreMachine> targets, string text, GroupMeta meta, GroupFile? group, CancellationToken ct, Func<Task<bool>>? stillCurrent = null)
     {
         var boards = new Dictionary<string, string>(meta.Boards, StringComparer.Ordinal);
         var failed = new List<string>();
@@ -321,6 +326,7 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
         {
             try
             {
+                if (stillCurrent is not null && !await stillCurrent().ConfigureAwait(false)) return (boards, failed);
                 var home = await m.Files.HomeAsync(ct).ConfigureAwait(false);
                 lock (_lock) _homes[m.Id] = home;
                 await m.Files.MkdirAsync(StorePaths.GroupDir(home, id), ct).ConfigureAwait(false);
