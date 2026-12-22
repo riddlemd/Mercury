@@ -59,6 +59,7 @@ public sealed record MachineVersionStatus(
                 new(VersionState.TooOld, current, Feature: HermesRequirement.Updating.Feature, Required: HermesRequirement.Updating.MinVersion),
             GatewayAuthException => new(VersionState.Failed, current, Reason: "sign-in refused"),
             GatewayRpcException r => new(VersionState.Failed, current, Reason: r.Reason),
+            OperationCanceledException => new(VersionState.Failed, current, Reason: UpdateWording.TimedOut),
             _ => new(VersionState.Failed, current, Reason: Oneline(error.Message)),
         };
     }
@@ -203,7 +204,8 @@ public sealed class MachineUpdate(string id, string label, Func<HermesUpdateClie
         Set(Version with { State = VersionState.Checking, Reason = null });
         MachineVersionStatus status;
         try { status = MachineVersionStatus.From(await http.CheckAsync(force).ConfigureAwait(false)); }
-        catch (Exception e) when (e is not OperationCanceledException)
+        // No call here takes a token, so a cancellation is an HTTP timeout and must leave Checking like any failure.
+        catch (Exception e)
         {
             string? version = null;
             if (e is not GatewayAuthException)
@@ -258,6 +260,7 @@ public sealed class MachineUpdate(string id, string label, Func<HermesUpdateClie
     {
         GatewayRpcException r => r.Reason,
         GatewayDisconnectedException or GatewayConnectException => "lost the connection",
+        OperationCanceledException => UpdateWording.TimedOut,
         _ => e.Message.ReplaceLineEndings(" ").Trim(),
     };
 
@@ -477,7 +480,7 @@ public sealed class MachineUpdate(string id, string label, Func<HermesUpdateClie
             lock (_gate) { _cancelAsked = false; }
             Set(flow: Flow with { CanCancel = false, Cancelling = false, Error = UpdateWording.CancelUnavailable });
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        catch (Exception e)
         {
             Log("cancel", $"failed {Reason(e)}");
             lock (_gate) { _cancelAsked = false; }
@@ -530,7 +533,7 @@ public sealed class MachineUpdate(string id, string label, Func<HermesUpdateClie
             Log("escalate", $"ok={answer.Ok}");
             if (!answer.Ok) throw new InvalidOperationException(UpdateWording.ForceFailed);
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        catch (Exception e)
         {
             // 409: it stopped waiting by itself in the meantime, which is what was asked.
             var stale = e is GatewayRpcException { Code: 409 };
@@ -551,7 +554,7 @@ public sealed class MachineUpdate(string id, string label, Func<HermesUpdateClie
         }
         Changed?.Invoke();
         try { Set(MachineVersionStatus.From(await Client().SetChannelAsync(channel).ConfigureAwait(false))); }
-        catch (Exception e) when (e is not OperationCanceledException)
+        catch (Exception e)
         {
             lock (_gate) { ChannelError = $"{UpdateWording.ChannelFailed}: {Reason(e)}"; }
         }

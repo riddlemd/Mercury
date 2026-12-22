@@ -29,6 +29,8 @@ public static class UpdateWording
     public const string ConfirmDescription = "Hermes updates and restarts on this machine. Chats running on it stop until it is back.";
     public const string CancelUpdate = "Cancel update";
     public const string Cancelling = "Cancelling…";
+    public const string TimedOut = "the machine didn't answer in time";
+
     public const string CancelUnavailable = "The update has already started applying and can no longer be cancelled.";
     public const string Restarting = "Hermes restarting to load the update…";
     public const string NoReturn = "Hermes didn’t come back online. The update may not have completed — check the machine.";
