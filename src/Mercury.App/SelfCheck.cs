@@ -967,7 +967,7 @@ internal static class SelfCheck
                       return '';
                     })()
                     """, v => v.Length > 0, 50).ConfigureAwait(false);
-                Check(items == "open-tab,new-window,terminal,rename,pin,unread,copy-id,branch,export,archive,delete",
+                Check(items == "open-tab,new-window,terminal,rename,pin,unread,appearance,copy-id,branch,export,archive,delete",
                     $"a chat's ⋯ opens the chat actions menu ('{items}')");
                 await page.ExecuteJavaScriptAsync("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))").ConfigureAwait(false);
                 var menuGone = await Js("document.querySelector('.chat-actions-menu') ? '' : 'gone'", v => v == "gone", 30).ConfigureAwait(false);
