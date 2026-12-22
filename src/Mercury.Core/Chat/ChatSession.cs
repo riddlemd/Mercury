@@ -611,7 +611,7 @@ public sealed partial class ChatSession
             });
             return added;
         }
-        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException)
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
         {
             Set(() => Error = e.Message);
             return 0;
