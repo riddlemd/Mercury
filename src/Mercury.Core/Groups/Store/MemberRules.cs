@@ -55,7 +55,7 @@ public static partial class MemberRulesFiles
 }
 
 /// <summary>One member's rules as the plugin would serve them: on which machine, for which profile, the text and the details file.</summary>
-public sealed record MemberRulesItem(string MachineId, string Profile, string Rules, string Meta);
+public sealed record MemberRulesItem(string MachineId, string Profile, string Rules, string Meta, bool Ready = true);
 
 public enum RulesFileOutcome { Written, Unchanged, Offline, Removed, Failed }
 
@@ -69,8 +69,9 @@ public sealed record RulesFileResult(string MachineId, string Profile, RulesFile
 public static class MemberRulesSync
 {
     public static async Task<IReadOnlyList<RulesFileResult>> RefreshAsync(string groupId, IReadOnlyList<MemberRulesItem> items, IReadOnlyList<StoreMachine> machines,
-        IEnumerable<string> prune, CancellationToken ct)
+        IEnumerable<string> prune, CancellationToken ct, IReadOnlyList<MemberRulesItem>? keepItems = null)
     {
+        keepItems ??= items;
         var results = new List<RulesFileResult>();
         foreach (var item in items)
         {
@@ -94,7 +95,7 @@ public static class MemberRulesSync
         foreach (var machineId in prune.Distinct())
         {
             if (machines.FirstOrDefault(x => x.Id == machineId) is not { Online: true } m) continue;
-            var keep = items.Where(i => i.MachineId == machineId).Select(i => i.Profile).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var keep = keepItems.Where(i => i.MachineId == machineId).Select(i => i.Profile).ToHashSet(StringComparer.OrdinalIgnoreCase);
             try
             {
                 var home = await m.Files.HomeAsync(ct).ConfigureAwait(false);

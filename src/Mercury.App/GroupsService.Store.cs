@@ -93,7 +93,7 @@ public sealed partial class GroupsService
     /// <summary>Off in a self-check unless a step turns it on: keeping rules files in step writes to the store machines.</summary>
     internal static bool RulesFilesOff { get; set; }
 
-    private readonly Dictionary<string, string> _rulesFileSigs = [];
+    private readonly RulesFilesKeeper _rulesKeeper = new();
     private MercuryPluginService? _plugins;
 
     /// <summary>Follows the plugin gate: a gated machine's members read "no rules: plugin missing", get no rules files, and nothing is sent to them.</summary>
@@ -125,7 +125,9 @@ public sealed partial class GroupsService
         {
             var key = $"{v.Member.Profile}@{v.Member.Machine}";
             var profile = v.ProfileName ?? v.Member.Profile;
-            return new MemberRulesItem(v.HostId!, profile, RulesForMember(state, v.HostId, v.Member.Name, key), MetaFor(state, groupId, profile, key));
+            // Until the machine's home and the agent are known the text would be the generic wording under a guessed file name.
+            var ready = v.ProfileName is not null && Shared.BoardPath(state.Key, v.HostId) is not null;
+            return new MemberRulesItem(v.HostId!, profile, RulesForMember(state, v.HostId, v.Member.Name, key), MetaFor(state, groupId, profile, key), ready);
         }),
     ];
 
@@ -142,32 +144,22 @@ public sealed partial class GroupsService
     }
 
     // Rules files follow every save and sync: written for every reachable member, removed for members gone; a machine reached for the first
-    // time is then read for SOUL.md blocks left from before the plugin (the group view offers to move them). Only a change to what would be
-    // written (or to which machines answer) starts a pass, so a sync tick costs nothing.
+    // time is then read for SOUL.md blocks left from before the plugin (the group view offers to move them). The keeper runs one pass per
+    // group at a time and does nothing when every reachable member's file is already confirmed, so a sync tick costs nothing.
     private void ScheduleRulesFiles()
     {
         if (RulesFilesOff || _shared is null) return;
         var machines = RulesMachines();
-        var online = string.Join(",", machines.Where(m => m.Online).Select(m => m.Id));
         foreach (var state in Groups)
         {
             if (state.Entry.Group is null || Shared.Find(state.Key) is not { } g) continue;
             var items = RulesItems(state, g.Id);
-            var sig = $"{g.Id}|{online}|" + string.Join("\n", items.Select(i => $"{i.MachineId}/{i.Profile}/{i.Rules}/{i.Meta}"));
-            lock (_lock)
-            {
-                if (_rulesFileSigs.TryGetValue(state.Key, out var old) && old == sig) continue;
-                _rulesFileSigs[state.Key] = sig;
-            }
             var prune = g.CopyMachines.Concat(items.Select(i => i.MachineId)).Distinct().ToList();
             var key = state.Key;
-            _ = Task.Run(async () =>
+            _ = _rulesKeeper.RunAsync(key, g.Id, items, machines, prune, async results =>
             {
-                var results = await MemberRulesSync.RefreshAsync(g.Id, items, machines, prune, CancellationToken.None).ConfigureAwait(false);
                 foreach (var r in results.Where(r => r.Outcome is RulesFileOutcome.Written or RulesFileOutcome.Removed or RulesFileOutcome.Failed))
                     PeerLog.Write(machines.FirstOrDefault(m => m.Id == r.MachineId)?.Label ?? r.MachineId, $"rules-file {g.Id} {r.Profile} {r.Outcome}{(r.Note is { } n ? ": " + n : "")}");
-                // A failed pass is tried again on the next change or sync tick.
-                if (results.Any(r => r.Outcome == RulesFileOutcome.Failed)) lock (_lock) _rulesFileSigs.Remove(key);
                 await ScanLeftoversAsync(key).ConfigureAwait(false);
             });
         }
