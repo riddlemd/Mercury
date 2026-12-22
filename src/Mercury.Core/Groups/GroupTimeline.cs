@@ -107,8 +107,9 @@ public static class GroupTimeline
             }
             if (match < 0) { items.Add(arrival); continue; }
             claimed.Add((match, arrival.To[0]));
-            var index = items.IndexOf(sent[match]);
-            if (items[index].Delivered is null) items[index] = items[index] with { Delivered = arrival.Source };
+            // items starts as a copy of sent and arrivals only append, so a send keeps its position; a record lookup
+            // would miss it once a first arrival replaced it (a letter to several members arrives more than once).
+            if (items[match].Delivered is null) items[match] = items[match] with { Delivered = arrival.Source };
         }
         // The person's own sends to all members: the one kind of the person's messages the conversation keeps.
         if (groupName is not null)
