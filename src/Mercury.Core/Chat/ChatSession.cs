@@ -438,7 +438,8 @@ public sealed partial class ChatSession
         }
         catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
         {
-            Set(() => { if (State != ChatLoadState.Ready) State = ChatLoadState.Failed; Error = $"Couldn't attach: {e.Message}"; });
+            // A transcript already on screen is replaced by the next open, never prepended to a second time.
+            Set(() => { if (State != ChatLoadState.Ready) State = ChatLoadState.Failed; else _reattach = true; Error = $"Couldn't attach: {e.Message}"; });
         }
         finally
         {
