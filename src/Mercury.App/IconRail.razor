@@ -8,6 +8,7 @@
     <svg viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4z"/></svg>
   </button>
   <button id="rail-agents" class="rail-button @(Layout.Layout.Section == ShellSection.Agents ? "active" : "")" title="Agents" @onclick="OpenAgents"><svg viewBox="0 0 24 24"><rect x="5" y="7" width="14" height="11" rx="2"/><path d="M12 3v4M9 12h.01M15 12h.01"/></svg></button>
+  <button id="rail-library" class="rail-button @(Layout.Layout.Section == ShellSection.Library ? "active" : "")" title="Library" @onclick="OpenLibrary"><svg viewBox="0 0 24 24"><path d="m16 6 4 14M12 6v14M8 8v12M4 4v16"/></svg></button>
   <button class="rail-button" disabled title="Skills (coming)"><svg viewBox="0 0 24 24"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9z"/></svg></button>
   <button id="rail-schedules" class="rail-button @(Layout.Layout.Section == ShellSection.Schedules ? "active" : "")" title="Scheduled jobs" @onclick="OpenSchedules"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></button>
   <div class="rail-spacer"></div>
@@ -18,6 +19,7 @@
     private string Active(ShellSection s) => Layout.Layout.Section == s && !Layout.Layout.ChatsCollapsed ? "active" : "";
 
     private void OpenSchedules() => Agents.TryLeave(() => Layout.Update(l => l with { Section = ShellSection.Schedules }));
+    private void OpenLibrary() => Agents.TryLeave(() => Layout.Update(l => l with { Section = ShellSection.Library }));
 
     private void OpenAgents() => Layout.Update(l => l with { Section = ShellSection.Agents });
 
@@ -32,7 +34,7 @@
     // instructions asks first (the page's own guard holds the move).
     private void ToggleChats()
     {
-        if (Layout.Layout.Section is ShellSection.Agents or ShellSection.Settings or ShellSection.Schedules)
+        if (Layout.Layout.Section is ShellSection.Agents or ShellSection.Settings or ShellSection.Schedules or ShellSection.Library)
         {
             Agents.TryLeave(() => Layout.Update(l => l with { Section = ShellSection.Chats, ChatsCollapsed = false }));
             return;

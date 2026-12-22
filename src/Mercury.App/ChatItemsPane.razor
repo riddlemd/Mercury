@@ -12,39 +12,7 @@
   <aside class="chat-items-pane" id="chat-items-pane" aria-label="@ChatItemsCopy.Pane">
     @if (_viewing is { } art)
     {
-      var version = Math.Min(_version ?? art.Versions.Count - 1, art.Versions.Count - 1);
-      <button type="button" class="ci-back" @onclick="() => _viewing = null">
-        <svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>@ChatItemsCopy.AllItems
-      </button>
-      <div class="ci-viewer-head">
-        <span class="ci-viewer-title" title="@art.Title">@art.Title</span>
-        <span class="ci-meta">@ChatItemsCopy.Kind(art.Kind)</span>
-        @if (art.Versions.Count > 1)
-        {
-          <span class="ci-versions" role="group" aria-label="Versions">
-            @for (var v = 0; v < art.Versions.Count; v++)
-            {
-              var index = v;
-              <button type="button" class="ci-version @(index == version ? "on" : "")" @onclick="() => _version = index">@ChatItemsCopy.Version(index + 1)</button>
-            }
-          </span>
-        }
-      </div>
-      <div class="ci-viewer">
-        @switch (art.Kind)
-        {
-          case ChatArtifactKind.Html:
-            <iframe class="ci-frame" title="@art.Title" sandbox="@(IsLocal ? "allow-scripts" : "")" referrerpolicy="no-referrer"
-                    srcdoc="@(IsLocal ? art.Versions[version] : Mercury.Core.Preview.PreviewFrame.WithRemoteCsp(art.Versions[version]))"></iframe>
-            break;
-          case ChatArtifactKind.Svg:
-            <img class="ci-svg" alt="@art.Title" src="data:image/svg+xml;base64,@Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(art.Versions[version]))" />
-            break;
-          default:
-            <pre class="ci-code"><code>@art.Versions[version]</code></pre>
-            break;
-        }
-      </div>
+      <ChatArtifactViewer Artifact="art" IsLocal="IsLocal" OnBack="() => _viewing = null" />
     }
     else
     {
@@ -99,7 +67,7 @@
                     {
                       var item = made;
                       <button type="button" class="ci-row" data-kind="artifact" @onclick="() => OpenArtifact(item)">
-                        <span class="ci-icon"><svg viewBox="0 0 24 24">@((MarkupString)ArtifactIcon(item.Kind))</svg></span>
+                        <span class="ci-icon"><svg viewBox="0 0 24 24">@((MarkupString)ChatItemIcons.Artifact(item.Kind))</svg></span>
                         <span class="ci-text"><span class="ci-title">@item.Title</span><span class="ci-meta">@ChatItemsCopy.Kind(item.Kind) · @ChatItemsCopy.Version(item.Versions.Count) · @ChatItemLabels.Time(item.Time)</span></span>
                         <svg class="ci-trailing" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
                       </button>
@@ -118,7 +86,7 @@
                           }
                           else
                           {
-                            <svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>
+                            <svg viewBox="0 0 24 24">@((MarkupString)ChatItemIcons.File)</svg>
                           }
                         </span>
                         <span class="ci-text"><span class="ci-title">@item.Label</span><span class="ci-meta">@ChatItemLabels.TypeTag(item).ToUpperInvariant() · @ChatItemLabels.Time(item.Time)</span></span>
@@ -131,7 +99,7 @@
                     {
                       var item = link;
                       <button type="button" class="ci-row" data-kind="link" title="@item.Value" @onclick="() => OpenLink(item)">
-                        <span class="ci-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></span>
+                        <span class="ci-icon"><svg viewBox="0 0 24 24">@((MarkupString)ChatItemIcons.Link)</svg></span>
                         <span class="ci-text"><span class="ci-title">@ChatItemLabels.SlugTitle(item.Value)</span><span class="ci-meta">@ChatItemLabels.HostPath(item.Value).Split('/')[0] · @ChatItemLabels.Time(item.Time)</span></span>
                         <svg class="ci-trailing" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
                       </button>
@@ -149,7 +117,6 @@
 
 @code {
     private static readonly ChatItemsTab[] s_tabs = [ChatItemsTab.All, ChatItemsTab.Artifacts, ChatItemsTab.Files, ChatItemsTab.Web];
-    private static readonly string s_home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     private const int MaxOlderPages = 200;
     private const long MaxThumbBytes = 8 * 1024 * 1024;
 
@@ -159,7 +126,6 @@
     private ChatItemsSnapshot _snapshot = ChatItemsSnapshot.Empty;
     private ChatItemsTab _tab = ChatItemsTab.All;
     private ChatArtifact? _viewing;
-    private int? _version;
     private bool _loadingOlder;
     private long _signature = -1;
     private readonly Dictionary<string, string> _thumbs = [];
@@ -213,7 +179,6 @@
         _session = session;
         _tab = ChatItemsTab.All;
         _viewing = null;
-        _version = null;
         _snapshot = ChatItemsSnapshot.Empty;
         _signature = -1;
         if (_session is null) return;
@@ -293,14 +258,7 @@
         }
     }
 
-    private string? LocalPath(ChatItem item)
-    {
-        var value = item.Value;
-        if (value.StartsWith("file://", StringComparison.OrdinalIgnoreCase) && Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.IsFile) return uri.LocalPath;
-        if ((value.StartsWith("./", StringComparison.Ordinal) || value.StartsWith("../", StringComparison.Ordinal)) && _session?.Cwd is { Length: > 0 } cwd)
-            return Path.GetFullPath(Path.Join(cwd, value));
-        return new ToolFile(value).Local(s_home);
-    }
+    private string? LocalPath(ChatItem item) => ChatItemFiles.LocalPath(item, _session?.Cwd);
 
     private static async Task<string?> ReadThumb(string local)
     {
@@ -320,13 +278,7 @@
 
     private string? RemoteGateway => IsLocal ? null : _chat is { } id ? Tabs.Find(id)?.Gateway : null;
 
-    // Why a file can't be opened from here, or null: a file on another machine (unless the pane can load it) or gone from this one.
-    private string? FileProblem(ChatItem item)
-    {
-        if (item.Value.StartsWith("data:", StringComparison.Ordinal)) return null;
-        var path = LocalPath(item) ?? item.Value;
-        return PreviewTargets.FileProblem(path, RemoteGateway, s_home, File.Exists);
-    }
+    private string? FileProblem(ChatItem item) => ChatItemFiles.Problem(item, _session?.Cwd, RemoteGateway);
 
     private async Task OpenFile(ChatItem item)
     {
@@ -336,23 +288,9 @@
         if (IsLocal) await Riftway.Shell.OpenPathAsync(path);
     }
 
-    private static async Task OpenLink(ChatItem item)
-    {
-        if (Uri.TryCreate(item.Value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https") await Riftway.Shell.OpenExternalAsync(uri.AbsoluteUri);
-    }
+    private static Task OpenLink(ChatItem item) => ChatItemFiles.OpenLinkAsync(item);
 
-    private void OpenArtifact(ChatArtifact artifact)
-    {
-        _viewing = artifact;
-        _version = null;
-    }
-
-    private static string ArtifactIcon(ChatArtifactKind kind) => kind switch
-    {
-        ChatArtifactKind.Html => "<rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2\"/><path d=\"M3 9h18\"/>",
-        ChatArtifactKind.Svg => "<rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/><circle cx=\"9\" cy=\"9\" r=\"2\"/><path d=\"m21 15-5-5L5 21\"/>",
-        _ => "<path d=\"m8 7-5 5 5 5M16 7l5 5-5 5\"/>",
-    };
+    private void OpenArtifact(ChatArtifact artifact) => _viewing = artifact;
 
     public void Dispose()
     {

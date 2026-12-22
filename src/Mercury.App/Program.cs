@@ -65,6 +65,7 @@ services.AddSingleton(sp => new GatewayPool(sp.GetRequiredService<GatewayService
 // Plan limits (the footer's Anthropic meters) per machine, read from that machine's model catalog.
 services.AddSingleton(sp => new UsageMonitor(gw => sp.GetRequiredService<ChatHub>() is var h && h.IsConnected(gw) ? h.GatewayFor(gw)?.Channel : null));
 services.AddSingleton(new Mercury.Core.Agents.AgentsPageState());
+services.AddSingleton(sp => new LibraryService(sp.GetRequiredService<GatewayPool>()));
 services.AddSingleton(new Mercury.Core.Settings.SettingsPageState());
 // The command palette (⌘K): full-text search over every machine's chats, and the window actions it can run.
 services.AddSingleton(sp => new Mercury.Core.CommandCenter.ContentSearch(

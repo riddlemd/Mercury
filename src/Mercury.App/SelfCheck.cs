@@ -553,6 +553,9 @@ internal static class SelfCheck
                 """).ConfigureAwait(false);
             Check(schedulesPage == "Scheduled jobs|true|true|true|true|true",
                 $"the Scheduled jobs page opens from the rail over the chats, lists this device's section and gives the chats back ('{schedulesPage}')");
+            // The Library: lists what the agents' recent chats made, counts per tab, a search narrows the rows (read only).
+            var libraryPage = await Js(SelfCheckLibrary.Script).ConfigureAwait(false);
+            Check(SelfCheckLibrary.Passed(libraryPage), $"the Library page shows its header and tabs with counts, reading ends, a search narrows the rows and the chats come back ('{libraryPage}')");
             // Settings: the gear opens the page over the chats; a footer switch saves to the layout at once; agent settings
             // are not here, only a pointer to the Agents page (a search for one finds it); Escape clears the search, then
             // closes the page.

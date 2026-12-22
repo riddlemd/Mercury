@@ -1,0 +1,55 @@
+@using Mercury.Core.ChatItems
+
+@* One artifact (a page, graphic or long code) with its versions, as the chat items pane and the Library show it. *@
+<button type="button" class="ci-back" @onclick="OnBack">
+  <svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>@BackLabel
+</button>
+<div class="ci-viewer-head">
+  <span class="ci-viewer-title" title="@Artifact.Title">@Artifact.Title</span>
+  <span class="ci-meta">@ChatItemsCopy.Kind(Artifact.Kind)</span>
+  @if (Artifact.Versions.Count > 1)
+  {
+    <span class="ci-versions" role="group" aria-label="Versions">
+      @for (var v = 0; v < Artifact.Versions.Count; v++)
+      {
+        var index = v;
+        <button type="button" class="ci-version @(index == Shown ? "on" : "")" @onclick="() => _version = index">@ChatItemsCopy.Version(index + 1)</button>
+      }
+    </span>
+  }
+</div>
+<div class="ci-viewer">
+  @switch (Artifact.Kind)
+  {
+    case ChatArtifactKind.Html:
+      <iframe class="ci-frame" title="@Artifact.Title" sandbox="@(IsLocal ? "allow-scripts" : "")" referrerpolicy="no-referrer"
+              srcdoc="@(IsLocal ? Artifact.Versions[Shown] : Mercury.Core.Preview.PreviewFrame.WithRemoteCsp(Artifact.Versions[Shown]))"></iframe>
+      break;
+    case ChatArtifactKind.Svg:
+      <img class="ci-svg" alt="@Artifact.Title" src="data:image/svg+xml;base64,@Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(Artifact.Versions[Shown]))" />
+      break;
+    default:
+      <pre class="ci-code"><code>@Artifact.Versions[Shown]</code></pre>
+      break;
+  }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ChatArtifact Artifact { get; set; } = null!;
+    [Parameter] public bool IsLocal { get; set; } = true;
+    [Parameter] public string BackLabel { get; set; } = ChatItemsCopy.AllItems;
+    [Parameter] public EventCallback OnBack { get; set; }
+
+    private int? _version;
+    private string? _shownId;
+
+    // The newest version shows first; a later version of the same piece keeps the one being read.
+    private int Shown => Math.Min(_version ?? Artifact.Versions.Count - 1, Artifact.Versions.Count - 1);
+
+    protected override void OnParametersSet()
+    {
+        if (_shownId == Artifact.Id) return;
+        _shownId = Artifact.Id;
+        _version = null;
+    }
+}

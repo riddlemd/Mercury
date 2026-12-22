@@ -152,6 +152,30 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
         return all;
     }
 
+    /// <summary>The agent's newest chats that hold messages, as the Library lists them (at most <paramref name="limit"/>, which the route caps at 100).</summary>
+    public async Task<IReadOnlyList<Library.LibrarySession>> RecentChatsAsync(string profile, int limit, CancellationToken ct = default) =>
+        Library.LibrarySessions.Parse((await http.GetAsync($"/api/sessions?limit={limit}&offset=0&min_messages=1&archived=exclude&order=recent&{Q(profile)}",
+            await HomeAsync(profile, ct).ConfigureAwait(false), ct: ct).ConfigureAwait(false)).Body);
+
+    /// <summary>Pages of stored rows read per chat at most (500 rows each): a chat longer than this is read up to its first 10,000 rows.</summary>
+    public const int MaxMessagePages = 20;
+
+    /// <summary>One chat's stored messages, oldest first, compacted rows included (<c>GET /api/sessions/{id}/messages</c>), read a page at a time.</summary>
+    public async Task<IReadOnlyList<Chat.ChatMessage>> ChatMessagesAsync(string profile, string sessionId, CancellationToken ct = default)
+    {
+        const int page = 500;
+        var home = await HomeAsync(profile, ct).ConfigureAwait(false);
+        var rows = new List<JsonNode?>();
+        for (var number = 0; number < MaxMessagePages; number++)
+        {
+            var body = (await http.GetAsync($"/api/sessions/{P(sessionId)}/messages?limit={page}&offset={number * page}&order=oldest&include_compacted=true&{Q(profile)}", home, ct: ct).ConfigureAwait(false)).Body;
+            var got = body?["messages"] as JsonArray ?? [];
+            rows.AddRange(got);
+            if (got.Count < page) break;
+        }
+        return Library.RestTranscript.Build(rows);
+    }
+
     public async Task<IReadOnlyList<EnvKey>> EnvKeysAsync(string profile, CancellationToken ct = default) =>
         AgentParse.EnvKeys((await http.GetAsync($"/api/env?{Q(profile)}", Home(profile), ct: ct).ConfigureAwait(false)).Body);
 

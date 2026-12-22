@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Mercury.Core.Shell;
 
-public enum ShellSection { Chats, Agents, Skills, Schedules, Settings }
+public enum ShellSection { Chats, Agents, Skills, Schedules, Settings, Library }
 
 /// <summary>The window's layout choices that survive a restart.</summary>
 public sealed record ShellLayout

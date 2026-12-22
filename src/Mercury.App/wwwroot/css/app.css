@@ -1824,3 +1824,29 @@ span.group-repo { color: var(--muted-foreground); }
 .schedule-error { grid-column: 1 / -1; margin: 0; }
 .agents-dialog textarea#sched-prompt { resize: vertical; }
 .schedules-page .agents-header .spacer { flex: 1; }
+
+/* ---- Library page: every artifact, file and link from the agents' recent chats ---- */
+.library-page .agents-header .spacer { flex: 1; }
+.library-page .agents-header .btn svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; vertical-align: -2px; }
+.library-controls { display: flex; align-items: center; gap: 10px; flex: none; padding: 0 32px; border-bottom: 1px solid var(--border); }
+.library-tabs { flex: 0 1 auto; min-width: 0; }
+.library-agent { max-width: 200px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--input); color: var(--foreground); font: inherit; font-size: 13px; outline: none; }
+.library-agent:focus { border-color: var(--ring); }
+.library-search { flex: 0 1 280px; margin-left: 0; }
+.library-body { display: flex; flex-direction: column; gap: 8px; }
+.library-note { margin: 0; font-size: 12.5px; }
+.library-list { max-width: 980px; }
+.lib-row { display: flex; align-items: center; gap: 6px; }
+.lib-row:hover { background: var(--muted); border-radius: 7px; }
+.lib-open { flex: 1; min-width: 0; }
+.lib-open:hover:not(:disabled) { background: transparent; }
+.lib-meta { display: flex; align-items: center; gap: 5px; }
+.lib-orb { margin-left: 4px; }
+.lib-agent { flex: none; }
+.lib-time { flex: none; font-size: 11.5px; color: var(--muted-foreground); }
+.lib-chat { flex: none; padding: 0 8px; font-size: 12px; opacity: 0; }
+.lib-row:hover .lib-chat, .lib-chat:focus-visible { opacity: 1; }
+.lib-more { align-self: flex-start; }
+.library-viewer { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.library-empty { margin-top: 48px; }
+@media (max-width: 700px) { .library-controls { flex-wrap: wrap; padding: 0 16px; } }
