@@ -77,6 +77,15 @@ public sealed record ShellLayout
         CollapsedModelVendors = CollapsedModelVendors.Contains(slug) ? CollapsedModelVendors.Remove(slug) : CollapsedModelVendors.Add(slug),
     };
 
+    /// <summary>Folded sections of the Scheduled jobs page: <c>m:&lt;machine&gt;</c> for a machine, <c>a:&lt;machine&gt;/&lt;agent&gt;</c> for an agent.</summary>
+    public System.Collections.Immutable.ImmutableHashSet<string> CollapsedScheduleSections { get; init; } =
+        System.Collections.Immutable.ImmutableHashSet<string>.Empty;
+
+    public ShellLayout ToggleScheduleSection(string key) => this with
+    {
+        CollapsedScheduleSections = CollapsedScheduleSections.Contains(key) ? CollapsedScheduleSections.Remove(key) : CollapsedScheduleSections.Add(key),
+    };
+
     /// <summary>The person's collaboration-group defaults (Settings › Collab Groups).</summary>
     public Groups.CollabDefaults Collab { get; init; } = new();
 

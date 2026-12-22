@@ -163,7 +163,7 @@ public static class AgentParse
         var rows = body as JsonArray ?? body?["jobs"] as JsonArray ?? [];
         return [.. rows.OfType<JsonObject>().Where(j => Str(j, "id") is { Length: > 0 })
             .Select(j => new RoutineRow(Str(j, "id")!, Str(j, "name") ?? Str(j, "id")!,
-                Str(j, "schedule_display") ?? Str(j, "schedule") ?? j["schedule"]?["display"]?.ToString() ?? "",
+                IntervalText(j) ?? Str(j, "schedule_display") ?? Str(j, "schedule") ?? j["schedule"]?["display"]?.ToString() ?? "",
                 j["enabled"] is null || Bool(j, "enabled"), Str(j, "state") ?? "scheduled", Str(j, "last_status"), Str(j, "last_error"),
                 Time(j["next_run_at"]), Time(j["last_run_at"]), Str(j, "prompt") ?? "",
                 Bool(j, "no_agent"), Str(j, "script"), Str(j, "deliver") is { Length: > 0 } d ? d : "local", ScheduleText(j)))];
@@ -177,10 +177,18 @@ public static class AgentParse
         return Str(s, "kind") switch
         {
             "cron" when Str(s, "expr") is { Length: > 0 } expr => expr,
-            "interval" when JsonNumber.Long(s["minutes"]) is > 0 and var mins => $"every {mins}m",
+            "interval" when IntervalText(j) is { } every => every,
             "once" when Str(s, "run_at") is { Length: > 0 } at => at,
             _ => Str(s, "display"),
         };
+    }
+
+    // Hermes keeps intervals in minutes and words them that way ("every 1440m"); minutes are its smallest unit, so the
+    // largest whole unit reads best and still parses back to the same interval.
+    private static string? IntervalText(JsonObject j)
+    {
+        if (j["schedule"] is not JsonObject s || Str(s, "kind") != "interval" || JsonNumber.Long(s["minutes"]) is not { } mins || mins <= 0) return null;
+        return mins % 1440 == 0 ? $"every {mins / 1440}d" : mins % 60 == 0 ? $"every {mins / 60}h" : $"every {mins}m";
     }
 
     public static IReadOnlyList<DeliveryTarget> DeliveryTargets(JsonNode? body) =>
