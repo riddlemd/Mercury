@@ -373,11 +373,18 @@
         _busy = true;
         _problem = null;
         Repaint();
-        var problem = await rewind();
-        _busy = false;
-        _problem = problem;
-        if (problem is null && closeEditor) _editing = false;
-        Repaint();
+        try
+        {
+            var problem = await rewind();
+            _problem = problem;
+            if (problem is null && closeEditor) _editing = false;
+        }
+        finally
+        {
+            // An escaped exception must not leave the spinner on.
+            _busy = false;
+            Repaint();
+        }
     }
 
     // The reference client's "Branch in new chat": the copy opens in its own tab and takes focus; this chat stays.

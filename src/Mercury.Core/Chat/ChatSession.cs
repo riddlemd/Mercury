@@ -1117,8 +1117,9 @@ public sealed partial class ChatSession
                 ["session_id"] = RuntimeId, ["execution_generation"] = ExecutionGeneration,
             })).ConfigureAwait(false);
         }
-        catch (GatewayRpcException e)
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
         {
+            // Every caller fires and forgets, and edit/retry/"/stop" call it first: a drop must not escape.
             Set(() => Error = $"Couldn't stop: {e.Message}");
         }
     }
