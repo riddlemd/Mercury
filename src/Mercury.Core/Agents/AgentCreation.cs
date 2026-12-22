@@ -77,7 +77,13 @@ public sealed class AgentCreation(string gateway, string machine, string name, s
             return;
         }
         Set("Refreshing agents…", null);
-        await Refresh(refresh).ConfigureAwait(false);
+        try { await Refresh(refresh).ConfigureAwait(false); }
+        catch (Exception)
+        {
+            // The agent exists, so the run ends Done; the failure still goes to the caller (an add-member run fails on it).
+            Finish(CreationState.Done, $"“{Name}” was created, but the agent list didn't refresh. Reopen the page to see it.");
+            throw;
+        }
         Finish(CreationState.Done, null);
     }
 

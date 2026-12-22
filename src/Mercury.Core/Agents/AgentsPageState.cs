@@ -130,7 +130,9 @@ public sealed class AgentsPageState
 
     private async Task Run(AgentCreation creation, AgentsClient agents, Func<Task> refresh)
     {
-        await creation.RunAsync(agents, refresh).ConfigureAwait(false);
+        // A refresh that broke after the create succeeded leaves it Done; nobody awaits this task, so it must not escape.
+        try { await creation.RunAsync(agents, refresh).ConfigureAwait(false); }
+        catch (Exception) when (creation.State == CreationState.Done) { }
         if (creation.State == CreationState.Done)
         {
             lock (_creations) _creations.Remove(creation);
