@@ -69,6 +69,13 @@ public sealed class AgentCreation(string gateway, string machine, string name, s
             await Refresh(refresh).ConfigureAwait(false);
             return;
         }
+        catch (Exception e)
+        {
+            // Anything else (an unreadable answer, a cancellation we didn't ask for) still ends the run, so the name can be tried again.
+            Finish(CreationState.Failed, e is OperationCanceledException ? $"{Machine} didn't answer in time. “{Name}” may still appear in the list." : $"Failed to create agent: {e.Message}");
+            await Refresh(refresh).ConfigureAwait(false);
+            return;
+        }
         Set("Refreshing agents…", null);
         await Refresh(refresh).ConfigureAwait(false);
         Finish(CreationState.Done, null);
