@@ -72,13 +72,20 @@ public static partial class GroupFileEditor
     private static bool HasFileModeParts(string text)
     {
         var lines = text.Replace("\r\n", "\n").Split('\n');
-        var board = Array.FindIndex(lines, l => Regex.IsMatch(l, @"^##\s+Board\s*$"));
-        if (board < 0) return false;
+        // The same heading and fence rules as the editor's own Board lookup, so both agree on where the section starts.
+        var board = -1;
         var fenced = false;
+        for (var i = 0; i < lines.Length && board < 0; i++)
+        {
+            if (Doc.IsFence(lines[i])) { fenced = !fenced; continue; }
+            if (!fenced && Doc.BoardHeading().IsMatch(lines[i])) board = i;
+        }
+        if (board < 0) return false;
+        fenced = false;
         var inOld = false;
         for (var i = board + 1; i < lines.Length; i++)
         {
-            if (lines[i].TrimStart().StartsWith("```", StringComparison.Ordinal)) { fenced = !fenced; continue; }
+            if (Doc.IsFence(lines[i])) { fenced = !fenced; continue; }
             if (fenced) continue;
             if (Regex.IsMatch(lines[i], @"^##\s+Hand-offs\s*$", RegexOptions.IgnoreCase)) return true;
             if (lines[i].TrimEnd() == BoardModeText.OldNotesHeading) { inOld = true; continue; }
@@ -140,7 +147,7 @@ public static partial class GroupFileEditor
             return taskBoard ? ToTaskBoard(board, to, end, track) : ToFile(board, to, members, track);
         }
 
-        private static bool IsFence(string content) => content.TrimStart().StartsWith("```", StringComparison.Ordinal) || content.TrimStart().StartsWith("~~~", StringComparison.Ordinal);
+        internal static bool IsFence(string content) => content.TrimStart().StartsWith("```", StringComparison.Ordinal) || content.TrimStart().StartsWith("~~~", StringComparison.Ordinal);
 
         // The line of the first heading matching the pattern from a line on (outside code fences), or -1; and where its section ends.
         private int FindHeading(string pattern, int from)

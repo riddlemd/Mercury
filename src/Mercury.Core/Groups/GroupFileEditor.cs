@@ -451,7 +451,7 @@ public static partial class GroupFileEditor
         private static partial Regex MembersEmpty();
 
         [GeneratedRegex(@"^##\s+Board\s*$", RegexOptions.IgnoreCase)]
-        private static partial Regex BoardHeading();
+        internal static partial Regex BoardHeading();
 
         [GeneratedRegex(@"^#{1,2}\s")]
         private static partial Regex Heading();
