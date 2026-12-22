@@ -44,6 +44,50 @@ public class ModelPickerTests
     }
 
     [Fact]
+    public void Given_a_collapsed_vendor_When_the_menu_is_built_without_a_search_Then_only_that_vendor_is_folded_and_counts_its_models()
+    {
+        // Given
+        var catalog = ModelCatalog.Parse(J(Options));
+
+        // When
+        var menu = catalog.Menu("", new HashSet<string> { "gpubox" });
+
+        // Then
+        Assert.Equal([("anthropic", true, 2), ("gpubox", false, 2)], menu.Select(g => (g.Provider.Slug, g.Open, g.Provider.Models.Count)));
+    }
+
+    [Fact]
+    public void Given_a_collapsed_vendor_When_searching_Then_its_matches_show_anyway()
+    {
+        // Given
+        var catalog = ModelCatalog.Parse(J(Options));
+
+        // When
+        var menu = catalog.Menu("qwen", new HashSet<string> { "gpubox" });
+
+        // Then
+        Assert.Equal([("gpubox", true)], menu.Select(g => (g.Provider.Slug, g.Open)));
+    }
+
+    [Fact]
+    public void Given_the_first_vendor_is_collapsed_When_enter_picks_Then_it_takes_the_first_model_that_shows()
+    {
+        // Given
+        var catalog = ModelCatalog.Parse(J(Options));
+        var anthropicFolded = new HashSet<string> { "anthropic" };
+
+        // When
+        var folded = catalog.FirstShown("", anthropicFolded);
+        var searched = catalog.FirstShown("opus", anthropicFolded);
+        var allFolded = catalog.FirstShown("", new HashSet<string> { "anthropic", "gpubox" });
+
+        // Then
+        Assert.Equal("qwen3.8-27b", folded?.Id);
+        Assert.Equal("claude-opus-5-5", searched?.Id);
+        Assert.Null(allFolded);
+    }
+
+    [Fact]
     public void Given_a_search_When_filtered_Then_models_match_by_name_or_id_and_empty_providers_drop()
     {
         // Given

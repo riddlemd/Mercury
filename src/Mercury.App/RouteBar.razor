@@ -1,4 +1,5 @@
 @implements IDisposable
+@inject ShellLayoutStore Layout
 
 @* This chat's model and effort, under the composer's text. Both act on this chat only. *@
 <div class="route-bar">
@@ -19,9 +20,16 @@
         }
         else
         {
-          @foreach (var provider in _catalog.Filter(_filter))
+          @foreach (var group in _catalog.Menu(_filter, Layout.Layout.CollapsedModelVendors))
           {
-            <span class="route-group">@provider.Name</span>
+            var provider = group.Provider;
+            <button type="button" class="route-group @(group.Open ? "open" : "")" data-vendor="@provider.Slug" aria-expanded="@(group.Open ? "true" : "false")"
+                    title="@(group.Open ? "Fold" : "Unfold")" @onclick="() => Layout.Update(l => l.ToggleModelVendor(provider.Slug))">
+              <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              <span>@provider.Name</span>
+              <span class="count">@provider.Models.Count</span>
+            </button>
+            @if (!group.Open) { continue; }
             @foreach (var model in provider.Models)
             {
               var current = model.Id == Session?.Model && (Session?.Provider is null || model.Provider == Session.Provider);
@@ -132,7 +140,7 @@
     {
         if (e.Key == "Escape") _open = Menu.None;
         // Enter takes the first match, so a typed name and Enter is a switch.
-        else if (e.Key == "Enter" && _catalog?.Filter(_filter).FirstOrDefault()?.Models.FirstOrDefault() is { } first) PickModel(first);
+        else if (e.Key == "Enter" && _catalog?.FirstShown(_filter, Layout.Layout.CollapsedModelVendors) is { } first) PickModel(first);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)

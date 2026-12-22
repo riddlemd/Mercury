@@ -21,6 +21,30 @@ public class ShellLayoutDeviceTests
     }
 
     [Fact]
+    public void Given_a_model_vendor_folded_in_the_picker_When_the_app_restarts_Then_it_is_still_folded_and_unfolds_on_a_second_toggle()
+    {
+        // Given
+        var path = Path.Combine(Path.GetTempPath(), $"mercury-layout-{Guid.NewGuid():N}.json");
+        try
+        {
+            new ShellLayoutStore(path).Update(l => l.ToggleModelVendor("anthropic"));
+
+            // When
+            var reloaded = new ShellLayoutStore(path);
+            var unfolded = reloaded.Layout.ToggleModelVendor("anthropic");
+
+            // Then
+            Assert.Equal(["anthropic"], reloaded.Layout.CollapsedModelVendors);
+            Assert.False(reloaded.Layout.IsDeviceCollapsed("anthropic"));
+            Assert.Empty(unfolded.CollapsedModelVendors);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void Given_two_device_groups_When_one_is_minimized_Then_the_other_stays_open()
     {
         // Given / When

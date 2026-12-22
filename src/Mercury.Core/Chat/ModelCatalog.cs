@@ -30,6 +30,9 @@ public sealed record ModelConfirmation(ModelChoice Model, string Title, string M
 /// <summary>A provider's models, as <c>model.options</c> lists them.</summary>
 public sealed record ProviderModels(string Slug, string Name, IReadOnlyList<ModelChoice> Models);
 
+/// <summary>One vendor in the model picker; a closed one shows its header and model count only.</summary>
+public sealed record ModelMenuGroup(ProviderModels Provider, bool Open);
+
 /// <summary>What a chat can switch to: the gateway's <c>model.options</c> for the session, the current pick first.</summary>
 public sealed record ModelCatalog(IReadOnlyList<ProviderModels> Providers, string? CurrentProvider, string? CurrentModel)
 {
@@ -68,6 +71,18 @@ public sealed record ModelCatalog(IReadOnlyList<ProviderModels> Providers, strin
 
     public ModelChoice? Find(string? provider, string? model) =>
         Providers.SelectMany(p => p.Models).FirstOrDefault(m => m.Id == model && (provider is null || m.Provider == provider));
+
+    /// <summary>The picker's groups for a search: a folded vendor shows only its header, unless a search is typed.</summary>
+    public IReadOnlyList<ModelMenuGroup> Menu(string? filter, IReadOnlySet<string> collapsed)
+    {
+        // A typed search shows every match: hiding a hit inside a folded vendor would read as "no such model".
+        var searching = !string.IsNullOrWhiteSpace(filter);
+        return [.. Filter(filter).Select(p => new ModelMenuGroup(p, searching || !collapsed.Contains(p.Slug)))];
+    }
+
+    /// <summary>The model Enter takes: the first one the menu shows, skipping folded vendors.</summary>
+    public ModelChoice? FirstShown(string? filter, IReadOnlySet<string> collapsed) =>
+        Menu(filter, collapsed).Where(g => g.Open).SelectMany(g => g.Provider.Models).FirstOrDefault();
 
     /// <summary>Models whose name or id contains <paramref name="text"/> (any case); everything for blank text.</summary>
     public IReadOnlyList<ProviderModels> Filter(string? text)

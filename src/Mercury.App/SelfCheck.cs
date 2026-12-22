@@ -793,6 +793,22 @@ internal static class SelfCheck
                     await File.WriteAllBytesAsync(Path.Combine(menuDir, "model-menu.png"), shot.ToPng(2.0)).ConfigureAwait(false);
                 }
                 Check(listed != "0" && routeShown.Length > 0, $"the model picker shows the chat's model ('{routeShown}') and lists {listed} models");
+                var fold = (await page.ExecuteJavaScriptAsync($$"""
+                    (async () => {
+                      const menu = document.querySelector('{{pane}} .route-menu.models');
+                      const head = menu?.querySelector('.route-group[data-vendor="anthropic"]');
+                      if (!head) return 'no anthropic header';
+                      const rows = () => menu.querySelectorAll('[data-model="claude-sonnet-5-5"]').length;
+                      const before = rows();
+                      head.click();
+                      await new Promise(r => setTimeout(r, 200));
+                      const folded = rows() + ':' + menu.querySelector('.route-group[data-vendor="anthropic"]').getAttribute('aria-expanded');
+                      menu.querySelector('.route-group[data-vendor="anthropic"]').click();
+                      await new Promise(r => setTimeout(r, 200));
+                      return before + '|' + folded + '|' + rows();
+                    })()
+                    """).ConfigureAwait(false))?.ToString() ?? "";
+                Check(fold == "1|0:false|1", $"a vendor header in the model picker folds its models and unfolds them ('{fold}')");
                 await page.ExecuteJavaScriptAsync($"document.querySelector('{pane} .route-menu.models [data-model=\"claude-sonnet-5-5\"]')?.click()").ConfigureAwait(false);
                 var liveSession = hub.Get(liveTab);
                 var switched = await PollStore(() => liveSession?.Model == "claude-sonnet-5-5" && liveSession.Error is null).ConfigureAwait(false);

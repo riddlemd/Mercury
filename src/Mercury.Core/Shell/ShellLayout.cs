@@ -68,6 +68,15 @@ public sealed record ShellLayout
         CollapsedDevices = CollapsedDevices.Contains(device) ? CollapsedDevices.Remove(device) : CollapsedDevices.Add(device),
     };
 
+    /// <summary>Model vendors (provider slugs) the user folded in the composer's model picker.</summary>
+    public System.Collections.Immutable.ImmutableHashSet<string> CollapsedModelVendors { get; init; } =
+        System.Collections.Immutable.ImmutableHashSet<string>.Empty;
+
+    public ShellLayout ToggleModelVendor(string slug) => this with
+    {
+        CollapsedModelVendors = CollapsedModelVendors.Contains(slug) ? CollapsedModelVendors.Remove(slug) : CollapsedModelVendors.Add(slug),
+    };
+
     /// <summary>The person's collaboration-group defaults (Settings › Collab Groups).</summary>
     public Groups.CollabDefaults Collab { get; init; } = new();
 
