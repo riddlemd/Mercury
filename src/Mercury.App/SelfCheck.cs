@@ -610,7 +610,8 @@ internal static class SelfCheck
                   document.querySelector('.settings-area-btn[data-area="machines"]').click();
                   const row = await wait(() => { const r = document.querySelector('.mver[data-machine-version="local"]'); return r && !['idle', 'checking'].includes(r.dataset.state) ? r : null; }, 20000);
                   const out = row ? [row.dataset.state, row.querySelector('.mver-line')?.textContent ?? '', row.querySelector('.mver-note')?.textContent ?? ''].join('~') : 'no answer';
-                  const dot = document.querySelector('.device-header[data-device="local"] .update-dot') ? 'dot' : 'nodot';
+                  const mark = document.querySelector('.device-header[data-device="local"] .update-mark')
+                  const dot = !mark ? 'nodot' : mark.classList.contains('available') && mark.querySelector('svg') && getComputedStyle(mark).animationName === 'none' ? 'dot' : 'bad-mark';
                   document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
                   await wait(() => !document.querySelector('.settings-page'), 3000);
                   return out + '|' + dot;
@@ -620,7 +621,7 @@ internal static class SelfCheck
             var mvParts = mv[0].Split('~');
             Check(mv.Length == 2 && mvParts.Length == 3 && mvParts[0] is "uptodate" or "available" or "manual" && System.Text.RegularExpressions.Regex.IsMatch(mvParts[1], @"^v\d+\.\d+\.\d+")
                 && (mvParts[0] == "available") == (mv[1] == "dot"),
-                $"Settings > Machines shows this device's real Hermes version and update state, and the machine header's dot follows it ('{machineVersion}')");
+                $"Settings > Machines shows this device's real Hermes version and update state, and the machine header's update arrow follows it ('{machineVersion}')");
             // The machine menu (⋯ or right-click on a header): This device lists its rows, and the update row is there exactly when
             // the check says an update is waiting. Nothing is run but "Machine settings", which only opens Settings > Machines at
             // that machine; Update/Cancel/Reconnect are never clicked.
@@ -629,7 +630,7 @@ internal static class SelfCheck
                   const wait = (f, ms) => new Promise(res => { const s = performance.now(); const t = () => { const v = f(); if (v || performance.now() - s > ms) res(v); else setTimeout(t, 50); }; t(); });
                   const header = document.querySelector('.device-header[data-device="local"]');
                   if (!header) return 'no header';
-                  const waiting = !!header.querySelector('.update-dot.available');
+                  const waiting = !!header.querySelector('.update-mark.available');
                   header.querySelector('.row-actions').click();
                   const menu = await wait(() => document.querySelector('.machine-actions-menu'), 3000);
                   if (!menu) return 'no menu';

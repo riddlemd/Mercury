@@ -43,7 +43,17 @@
         @{ var update = Pool.Updates.Find(host.Id); var dot = update is null ? null : DotOf(update); }
         @if (dot is { } d)
         {
-          <span class="update-dot @d.Class" data-update-dot="@host.Id" title="@d.Tooltip" role="img" aria-label="@d.Tooltip"></span>
+          @* An arrow, not a dot: a dot here read as a collab member's "working" dot. *@
+          <span class="update-mark @d.Class" data-update-dot="@host.Id" title="@d.Tooltip" role="img" aria-label="@d.Tooltip">
+            @if (d.Class == "updating")
+            {
+              <span class="update-spin"></span>
+            }
+            else
+            {
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 16V8m-4 4 4-4 4 4" /></svg>
+            }
+          </span>
         }
         @* The state text and the ⋯ share one slot: the ⋯ takes its place while the header is hovered, focused or its menu is open. *@
         <span class="row-end device-end">
@@ -142,7 +152,7 @@
         host.IsLocal ? state.Profile.Name : $"{host.Id}/{state.Profile.Name}";
 
     // The header's state class and its reason: connecting, offline (with why), or nothing once the list is in.
-    // The dot on a machine's name: an update waiting, Hermes there too old for something Mercury relies on, or an update running.
+    // The mark on a machine's name: an update waiting, Hermes there too old for something Mercury relies on, or an update running.
     private static (string Class, string Tooltip)? DotOf(MachineUpdate update) =>
         update.Busy ? ("updating", "Updating Hermes…")
         : update.Version.Tooltip(update.Label) is { } tip ? (update.Version.State == VersionState.TooOld ? "too-old" : "available", tip)
