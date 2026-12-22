@@ -291,6 +291,8 @@ public static partial class GroupFileEditor
             if (insertAt < 0)
                 for (var i = Open + 1; i < Close && insertAt < 0; i++)
                     if (Indent(Lines[i]) == 0 && Regex.IsMatch(Content(Lines[i]), @"^members\s*:", RegexOptions.IgnoreCase)) insertAt = i;
+            // The parser also reads an indented root, which has no column-0 members: line to anchor on.
+            if (insertAt < 0) throw new GroupEditException("The group file's front matter has no top-level members: line; edit it by hand.");
             Lines.InsertRange(insertAt, [$"{key}:{Eol}", .. lines.Select(l => l + Eol)]);
         }
     }
