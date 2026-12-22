@@ -194,7 +194,7 @@ else
         if (State is not { } state) return;
         if (state.Entry.Group is not null) Connections.Observe(state);
         // A tab on screen has its news read, whether or not the panel is.
-        if (Tabs.ActiveId == TabId) Groups.Watch.IsUnread(state.Key, state.Newest, viewing: true);
+        if (Tabs.ActiveId == TabId) Groups.Watch.IsUnread(state.Key, state.Newest, viewing: true, state.Read);
         // New conversation: the pane follows to the newest end when the person was at the end (or the tab just opened).
         var shown = Tabs.ActiveId == TabId;
         if (!_settings && (!ReferenceEquals(_shownTimeline, state.Timeline) || (shown && !_wasShown)))

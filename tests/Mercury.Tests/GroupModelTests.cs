@@ -377,6 +377,69 @@ public class GroupWatchTests
     }
 
     [Fact]
+    public void Given_a_group_first_seen_with_one_member_read_When_a_late_member_brings_its_copy_of_an_old_exchange_Then_it_stays_read()
+    {
+        // Given
+        var watch = new GroupWatch();
+        watch.IsUnread("studio", T0, viewing: false, read: new HashSet<string> { "coder" });
+
+        // When
+        var late = watch.IsUnread("studio", T0.AddSeconds(4), viewing: false, read: new HashSet<string> { "coder", "tester" });
+
+        // Then
+        Assert.False(late);
+        Assert.False(watch.IsUnread("studio", T0.AddSeconds(4), viewing: false, read: new HashSet<string> { "coder", "tester" }));
+        Assert.True(watch.IsUnread("studio", T0.AddMinutes(1), viewing: false, read: new HashSet<string> { "coder", "tester" }));
+    }
+
+    [Fact]
+    public void Given_a_member_that_went_offline_and_came_back_When_its_old_copy_returns_Then_it_stays_read()
+    {
+        // Given
+        var watch = new GroupWatch();
+        var both = new HashSet<string> { "coder", "tester" };
+        watch.IsUnread("studio", T0.AddSeconds(4), viewing: false, read: both);
+        watch.IsUnread("studio", T0, viewing: false, read: new HashSet<string> { "coder" });
+
+        // When
+        var back = watch.IsUnread("studio", T0.AddSeconds(4), viewing: false, read: both);
+
+        // Then
+        Assert.False(back);
+    }
+
+    [Fact]
+    public void Given_a_new_member_read_alongside_a_shorter_read_When_checked_again_Then_the_mark_never_moves_back()
+    {
+        // Given
+        var watch = new GroupWatch();
+        watch.IsUnread("studio", T0.AddSeconds(4), viewing: false, read: new HashSet<string> { "coder" });
+        watch.IsUnread("studio", T0, viewing: false, read: new HashSet<string> { "coder", "tester" });
+
+        // When
+        var between = watch.IsUnread("studio", T0.AddSeconds(2), viewing: false, read: new HashSet<string> { "coder", "tester" });
+
+        // Then
+        Assert.False(between);
+    }
+
+    [Fact]
+    public void Given_a_group_read_while_on_screen_When_a_newer_exchange_arrives_after_Then_it_is_unread()
+    {
+        // Given
+        var watch = new GroupWatch();
+        var both = new HashSet<string> { "coder", "tester" };
+        watch.IsUnread("studio", T0, viewing: false, read: both);
+        watch.IsUnread("studio", T0, viewing: true);
+
+        // When
+        var later = watch.IsUnread("studio", T0.AddMinutes(1), viewing: false, read: both);
+
+        // Then
+        Assert.True(later);
+    }
+
+    [Fact]
     public void Given_a_group_with_no_exchange_When_checked_Then_it_is_never_unread()
     {
         Assert.False(new GroupWatch().IsUnread("studio", null, false));

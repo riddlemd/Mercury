@@ -17,7 +17,7 @@ public sealed record GroupRequest(string Section, bool AddMember = false, bool L
 public sealed record BroadcastResult(string? Refusal, BroadcastRecord? Record);
 
 /// <summary>A group as the panel and the group view draw it.</summary>
-public sealed record GroupState(GroupEntry Entry, IReadOnlyList<MemberView> Members, IReadOnlyList<TimelineItem> Timeline, bool Loading, string? Problem, DateTimeOffset? Newest)
+public sealed record GroupState(GroupEntry Entry, IReadOnlyList<MemberView> Members, IReadOnlyList<TimelineItem> Timeline, bool Loading, string? Problem, DateTimeOffset? Newest, IReadOnlySet<string>? Read = null)
 {
     public string Key => Entry.Key;
 }
@@ -45,7 +45,7 @@ public sealed partial class GroupsService : IDisposable
     private readonly Lock _lock = new();
     private readonly Dictionary<string, string> _signatures = [];
     private readonly Dictionary<string, CancellationTokenSource> _pending = [];
-    private readonly Dictionary<string, (IReadOnlyList<TimelineItem> Items, string? Problem, DateTimeOffset? Newest)> _loaded = [];
+    private readonly Dictionary<string, (IReadOnlyList<TimelineItem> Items, string? Problem, DateTimeOffset? Newest, IReadOnlySet<string> Read)> _loaded = [];
     private readonly HashSet<string> _loading = [];
     private readonly Dictionary<string, IReadOnlyList<IReadOnlyList<ChatMessage>?>> _transcripts = [];
     private readonly Dictionary<string, List<BroadcastRecord>> _broadcasts = [];
@@ -126,8 +126,8 @@ public sealed partial class GroupsService : IDisposable
                 var signature = string.Join('|', views.Select(v => $"{v.HostId}/{v.ProfileName}/{v.BotChat?.OpenId}/{v.BotChat?.LastActive.ToUnixTimeMilliseconds()}/{v.BotChat?.MessageCount}"));
                 if (entry.Group is not null && (!_signatures.TryGetValue(entry.Key, out var old) || old != signature)) reload.Add(entry.Key);
                 _signatures[entry.Key] = signature;
-                var (items, problem, newest) = _loaded.TryGetValue(entry.Key, out var done) ? done : ([], null, null);
-                next.Add(new GroupState(entry, views, items, _loading.Contains(entry.Key), problem, newest));
+                var (items, problem, newest, read) = _loaded.TryGetValue(entry.Key, out var done) ? done : ([], null, null, new HashSet<string>());
+                next.Add(new GroupState(entry, views, items, _loading.Contains(entry.Key), problem, newest, read));
             }
             foreach (var gone in _signatures.Keys.Except(next.Select(g => g.Key)).ToList()) { _signatures.Remove(gone); _loaded.Remove(gone); _transcripts.Remove(gone); _broadcasts.Remove(gone); }
             changed = _groups.Count != next.Count || _groups.Zip(next).Any(p => !SameState(p.First, p.Second));
@@ -182,7 +182,8 @@ public sealed partial class GroupsService : IDisposable
             IReadOnlyList<IReadOnlyList<ChatMessage>?> messages = [.. transcripts.Select(t => t.Messages)];
             var items = BuildTimeline(key, group, state.Members, messages);
             var problem = transcripts.Select(t => t.Problem).FirstOrDefault(p => p is not null);
-            lock (_lock) { _transcripts[key] = messages; _loaded[key] = (items, problem, items.Select(i => i.At).Max()); _lastRead[key] = DateTimeOffset.UtcNow; }
+            var read = ReadMembers(group, messages);
+            lock (_lock) { _transcripts[key] = messages; _loaded[key] = (items, problem, items.Select(i => i.At).Max(), read); _lastRead[key] = DateTimeOffset.UtcNow; }
         }
         finally
         {
@@ -190,6 +191,10 @@ public sealed partial class GroupsService : IDisposable
             Rebuild();
         }
     }
+
+    // The members whose Bot Chat made it into this read; one on a machine not connected yet comes back null.
+    private static HashSet<string> ReadMembers(GroupFile group, IReadOnlyList<IReadOnlyList<ChatMessage>?> messages) =>
+        [.. group.Members.Select((m, i) => (m.Name, Read: i < messages.Count && messages[i] is not null)).Where(p => p.Read).Select(p => p.Name)];
 
     private IReadOnlyList<TimelineItem> BuildTimeline(string key, GroupFile group, IReadOnlyList<MemberView> members, IReadOnlyList<IReadOnlyList<ChatMessage>?> messages)
     {
@@ -210,8 +215,8 @@ public sealed partial class GroupsService : IDisposable
         var items = BuildTimeline(key, group, state.Members, messages);
         lock (_lock)
         {
-            var (_, problem, _) = _loaded.TryGetValue(key, out var done) ? done : ([], null, null);
-            _loaded[key] = (items, problem, items.Select(i => i.At).Max());
+            var (_, problem, _, _) = _loaded.TryGetValue(key, out var done) ? done : ([], null, null, new HashSet<string>());
+            _loaded[key] = (items, problem, items.Select(i => i.At).Max(), ReadMembers(group, messages));
         }
         Rebuild();
     }

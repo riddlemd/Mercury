@@ -34,7 +34,7 @@
       @foreach (var group in Shown)
       {
         var active = Tabs.Active?.Group == group.Key;
-        var unread = Groups.Watch.IsUnread(group.Key, group.Newest, active);
+        var unread = Groups.Watch.IsUnread(group.Key, group.Newest, active, group.Read);
         var menuOpen = _menu?.Key == group.Key;
         <div @key="group.Key" class="group-row @(active ? "active" : "") @(unread ? "unread" : "") @(group.Entry.Error is not null ? "broken" : "") @(menuOpen ? "menu-open" : "")" role="button" tabindex="0"
              data-group="@group.Key" data-sort-item="@group.Key" data-sort-handle data-context-menu aria-haspopup="menu" title="@Tip(group)"

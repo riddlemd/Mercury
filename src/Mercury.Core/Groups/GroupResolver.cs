@@ -125,23 +125,35 @@ public static class GroupComposer
 /// <summary>
 /// Whether a group has a member-to-member exchange the person has not seen. The first sight of a group sets what was
 /// seen (a launch never starts with every group unread); a newer exchange after that is unread until the group's tab is shown.
+/// A read that takes in a member the mark has not covered yet (its machine connected later) moves the mark instead: that
+/// member's copy of an old exchange carries its own, later, timestamp and is not news.
 /// </summary>
 public sealed class GroupWatch
 {
-    private readonly Dictionary<string, DateTimeOffset> _seen = [];
+    private readonly Dictionary<string, (DateTimeOffset At, HashSet<string> Read)> _seen = [];
     private readonly Lock _lock = new();
 
-    public bool IsUnread(string group, DateTimeOffset? newest, bool viewing)
+    public bool IsUnread(string group, DateTimeOffset? newest, bool viewing, IReadOnlySet<string>? read = null)
     {
         if (newest is not { } latest) return false;
         lock (_lock)
         {
-            if (viewing || !_seen.TryGetValue(group, out var seen))
+            var known = _seen.TryGetValue(group, out var seen);
+            if (viewing || !known)
             {
-                _seen[group] = latest;
+                // Viewing keeps the members already covered, so the next new exchange still counts.
+                HashSet<string> covered = known ? seen.Read : [];
+                if (read is not null) covered.UnionWith(read);
+                _seen[group] = (latest, covered);
                 return false;
             }
-            return latest > seen;
+            if (read is not null && !read.IsSubsetOf(seen.Read))
+            {
+                seen.Read.UnionWith(read);
+                if (latest > seen.At) _seen[group] = (latest, seen.Read);
+                return false;
+            }
+            return latest > seen.At;
         }
     }
 }
