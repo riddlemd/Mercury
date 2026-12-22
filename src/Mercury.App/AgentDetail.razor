@@ -166,7 +166,7 @@
             await read(client);
             _failed.Remove(key);
         }
-        catch (Exception e) when (SettingsPageState.IsRefusal(e) || e is TimeoutException)
+        catch (Exception e) when (SettingsPageState.IsRefusal(e))
         {
             _failed[key] = e is GatewayRpcException rpc ? rpc.Reason : e.Message;
         }

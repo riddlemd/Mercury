@@ -666,7 +666,7 @@ public sealed partial class ChatSession
             var mode = BusyInput.Parse(await _rpc.RequestAsync("config.get", Scoped(new JsonObject { ["key"] = "busy", ["session_id"] = id }), TimeSpan.FromSeconds(10)).ConfigureAwait(false));
             lock (_lock) BusyMode = mode;
         }
-        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or TimeoutException) { }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException) { }
     }
 
     // Sends the text into the running turn. False when no agent saw it, so the caller queues it instead.
@@ -882,7 +882,7 @@ public sealed partial class ChatSession
                 }), upload).ConfigureAwait(false);
                 refs.Add(Str(attached as JsonObject, "ref_text") ?? throw new AttachmentException($"Couldn't attach {a.Name}: the gateway gave no reference."));
             }
-            catch (Exception e) when (e is GatewayRpcException or IOException or UnauthorizedAccessException or TimeoutException)
+            catch (Exception e) when (e is GatewayRpcException or IOException or UnauthorizedAccessException)
             {
                 throw new AttachmentException($"Couldn't attach {a.Name}: {e.Message}");
             }
@@ -1036,7 +1036,7 @@ public sealed partial class ChatSession
         {
             answer = await _rpc.RequestAsync("subagent.list", Scoped(new JsonObject { ["session_id"] = id }), TimeSpan.FromSeconds(10)).ConfigureAwait(false);
         }
-        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or TimeoutException)
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
         {
             return;
         }
@@ -1062,7 +1062,7 @@ public sealed partial class ChatSession
             return new SubagentTail(answer?["available"]?.GetValueKind() == JsonValueKind.True, Str(answer, "text") ?? "",
                 answer?["truncated"]?.GetValueKind() == JsonValueKind.True);
         }
-        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or TimeoutException)
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
         {
             return null;
         }
@@ -1441,7 +1441,7 @@ public sealed partial class ChatSession
         var scope = new JsonObject();
         if (RuntimeId is { } id) scope["session_id"] = id;
         try { return ModelCatalog.Parse(await _rpc.RequestAsync("model.options", Scoped(scope), TimeSpan.FromSeconds(20)).ConfigureAwait(false) as JsonObject); }
-        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or TimeoutException)
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
         {
             Set(() => Error = $"Couldn't list models: {e.Message}");
             return null;
@@ -1577,7 +1577,7 @@ public sealed partial class ChatSession
         var p = new JsonObject { ["text"] = text };
         if (RuntimeId is { } id) p["session_id"] = id;
         try { return SlashCommands.ParseCompletions(await _rpc.RequestAsync("complete.slash", Scoped(p), TimeSpan.FromSeconds(5)).ConfigureAwait(false)); }
-        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or TimeoutException) { return []; }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException) { return []; }
     }
 
     /// <summary>
@@ -1596,7 +1596,7 @@ public sealed partial class ChatSession
             }), TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             return ComposerRefs.Rows(query, answer);
         }
-        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or TimeoutException)
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
         {
             return ComposerRefs.StarterRows(query);
         }

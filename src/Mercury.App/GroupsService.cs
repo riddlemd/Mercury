@@ -227,7 +227,7 @@ public sealed partial class GroupsService : IDisposable
         if (view.HostId is not { } hostId || view.ProfileName is not { } profile || view.BotChat?.OpenId is not { } chat) return (null, null);
         if (_pool.Find(hostId)?.Service?.Channel is not { } channel) return (null, null);
         try { return (await BotChatTranscript.ReadAsync(channel, profile, chat, TranscriptPages).ConfigureAwait(false), null); }
-        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or TimeoutException)
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
         {
             return (null, $"Couldn't read {view.Member.Name}'s Bot Chat: {e.Message}");
         }
@@ -327,7 +327,7 @@ public sealed partial class GroupsService : IDisposable
             await session.SendAsync(text.Trim()).ConfigureAwait(false);
             return null;
         }
-        catch (Exception e) when (e is BotChatException or GatewayRpcException or GatewayDisconnectedException or TimeoutException)
+        catch (Exception e) when (e is BotChatException or GatewayRpcException or GatewayDisconnectedException)
         {
             return e.Message;
         }

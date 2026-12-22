@@ -209,7 +209,7 @@
             foreach (var index in _watch.LoopMembers.Distinct())
                 if (Member(index) is { } view) await Groups.OpenBotChatAsync(view).ConfigureAwait(true);
         }
-        catch (Exception e) when (e is BotChatException or TimeoutException)
+        catch (Exception e) when (e is BotChatException)
         {
             _stopResult = e.Message;
             _confirm = true;
