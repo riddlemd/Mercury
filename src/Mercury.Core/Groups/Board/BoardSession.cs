@@ -6,7 +6,7 @@ public enum BoardPhase { NoToken, Loading, Ready, Failed }
 /// One group's board as the tab shows it: the last good read, whether it is current, and the person's filter choices. A read that
 /// fails after a good one keeps the old board and marks it stale with the reason, so the tab never goes blank or shows a raw error.
 /// </summary>
-public sealed class BoardSession(Func<BoardClient?> connect, Func<DateTimeOffset>? clock = null)
+public sealed partial class BoardSession(Func<BoardClient?> connect, Func<DateTimeOffset>? clock = null)
 {
     private readonly Func<DateTimeOffset> _now = clock ?? (() => DateTimeOffset.UtcNow);
 

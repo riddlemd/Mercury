@@ -4,8 +4,9 @@
 @inject BoardTabService Boards
 
 @* The group's kanban, read from the board with the person's own token (docs/collab-groups.md › Board tab). The columns are the
-   board's own; Backlog is dimmed, Done folds to its newest few, Review cards wait for the person. A read that fails after a
-   good one keeps the old board with a plain note. *@
+   board's own; Backlog is dimmed, Done folds to its newest few, Review cards wait for the person. Cards drag between columns,
+   open in a drawer on the right, and "+ Add card" makes one in a column. A read that fails after a good one keeps the old
+   board with a plain note. *@
 <div class="board-tab" data-board-tab data-board-phase="@Session.Phase.ToString().ToLowerInvariant()" data-board-stale="@(Session.Stale ? "" : null)">
   @if (Session.Phase == BoardPhase.NoToken)
   {
@@ -51,36 +52,63 @@
       <span class="bt-spacer"></span>
       <button class="btn quiet" type="button" data-action="board-refresh" disabled="@_reading" @onclick="RefreshAsync">Refresh</button>
       <a class="btn ext-link" data-action="board-open-in-vikunja" href="@board.ProjectUrl">Open in Vikunja ↗</a>
+      <button class="btn primary" type="button" data-action="board-new-card" @onclick="() => StartAdding(NewCardColumn(board))">+ New card</button>
     </div>
-    <div class="bt-cols" data-board-columns>
-      @foreach (var column in board.Columns)
-      {
-        var all = BoardLayout.Cards(column, Session.Member);
-        var shown = BoardLayout.Shown(column, Session.Member, Session.DoneAll);
-        <section class="bt-col @(column.IsBacklog ? "dim" : "")" data-column="@column.Title" data-column-kind="@(column.IsBacklog ? "backlog" : column.IsDone ? "done" : column.IsReview ? "review" : "")" aria-label="@column.Title">
-          <header class="bt-ch"><span class="bt-ch-title">@column.Title</span><span class="muted" data-column-count>@all.Count</span></header>
-          <div class="bt-cards">
-            @foreach (var card in shown)
-            {
-              <article class="bt-card" data-card="@card.Id" @key="card.Id">
-                <div class="bt-card-title">@card.Title</div>
-                <div class="bt-meta">
-                  @if (card.Assignees.FirstOrDefault() is { } first)
-                  {
-                    <span class="bt-av" style="--avatar: @(Face(first.Username).Color ?? "var(--muted-foreground)")" aria-hidden="true">@Face(first.Username).Initial</span>
-                  }
-                  <span class="bt-who" data-card-who>@People.Label(card)</span>
-                  @if (BoardLayout.Waiting(column)) { <span class="bt-waiting" data-card-waiting>waiting for you</span> }
+    @if (Session.ActionProblem is { } problem && _open is null)
+    {
+      <p class="bt-problem bt-banner" role="alert" data-board-problem>@problem <button class="link" type="button" data-action="board-dismiss-problem" @onclick="Session.DismissProblem">Dismiss</button></p>
+    }
+    <div class="bt-body @(_open is not null ? "open" : "")">
+      <div class="bt-cols" data-board-columns>
+        @foreach (var column in board.Columns)
+        {
+          var all = BoardLayout.Cards(column, Session.Member);
+          var shown = BoardLayout.Shown(column, Session.Member, Session.DoneAll);
+          <section class="bt-col @(column.IsBacklog ? "dim" : "") @(_dropOn == column.Id ? "drop" : "")" data-column="@column.Title" data-column-id="@column.Id" data-column-kind="@(column.IsBacklog ? "backlog" : column.IsDone ? "done" : column.IsReview ? "review" : "")" aria-label="@column.Title"
+                   @ondragover="() => _dropOn = column.Id" @ondragover:preventDefault="true" @ondragleave="() => LeaveColumn(column.Id)" @ondrop="() => DropAsync(column.Id)" @ondrop:preventDefault="true">
+            <header class="bt-ch"><span class="bt-ch-title">@column.Title</span><span class="muted" data-column-count>@all.Count</span></header>
+            <div class="bt-cards">
+              @foreach (var card in shown)
+              {
+                <article class="bt-card @(_open == card.Id ? "sel" : "") @(_dragging == card.Id ? "dragging" : "")" data-card="@card.Id" @key="card.Id" tabindex="0" draggable="true"
+                         @onclick="() => OpenCard(card.Id)" @onkeydown="e => CardKey(e, card.Id)" @ondragstart="() => _dragging = card.Id" @ondragend="EndDrag">
+                  <div class="bt-card-title">@card.Title</div>
+                  <div class="bt-meta">
+                    @if (card.Assignees.FirstOrDefault() is { } first)
+                    {
+                      <span class="bt-av" style="--avatar: @(Face(first.Username).Color ?? "var(--muted-foreground)")" aria-hidden="true">@Face(first.Username).Initial</span>
+                    }
+                    <span class="bt-who" data-card-who>@People.Label(card)</span>
+                    @if (BoardLayout.Waiting(column)) { <span class="bt-waiting" data-card-waiting>waiting for you</span> }
+                  </div>
+                </article>
+              }
+              @if (all.Count == 0 && _adding != column.Id) { <p class="bt-none muted">@(column.IsDone ? "Nothing done yet" : _dragging is null ? "No cards" : "Drop here")</p> }
+              @if (column.IsDone && all.Count > BoardLayout.DoneShown)
+              {
+                <button class="bt-more" type="button" data-action="board-done-all" @onclick="() => Session.SetDoneAll(!Session.DoneAll)">@(Session.DoneAll ? "Show fewer" : $"Show all {all.Count}")</button>
+              }
+              @if (_adding == column.Id)
+              {
+                <div class="bt-add-form" data-add-form>
+                  <input class="setting-text-input" data-field="new-card-title" placeholder="Card title" spellcheck="false" aria-label="New card title" value="@_newTitle" @oninput="e => _newTitle = e.Value?.ToString() ?? string.Empty" @onkeydown="AddKey" />
+                  <div class="bt-row">
+                    <button class="btn primary" type="button" data-action="new-card-add" disabled="@(_newTitle.Trim().Length == 0 || _busy)" @onclick="AddAsync">Add</button>
+                    <button class="btn quiet" type="button" data-action="new-card-cancel" @onclick="CancelAdding">Cancel</button>
+                  </div>
                 </div>
-              </article>
-            }
-            @if (all.Count == 0) { <p class="bt-none muted">@(column.IsDone ? "Nothing done yet" : "No cards")</p> }
-            @if (column.IsDone && all.Count > BoardLayout.DoneShown)
-            {
-              <button class="bt-more" type="button" data-action="board-done-all" @onclick="() => Session.SetDoneAll(!Session.DoneAll)">@(Session.DoneAll ? "Show fewer" : $"Show all {all.Count}")</button>
-            }
-          </div>
-        </section>
+              }
+              else if (!column.IsDone)
+              {
+                <button class="bt-add" type="button" data-action="board-add-card" @onclick="() => StartAdding(column.Id)">+ Add card</button>
+              }
+            </div>
+          </section>
+        }
+      </div>
+      @if (_open is { } openId && board.Find(openId) is not null)
+      {
+        <BoardCardDrawer Session="Session" People="People" CardId="openId" OnClose="CloseCard" />
       }
     </div>
   }
@@ -95,9 +123,11 @@
     [Parameter] public EventCallback OnSettings { get; set; }
 
     private readonly CancellationTokenSource _stop = new();
-    private bool _reading;
+    private bool _reading, _busy;
     private bool _wasActive;
     private bool _started;
+    private long? _open, _adding, _dragging, _dropOn;
+    private string _newTitle = "";
 
     private BoardSession Session => Boards.SessionFor(State.Key);
 
@@ -106,6 +136,10 @@
     private static string? ParseFilter(string? value) => string.IsNullOrEmpty(value) ? null : value;
 
     private static string Clock(DateTimeOffset? at) => at?.ToLocalTime().ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture) ?? "";
+
+    // The board's own default column takes "+ New card"; a board that names none takes its first.
+    private static long NewCardColumn(BoardSnapshot board) =>
+        board.Columns.Any(c => c.Id == board.DefaultColumnId) ? board.DefaultColumnId : board.Columns.FirstOrDefault(c => !c.IsDone)?.Id ?? board.Columns.FirstOrDefault()?.Id ?? 0;
 
     // The member's colour and initial for a board account (a group member's own avatar), else a grey dot with the account's first letter.
     private (string? Color, string Initial) Face(string username)
@@ -137,7 +171,8 @@
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
         try
         {
-            while (await timer.WaitForNextTickAsync(_stop.Token)) if (Active) await RefreshAsync();
+            // A card being edited or dragged is left alone: the refresh would redraw under the person's hands.
+            while (await timer.WaitForNextTickAsync(_stop.Token)) if (Active && _dragging is null) await RefreshAsync();
         }
         catch (OperationCanceledException) { }
     }
@@ -150,6 +185,54 @@
         catch (OperationCanceledException) { }
         finally { _reading = false; }
         await InvokeAsync(StateHasChanged);
+    }
+
+    private void OpenCard(long id) => _open = _open == id ? null : id;
+
+    private void CloseCard() => _open = null;
+
+    private void CardKey(KeyboardEventArgs e, long id)
+    {
+        if (e.Key is "Enter" or " ") OpenCard(id);
+    }
+
+    private void EndDrag() => (_dragging, _dropOn) = (null, null);
+
+    private void LeaveColumn(long id)
+    {
+        if (_dropOn == id) _dropOn = null;
+    }
+
+    private async Task DropAsync(long columnId)
+    {
+        var card = _dragging;
+        (_dragging, _dropOn) = (null, null);
+        if (card is { } id) await Session.MoveAsync(id, columnId);
+    }
+
+    private void StartAdding(long columnId)
+    {
+        (_adding, _newTitle) = (columnId, "");
+        Session.DismissProblem();
+    }
+
+    private void CancelAdding() => (_adding, _newTitle) = (null, "");
+
+    private async Task AddAsync()
+    {
+        if (_adding is not { } column || _newTitle.Trim().Length == 0 || _busy) return;
+        _busy = true;
+        try
+        {
+            if (await Session.CreateAsync(_newTitle, column) is not null) CancelAdding();
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task AddKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await AddAsync();
+        else if (e.Key == "Escape") CancelAdding();
     }
 
     public void Dispose()

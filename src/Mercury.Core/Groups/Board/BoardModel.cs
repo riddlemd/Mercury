@@ -28,6 +28,9 @@ public sealed record BoardCard(long Id, string Identifier, string Title, string 
         DateTimeOffset.TryParse(node?.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at) && at.Year > 1 ? at : null;
 }
 
+/// <summary>One comment on a card.</summary>
+public sealed record BoardComment(long Id, BoardAssignee Author, string Html, DateTimeOffset? Created);
+
 /// <summary>A kanban column (a Vikunja bucket) with its cards in the board's own order.</summary>
 public sealed record BoardColumn(long Id, string Title, IReadOnlyList<BoardCard> Cards, bool IsDone)
 {
@@ -44,6 +47,25 @@ public sealed record BoardSnapshot(string Url, string Project, long ViewId, long
 {
     /// <summary>The project's page on the board.</summary>
     public string ProjectUrl => $"{Url}/projects/{Project}";
+
+    /// <summary>A card's page on the board.</summary>
+    public string CardUrl(long id) => $"{Url}/tasks/{id}";
+
+    public BoardCard? Find(long id) => Columns.SelectMany(c => c.Cards).FirstOrDefault(c => c.Id == id);
+
+    /// <summary>The board with a card shown in another column (at its end), as a drag shows it before the board has answered.</summary>
+    public BoardSnapshot Moved(long cardId, long columnId) => Find(cardId) is not { } card || Columns.All(c => c.Id != columnId) ? this : this with
+    {
+        Columns =
+        [
+            .. Columns.Select(c => c.Id == columnId ? c with { Cards = [.. c.Cards.Where(k => k.Id != cardId), card with { ColumnId = columnId, Done = c.IsDone }] }
+                : c with { Cards = [.. c.Cards.Where(k => k.Id != cardId)] }),
+        ],
+    };
+
+    /// <summary>The board account's id: from the people the project is shared with, else from any card's assignee.</summary>
+    public long? IdOf(string username) =>
+        People.Concat(Columns.SelectMany(c => c.Cards).SelectMany(c => c.Assignees)).FirstOrDefault(a => a.Username.Equals(username, StringComparison.OrdinalIgnoreCase))?.Id;
 }
 
 /// <summary>Why a board call failed, so the page can word it for a person.</summary>

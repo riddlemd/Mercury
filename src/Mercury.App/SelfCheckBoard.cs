@@ -253,8 +253,8 @@ internal static class SelfCheckBoard
                 vik.AddColumn("To-Do", isDefault: true);
                 vik.AddColumn("Review");
                 var doneColumn = vik.AddColumn("Done", done: true);
-                vik.AddCard(vik.Buckets[0].Id, "Write the guide", assignees: ["bot-near"]);
-                vik.AddCard(vik.Buckets[1].Id, "Check the release", assignees: ["bot-near", "mia"]);
+                var guide = vik.AddCard(vik.Buckets[0].Id, "Write the guide", assignees: ["bot-near"]);
+                var release = vik.AddCard(vik.Buckets[1].Id, "Check the release", assignees: ["bot-near", "mia"]);
                 for (var i = 1; i <= 5; i++) vik.AddCard(doneColumn, $"Shipped {i}", done: true, doneAt: $"2026-12-{10 + i}T08:00:00Z");
                 board.Accounts["tok-mine"] = new BoardAccount(BoardProbeStatus.Ok, "mia", "Mia");
                 BoardTabService.CheckHttp = () => new HttpClient(vik);
@@ -287,11 +287,60 @@ internal static class SelfCheckBoard
                     await Click($"{Pane}[data-action=board-done-all]").ConfigureAwait(false);
                     var all = await Q($"document.querySelectorAll('{Pane}[data-column=Done] .bt-card').length + ''", v => v == "5").ConfigureAwait(false);
                     check(all == "5", "Show all unfolds every finished card");
+
+                    // The card drawer: edit, column, assignee, comment, hand to, archive; then a new card and a drag. Every change reaches
+                    // the memory board as the person's account, and the tab shows what the board then holds.
+                    var todoId = vik.Buckets[0].Id;
+                    var reviewId = vik.Buckets[1].Id;
+                    async Task<bool> Until(Func<bool> done)
+                    {
+                        for (var i = 0; i < 100 && !done(); i++) await Task.Delay(100).ConfigureAwait(false);
+                        return done();
+                    }
+                    await Q("(() => { const c = [...document.querySelectorAll('" + Pane + ".bt-card')].find(k => k.querySelector('.bt-card-title').textContent === 'Write the guide'); c?.click(); return c ? 'ok' : ''; })()", v => v == "ok", 20).ConfigureAwait(false);
+                    await Need($"{Pane}[data-card-drawer=\"{guide}\"]", "the card drawer").ConfigureAwait(false);
+                    var shown = await Q($"(() => {{ const d = document.querySelector('{Pane}[data-card-drawer]'); const s = e => e.options[e.selectedIndex].textContent; return d.querySelector('[data-field=drawer-title]').value + '|' + s(d.querySelector('[data-field=drawer-assignee]')) + '|' + s(d.querySelector('[data-field=drawer-column]')); }})()", v => v.Length > 0, 1).ConfigureAwait(false);
+                    check(shown == "Write the guide|Near Member|To-Do", $"clicking a card opens its drawer with title, holder and column ('{shown}')");
+                    await Type($"{Pane}[data-field=drawer-title]", "Write the better guide").ConfigureAwait(false);
+                    await Type($"{Pane}[data-field=drawer-description]", "Cover installs.\nAnd updates.").ConfigureAwait(false);
+                    await Click($"{Pane}[data-action=drawer-save]:not(:disabled)").ConfigureAwait(false);
+                    var titleSaved = await Until(() => vik.Task(guide)["title"]!.ToString() == "Write the better guide");
+                    check(titleSaved && vik.Task(guide)["description"]!.ToString() == "<p>Cover installs.<br>And updates.</p>", "Save sends the new title and description to the board");
+                    await Type($"{Pane}[data-field=drawer-column]", reviewId.ToString(System.Globalization.CultureInfo.InvariantCulture), "change").ConfigureAwait(false);
+                    var inReview = await Until(() => vik.ColumnOf(guide) == reviewId);
+                    await Type($"{Pane}[data-field=drawer-assignee]", "", "change").ConfigureAwait(false);
+                    var unassigned = await Until(() => vik.Task(guide)["assignees"]!.AsArray().Count == 0);
+                    check(inReview && unassigned, "the column and assignee pickers change the card on the board");
+                    await Type($"{Pane}[data-field=drawer-comment]", "Looks right to me").ConfigureAwait(false);
+                    await Click($"{Pane}[data-action=drawer-comment-post]:not(:disabled)").ConfigureAwait(false);
+                    var commented = await Until(() => vik.CommentsOf(guide).Count == 1);
+                    var listed = await Q($"document.querySelectorAll('{Pane}[data-card-drawer] [data-comment]').length + ''", v => v == "1").ConfigureAwait(false);
+                    check(commented && vik.CommentsOf(guide)[0]["author"]!["username"]!.ToString() == "mia" && listed == "1", "a comment is posted as the person's own account and listed in the drawer");
+                    await Type($"{Pane}[data-field=drawer-hand-to]", "bot-near", "change").ConfigureAwait(false);
+                    await Need($"{Pane}[data-drawer-hand]", "the hand-over note box").ConfigureAwait(false);
+                    await Click($"{Pane}[data-action=drawer-hand-over]:not(:disabled)").ConfigureAwait(false);
+                    var handed = await Until(() => vik.CommentsOf(guide).Count == 2 && vik.Task(guide)["assignees"]!.AsArray().Count == 1);
+                    check(handed && vik.CommentsOf(guide)[1]["comment"]!.ToString() == "<p>Handed to Near Member.</p>", "Hand to assigns the member and comments in one step");
+                    await Click($"{Pane}[data-action=drawer-archive]:not(:disabled)").ConfigureAwait(false);
+                    var archived = await Until(() => vik.ColumnOf(guide) == doneColumn);
+                    var closed = await Q($"document.querySelector('{Pane}[data-card-drawer]') ? '' : 'closed'", v => v == "closed").ConfigureAwait(false);
+                    check(archived && vik.Task(guide)["done"]!.GetValue<bool>() && closed == "closed", "Archive moves the card to Done and closes the drawer");
+                    await Click($"{Pane}[data-column=To-Do] [data-action=board-add-card]").ConfigureAwait(false);
+                    await Type($"{Pane}[data-field=new-card-title]", "Fresh card").ConfigureAwait(false);
+                    await Click($"{Pane}[data-action=new-card-add]:not(:disabled)").ConfigureAwait(false);
+                    var made = await Until(() => vik.TaskIds.Any(t => vik.Task(t)["title"]!.ToString() == "Fresh card" && vik.ColumnOf(t) == todoId));
+                    var drawn = await Q($"[...document.querySelectorAll('{Pane}[data-column=To-Do] .bt-card-title')].map(t => t.textContent).join('|')", v => v.Contains("Fresh card", StringComparison.Ordinal)).ConfigureAwait(false);
+                    check(made && drawn == "Fresh card", $"+ Add card makes an unassigned card in that column ('{drawn}')");
+                    await Q("(() => { const card = [...document.querySelectorAll('" + Pane + ".bt-card')].find(k => k.querySelector('.bt-card-title').textContent === 'Check the release'); const col = document.querySelector('" + Pane + "[data-column=To-Do]');"
+                        + " const fire = (el, type) => el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: new DataTransfer() })); fire(card, 'dragstart'); fire(col, 'dragover'); fire(col, 'drop'); return 'ok'; })()", v => v == "ok", 1).ConfigureAwait(false);
+                    var dragged = await Until(() => vik.ColumnOf(release) == todoId);
+                    check(dragged, "dropping a card on another column moves it on the board");
+                    if (shots is not null) await SelfCheckConnections.ShotAsync(window, shots, "group-board-after-edits.png").ConfigureAwait(false);
                     vik.Down = true;
                     await Click($"{Pane}[data-action=board-refresh]:not(:disabled)").ConfigureAwait(false);
                     var stale = await Q(Text($"{Pane}[data-board-status=stale]"), v => v.Length > 0).ConfigureAwait(false);
                     var kept = await Q($"document.querySelectorAll('{Pane}[data-board-columns] .bt-card').length + ''", null, 1).ConfigureAwait(false);
-                    check(stale.StartsWith("Couldn't reach the board.", StringComparison.Ordinal) && stale.Contains("Showing the board as of", StringComparison.Ordinal) && kept == "7" && !stale.Contains("Exception", StringComparison.Ordinal),
+                    check(stale.StartsWith("Couldn't reach the board.", StringComparison.Ordinal) && stale.Contains("Showing the board as of", StringComparison.Ordinal) && kept == vik.TaskIds.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) && !stale.Contains("Exception", StringComparison.Ordinal),
                         $"a failed refresh keeps the board and says so plainly ('{stale}', {kept} cards)");
                 }
                 finally

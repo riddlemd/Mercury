@@ -103,6 +103,8 @@ public sealed partial class MemoryVikunja : HttpMessageHandler
 
     public JsonObject Task(long id) => _tasks[id];
 
+    public IReadOnlyList<long> TaskIds => [.. _tasks.Keys];
+
     public long ColumnOf(long task) => _bucketOf[task];
 
     public IReadOnlyList<JsonObject> CommentsOf(long task) => _comments.TryGetValue(task, out var list) ? list : [];

@@ -451,7 +451,16 @@ token**:
 - **Cards** show the title, who holds it (the group member's plain name, `Name (machine)` read as `Name · machine`; an account that
   is nobody in the group shows its username), and the comment count. The member filter lists the group's members and
   "Unassigned". "Open in Vikunja ↗" opens the project.
-- **Refresh**: on open, when the group's tab comes to the front, and every 30 s while the Board tab is on screen. A read that
+- **Moving and adding**: drag a card onto another column (it shows there at once; if the board refuses it goes back and the reason
+  shows in one line). "+ Add card" under a column (and "+ New card" in the header, which fills the board's default column) makes an
+  unassigned card. Moving a card into the done column marks it done on the board, and moving it out reopens it (that is how
+  Vikunja's done bucket works), so dragging is also how a card is finished or reopened.
+- **The drawer** (click a card): edit the title and description (plain text, blank line = new paragraph; a description left
+  untouched is never rewritten, so rich text isn't flattened), the assignee picker (the group's members, one account replaces the
+  set), the column picker, the comments (oldest first; a new one posts as the person) and two actions: **Hand to…** assigns the card
+  to a member and comments in one step (the note, or "Handed to <name>."), and **Archive** moves the card to the done column (or marks it
+  done on a board without one). Assigning and commenting are what wake a member through its board check; Mercury sends nothing else.
+- **Refresh**: on open, after every change the person makes, when the group's tab comes to the front, and every 30 s while the Board tab is on screen (not while a card is being dragged). A read that
   fails after a good one keeps the old board and says so in one line ("Couldn't reach the board. Showing the board as of 10:16."):
   never a raw error. A first read that fails shows the same plain line with Try again.
 - **The token** is set in Group settings › Board › *Your Vikunja token* and is checked with the board before it is kept (it must be
@@ -460,10 +469,11 @@ token**:
   the same footing as an agent's `.env`. Without it the tab says "Add your Vikunja token in Board settings to see the board" and
   reads nothing: the members' bot tokens are never borrowed, so an edit the person makes can never pose as a bot's.
 
-Code: `Mercury.Core/Groups/Board/` — `BoardClient` (the routes of `plugins/mercury/board.py`, plus `expand=comment_count`, no
-redirect followed), `BoardLayout`/`BoardPeople` (fold, filter, names), `BoardSession` (last good read, stale state),
-`BoardTokenStore`, `BoardTokenCheck`, `MemoryVikunja` (the in-memory board for tests and the self-check); App: `BoardTab.razor`,
-`BoardTabService.cs`, `GroupBoardSettings.razor`.
+Code: `Mercury.Core/Groups/Board/` — `BoardClient` (the routes of `plugins/mercury/board.py`, plus `expand=comment_count` and the
+edits in `BoardClient.Write.cs`; no redirect followed), `BoardLayout`/`BoardPeople` (fold, filter, names), `BoardSession` (last
+good read, stale state, optimistic moves, `BoardSession.Write.cs`), `BoardText` (HTML ↔ typed text), `BoardTokenStore`,
+`BoardTokenCheck`, `MemoryVikunja` (the in-memory board for tests and the self-check, with Vikunja's replace-on-update and
+done-bucket behaviour); App: `BoardTab.razor`, `BoardCardDrawer.razor`, `BoardTabService.cs`, `GroupBoardSettings.razor`.
 
 ## Settings › Collab Groups
 

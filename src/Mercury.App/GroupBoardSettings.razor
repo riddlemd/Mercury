@@ -76,7 +76,7 @@
         </div>
         <div class="setting-control board-member-controls">
           <input class="setting-text-input" type="password" autocomplete="off" data-field="board-my-token" aria-label="Your Vikunja token"
-                 placeholder="@(Tab.HasToken(State.Key) ? "Token set: paste to replace" : "Paste your token")" value="@_myToken" @oninput="e => SetMyToken(e.Value?.ToString())" />
+                 placeholder="@(Tab.HasToken(State.Key) ? "Paste to replace" : "Paste your token")" value="@_myToken" @oninput="e => SetMyToken(e.Value?.ToString())" />
           <span class="board-token-chip @(Tab.HasToken(State.Key) ? "set" : "")" data-board-my-token-state="@(Tab.HasToken(State.Key) ? "set" : "not set")">@(Tab.HasToken(State.Key) ? "set" : "not set")</span>
           <button class="btn primary" type="button" data-action="save-my-token" disabled="@(_myBusy || _myToken.Trim().Length == 0)" @onclick="SaveMyTokenAsync">Check and save</button>
           @if (Tab.HasToken(State.Key)) { <button class="btn" type="button" data-action="remove-my-token" disabled="@_myBusy" @onclick="RemoveMyToken">Remove</button> }
