@@ -1,5 +1,6 @@
 using Mercury.Core.Agents;
 using Mercury.Core.Gateway;
+using Mercury.Core.Gateway.Health;
 using Mercury.Core.Groups.Store;
 using Mercury.Core.Peers;
 using Mercury.Core.Plugin;
@@ -129,6 +130,8 @@ public sealed class MercuryPluginService : IDisposable
             (await agents.PluginsAsync(profile, ct).ConfigureAwait(false)).Any(r => r.Enabled && (r.Key == MercuryPluginPackage.Key || r.Name == MercuryPluginPackage.Key));
 
         public Task<bool> EnableAsync(string profile, CancellationToken ct) => agents.SetPluginAsync(profile, MercuryPluginPackage.Key, true, ct);
+
+        public Task<GatewayFacts> GatewayAsync(CancellationToken ct) => new GatewayFactsReader(rest, () => homeOf("default")).ReadAsync(ct);
 
         public Task RestartAsync(CancellationToken ct) => new DashboardPeerApi(rest, homeOf).RestartGatewayAsync(ct);
     }

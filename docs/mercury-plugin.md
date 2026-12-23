@@ -50,8 +50,24 @@ version from that agent's installed `plugin.yaml`.
 
 **Restart:** a fresh install or turn-on needs none (tools and prompt sections apply to sessions started afterwards;
 `hermes_cli/plugins_activation.py`). Mercury says a gateway restart is needed when Hermes answers `restart_required`, and after every
-**update** (a running gateway keeps the old module loaded). The result offers **Restart gateway…** in the panel and in Settings, which
-asks again (it interrupts running chats) and uses Mercury's existing gateway restart (`POST /api/gateway/restart`).
+**update** (a running gateway keeps the old module loaded). Mercury restarts a gateway only when it can come back by itself and
+nothing is running on it (`Mercury.Core/Gateway/Health/SafeGatewayRestart.cs`):
+
+- The machine must have a gateway **service** (launchd plist, systemd unit, Windows scheduled task): read from
+  `GET /api/gateway/migrate/plan`, the default profile's `services[]` (`hermes_cli/gateway_migrate.py` `_installed_services`).
+  No route reports the running gateway's own supervisor (`identify`'s `supervisor` is on its local control socket only), so
+  "a service is installed" stands for it: `hermes gateway restart` goes through an installed service
+  (`hermes_cli/gateway.py` `_cmd_restart`). Without one a restart stops the gateway and nothing starts it again; Hermes's session
+  relay then starts a sessions-only stand-in (no platforms, no cron ticker). So Mercury leaves it running, the result card names the
+  fix (`hermes gateway install`, then `hermes gateway start`, run on that machine), and the machine stays "restart needed".
+  A machine whose plan can't be read (older Hermes, an error) is treated the same way ("unknown": Mercury doesn't restart, it says so).
+- No chat may run: `GET /api/status` `gateway_busy` / `active_agents`. `POST /api/gateway/restart` always passes `--interrupt`
+  (`hermes_cli/web_routers/actions.py`) and Hermes has no gentler route (`POST /api/gateway/drain` only marks the gateway as
+  draining), so Mercury waits (looking every 5 s, up to 10 min) and reads again right before the call. A turn that starts in
+  that last gap is still interrupted; Hermes offers no way to close it.
+
+The result offers **Restart gateway…** in the panel and in Settings only when a service exists; it asks once ("Waits for running chats
+to finish first.") and shows the waiting in its progress line.
 
 ## Group rules
 

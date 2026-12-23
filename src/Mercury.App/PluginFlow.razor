@@ -24,7 +24,7 @@
   case PluginPhase.Installing or PluginPhase.Restarting:
     <div class="mver-progress" data-progress role="status">
       <span class="mver-spinner" aria-hidden="true"></span>
-      <span class="mver-progress-text">@(Plugin.Phase == PluginPhase.Restarting ? $"Restarting the gateway on {Plugin.Label}…" : Plugin.Progress ?? "Installing…")</span>
+      <span class="mver-progress-text">@(Plugin.Phase == PluginPhase.Restarting ? Plugin.Progress ?? $"Restarting the gateway on {Plugin.Label}…" : Plugin.Progress ?? "Installing…")</span>
     </div>
     break;
   case PluginPhase.ConfirmRestart:
@@ -44,7 +44,23 @@
     </div>
     @if (Plugin.RestartNeeded)
     {
-      <p class="mver-note warn" data-plugin-restart>@PluginWording.RestartNote(Plugin.Label) <button class="btn" data-action="restart-gateway" @onclick="Plugin.RequestRestart">Restart gateway…</button></p>
+      @* A gateway with no service is never restarted by Mercury (nothing would start it again); the person gets the commands. *@
+      @switch (Plugin.RestartPlan)
+      {
+        case RestartPlan.NeedsService:
+          <p class="mver-note warn" data-plugin-restart-held="needs-service">@PluginWording.NeedsService(Plugin.Label)</p>
+          break;
+        case RestartPlan.Unknown:
+          <p class="mver-note warn" data-plugin-restart-held="unknown">@PluginWording.UnknownService(Plugin.Label)</p>
+          break;
+        default:
+          @if (Plugin.RestartNote is { } note)
+          {
+            <p class="mver-note" data-plugin-restart-note>@note</p>
+          }
+          <p class="mver-note warn" data-plugin-restart>@PluginWording.RestartNote(Plugin.Label) <button class="btn" data-action="restart-gateway" @onclick="Plugin.RequestRestart">Restart gateway…</button></p>
+          break;
+      }
     }
     break;
   case PluginPhase.Failed:

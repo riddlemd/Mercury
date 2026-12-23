@@ -1,5 +1,6 @@
 using Mercury.Core.Chat;
 using Mercury.Core.Gateway;
+using Mercury.Core.Gateway.Health;
 using Mercury.Core.Groups.Store;
 using Mercury.Core.Plugin;
 using Mercury.Core.Tabs;
@@ -36,6 +37,8 @@ internal static class SelfCheckPlugin
 
         public Task<bool> EnableAsync(string profile, CancellationToken ct) => Task.FromResult(false);
 
+        public Task<GatewayFacts> GatewayAsync(CancellationToken ct) => Task.FromResult(new GatewayFacts());
+
         public Task RestartAsync(CancellationToken ct) => Task.CompletedTask;
     }
 
@@ -57,6 +60,8 @@ internal static class SelfCheckPlugin
             Enabled.Add(profile);
             return Task.FromResult(false);
         }
+
+        public Task<GatewayFacts> GatewayAsync(CancellationToken ct) => Task.FromResult(new GatewayFacts());
 
         public Task RestartAsync(CancellationToken ct)
         {
