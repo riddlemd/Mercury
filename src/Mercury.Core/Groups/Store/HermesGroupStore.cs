@@ -4,6 +4,10 @@ namespace Mercury.Core.Groups.Store;
 /// (<see cref="FileName"/>: a remote's label, this Mac's short host name), whether it answers now, and its files.</summary>
 public sealed record StoreMachine(string Id, string Label, string FileName, bool IsLocal, bool Online, IMachineFiles Files, IReadOnlyList<string>? Names = null)
 {
+    /// <summary>The machine is to hold a read-only copy of every group (it runs the Mercury plugin, whose agents should know the groups exist),
+    /// member or not. Set from the plugin's state; a machine without it holds copies only of the groups it has members in.</summary>
+    public bool WantsCopies { get; init; }
+
     /// <summary>Does a group file's machine name (a member's <c>machine</c>, the <c>home</c>) mean this machine? As the member
     /// resolver matches: the label, the file name or (this Mac) a host name, case-insensitively, domains dropped.</summary>
     public bool Is(string? machine)
@@ -230,7 +234,7 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
             if (key == id) keys.Add(id);
             var group = GroupFileParser.Parse(source.Text, key + ".md");
             var memberMachines = (group.Group?.Members ?? []).Select(m => Machine(m.Machine)).OfType<StoreMachine>();
-            var stale = memberMachines.Concat(copies.Select(c => Machine(c.MachineId)).OfType<StoreMachine>())
+            var stale = memberMachines.Concat(copies.Select(c => Machine(c.MachineId)).OfType<StoreMachine>()).Concat(_machines.Where(m => m.WantsCopies))
                 .Where(m => m.Id != homeMachine?.Id && m.Online && Answers(m.Id)).DistinctBy(m => m.Id)
                 .Where(m => copies.FirstOrDefault(c => c.MachineId == m.Id) is not { } c || (c.Rev < source.Rev && !rivals.Contains(c)))
                 .Select(m => m.Id).ToList();
@@ -336,15 +340,18 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
                 var home = await m.Files.HomeAsync(ct).ConfigureAwait(false);
                 lock (_lock) _homes[m.Id] = home;
                 await m.Files.MkdirAsync(StorePaths.GroupDir(home, id), ct).ConfigureAwait(false);
+                // A machine with no member in the group holds a read-only copy: the meta says so, and an edit made there is never merged
+                // back or waited for, only overwritten.
+                var readOnly = !(group?.Members ?? []).Any(member => Machine(member.Machine)?.Id == m.Id);
                 // A mirror changed since it was read (its bot edited its section): left for the next merge pass, never overwritten.
-                if (readStamps is not null && readStamps.TryGetValue(m.Id, out var readStamp)
+                if (!readOnly && readStamps is not null && readStamps.TryGetValue(m.Id, out var readStamp)
                     && (await m.Files.StatAsync(StorePaths.GroupFile(home, id), ct).ConfigureAwait(false))?.Stamp != readStamp)
                 {
                     failed.Add($"{m.Label} (edited there meanwhile; merged next pass)");
                     continue;
                 }
                 await m.Files.WriteTextAsync(StorePaths.GroupFile(home, id), text, ct).ConfigureAwait(false);
-                await m.Files.WriteTextAsync(StorePaths.Meta(home, id), meta.ToText(), ct).ConfigureAwait(false);
+                await m.Files.WriteTextAsync(StorePaths.Meta(home, id), (readOnly ? meta with { ReadOnlyCopy = true } : meta).ToText(), ct).ConfigureAwait(false);
                 // Only what really landed on a machine is recorded: a failed copy keeps the old hash, so the stale text
                 // there is never mistaken for its bot's own edit.
                 foreach (var member in group?.Members ?? [])
@@ -454,6 +461,7 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
     [
         .. group.Members.Select(m => Machine(m.Machine)).OfType<StoreMachine>()
             .Concat(g.CopyMachines.Select(Machine).OfType<StoreMachine>())
+            .Concat(_machines.Where(m => m.WantsCopies))
             .Where(m => m.Id != homeId && m.Online && !g.Rivals.Contains(m.Id)).DistinctBy(m => m.Id),
     ];
 
@@ -641,7 +649,8 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
             await home.Files.WriteTextAsync(StorePaths.GroupFile(homePath, id), stored, ct).ConfigureAwait(false);
             var stamp = (await home.Files.StatAsync(StorePaths.GroupFile(homePath, id), ct).ConfigureAwait(false))?.Stamp;
             var meta = new GroupMeta(id, 1, me1.Id, me1.Name, _now(), stamp, new Dictionary<string, string>(), 1, importedFrom);
-            var targets = (group?.Members ?? []).Select(m => Machine(m.Machine)).OfType<StoreMachine>().Where(m => m.Id != home.Id && m.Online).DistinctBy(m => m.Id).ToList();
+            var targets = (group?.Members ?? []).Select(m => Machine(m.Machine)).OfType<StoreMachine>().Concat(_machines.Where(m => m.WantsCopies))
+                .Where(m => m.Id != home.Id && m.Online).DistinctBy(m => m.Id).ToList();
             var (boards, failed) = await MirrorAsync(id, targets, stored, meta, group, ct).ConfigureAwait(false);
             meta = meta with { Boards = boards };
             await home.Files.WriteTextAsync(StorePaths.Meta(homePath, id), meta.ToText(), ct).ConfigureAwait(false);

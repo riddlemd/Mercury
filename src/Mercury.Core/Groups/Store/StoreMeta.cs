@@ -26,7 +26,7 @@ public sealed record InstanceIdentity(string Id, string Name)
 /// the revision at which the home last moved; <see cref="ImportedFrom"/> the imported group file's key, when imported.
 /// </summary>
 public sealed record GroupMeta(string Id, int Rev, string InstanceId, string InstanceName, DateTimeOffset? UpdatedAt, string? GroupStamp,
-    IReadOnlyDictionary<string, string> Boards, int HomeSinceRev = 0, string? ImportedFrom = null)
+    IReadOnlyDictionary<string, string> Boards, int HomeSinceRev = 0, string? ImportedFrom = null, bool ReadOnlyCopy = false)
 {
     public JsonObject ToJson()
     {
@@ -43,6 +43,12 @@ public sealed record GroupMeta(string Id, int Rev, string InstanceId, string Ins
             ["home_since_rev"] = HomeSinceRev,
         };
         if (ImportedFrom is not null) o["imported_from"] = ImportedFrom;
+        // A machine with no member holds the group only so its agents know it exists: written there only, never by the home.
+        if (ReadOnlyCopy)
+        {
+            o["mirror"] = "read-only";
+            o["note"] = "A read-only copy Mercury keeps so agents on this machine know the group exists. Changes made here are overwritten; change the group in Mercury.";
+        }
         return o;
     }
 
@@ -60,7 +66,7 @@ public sealed record GroupMeta(string Id, int Rev, string InstanceId, string Ins
             foreach (var (k, v) in o["boards"] as JsonObject ?? []) if (v?.ToString() is { } s) boards[k] = s;
             DateTimeOffset? at = DateTimeOffset.TryParse(o["updated_at"]?.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var t) ? t : null;
             return new GroupMeta(id, Int(o["rev"]), by?["instance_id"]?.ToString() ?? "", by?["instance_name"]?.ToString() ?? "", at,
-                o["stamp_of_group_md"]?.ToString(), boards, Int(o["home_since_rev"]), o["imported_from"]?.ToString());
+                o["stamp_of_group_md"]?.ToString(), boards, Int(o["home_since_rev"]), o["imported_from"]?.ToString(), o["mirror"]?.ToString() == "read-only");
         }
         catch (System.Text.Json.JsonException) { return null; }
     }

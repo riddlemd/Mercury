@@ -150,6 +150,8 @@ def read_groups(root):
             continue
         group["id"] = group["id"] or folder
         group["name"] = group["name"] or group["id"]
+        # Mercury marks the meta of a copy it keeps on a machine with no member; the copy is read-only and only tells agents the group exists.
+        group["read_only_copy"] = rules._meta(os.path.join(groups_dir, folder, "meta.json")).get("mirror") == "read-only"
         found.append(group)
     return sorted(found, key=lambda g: (g["name"].casefold(), g["id"]))
 
@@ -179,10 +181,19 @@ HEAD = (
 NONE = "No groups are known on this machine (a group may still exist on another one: list/request check with Mercury)."
 
 
-def _group_line(group, room):
+def copy_kind(group, root, hostname_fn=identity.hostname):
+    """``read-only`` for a group this machine holds only so its agents know it exists (Mercury marked it, or no member of it is on this
+    machine), else ``mirror``: the machine hosts a member, whose board section is edited here."""
+    if group.get("read_only_copy"):
+        return "read-only"
+    hosted = any(identity.is_this_machine(m["machine"] or m["reach"].partition("/")[0], root, hostname_fn) for m in group["members"])
+    return "mirror" if hosted else "read-only"
+
+
+def _group_line(group, room, note=""):
     members = ["%s (%s)" % (m["name"], m["reach"] or "%s/%s" % (m["machine"], m["profile"])) for m in group["members"]]
     goal = " ".join(group["goal"].split())
-    head = "- %s%s: " % (group["name"], (" — " + goal[:60] + ("…" if len(goal) > 60 else "")) if goal else "")
+    head = "- %s%s%s: " % (group["name"], (" — " + goal[:60] + ("…" if len(goal) > 60 else "")) if goal else "", note)
     shown = []
     for i, member in enumerate(members):
         rest = len(members) - i - 1
@@ -193,7 +204,7 @@ def _group_line(group, room):
     return head + ", ".join(shown) if shown else head + "no members"
 
 
-def awareness(root):
+def awareness(root, hostname_fn=identity.hostname):
     """The text of the always-on section: what collab groups are, who manages them, the tool, and one line per group. Content
     depends only on the store, so a session's prompt changes only when a group does."""
     groups = read_groups(root)
@@ -207,15 +218,15 @@ def awareness(root):
         if room < 60:
             lines.append("+%d more groups: use list." % left)
             break
-        line = _group_line(group, room)[:room]
+        line = _group_line(group, room, " (read-only copy here)" if copy_kind(group, root, hostname_fn) == "read-only" else "")[:room]
         lines.append(line)
         used += len(line) + 1
     return HEAD + "\n" + "\n".join(lines)
 
 
-def section_renderer(root_fn):
+def section_renderer(root_fn, hostname_fn=identity.hostname):
     def render_section(session_info):
-        return awareness(root_fn())
+        return awareness(root_fn(), hostname_fn)
     return render_section
 
 
@@ -304,7 +315,8 @@ class Tool:
         for g in read_groups(root):
             mine = identity.my_members(g, self._profile(), root, self._hostname)
             rows.append({"name": g["name"], "id": g["id"], "goal": g["goal"], "repo": g["repo"], "home": g["home"],
-                         "board": g["board"] or "none", "members": g["members"], "you": mine[0]["name"] if mine else None})
+                         "board": g["board"] or "none", "members": g["members"], "you": mine[0]["name"] if mine else None,
+                         "copy": copy_kind(g, root, self._hostname)})
         return json.dumps({"this_machine": {"name": name, "source": source}, "groups": rows})
 
     # -- request --

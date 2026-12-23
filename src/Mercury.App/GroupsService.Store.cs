@@ -101,6 +101,7 @@ public sealed partial class GroupsService
     public void WatchGate(MercuryPluginService plugins)
     {
         _plugins = plugins;
+        Shared.CopiesWanted = id => plugins.Find(id) is { Gate: Core.Plugin.PluginGate.Open };
         plugins.Changed += Rebuild;
         Rebuild();
     }

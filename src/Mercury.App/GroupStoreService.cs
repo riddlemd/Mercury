@@ -71,6 +71,10 @@ public sealed class GroupStoreService : IDisposable
         }
     }
 
+    /// <summary>Does the machine hold a read-only copy of every group? Set from the plugin gate: a machine whose agents have the Mercury plugin
+    /// reads the copy to tell them the groups exist; without the plugin nothing there would read it.</summary>
+    public Func<string, bool> CopiesWanted { get; set; } = _ => false;
+
     public IReadOnlyList<StoreMachine> Machines()
     {
         if (CheckMachines is { } check) return check();
@@ -80,7 +84,7 @@ public sealed class GroupStoreService : IDisposable
             var rest = host.Chats?.Rest;
             var online = rest is not null && host.Service?.State == GatewayState.Connected;
             IMachineFiles files = rest is null ? new MemoryMachineFiles("/") { Offline = true } : FilesFor(host.Id, rest);
-            list.Add(new StoreMachine(host.Id, host.Label, GroupsService.FileMachine(host), host.IsLocal, online, files, host.IsLocal ? GroupsService.LocalNames : null));
+            list.Add(new StoreMachine(host.Id, host.Label, GroupsService.FileMachine(host), host.IsLocal, online, files, host.IsLocal ? GroupsService.LocalNames : null) { WantsCopies = CopiesWanted(host.Id) });
         }
         return list;
     }
