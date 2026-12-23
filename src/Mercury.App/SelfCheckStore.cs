@@ -48,7 +48,7 @@ internal static class SelfCheckStore
             await Click($".group-row[data-group={Key}]").ConfigureAwait(false);
             var line = await Q($"(() => {{ const l = document.querySelector('{Pane}[data-group-view={Key}] [data-store-line=store]'); return l ? l.dataset.storeHome + '|' + l.dataset.storeRev + '|' + l.textContent.replace(/\\s+/g, ' ').trim() : ''; }})()",
                 v => v.Length > 0).ConfigureAwait(false);
-            check(line.StartsWith($"{host}|1|Home: {host} · rev 1 · edited by Mercury on ", StringComparison.Ordinal), $"the group header says where it lives: home, rev and who wrote it ('{line}')");
+            check(line == $"{host}|1|", $"the group page knows the store home and rev but shows no store line under the title ('{line}')");
             if (shots is not null) await SelfCheckConnections.ShotAsync(window, shots, "group-store-header.png").ConfigureAwait(false);
 
             // Another Mercury writes the home; this one's save is refused and names it, Reload picks theirs up, the save then lands.

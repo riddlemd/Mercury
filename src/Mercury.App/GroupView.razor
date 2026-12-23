@@ -152,9 +152,6 @@ else
     // The board shows about 240 px; more than that offers the whole text.
     private static bool LongBoard(string body) => body.Length > 900 || body.Count(c => c == '\n') > 16;
 
-    private static string? RepoUrl(string repo) =>
-        System.Text.RegularExpressions.Regex.IsMatch(repo, @"^[\w.-]+/[\w.-]+$") ? $"https://github.com/{repo}" : null;
-
     protected override void OnInitialized()
     {
         Groups.Changed += OnChanged;
@@ -222,11 +219,6 @@ else
         </button>
       </div>
       @if (group.Goal is { } goal) { <p class="group-goal">@goal</p> }
-      @if (group.Repo is { } repo)
-      {
-        @if (RepoUrl(repo) is { } url) { <a class="group-repo ext-link" href="@url">@repo</a> }
-        else { <span class="group-repo">@repo</span> }
-      }
       <GroupStoreLine Key="@Key" OnMakeHome='() => OpenSettings("general")' />
     </header>
     </text>;
