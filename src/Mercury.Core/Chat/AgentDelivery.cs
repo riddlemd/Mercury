@@ -45,7 +45,10 @@ public static partial class AgentDelivery
 {
     public const string ToolName = "message_agent";
 
-    public static bool IsMessageTool(string? name) => name == ToolName;
+    /// <summary>The Mercury plugin's twin of <c>message_agent</c> for chats other than Bot Chat (same arguments and ack).</summary>
+    public const string PluginToolName = "agent_message";
+
+    public static bool IsMessageTool(string? name) => name is ToolName or PluginToolName;
 
     /// <summary>The call as a letter; null for another tool, a <c>cancel</c> call (not a message) or a call with no
     /// message or target.</summary>
@@ -164,10 +167,11 @@ public static partial class AgentDelivery
 
     private static AgentReply? ReplyFor(ToolPart tool, LetterTarget target, Ack ack, int count)
     {
-        foreach (var reply in tool.Replies)
+        // Newest first: a later notice (the plugin's reply keeper) supersedes a pending one for the same delivery.
+        foreach (var reply in tool.Replies.Reverse())
         {
             if (target.DeliveryId is not null && reply.DeliveryId == target.DeliveryId) return reply;
-            if (target.DeliveryId is null && reply.DeliveryId is null && reply.ProcessId is not null && reply.ProcessId == ack.ProcessId) return reply;
+            if (reply.DeliveryId is null && reply.ProcessId is not null && reply.ProcessId == ack.ProcessId) return reply;
             if (!ack.Identified && (count == 1 || reply.To == target.Handle)) return reply;
         }
         return null;
@@ -222,21 +226,36 @@ public static partial class AgentDelivery
         var list = new List<AgentReply>();
         var process = Process().Match(block) is { Success: true } m ? m.Groups[1].Value : null;
         var at = block.IndexOf("\nOutput:\n", StringComparison.Ordinal);
-        if (at < 0 || FirstValue(block[(at + 9)..]) is not JsonObject o) return list;
-        if (o["replies"] is JsonArray replies)
+        if (at < 0) return list;
+        if (FirstValue(block[(at + 9)..]) is JsonObject o)
         {
-            foreach (var r in replies.OfType<JsonObject>()) list.Add(ReplyOf(r, process, null));
+            if (o["replies"] is JsonArray replies)
+            {
+                foreach (var r in replies.OfType<JsonObject>()) list.Add(ReplyOf(r, process, null));
+            }
+            else if (Text(o["delivery_id"]) is not null || Text(o["outcome"]) is not null)
+            {
+                // A single runner never names its teammate: the outcome line ("@scribe answered.") or the runner's
+                // "-p <profile>" argument does.
+                var one = ReplyOf(o, process, Text(o["outcome"]));
+                var hint = OutcomeWho().Match(one.Outcome ?? "") is { Success: true } w ? w.Groups[1].Value
+                    : RunnerProfile().Match(block[..at]) is { Success: true } p ? p.Groups[1].Value : null;
+                list.Add(hint is null || hint == "default" ? one : one with { To = Handle(hint) });
+            }
         }
-        else if (Text(o["delivery_id"]) is not null || Text(o["outcome"]) is not null)
-        {
-            // A single runner never names its teammate: the outcome line ("@scribe answered.") or the runner's
-            // "-p <profile>" argument does.
-            var one = ReplyOf(o, process, Text(o["outcome"]));
-            var hint = OutcomeWho().Match(one.Outcome ?? "") is { Success: true } w ? w.Groups[1].Value
-                : RunnerProfile().Match(block[..at]) is { Success: true } p ? p.Groups[1].Value : null;
-            list.Add(hint is null || hint == "default" ? one : one with { To = Handle(hint) });
-        }
+        if (list.Count == 0 && PeerDm().Match(block[..at]) is { Success: true } peer) list.AddRange(PeerReply(block[(at + 9)..], peer.Groups[1].Value, block, process));
         return list;
+    }
+
+    // `hermes peer dm` prints the peer's answer as plain text, or why it can't come back on this call (the peer kept the
+    // message in its own Bot Chat: no answer yet, the Mercury plugin's reply keeper brings it later).
+    private static IEnumerable<AgentReply> PeerReply(string output, string target, string block, string? process)
+    {
+        var end = output.LastIndexOf("\n]", StringComparison.Ordinal);
+        var text = (end >= 0 ? output[..end] : output).Trim();
+        if (text.Length == 0 || text.Contains("The reply cannot come back on this call", StringComparison.Ordinal)) yield break;
+        var ok = ExitCode().Match(block) is { Success: true } c && c.Groups[1].Value == "0";
+        yield return new AgentReply(null, process, Handle(target), ok ? "settled" : "failed", ok ? text : null, ok ? null : text, null);
     }
 
     private static AgentReply ReplyOf(JsonObject o, string? process, string? outcome)
@@ -300,6 +319,12 @@ public static partial class AgentDelivery
 
     [GeneratedRegex(@"^\[IMPORTANT: Background process (proc_\w+)")]
     private static partial Regex Process();
+
+    [GeneratedRegex(@"\speer dm ([\w.\-]+(?:/[\w.\-]+)?)\s*$", RegexOptions.Multiline)]
+    private static partial Regex PeerDm();
+
+    [GeneratedRegex(@"\(exit code (-?\d+)")]
+    private static partial Regex ExitCode();
 
     [GeneratedRegex(@"^(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+\.\s+)|\*\*|__|`")]
     private static partial Regex Marks();

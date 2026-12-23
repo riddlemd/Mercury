@@ -122,6 +122,30 @@ constants mirror `board_watch.py` (`api/v1`). Board watch setup, removal and sta
 saying so, and descriptions come back as plain-text excerpts (400 characters). Failures come back as `{"error": "…"}` in plain words,
 never a traceback.
 
+## agent_message
+
+Hermes gives `message_agent` only to a bot's Bot Chat, so a bot asked something in an ordinary chat had no way to reach a teammate
+and fell back to other routes. The plugin's `agent_message` (toolset `mercury`, available while the profile is in a group) takes the
+same arguments (`target`, `message`, `expecting?`, `constraints?`, `expects_reply?`) and hands the message to Hermes's own delivery,
+`bots.dm_chain.send_gated`, the call `message_agent` makes: same signature line and author envelope, same hop count and repeated-ask
+guard (keyed by the asking chat's session id), same transports and background runner, whose completion wakes the asking chat. Nothing
+in Hermes is patched or replaced; if any piece it imports is missing the tool refuses ("isn't supported by this Hermes version").
+
+- **Who.** Only members of the groups the profile is in (its member files in the store): `target` is a member's name or `reach`
+  (a unique profile name also works). `reach` `<machine>/<profile>` goes to the peer route when `<machine>` is a registered peer, to the
+  local profile when that profile lives here; anything else is refused in plain words (not a member, no peer link, yourself, several
+  targets).
+- **Answers that come later.** Every message carries `(ref am-<8 hex>)` at the end of its text (not in the guard's digest). The plugin
+  keeps a ledger (`<root home>/mercury/agent-message/<profile>.json`, 3 days) of the runner each reply-expecting message started. Its
+  `pre_llm_call` hook reads the wake turn's notice: when a peer's runner says the reply can't come back on its call (the peer kept the
+  message in its Bot Chat: open in a client there and the turn outlasted the peer's 300 s wait, or `peer dm`'s 600 s timeout), or a local
+  runner gave up waiting with the receipt still pending, it starts `reply_keeper.py` with `terminal_tool(background, notify_on_complete)`
+  from that turn and tells the model the answer is on its way. The keeper reads the peer's Bot Chat over the same API and key `hermes
+  peer` uses (`GET /api/sessions/<id>/messages`), or the local receipt, for up to 6 h, and prints the answer (or why none came) as the
+  completion that wakes the same chat again. No code runs on the receiving side.
+- **Unverified:** a real peer turn longer than the peer's wait, end to end (the hook and keeper ran against a real peer's stored answer
+  with the notice text `hermes peer dm` prints); a gateway restart while a keeper waits loses that keeper.
+
 ## Limits and what is unverified
 
 - Not yet run against a live gateway: file API writes under `<home>/plugins/` (a locked managed-files root would refuse, which gates

@@ -11,7 +11,7 @@ import os
 
 from . import agent_message, board, rules
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 logger = logging.getLogger(__name__)
 
