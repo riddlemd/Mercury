@@ -87,6 +87,12 @@ public sealed record ShellLayout
         CollapsedScheduleSections = CollapsedScheduleSections.Contains(key) ? CollapsedScheduleSections.Remove(key) : CollapsedScheduleSections.Add(key),
     };
 
+    /// <summary>Connections cards the person opened or folded by hand (<see cref="Peers.ConnectionCards.ChoiceKey"/> → open); the rest follow their default.</summary>
+    public System.Collections.Immutable.ImmutableDictionary<string, bool> ConnectionCardChoices { get; init; } =
+        System.Collections.Immutable.ImmutableDictionary<string, bool>.Empty;
+
+    public ShellLayout SetConnectionCard(string key, bool open) => this with { ConnectionCardChoices = ConnectionCardChoices.SetItem(key, open) };
+
     /// <summary>What the person dismissed from an agent's problem notice: failed delivery ids (unique, so no machine is needed) and sign-in keys (which carry machine, agent, provider and state).</summary>
     public System.Collections.Immutable.ImmutableHashSet<string> DismissedDeliveries { get; init; } =
         System.Collections.Immutable.ImmutableHashSet<string>.Empty;

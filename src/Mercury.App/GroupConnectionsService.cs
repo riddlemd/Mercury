@@ -106,11 +106,23 @@ public sealed class GroupConnectionsService
     private readonly Dictionary<string, string> _signatures = [];
 
     private readonly ShellLayoutStore _layout;
+    private readonly GatewayHealthService _health;
 
-    public GroupConnectionsService(GatewayPool pool, ShellLayoutStore layout)
+    public GroupConnectionsService(GatewayPool pool, ShellLayoutStore layout, GatewayHealthService health)
     {
         _real = new PoolPeerWorld(pool);
         _layout = layout;
+        _health = health;
+    }
+
+    /// <summary>The group's per-machine cards (empty until its machines are read), with each machine's gateway health beside its links.</summary>
+    public IReadOnlyList<ConnectionCard> Cards(string groupKey)
+    {
+        var state = Get(groupKey);
+        Dictionary<string, MachinePeerState>? read;
+        lock (_lock) read = _read.GetValueOrDefault(groupKey);
+        if (!state.Read || read is null) return [];
+        return ConnectionCards.Build(state.Plan, read, state.Machines.ToDictionary(m => m.HostId, m => _health.HealthOf(m.HostId)));
     }
 
     /// <summary>How linking opens a machine and restarts its gateway (Settings › Collab Groups).</summary>

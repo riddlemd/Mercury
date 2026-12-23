@@ -86,6 +86,14 @@ public sealed class GatewayHealthService : IDisposable
         return facts is null ? null : GatewayHealthWording.Notice(label, Issues(hostId), facts.Supervision == GatewaySupervision.Installed);
     }
 
+    /// <summary>What the Connections cards need of a machine's gateway health: its problems and whether a service can bring it back.</summary>
+    public MachineHealth HealthOf(string hostId)
+    {
+        GatewayFacts? facts;
+        lock (_lock) facts = _facts.GetValueOrDefault(hostId);
+        return new(Issues(hostId), facts?.Supervision == GatewaySupervision.Installed);
+    }
+
     public GatewayRestartState RestartOf(string hostId)
     {
         lock (_lock) return _restarts.GetValueOrDefault(hostId) ?? new();

@@ -93,7 +93,7 @@ if (options.SelfCheck) GroupsService.CheckBoardClients = _ => null;
 // Nor does it ask a real gateway for agents' instructions or keep rules files on any machine (docs/mercury-plugin.md); its steps use fakes.
 if (options.SelfCheck) GroupsService.RulesFilesOff = true;
 // Peer links between a group's machines (docs/peer-links-protocol.md): read when a group's Connections section shows.
-services.AddSingleton(sp => new GroupConnectionsService(sp.GetRequiredService<GatewayPool>(), layout));
+services.AddSingleton(sp => new GroupConnectionsService(sp.GetRequiredService<GatewayPool>(), layout, sp.GetRequiredService<GatewayHealthService>()));
 // The Mercury Hermes plugin, required on each machine (docs/mercury-plugin.md). A self-check reads no real machine's plugin: every machine
 // is a plugin-ready fake, so its other steps run as before; its plugin step swaps in a fake that lacks it.
 if (options.SelfCheck) MercuryPluginService.CheckMachine = host => new SelfCheckPlugin.ReadyMachine(host);

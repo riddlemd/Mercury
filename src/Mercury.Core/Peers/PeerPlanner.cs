@@ -127,7 +127,7 @@ public static class PeerPlanner
 
     private static string OfflineReason(PeerMachine m, MachinePeerState s) => s.Problem is { } why ? $"{m.Label}: {why}" : $"{m.Label} is offline";
 
-    private static IEnumerable<string> TargetProblems(PeerMachine to, MachinePeerState b)
+    internal static IEnumerable<string> TargetProblems(PeerMachine to, MachinePeerState b)
     {
         if (b.Address is null) yield return $"{to.Label}'s address is unknown";
         var hasKey = b.Has(PeerNames.ServerKey);

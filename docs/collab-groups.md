@@ -300,20 +300,27 @@ section stays for the people to tidy, and the agent, its SOUL (and any group blo
 can't be removed (a group needs one).
 
 * **Connections** (under the member strip): whether bots on each member machine can message the bots on every other one
-  over a Hermes peer link (`hermes peer`, what `message_agent` uses for a `<peer>/<agent>` target). One row per direction
-  (`Laptop → Tower`) with a plain status (Linked, Not linked, Wrong address, Key missing, Key refused, Not ready, Offline)
-  and its reasons (the first shown, all in the tooltip). Members on a machine Mercury doesn't know are listed apart.
+  over a Hermes peer link (`hermes peer`, what `message_agent` uses for a `<peer>/<agent>` target). One collapsible card per
+  machine (`Core/Peers/ConnectionCards`): the header shows the machine name and a status pill (Ready, Needs links, Others
+  can't reach it, Limited mode, Gateway not running, API server down, Offline); a folded card also says "N of M send · K of M
+  receive". Inside, the first line says whether the others can reach this machine (API server, key, agents' keys) with its fix
+  (Set up, Restart gateway, Show fix), then one row per other machine: ✓/!/✕ sends (this machine has a working link to it) and
+  receives (it has one to this machine), a short reason ("waits for Tower's API server" when the other side is the cause) and
+  an Add link / Fix link button when the plan has a step for the pair. A card with a problem starts open, a healthy one
+  folded; opening or folding one by hand is remembered per group and machine (`layout.json`, `ConnectionCardChoices`).
+  Members on a machine Mercury doesn't know are listed apart.
   Each machine is read when the section shows and when a machine connects or drops, never on a timer.
-  * **Link machines** opens an in-page confirm listing every change per machine (no key value is ever shown), then runs
+  * **Fix all (N steps)** opens an in-page confirm listing every change per machine (no key value is ever shown), then runs
     them with progress and re-reads every machine to show the checked result. A target machine that has no API server key
     gets one, one that listens only on itself is opened (`API_SERVER_HOST=0.0.0.0`), member agents get the machine's key in
     their own `.env`, and that machine's gateway is restarted (the confirm warns that running work is interrupted); each
     sender gets `bot_peers.<peer>` and `HERMES_PEER_<PEER>_KEY` in its root profile. A target that is set to listen but
     doesn't answer, or whose address Mercury can't tell, is listed as blocked instead of guessed at.
-  * **Test** (per direction) does, from this Mac, the read `hermes peer` does first: the stored address's `/health`, then
+  * **Test** (in a row's ⋯ menu, this machine's direction to that machine) does, from this Mac, the read `hermes peer` does
+    first: the stored address's `/health`, then
     the Bot Chat lookup with the stored key for each member agent. Nothing is sent. A refused key marks the direction
     *Key refused* so the next Link stores the key again.
-  * **Unlink** (per direction, confirmed in place) removes the sender's `bot_peers` entry and stored key; nothing on the
+  * **Unlink** (the same ⋯ menu, confirmed in place) removes the sender's `bot_peers` entry and stored key; nothing on the
     target changes and nothing restarts.
   * The peer name is the peer part of the members' `reach` (`tower/scribe-bot` → `tower`), else the machine label in lower
     case. Protocol, routes and why: `docs/peer-links-protocol.md`. Each step is logged (machine, step, outcome; never a

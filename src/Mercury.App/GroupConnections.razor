@@ -1,20 +1,22 @@
 @implements IDisposable
+@using Mercury.Core.Gateway.Health
 @using Mercury.Core.Peers
 @inject GroupConnectionsService Connections
+@inject GatewayHealthService Health
+@inject ShellLayoutStore Layout
 
-@* Peer links between the group's machines (docs/peer-links-protocol.md): whether bots on each machine can message the
-   others' bots, why not in plain words, one confirmed action that links every pair both ways, and per link Test / Unlink. *@
+@* Peer links between the group's machines (docs/peer-links-protocol.md), one collapsible card per machine: whether the others can reach it,
+   then a row per other machine (sends / receives, why not, a fix), one confirmed "Fix all" that links every pair both ways, and per row Test / Unlink
+   in a ⋯ menu. The cards come from Core's ConnectionCards; this file only draws them. *@
 <section class="group-connections" data-connections aria-label="Connections">
   <div class="group-section-head">
     <h3 tabindex="-1" @ref="_heading" class="@(_flash ? "group-flash" : "")">Connections</h3>
+    @if (S.Machines.Count > 0) { <span class="muted conn-count" data-connections-count>@S.Machines.Count @(S.Machines.Count == 1 ? "machine" : "machines")</span> }
     @if (S.Reading) { <span class="muted group-loading" data-connections-reading>Checking machines…</span> }
+    <button class="btn quiet conn-refresh" data-action="connections-refresh" disabled="@(S.Reading || S.Running)" @onclick="Refresh">Refresh</button>
     @if (S.Read && !S.Running && !S.Confirming && S.Plan.Steps.Count > 0)
     {
-      <button class="btn primary conn-link-all" data-action="link-machines" @onclick="() => Connections.AskConfirm(Group.Key)">Link machines</button>
-    }
-    else
-    {
-      <button class="btn quiet" data-action="connections-refresh" disabled="@(S.Reading || S.Running)" @onclick="Refresh">Check again</button>
+      <button class="btn primary" data-action="link-machines" @onclick="() => Connections.AskConfirm(Group.Key)">Fix all (@S.Plan.Steps.Count @(S.Plan.Steps.Count == 1 ? "step" : "steps"))</button>
     }
   </div>
 
@@ -31,53 +33,106 @@
   {
     @* After a run the result line says it; the summary would repeat it. *@
     @if (S.Plan.AllLinked && S.Result is null) { <p class="conn-summary ok" data-connections-summary>Every machine can reach every other one.</p> }
-    <ul class="conn-pairs">
-      @foreach (var (a, b) in Pairs)
+    else { <p class="conn-legend muted">Each card is a machine. "Sends" means it can message that machine's bots; "receives" means that machine can message its bots.</p> }
+    <div class="conn-cards">
+      @foreach (var card in Connections.Cards(Group.Key))
       {
-        <li class="conn-pair">
-          @foreach (var (from, to) in new[] { (a, b), (b, a) })
+        var choiceKey = ConnectionCards.ChoiceKey(Group.Key, card.HostId);
+        var open = card.IsOpen(Layout.Layout.ConnectionCardChoices.TryGetValue(choiceKey, out var chosen) ? chosen : null);
+        <div class="conn-card @Tone(card.Tone)" data-card="@card.HostId" data-tone="@Tone(card.Tone)" data-open="@(open ? "true" : "false")">
+          <button type="button" class="conn-card-head" aria-expanded="@(open ? "true" : "false")" data-fold="card" @onclick="() => Layout.Update(l => l.SetConnectionCard(choiceKey, !open))">
+            <svg class="conn-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            <b class="conn-card-name">@card.Label</b>
+            <span class="conn-spacer"></span>
+            <span class="conn-pill @Tone(card.Tone)" data-pill>@card.Pill</span>
+            @if (!open && card.Summary.Length > 0) { <span class="muted conn-card-sum" data-summary>@card.Summary</span> }
+          </button>
+          @if (open)
           {
-            @if (S.Plan.Link(from.HostId, to.HostId) is { } link)
-            {
-              var key = ConnectionsState.LinkKey(from.HostId, to.HostId);
-              var status = Css(link.Status);
-              <div class="conn-link" data-link="@key" data-status="@status">
-                <i class="conn-dot @status" aria-hidden="true"></i>
-                <span class="conn-dir">@from.Label <span class="conn-arrow" aria-label="to">→</span> @to.Label</span>
-                <span class="conn-status @status">@link.Label</span>
-                @if (link.Reasons.Count > 0)
+            var restart = Health.RestartOf(card.HostId);
+            <div class="conn-card-body">
+              <div class="conn-self" data-self="@(card.Self.Ok ? "ok" : "bad")">
+                <span class="conn-mark @(card.Self.Ok ? "ok" : "red")" aria-hidden="true">@(card.Self.Ok ? "✓" : "✕")</span>
+                <span class="conn-self-text">@card.Self.Text</span>
+                @switch (card.Self.Fix)
                 {
-                  <span class="conn-reason" title="@string.Join("\n", link.Reasons)">@link.Reasons[0]@(link.Reasons.Count > 1 ? $" (+{link.Reasons.Count - 1})" : "")</span>
-                }
-                <span class="conn-actions">
-                  @if (link.Status != LinkStatus.Offline)
-                  {
-                    <button class="btn quiet" data-action="test-link" disabled="@(S.Testing.Contains(key) || S.Running)"
-                            title="Reads @to.Label's Bot Chat lookup the way @from.Label's bots would (sends nothing)" @onclick="() => Test(from.HostId, to.HostId)">@(S.Testing.Contains(key) ? "Testing…" : "Test")</button>
-                  }
-                  @if (link.HasEntry && link.Status != LinkStatus.Offline)
-                  {
-                    <button class="btn quiet" data-action="unlink" disabled="@S.Running" @onclick="() => Connections.AskUnlink(Group.Key, key)">Unlink</button>
-                  }
-                </span>
-                @if (S.Unlinking == key)
-                {
-                  <div class="conn-inline-confirm" data-unlink-confirm>
-                    <span>Remove @from.Label's link to @to.Label? Its bots can no longer message @to.Label's.</span>
-                    <button class="btn" data-action="cancel-unlink" @onclick="() => Connections.AskUnlink(Group.Key, null)">Cancel</button>
-                    <button class="btn danger" data-action="confirm-unlink" @onclick="() => Unlink(from.HostId, to.HostId)">Unlink</button>
-                  </div>
-                }
-                @if (S.Tests.GetValueOrDefault(key) is { } test)
-                {
-                  <div class="conn-test @(test.Outcome == PeerTestOutcome.Works ? "ok" : "bad")" data-test="@test.Outcome">@test.Text</div>
+                  case FixKind.SetUp:
+                    <button class="btn" data-action="set-up" disabled="@(S.Running || S.Confirming)" @onclick="() => Connections.AskConfirm(Group.Key)">Set up</button>
+                    break;
+                  case FixKind.RestartGateway:
+                    <button class="btn" data-action="restart-gateway" disabled="@restart.Running" @onclick="() => _ = Health.RestartAsync(card.HostId)">@(restart.Running ? "Restarting…" : "Restart gateway")</button>
+                    break;
+                  case FixKind.ShowFix:
+                    <button class="btn" data-action="show-fix" aria-expanded="@(_fix.Contains(card.HostId) ? "true" : "false")" @onclick="() => ToggleFix(card.HostId)">@(_fix.Contains(card.HostId) ? "Hide fix" : "Show fix")</button>
+                    break;
                 }
               </div>
-            }
+              @if ((restart.Progress ?? restart.Note) is { } restartNote) { <p class="conn-self-note muted" data-restart-note>@restartNote</p> }
+              @if (_fix.Contains(card.HostId) && Health.Notice(card.HostId, card.Label) is { } notice)
+              {
+                <div class="conn-fix" data-fix-detail>
+                  @foreach (var item in notice.Items)
+                  {
+                    <p>@if (item.Heading is { } heading) { <b>@heading </b> }@item.Text</p>
+                    @foreach (var command in item.Commands) { <code>@command</code> }
+                  }
+                  @if (notice.Commands.Count > 0) { <button class="btn quiet" data-action="copy-fix" @onclick="() => CopyAsync(notice.CopyAll, card.HostId)">@(_copied == card.HostId ? "Copied" : "Copy commands")</button> }
+                </div>
+              }
+              @foreach (var row in card.Rows)
+              {
+                var key = ConnectionsState.LinkKey(card.HostId, row.HostId);
+                <div class="conn-row" data-link="@key" data-sends="@Mark(row.Sends)" data-receives="@Mark(row.Receives)">
+                  <span class="conn-name">@row.Label</span>
+                  <span class="conn-dir">
+                    <span class="@MarkClass(row.Sends)" data-dir="sends">@Glyph(row.Sends) sends</span>
+                    <span class="@MarkClass(row.Receives)" data-dir="receives">@Glyph(row.Receives) receives</span>
+                  </span>
+                  <span class="conn-why" title="@row.Reason">@row.Reason</span>
+                  @if (row.Fix == FixKind.AddLink)
+                  {
+                    <button class="btn" data-action="add-link" disabled="@(S.Running || S.Confirming)" @onclick="() => Connections.AskConfirm(Group.Key)">@row.FixLabel</button>
+                  }
+                  @if (row.CanTest || row.CanUnlink)
+                  {
+                    <span class="conn-menu-anchor">
+                      <button class="conn-dots" data-action="row-menu" aria-haspopup="menu" aria-expanded="@(_menu == key ? "true" : "false")" aria-label="@(card.Label) to @(row.Label): more" @onclick="() => _menu = _menu == key ? null : key">⋯</button>
+                      @if (_menu == key)
+                      {
+                        <button type="button" class="conn-menu-backdrop" aria-label="Close menu" @onclick="() => _menu = null"></button>
+                        <div class="conn-menu" role="menu" data-row-menu>
+                          @if (row.CanTest)
+                          {
+                            <button role="menuitem" class="conn-menu-item" data-action="test-link" disabled="@(S.Testing.Contains(key) || S.Running)"
+                                    title="Reads @row.Label's Bot Chat lookup the way @card.Label's bots would (sends nothing)" @onclick="() => Test(card.HostId, row.HostId)">@(S.Testing.Contains(key) ? "Testing…" : "Test")</button>
+                          }
+                          @if (row.CanUnlink)
+                          {
+                            <button role="menuitem" class="conn-menu-item" data-action="unlink" disabled="@S.Running" @onclick="() => AskUnlink(key)">Unlink</button>
+                          }
+                        </div>
+                      }
+                    </span>
+                  }
+                  @if (S.Unlinking == key)
+                  {
+                    <div class="conn-inline-confirm" data-unlink-confirm>
+                      <span>Remove @card.Label's link to @row.Label? Its bots can no longer message @row.Label's.</span>
+                      <button class="btn" data-action="cancel-unlink" @onclick="() => Connections.AskUnlink(Group.Key, null)">Cancel</button>
+                      <button class="btn danger" data-action="confirm-unlink" @onclick="() => Unlink(card.HostId, row.HostId)">Unlink</button>
+                    </div>
+                  }
+                  @if (S.Tests.GetValueOrDefault(key) is { } test)
+                  {
+                    <div class="conn-test @(test.Outcome == PeerTestOutcome.Works ? "ok" : "bad")" data-test="@test.Outcome">@test.Text</div>
+                  }
+                </div>
+              }
+            </div>
           }
-        </li>
+        </div>
       }
-    </ul>
+    </div>
     @if (S.Plan.Blocked.Count > 0 && !S.Plan.AllLinked)
     {
       <ul class="conn-blocked">@foreach (var why in S.Plan.Blocked) { <li>@why</li> }</ul>
@@ -86,8 +141,8 @@
 
   @if (S.Confirming)
   {
-    <div class="conn-confirm" data-connections-confirm role="group" aria-label="Confirm linking">
-      <p class="conn-confirm-head"><b>Link machines</b> makes these changes. Keys are copied from machine to machine by Mercury and never shown.</p>
+    <div class="conn-confirm" data-connections-confirm role="group" aria-label="Confirm fixing connections">
+      <p class="conn-confirm-head"><b>Fix all</b> makes these changes. Keys are copied from machine to machine by Mercury and never shown.</p>
       @foreach (var machine in S.Plan.Steps.GroupBy(s => s.Machine))
       {
         <div class="conn-machine" data-confirm-machine="@machine.Key">
@@ -138,19 +193,26 @@
     private ElementReference _heading;
     private bool _flash;
     private bool _focus;
+    // The row whose ⋯ menu is open, and the cards showing their fix details.
+    private string? _menu;
+    private readonly HashSet<string> _fix = [];
+    private string? _copied;
 
     private ConnectionsState S => Connections.Get(Group.Key);
 
-    private IEnumerable<(PeerMachine, PeerMachine)> Pairs =>
-        S.Machines.SelectMany((a, i) => S.Machines.Skip(i + 1).Select(b => (a, b)));
-
-    private static string Css(LinkStatus status) => status switch
+    private static string Tone(CardTone tone) => tone switch
     {
-        LinkStatus.Linked => "linked",
-        LinkStatus.Offline => "offline",
-        LinkStatus.NotReady => "notready",
-        _ => "broken",
+        CardTone.Ok => "ok",
+        CardTone.Warn => "amber",
+        CardTone.Bad => "red",
+        _ => "muted",
     };
+
+    private static string Mark(MarkKind mark) => mark switch { MarkKind.Works => "works", MarkKind.Fixable => "fix", _ => "waiting" };
+
+    private static string MarkClass(MarkKind mark) => mark switch { MarkKind.Works => "ok", MarkKind.Fixable => "amber", _ => "red" };
+
+    private static string Glyph(MarkKind mark) => mark switch { MarkKind.Works => "✓", MarkKind.Fixable => "!", _ => "✕" };
 
     private static string ResultText(PeerRunResult result)
     {
@@ -164,6 +226,7 @@
     {
         Connections.Changed += OnChanged;
         Connections.ShowRequested += OnShow;
+        Health.Changed += OnChanged;
     }
 
     protected override void OnParametersSet() => Connections.Observe(Group);
@@ -191,13 +254,35 @@
 
     private Task Link() => Connections.LinkAsync(Group, _restart);
 
+    private void ToggleFix(string host)
+    {
+        if (!_fix.Remove(host)) _fix.Add(host);
+    }
+
+    private async Task CopyAsync(string text, string host)
+    {
+        await Riftway.Clipboard.WriteTextAsync(text);
+        _copied = host;
+    }
+
+    private void AskUnlink(string key)
+    {
+        _menu = null;
+        Connections.AskUnlink(Group.Key, key);
+    }
+
     private Task Unlink(string from, string to) => Connections.UnlinkAsync(Group, from, to);
 
-    private Task Test(string from, string to) => Connections.TestAsync(Group, from, to);
+    private Task Test(string from, string to)
+    {
+        _menu = null;
+        return Connections.TestAsync(Group, from, to);
+    }
 
     public void Dispose()
     {
         Connections.Changed -= OnChanged;
         Connections.ShowRequested -= OnShow;
+        Health.Changed -= OnChanged;
     }
 }
