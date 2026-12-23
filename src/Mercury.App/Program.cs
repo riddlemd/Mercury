@@ -95,6 +95,10 @@ services.AddSingleton(sp => new MercuryPluginService(sp.GetRequiredService<Gatew
 // real machines, so it creates none.
 if (options.Ephemeral) BotChatDefaultsService.Off = true;
 services.AddSingleton(sp => new BotChatDefaultsService(sp.GetRequiredService<GatewayPool>(), sp.GetRequiredService<MercuryPluginService>()));
+// What is wrong with each agent (a delivered message that failed to run, a provider with no sign-in), read-only. A self-check's
+// steps measure the cards as they are, so it reads none.
+if (options.SelfCheck) AgentProblemsService.Off = true;
+services.AddSingleton(sp => new AgentProblemsService(sp.GetRequiredService<GatewayPool>(), layout));
 var provider = services.BuildServiceProvider();
 var gateway = provider.GetRequiredService<GatewayService>();
 var chats = provider.GetRequiredService<ChatsService>();
@@ -106,6 +110,7 @@ hub.Blocked = plugins.Blocks;
 plugins.GateOpened += hub.Reopen;
 provider.GetRequiredService<GroupsService>().WatchGate(plugins);
 provider.GetRequiredService<BotChatDefaultsService>();
+provider.GetRequiredService<AgentProblemsService>();
 
 app.Ready += (_, _) =>
 {

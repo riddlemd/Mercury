@@ -87,6 +87,12 @@ public sealed record ShellLayout
         CollapsedScheduleSections = CollapsedScheduleSections.Contains(key) ? CollapsedScheduleSections.Remove(key) : CollapsedScheduleSections.Add(key),
     };
 
+    /// <summary>Delivery ids whose "couldn't run a delivered message" notice the person dismissed (a receipt's id is unique, so no machine is needed).</summary>
+    public System.Collections.Immutable.ImmutableHashSet<string> DismissedDeliveries { get; init; } =
+        System.Collections.Immutable.ImmutableHashSet<string>.Empty;
+
+    public ShellLayout DismissDelivery(string deliveryId) => this with { DismissedDeliveries = DismissedDeliveries.Add(deliveryId) };
+
     /// <summary>The person's collaboration-group defaults (Settings › Collab Groups).</summary>
     public Groups.CollabDefaults Collab { get; init; } = new();
 

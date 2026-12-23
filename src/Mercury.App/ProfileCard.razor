@@ -21,6 +21,8 @@
     </span>
     <svg class="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
   </div>
+  @* What is wrong with this agent (a message delivered to it that failed to run, a provider with no sign-in); drawn only then. *@
+  <AgentProblemLines HostId="@HostId" Profile="@State.Profile.Name" />
   @* The bot's permanent chat is the agent's main chat (Hermes desktop's agent row opens it): pinned first, outside the reorderable list, shown with no other chats; it collapses with the card like the rest (a search shows it only on a match). *@
   @{
     var pinned = Expanded && BotChat is { } bot && (Filter.Length == 0 || bot.Matches(Filter));
@@ -122,6 +124,8 @@
     /// <summary>The chat is being looked up or created after a click.</summary>
     [Parameter] public bool BotChatBusy { get; set; }
     [Parameter] public bool BotChatMenuOpen { get; set; }
+    /// <summary>The machine this agent is on (its notices are looked up by machine and agent).</summary>
+    [Parameter] public string? HostId { get; set; }
     [Parameter] public EventCallback OnOpenBotChat { get; set; }
     [Parameter] public EventCallback<(double X, double Y)> OnBotChatActions { get; set; }
     /// <summary>The hand-picked order of this card's chats, and the list name a drag saves it under.</summary>

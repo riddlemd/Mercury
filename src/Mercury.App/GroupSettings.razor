@@ -61,6 +61,7 @@
                     <span class="setting-label">@view.Member.Name <span class="gs-state @view.Dot">@view.StateText</span></span>
                     <span class="setting-note">@view.Member.Machine · reach <code>@view.Member.Reach</code></span>
                     <span class="setting-note gs-linked" data-linked="@LinkedText(view)">@LinkedText(view)</span>
+                    <AgentProblemLines HostId="@view.HostId" Profile="@view.ProfileName" Compact="true" />
                     <span class="gs-tags">
                       <TagEditor @key="@($"{MemberKey(view)}#{_tagNonce}")" Name="@view.Member.Profile" Tags="view.Member.Tags" Suggested="SuggestedFor(view)" TagsChanged="t => SaveTags(view, t)" />
                       @if (_tagProblem is { } tagWhy && _tagMember == MemberKey(view)) { <span class="gs-msg bad" role="alert" data-gs-msg="tags">@tagWhy</span> }

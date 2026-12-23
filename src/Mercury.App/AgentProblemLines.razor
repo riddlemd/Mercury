@@ -1,0 +1,40 @@
+@using Mercury.Core.Sessions
+@implements IDisposable
+@inject AgentProblemsService Problems
+@* What is wrong with one agent, in plain words: a delivered message it couldn't run (with when, and a way to dismiss it) and a provider
+   with no sign-in. Shown on the agent's card and on its row in group settings; one dismissal clears both. Nothing is drawn while
+   all is well. *@
+@if (Problems.Problem(HostId, Profile) is { } problem)
+{
+  <div class="agent-problem @(Compact ? "compact" : "")" data-agent-problem="@Profile" role="status">
+    @if (problem.SignIn is { } signIn)
+    {
+      <p class="agent-problem-line" data-problem="sign-in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 3 20h18zM12 10v5M12 17.5v.01"/></svg><span class="agent-problem-text">@signIn</span></p>
+    }
+    @if (problem.Delivery is { } delivery)
+    {
+      <p class="agent-problem-line" data-problem="delivery" title="@delivery.Error">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 3 20h18zM12 10v5M12 17.5v.01"/></svg>
+        <span class="agent-problem-text">@AgentProblem.DeliveryText(delivery)</span>
+        <span class="agent-problem-when">@AgentProblem.When(delivery.At, DateTimeOffset.UtcNow)</span>
+        <button type="button" class="agent-problem-dismiss" data-action="dismiss-problem" title="Dismiss" aria-label="Dismiss this notice" @onclick="() => Problems.Dismiss(delivery.DeliveryId)" @onclick:stopPropagation>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </p>
+    }
+  </div>
+}
+
+@code {
+    /// <summary>The machine's id (<c>local</c> is this device); null before the agent is matched to a machine.</summary>
+    [Parameter] public string? HostId { get; set; }
+    [Parameter] public string? Profile { get; set; }
+    /// <summary>Drawn inside a settings row rather than a chats card.</summary>
+    [Parameter] public bool Compact { get; set; }
+
+    protected override void OnInitialized() => Problems.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Problems.Changed -= OnChanged;
+}

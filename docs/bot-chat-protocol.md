@@ -85,6 +85,29 @@ run, success or failure; the pinned row's click stays the retry. An offline mach
 self-check or headless run creates nothing (they reach real machines). Each outcome is a line in the peer-links log:
 `machine=<label> bot-chat <profile> Created|Exists|Failed <reason>`.
 
+## Failed deliveries and sign-in
+
+Everything that reaches an agent's Bot Chat (a `deliver: bot-chat` cron job, `message_agent`, a group hand-off) is a delivery
+receipt: `<profile home>/runtime/bot_live_delivery/<delivery id>.json` (`gateway/session_bot.py`,
+`gateway/session_bot_mailbox.py`, `bots/live_delivery.py`). Mercury reads them, read-only, through the machine's files API
+(`/api/fs/list`, `/api/fs/stat`, `/api/fs/read-text`; the profile homes come from the roster's `path`):
+
+- `status` is `queued`, `claimed`, `ambiguous` (waiting), `settled` (the turn ran), `cancelled` (withdrawn) or `failed`.
+  A `failed` receipt carries `error` (the provider's own text, e.g. "No Anthropic credentials found") and a `reason` code.
+  A retried delivery's receipt follows the retry's outcome, so `status` is the final word.
+- The receipt has no timestamp: the file's change time (`/api/fs/stat` `mtimeMs`) is its time.
+- A problem is the newest `failed` receipt that no later `settled` receipt followed (a tie stays shown). Only the newest is
+  shown, so dismissing it clears the notice and older failures never resurface. Finished receipts never change and are read
+  once; waiting ones are re-read only when their change stamp moves; at most 100 are fetched per agent per pass.
+- Dismissals are kept in `layout.json` (`DismissedDeliveries`) by delivery id and apply on every machine and in every place the
+  notice shows: the agent's card in the chats panel and its row in group settings.
+- Sign-in: `GET /api/model/options?profile=<name>` (Hermes's picker payload) lists providers with `is_current` and
+  `authenticated` (and `reauth_required`). A current provider that says `authenticated: false`, or that the list omits, shows
+  "Can't run turns: no <provider> sign-in" (or "… sign-in expired").
+- Polled when a machine connects (and its agents arrive), then every 2 minutes, connected machines only; a machine that refuses
+  the files API (older Hermes) or a lookup that fails is skipped quietly (a pass that times out is logged once per outage).
+  A self-check reads none.
+
 ## Context menu
 
 Desktop's tab menu omits only Rename on a Bot Chat (`workspaceSessionRenameable`); the roster row's own menu

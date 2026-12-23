@@ -110,7 +110,7 @@
             var chats = ShellLayout.ChatsList(host.Id, state.Profile.Name);
             var bot = BotChat.RowFor(state, host.Id);
             var botActive = bot is not null && IsOnBotChat(bot);
-            <ProfileCard @key="key" State="state" Expanded="IsExpanded(key, state)" Filter="@_filter"
+            <ProfileCard @key="key" State="state" HostId="@host.Id" Expanded="IsExpanded(key, state)" Filter="@_filter"
                          ActiveSession="_activeSession" Minute="_minute" MenuFor="@_menuRow?.Ref" OnActions="ShowActions"
                          AgentMenuOpen="@(_agentMenu?.Key == key)" OnAgentMenu="p => ShowAgentMenu(host, catalog, state, key, p.X, p.Y)"
                          OnToggle="() => Toggle(key, state)" OnOpen="Open" OnNewChat="() => Tabs.NewChat(state.Profile.Name, gateway: host.Id)"

@@ -1857,3 +1857,15 @@ span.group-repo { color: var(--muted-foreground); }
 .schedule-fold .chevron { flex: none; width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; opacity: .6; transition: transform .12s ease; }
 .schedule-fold[aria-expanded="true"] .chevron { transform: none; }
 .schedule-fold:hover .chevron { opacity: 1; }
+
+/* ── Agent problems: a delivered message that failed to run, a provider with no sign-in (card and group settings) ── */
+.agent-problem { margin: 4px 0 2px; padding: 0 6px; font-size: 12px; color: var(--warning); }
+.agent-problem-line { display: flex; align-items: flex-start; gap: 6px; margin: 2px 0; line-height: 1.35; }
+.agent-problem-line > svg { flex: none; width: 13px; height: 13px; margin-top: 2px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.agent-problem-text { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.agent-problem-when { flex: none; color: var(--muted-foreground); white-space: nowrap; }
+.agent-problem-dismiss { flex: none; display: grid; place-items: center; width: 18px; height: 18px; margin-left: auto; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--muted-foreground); cursor: pointer; }
+.agent-problem-dismiss:hover { background: var(--border); color: var(--foreground); }
+.agent-problem-dismiss:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.agent-problem-dismiss svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.agent-problem.compact { margin: 4px 0 0; padding: 0; }
