@@ -64,6 +64,7 @@ public sealed partial class ChatSession
     private Timer? _processPoll, _processExpiry;
     private int _processReading;
     private bool _processAgain;
+    private bool _processesDetached;
     private (IGatewayRpc Rpc, string Runtime, string Subscription)? _superseded;
 
     /// <summary>The last background drop of a superseded subscription (never faults); tests await it.</summary>
@@ -146,7 +147,9 @@ public sealed partial class ChatSession
     // The poll runs only while a process runs; a second timer repaints when a finished row lingers out.
     private void ArmProcessTimersLocked()
     {
-        if (_processes.AnyRunning) _processPoll ??= new Timer(_ => _ = RefreshProcessesAsync(), null, ProcessPollInterval, ProcessPollInterval);
+        // A closed tab's late answer must not start the poll again.
+        if (_processesDetached) { _processPoll?.Dispose(); _processPoll = null; }
+        else if (_processes.AnyRunning) _processPoll ??= new Timer(_ => _ = RefreshProcessesAsync(), null, ProcessPollInterval, ProcessPollInterval);
         else { _processPoll?.Dispose(); _processPoll = null; }
         _processExpiry?.Dispose();
         _processExpiry = _processes.NextExpiry() is { } left
@@ -168,6 +171,7 @@ public sealed partial class ChatSession
     {
         lock (_lock)
         {
+            _processesDetached = true;
             _processPoll?.Dispose();
             _processExpiry?.Dispose();
             _processPoll = _processExpiry = null;
@@ -483,6 +487,7 @@ public sealed partial class ChatSession
             SubscriptionId = Str(snapshot, "subscription_id");
             stale = _superseded is { } old && old.Subscription != SubscriptionId ? old : null;
             _superseded = null;
+            _processesDetached = false;
             ExecutionGeneration = generation;
             _lastSeq = lastSeq;
             _attached = true;
