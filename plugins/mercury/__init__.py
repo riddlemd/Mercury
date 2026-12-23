@@ -52,4 +52,5 @@ def register(ctx, root=None, home=None):
     ctx.register_tool(name=agent_message.TOOL, toolset=agent_message.TOOLSET, schema=agent_message.SCHEMA,
                       handler=messenger.send, check_fn=messenger.available,
                       description=agent_message.SCHEMA["description"], emoji="\u2709\ufe0f")
+    ctx.register_hook("pre_llm_call", agent_message.Keeper(messenger))
     logger.debug("mercury plugin %s registered for profile %s", VERSION, profile)

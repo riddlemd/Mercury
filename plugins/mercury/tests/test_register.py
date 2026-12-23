@@ -14,6 +14,10 @@ class FakeContext:
     def __init__(self):
         self.sections = []
         self.tools = []
+        self.hooks = []
+
+    def register_hook(self, hook_name, callback, *, hold_stream=False):
+        self.hooks.append((hook_name, callback))
 
     def register_system_prompt_section(self, id, content, *, position="after_memory", max_chars=4000):
         self.sections.append((id, content, position, max_chars))
@@ -56,6 +60,12 @@ class RegisterTests(unittest.TestCase):
         self.assertEqual(schemas["board_move"]["parameters"]["required"], ["card_id", "column"])
         self.assertEqual(schemas["board_comment"]["parameters"]["required"], ["card_id", "text"])
         self.assertEqual(schemas["agent_message"]["parameters"]["required"], ["target", "message"])
+
+    def test_given_the_plugin_when_registered_then_agent_message_watches_wake_turns_through_pre_llm_call(self):
+        # Given / When: setUp registered it
+        # Then
+        self.assertEqual([h[0] for h in self.ctx.hooks], ["pre_llm_call"])
+        self.assertTrue(callable(self.ctx.hooks[0][1]))
 
     def test_given_a_rules_file_for_the_plugin_profile_when_a_section_renders_then_it_holds_the_rules(self):
         # Given
