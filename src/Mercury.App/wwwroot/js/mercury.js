@@ -1005,7 +1005,8 @@ window.mercury = (() => {
       const script = document.createElement('script');
       script.src = 'lib/highlight/highlight.bundle.js';
       script.onload = () => resolve(window.hljs);
-      script.onerror = () => { hljsLoading = null; reject(new Error('highlighter failed to load')); };
+      // The failed tags leave with it, so each later retry doesn't stack another pair in the head.
+      script.onerror = () => { hljsLoading = null; link.remove(); script.remove(); reject(new Error('highlighter failed to load')); };
       document.head.append(script);
     });
     return hljsLoading;
