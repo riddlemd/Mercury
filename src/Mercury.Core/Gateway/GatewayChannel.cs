@@ -98,14 +98,20 @@ public sealed class GatewayChannel : IGatewayRpc, IAsyncDisposable
         return ready;
     }
 
+    /// <summary>Test seam: runs between the open check and the request's registration, where a close can land.</summary>
+    internal Action? BeforeRegister { get; set; }
+
     public async Task<JsonNode?> RequestAsync(string method, JsonObject? parameters = null, TimeSpan? timeout = null, CancellationToken ct = default)
     {
         if (!IsOpen) throw new GatewayConnectException("Gateway disconnected before the request was sent; nothing was sent.");
+        BeforeRegister?.Invoke();
         var id = $"m{Interlocked.Increment(ref _sequence)}";
         var answer = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pending[id] = (method, answer);
         try
         {
+            // A close that landed before the registration never saw this request, so it fails here instead of waiting out its timeout.
+            if (!IsOpen) throw new GatewayConnectException("Gateway disconnected before the request was sent; nothing was sent.");
             var frame = new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["method"] = method, ["params"] = parameters ?? new JsonObject() };
             try { await _transport.SendAsync(frame.ToJsonString(), ct).ConfigureAwait(false); }
             catch (Exception e) when (e is not OperationCanceledException)
