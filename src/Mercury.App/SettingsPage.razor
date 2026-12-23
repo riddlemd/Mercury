@@ -44,8 +44,11 @@
         Page.Changed += OnChanged;
         Groups.Changed += OnChanged;
         Pool.Changed += OnPool;
+        _watch.Update(Pool.Hosts.Select(h => (h.Id, h.Service?.State == GatewayState.Connected)));
         foreach (var host in Pool.Hosts) _ = ListAsync(host);
     }
+
+    private readonly ReconnectWatch _watch = new();
 
     private void OnChanged() => InvokeAsync(StateHasChanged);
 
@@ -59,8 +62,10 @@
     // A machine that connects (or reconnects) after the page opened lists its agents and version then.
     private void OnPool() => InvokeAsync(() =>
     {
+        // A machine back after a drop is read again: its agents may have changed while it was away.
+        var came = _watch.Update(Pool.Hosts.Select(h => (h.Id, h.Service?.State == GatewayState.Connected)));
         foreach (var host in Pool.Hosts)
-            if (!_directories.ContainsKey(host.Id)) _ = ListAsync(host);
+            if (!_directories.ContainsKey(host.Id) || came.Contains(host.Id)) _ = ListAsync(host);
         StateHasChanged();
     });
 
