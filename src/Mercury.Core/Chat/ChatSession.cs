@@ -483,7 +483,10 @@ public sealed partial class ChatSession
         lock (_lock)
         {
             RuntimeId = Str(snapshot, "session_id") ?? StoredId;
+            // A re-attach of the chat this session created keeps its runtime id the one it sends to.
+            var sameChat = (Str(snapshot, "stored_session_id") ?? StoredId) == StoredId;
             StoredId = Str(snapshot, "stored_session_id") ?? StoredId;
+            if (sameChat) _ownSession = RuntimeId;
             SubscriptionId = Str(snapshot, "subscription_id");
             stale = _superseded is { } old && old.Subscription != SubscriptionId ? old : null;
             _superseded = null;
