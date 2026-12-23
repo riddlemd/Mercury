@@ -28,15 +28,9 @@ public sealed record HermesSettings(
         var delegation = config?["delegation"] as JsonObject;
         // The reference client's auto-archive reader: a positive number rounds, anything else is the default.
         var days = JsonNumber.Read(sessions?["auto_archive_days"]) is { } d && d > 0 ? (int)Math.Round(d, MidpointRounding.AwayFromZero) : DefaultArchiveDays;
-        var model = config?["model"] switch
-        {
-            JsonValue v when v.GetValueKind() == JsonValueKind.String => v.GetValue<string>(),
-            JsonObject o => Str(o, "default") ?? Str(o, "name"),
-            _ => null,
-        };
         return new HermesSettings(
             Bool(sessions, "auto_archive", false), days,
-            Blank(model),
+            ConfiguredModel(config),
             Bool(compression, "enabled", true),
             JsonNumber.Read(compression?["threshold"]) is { } t && t > 0 ? t : DefaultThreshold,
             Whole(compression?["protect_last_n"]) ?? DefaultProtectLastN,
@@ -46,6 +40,15 @@ public sealed record HermesSettings(
             Str(delegation, "reasoning_effort")?.Trim() ?? "",
             Blank(Str(delegation, "base_url")));
     }
+
+    /// <summary>The configured model: a bare string, or the first non-blank of the block's <c>default</c>, <c>model</c>, <c>name</c>
+    /// (Hermes's own read order, so both settings parsers agree).</summary>
+    internal static string? ConfiguredModel(JsonNode? config) => config?["model"] switch
+    {
+        JsonValue v when v.GetValueKind() == JsonValueKind.String => Blank(v.GetValue<string>()),
+        JsonObject o => new[] { "default", "model", "name" }.Select(k => Blank(Str(o, k))).FirstOrDefault(m => m is not null),
+        _ => null,
+    };
 
     private static string? Str(JsonObject? o, string key) =>
         o?[key] is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : null;

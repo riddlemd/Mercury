@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Mercury.Core.Settings;
 
 namespace Mercury.Core.Agents;
 
@@ -274,17 +275,11 @@ public static class AgentParse
     /// fields only, never log or show the record.</summary>
     public static AgentSettings Settings(JsonNode? config)
     {
-        var model = config?["model"] switch
-        {
-            JsonValue v when v.GetValueKind() == JsonValueKind.String => v.GetValue<string>(),
-            JsonObject o => Str(o, "default") ?? Str(o, "model"),
-            _ => null,
-        };
         var workspace = Str(config?["terminal"] as JsonObject, "cwd");
         var personalities = Personalities.Available(config);
         // Each configured voice provider has its own block under tts (edge, openai, …); "streaming" is a setting, not one.
         var voices = (config?["tts"] as JsonObject)?.Where(kv => kv.Value is JsonObject && kv.Key != "streaming").Select(kv => kv.Key).ToList() ?? [];
-        return new AgentSettings(Blank(model), Blank(Str(config?["display"] as JsonObject, "personality")), Blank(Str(config?["tts"] as JsonObject, "provider")),
+        return new AgentSettings(HermesSettings.ConfiguredModel(config), Blank(Str(config?["display"] as JsonObject, "personality")), Blank(Str(config?["tts"] as JsonObject, "provider")),
             Str(config?["approvals"] as JsonObject, "mode") ?? "smart",
             config?["memory"]?["memory_enabled"] is not JsonValue m || m.GetValueKind() != JsonValueKind.False,
             config?["memory"]?["user_profile_enabled"] is not JsonValue u || u.GetValueKind() != JsonValueKind.False,
