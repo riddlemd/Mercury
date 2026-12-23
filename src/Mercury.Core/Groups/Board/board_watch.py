@@ -80,6 +80,23 @@ def save_state(path, state):
     os.replace(temp, path)
 
 
+def _origin(url):
+    parts = urllib.parse.urlsplit(url)
+    return (parts.scheme.lower(), (parts.hostname or "").lower(), parts.port or {"http": 80, "https": 443}.get(parts.scheme.lower()))
+
+
+class _SameOriginRedirects(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only within the board's own origin: the token must never travel to another host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if _origin(newurl) != _origin(req.full_url):
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_SameOriginRedirects)
+
+
 def get_json(url, token):
     request = urllib.request.Request(url, headers={
         "Authorization": "Bearer " + token,
@@ -87,7 +104,7 @@ def get_json(url, token):
         "User-Agent": "mercury-board-watch/%d" % SCRIPT_VERSION,
     })
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as answer:
+        with _OPENER.open(request, timeout=TIMEOUT_SECONDS) as answer:
             body = answer.read()
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):

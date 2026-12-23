@@ -34,6 +34,23 @@ class BoardError(Exception):
     """A failure the bot is told about in plain words (never a traceback)."""
 
 
+def _origin(url):
+    parts = urllib.parse.urlsplit(url)
+    return (parts.scheme.lower(), (parts.hostname or "").lower(), parts.port or {"http": 80, "https": 443}.get(parts.scheme.lower()))
+
+
+class _SameOriginRedirects(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only within the board's own origin: the token must never travel to another host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if _origin(newurl) != _origin(req.full_url):
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_SameOriginRedirects)
+
+
 def _scoped_secret(name):
     """The agent's secret through Hermes's per-profile scope, or None (outside Hermes, or unscoped)."""
     try:
@@ -91,7 +108,7 @@ class Vikunja:
             "User-Agent": "mercury-plugin",
         })
         try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as answer:
+            with _OPENER.open(request, timeout=TIMEOUT_SECONDS) as answer:
                 raw = answer.read()
         except urllib.error.HTTPError as e:
             if e.code in (401, 403):
