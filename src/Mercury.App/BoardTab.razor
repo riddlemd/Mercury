@@ -73,6 +73,15 @@
                 <article class="bt-card @(_open == card.Id ? "sel" : "") @(_dragging == card.Id ? "dragging" : "")" data-card="@card.Id" @key="card.Id" tabindex="0" draggable="true"
                          @onclick="() => OpenCard(card.Id)" @onkeydown="e => CardKey(e, card.Id)" @ondragstart="() => _dragging = card.Id" @ondragend="EndDrag">
                   <div class="bt-card-title">@card.Title</div>
+                  @if (card.Labels.Count > 0)
+                  {
+                    <div class="bt-labels" data-card-labels>
+                      @foreach (var label in card.Labels)
+                      {
+                        <span class="bt-label @(label.Color is null ? "plain" : "")" data-card-label="@label.Title" style="@(label.Color is { } bg ? $"background:{bg};color:{label.Ink}" : null)">@label.Title</span>
+                      }
+                    </div>
+                  }
                   <div class="bt-meta">
                     @if (card.Assignees.FirstOrDefault() is { } first)
                     {

@@ -82,7 +82,7 @@ public sealed partial class MemoryVikunja : HttpMessageHandler
     public void AddUser(long id, string username, string? name = null) =>
         _users.Add(new JsonObject { ["id"] = id, ["username"] = username, ["name"] = name ?? "", ["bot_owner_id"] = username.StartsWith("bot-", StringComparison.Ordinal) ? 1 : 0 });
 
-    public long AddCard(long column, string title, string description = "", string[]? assignees = null, bool done = false, string? doneAt = null, string updated = "2026-12-20T10:00:00Z")
+    public long AddCard(long column, string title, string description = "", string[]? assignees = null, bool done = false, string? doneAt = null, string updated = "2026-12-20T10:00:00Z", (string Title, string Hex)[]? labels = null)
     {
         var id = ++_nextId;
         _tasks[id] = new JsonObject
@@ -90,6 +90,7 @@ public sealed partial class MemoryVikunja : HttpMessageHandler
             ["id"] = id, ["identifier"] = $"#{id}", ["title"] = title, ["description"] = description, ["done"] = done,
             ["done_at"] = doneAt ?? "0001-01-01T00:00:00Z", ["updated"] = updated, ["project_id"] = ProjectId,
             ["assignees"] = new JsonArray([.. (assignees ?? []).Select(u => (JsonNode?)UserNamed(u).DeepClone())]),
+            ["labels"] = labels is null ? null : new JsonArray([.. labels.Select(l => (JsonNode?)new JsonObject { ["id"] = ++_nextId, ["title"] = l.Title, ["hex_color"] = l.Hex })]),
         };
         _bucketOf[id] = column;
         return id;

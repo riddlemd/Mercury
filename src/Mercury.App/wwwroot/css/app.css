@@ -2015,3 +2015,8 @@ span.group-repo { color: var(--muted-foreground); }
 /* ── Settings › Boards: the default token block under its row ── */
 .board-default-token { display: grid; gap: 6px; }
 .board-default-token .board-member-controls { flex-wrap: wrap; }
+
+/* ── Board card labels ──────────────────────────────────────────────────── */
+.bt-labels { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 2px; }
+.bt-label { font-size: 11px; line-height: 16px; font-weight: 600; padding: 0 7px; border-radius: 8px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bt-label.plain { background: var(--muted); color: var(--foreground); border: 1px solid var(--border); }

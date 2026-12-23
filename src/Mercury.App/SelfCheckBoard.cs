@@ -270,7 +270,7 @@ internal static class SelfCheckBoard
                 vik.AddColumn("To-Do", isDefault: true);
                 vik.AddColumn("Review");
                 var doneColumn = vik.AddColumn("Done", done: true);
-                var guide = vik.AddCard(vik.Buckets[0].Id, "Write the guide", assignees: ["bot-near"]);
+                var guide = vik.AddCard(vik.Buckets[0].Id, "Write the guide", assignees: ["bot-near"], labels: [("docs", "1f8fff"), ("later", "")]);
                 var release = vik.AddCard(vik.Buckets[1].Id, "Check the release", assignees: ["bot-near", "mia"]);
                 for (var i = 1; i <= 5; i++) vik.AddCard(doneColumn, $"Shipped {i}", done: true, doneAt: $"2026-12-{10 + i}T08:00:00Z");
                 board.Accounts["tok-mine"] = new BoardAccount(BoardProbeStatus.Ok, "mia", "Mia");
@@ -300,6 +300,8 @@ internal static class SelfCheckBoard
                     var names = await Q($"[...document.querySelectorAll('{Pane}[data-board-columns] [data-card-who]')].slice(0, 2).map(e => e.textContent).join('|')", v => v.Length > 0).ConfigureAwait(false);
                     var waiting = await Q($"document.querySelectorAll('{Pane}[data-column=Review] [data-card-waiting]').length + ',' + document.querySelectorAll('{Pane}[data-column=To-Do] [data-card-waiting]').length", null, 1).ConfigureAwait(false);
                     check(names == "Near Member|Near Member, mia" && waiting == "1,0", $"cards name the group's members (an unknown account shows its username) and only Review cards wait for you ('{names}', '{waiting}')");
+                    var labels = await Q($"[...document.querySelectorAll('{Pane}[data-column=To-Do] [data-card-label]')].map(e => e.textContent + ':' + (e.style.backgroundColor || 'plain') + ':' + (e.style.color || '-')).join('|')", v => v.Length > 0).ConfigureAwait(false);
+                    check(labels == "docs:rgb(31, 143, 255):rgb(0, 0, 0)|later:plain:-", $"a card shows its board labels in their colours, with readable text, and a colourless label plainly ('{labels}')");
                     if (shots is not null) await SelfCheckConnections.ShotAsync(window, shots, "group-board-tab.png").ConfigureAwait(false);
                     await Click($"{Pane}[data-action=board-done-all]").ConfigureAwait(false);
                     var all = await Q($"document.querySelectorAll('{Pane}[data-column=Done] .bt-card').length + ''", v => v == "5").ConfigureAwait(false);

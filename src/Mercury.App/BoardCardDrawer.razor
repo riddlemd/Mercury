@@ -37,6 +37,19 @@
       </select>
       @if (card.Assignees.Count > 1) { <span class="bt-hint muted">Held by @string.Join(", ", card.Assignees.Select(People.NameOf)). Choosing one here replaces them.</span> }
     </div>
+    @if (card.Labels.Count > 0)
+    {
+      <div class="bt-field">
+        <label>Labels</label>
+        <div class="bt-labels" data-drawer-labels>
+          @foreach (var label in card.Labels)
+          {
+            <span class="bt-label @(label.Color is null ? "plain" : "")" style="@(label.Color is { } bg ? $"background:{bg};color:{label.Ink}" : null)">@label.Title</span>
+          }
+        </div>
+        <span class="bt-hint muted">Change labels on the board itself.</span>
+      </div>
+    }
     <div class="bt-field">
       <label>Column</label>
       <select class="bt-select" data-field="drawer-column" aria-label="Column" disabled="@_busy" @onchange="MoveAsync">
