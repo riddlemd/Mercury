@@ -1,8 +1,8 @@
 # The Mercury plugin for Hermes
 
 Mercury ships a small Hermes plugin (`plugins/mercury/` in this repo) and **requires** it on every machine it connects to: it is the
-only way group rules reach the bots. It serves each bot its **collaboration-group rules** in every new session, and gives bots in a
-group with a task board three **board tools**. Python, standard library only; macOS, Linux and Windows.
+only way group rules reach the bots. It serves each bot its **collaboration-group rules** in every new session, tells **every** agent what collab groups are and gives it the
+**`collab_groups` tool** (list them, ask Mercury to change one), and gives bots in a group with a task board three **board tools**. Python, standard library only; macOS, Linux and Windows.
 
 Everything here runs inside each machine's Hermes gateway, so it holds while Mercury is closed. It is a plugin through Hermes's own
 extension point, not a Hermes patch, and any Mercury user can install it.
@@ -99,8 +99,9 @@ blocks ordered by name. **Guard:** before serving a group, the plugin reads that
 re-added by an older Mercury elsewhere) never doubles the rules.
 
 **Limits** (`hermes_cli/plugins_dispatch.py`): a section over its `max_chars` (at most 4000) is skipped whole, and all plugin sections
-together are capped at 8000 characters with their frames. The plugin packs whole groups into the first section, then the second
-(whose budget is what 7700 leaves after the first); one group too long for an empty section is cut with a note; a group with no room
+together are capped at 8000 characters with their frames. Hermes renders sections in id order and drops the one that overflows, so the
+rules keep 6000 characters (`TOTAL_CHARS`) and leave 1400 for the always-on `mercury.collab-groups` section below. The plugin packs whole groups into the first section, then the second
+(whose budget is what 6000 leaves after the first); one group too long for an empty section is cut with a note; a group with no room
 left is named at the end. Group settings › Rules and the group view **warn** when a member's rendered rules exceed 3,800 characters
 ("Would be cut for <member>") and when one profile's groups together exceed the two-section budget (`RulesBudget`, whose constants a
 test checks against `rules.py`).
@@ -162,7 +163,65 @@ in Hermes is patched or replaced; if any piece it imports is missing the tool re
 - **Unverified:** a real peer turn longer than the peer's wait, end to end (the hook and keeper ran against a real peer's stored answer
   with the notice text `hermes peer dm` prints); a gateway restart while a keeper waits loses that keeper.
 
+## collab_groups: every agent knows collab groups
+
+A real run: the user asked a machine's main agent (in no group) to "create an agent on another machine and add it to the kHost group". It
+didn't know Mercury collab groups exist, took them for Hermes's own agent group chats and began hand-editing Mercury's store files. Two
+parts fix that, both for every agent, member or not (`plugins/mercury/collab.py`):
+
+- **An always-on prompt section**, `mercury.collab-groups` (at most 1400 characters, ahead of the rules sections in id order): what Mercury
+  collab groups are (Mercury's own feature, not Hermes group chats), that Mercury manages them, never to edit their files (the `mercury/`
+  folder in the Hermes home) or Mercury's config by hand, to use `collab_groups`, and one line per group in this machine's store copy
+  (name, goal, members with their `reach`; a long list ends with `+N more`). It depends only on the store, so a session's prompt changes
+  only when a group does. It shows even with no groups ("No groups are known on this machine"). A machine holds a copy of a group only
+  when a member of it runs there, so an agent on another machine sees fewer groups: `request` still works for them (below).
+- **The `collab_groups` tool** (toolset `mercury`, always available):
+
+| Action | Does |
+|---|---|
+| `list` | Every group in this machine's store with goal, repo, home, board kind and members (name, profile, machine, `reach`, tags). Read-only. |
+| `request` | Records a change request; it never performs it. `kind`: `add_member_new` (`group`, `machine`, optional `name`, `clone_from`, `tags`, `instructions`), `add_member_existing` (`group`, `machine`, `profile`), `remove_member` (`group`, `member`), `create_group` (`name`, optional `goal`, `repo`, `members` as `{machine, name?, clone_from?, profile?, tags?}`). Answers "Requested; Mercury will ask the user to confirm." with a `request_id`. |
+| `status` | One request's state (`pending`, `approved`, `done`, `declined`, `failed` + reason), or this agent's recent requests. Only the asking agent's own requests are readable. |
+
+**Checks at request time** (plain-words errors, nothing written): known kind, the group exists in this machine's store copy (an empty store
+accepts the name unverified, since it may live on other machines), the machine is one a group names or a Hermes peer link reaches, the agent
+isn't already a member there, the member exists, the last member can't be removed, the group name is free, names are usable profile names.
+A request the plugin could not check carries `verified: false`, and the card says Mercury checks it on approval. Mercury checks everything
+again against its own data when it runs the request.
+
+**Where requests live.** `<root home>/mercury/requests/<id>.json` on the machine the agent runs on: written once, atomically, by the
+plugin (`{version, id, kind, group, group_id, args, verified, asker:{profile, session_id, task_id}, created_at}`); Mercury writes the
+outcome beside it as `<id>.result.json` (`{version, id, state, reason?, at, by, instance_id}`). Why this place:
+- It is outside `mercury/groups/`, so it never races the store's compare-and-swap writes (`docs/group-store-protocol.md`), and the store
+  listing never mistakes it for a group.
+- One writer per file (the plugin the request, Mercury the result): neither needs a lock, and an agent can't alter an answer.
+- It sits on the asking agent's own machine, which is the one place the plugin can always write, and **every Mercury that is connected to
+  that machine reads it** over the dashboard file API it already uses for the store: a request from a remote machine reaches whichever
+  Mercury instances manage it, with no peer link or new service. Reads are a listing of the folder every 10 s per connected machine, plus
+  the files that are new (`CollabRequestService`, a supervised loop with the standing stall notice).
+- Several Mercury instances: each shows the card; the one the person answers first writes the result, and the others read it again before
+  acting (and on their next listing the card goes), so a request runs once. The check-then-write window is the same narrow race the store
+  documents.
+
+**The confirm card (Mercury).** A pending request shows as a card pinned bottom right on any page (`CollabRequestCards.razor`, drawn like
+the permission card): who asked (the agent's name, its machine, the chat it asked from when Mercury can find it), what will happen in
+plain words ("kHost: create a new agent on Moon (copied from default) and add it"), and **Decline** / **Add** (**Remove**, **Create**).
+It always asks; nothing approves itself. **Approve** writes `approved`, then runs the existing flows (`CollabRequestRunner`):
+`GroupsService.StartAdd` (the Add member dialog's `MemberAddition`: create the agent through the machine's own route when new, write the
+member into the group file, write its rules file), `RemoveMemberAsync`, `CreateGroupAsync` followed by the member adds. It then writes `done`
+with a one-line summary, or `failed` with the reason, and the card shows the outcome until dismissed. Requests older than two days are
+ignored (their agent stopped waiting).
+
+**How the asker hears back.** Right after recording a request the tool starts `request_watcher.py` as a background process of the asking
+chat (the same `terminal_tool(background, notify_on_complete)` wake `reply_keeper.py` uses): it prints the outcome when the result file says
+`done`, `declined` or `failed` and its completion wakes that chat, so the agent can tell the user. If Hermes can't start it from the tool
+(unverified in a real gateway, below) the answer tells the agent to poll `status`. The watcher gives up after 6 hours.
+
 ## Limits and what is unverified
+
+- `collab_groups`: the watcher started from inside a tool call (Keeper starts its process from a hook), the always-on section in a real
+  session, and a request from a remote machine to a second Mercury instance were not run against a live gateway. The card and the remove
+  flow run in the self-check on in-memory data; the Add member and New group runs are the dialogs' own flows, not exercised by a request.
 
 - Not yet run against a live gateway: file API writes under `<home>/plugins/` (a locked managed-files root would refuse, which gates
   the machine for good until fixed there), the `plugins.manage` toggle and list for a plugin installed this way, the prompt section and

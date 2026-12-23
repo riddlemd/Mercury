@@ -12,7 +12,7 @@ import os
 
 from . import agent_message, board, collab, rules
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 logger = logging.getLogger(__name__)
 

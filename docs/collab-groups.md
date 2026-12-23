@@ -321,6 +321,13 @@ can't be removed (a group needs one).
 * **Composer hint**: when the chosen member's machine isn't linked to every other machine, a small **Not linked — Set up
   connections** link under the box brings the Connections section into view.
 
+## Changes agents ask for
+
+Any agent, in a group or not, can ask Mercury to add a member (new or existing agent), remove one or create a group with the plugin's
+`collab_groups` tool. Mercury shows a confirm card, names who asked and what will happen, and runs the same flows as the Add member,
+Remove from group and New group controls only after the person approves (`docs/mercury-plugin.md` § collab_groups). The default rules
+tell members to use the tool rather than edit the group's file; a group's own rules text keeps whatever it was written with.
+
 ## Group settings (the gear)
 
 The gear in a group's header opens **Group settings** in the same tab (a view with *Back to <group>*, not a modal),
@@ -600,6 +607,7 @@ Board watch: `Mercury.Core/Groups/Board/` (`BoardConfig.cs` board + names + rule
 the embedded check-script template, `BoardWatchClient.cs` one machine's routes, `BoardWatch.cs` plan/apply/remove/status,
 `MemoryBoardRest.cs` an in-memory Hermes machine for tests and the self-check), `GroupFileEditor.Board.cs` (`task_board:`);
 App: `GroupsService.Board.cs`, `GroupBoardSettings.razor`, `SelfCheckBoard.cs`.
+Agent requests (`collab_groups`): `Mercury.Core/Groups/Requests/` (`CollabRequestFiles.cs` request and result files, wording; `CollabRequestEngine.cs` reading, approve, decline), App: `CollabRequestService.cs` (poll loop, `CollabRequestRunner`), `CollabRequestCards.razor`, `SelfCheckRequests.cs`.
 Mercury plugin (`docs/mercury-plugin.md`): `plugins/mercury/` (the Hermes plugin, with its own tests), `Mercury.Core/Plugin/`
 (`MercuryPlugin.cs` embedded files + version, `MachinePlugin.cs` per-machine check, gate, install flow and wording),
 `Mercury.Core/Groups/Store/MemberRules.cs` (rules files, details file, keep-in-step), `ChatHub.Blocked`/`Reopen` (no sessions

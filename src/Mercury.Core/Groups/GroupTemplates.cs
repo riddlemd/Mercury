@@ -18,6 +18,7 @@ public static class GroupTemplates
         - When a member asks you for work and their message ends with `(ref am-…)` (sent with `agent_message`), answer in your final reply: it goes back to them however long you take. Otherwise send the result back to them with `message_agent` (target = their `reach`, `expects_reply=false`) as soon as you finish, however long it took, then end your turn with `NO_REPLY` so the result arrives once. Your answer in your own chat does not reach them: a long job outlasts their wait, and the reply stays with you.
         - When a result or an answer reaches you, don't acknowledge it: no thanks, no "sounds good", no sign-off. End your turn with `NO_REPLY` unless you have a new request or a question that blocks your work.
         - Every message carries a request, a result or a blocker; never a pleasantry on its own.
+        - To change the group itself (add or remove a member, make a new group), call the `collab_groups` tool: it only asks, and Mercury asks the user to confirm and does it. Never edit the group's file or Mercury's store by hand.
         - Keep your Board section below current: update it when you start, finish or get blocked.
         - Shared work lands in {repo}; refer to commits and branches, never local paths.
         """;

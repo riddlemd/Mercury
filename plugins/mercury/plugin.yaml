@@ -1,7 +1,7 @@
 name: mercury
 label: Mercury
 kind: standalone
-version: "0.3.0"
+version: "0.4.0"
 author: Mercury
 homepage: https://github.com/riddlemd/Mercury/blob/main/docs/mercury-plugin.md
 description: >
@@ -9,8 +9,10 @@ description: >
   (written by Mercury into the group store on this machine) as part of every
   new session's instructions, gives bots in a group with a task board
   three board tools (board_cards, board_move, board_comment), and lets any
-  chat message a member of its groups with agent_message. Installed and
-  updated from Mercury's machine menu. Standard library only.
+  chat message a member of its groups with agent_message. Tells every agent
+  what Mercury's collaboration groups are and gives it collab_groups, to list
+  them and to ask Mercury for a change (Mercury asks the user to confirm).
+  Installed and updated from Mercury's machine menu. Standard library only.
 provides_tools:
   - board_cards
   - board_move

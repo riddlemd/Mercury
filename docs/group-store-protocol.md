@@ -24,6 +24,8 @@ Paths are the machine's own: `C:\Users\…\AppData\Local\hermes\mercury\groups\<
 the store's names. A gateway with a locked managed-files root (hosted deployments) would refuse paths outside that root:
 such a machine reports its error in Settings › Collab Groups › Group store.
 
+Not part of the store: agents' `collab_groups` requests live beside it in `<home>/mercury/requests/` (one writer per file, never listed with the groups; `docs/mercury-plugin.md`).
+
 Not available: an atomic compare-and-swap or lock. The store's CAS is stat-then-write (narrow race window), which is why
 every write also checks `meta.json`'s `rev`, the activity log re-reads when its stamp moved, and the home is the single
 writer of a group's authoritative copy.
