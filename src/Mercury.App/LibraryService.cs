@@ -18,7 +18,7 @@ public sealed class LibraryService(GatewayPool pool) : IDisposable
 
     private readonly object _lock = new();
     private readonly Dictionary<string, LibraryMachineState> _machines = [];
-    private readonly HashSet<string> _running = [];
+    private readonly ReadGate _gate = new();
     private readonly HashSet<string> _wasOnline = [];
     private readonly CancellationTokenSource _stop = new();
     private int _open;
@@ -36,7 +36,7 @@ public sealed class LibraryService(GatewayPool pool) : IDisposable
             return [.. pool.Hosts.Select(h => (_machines.GetValueOrDefault(h.Id) ?? new LibraryMachineState(h.Id, "", false, null, 0, null)) with { Name = pool.MachineName(h), Online = IsOnline(h) })];
     }
 
-    public bool Reading { get { lock (_lock) return _running.Count > 0; } }
+    public bool Reading => _gate.Busy;
 
     private static bool IsOnline(GatewayHost host) => host.Service?.State == GatewayState.Connected && host.Chats?.Agents is not null;
 
@@ -90,7 +90,8 @@ public sealed class LibraryService(GatewayPool pool) : IDisposable
     private async Task RefreshHostAsync(GatewayHost host)
     {
         if (!IsOnline(host) || host.Chats?.Agents is not { } agents) { Set(host, m => m with { Reading = null }); return; }
-        lock (_lock) if (!_running.Add(host.Id)) return;
+        // A reconnect during a read is remembered, and the read runs once more when this one ends.
+        if (!_gate.TryStart(host.Id)) return;
         try
         {
             var profiles = (host.Chats.Catalog?.Profiles ?? []).Select(p => p.Profile.Name).ToList();
@@ -104,7 +105,12 @@ public sealed class LibraryService(GatewayPool pool) : IDisposable
             PeerLog.Write("library", $"reading {host.Id} failed: {e.GetType().Name}: {e.Message}");
             Set(host, m => m with { Reading = null, Error = $"Couldn't read chats on {pool.MachineName(host)}." });
         }
-        finally { lock (_lock) _running.Remove(host.Id); Changed?.Invoke(); }
+        finally
+        {
+            var again = _gate.Finish(host.Id);
+            Changed?.Invoke();
+            if (again && !_stop.IsCancellationRequested) _ = RefreshHostAsync(host);
+        }
     }
 
     private void Set(GatewayHost host, Func<LibraryMachineState, LibraryMachineState> change)
