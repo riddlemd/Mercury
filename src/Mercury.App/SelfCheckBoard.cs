@@ -301,6 +301,8 @@ internal static class SelfCheckBoard
                     var waiting = await Q($"document.querySelectorAll('{Pane}[data-column=Review] [data-card-waiting]').length + ',' + document.querySelectorAll('{Pane}[data-column=To-Do] [data-card-waiting]').length", null, 1).ConfigureAwait(false);
                     check(names == "Near Member|Near Member, mia" && waiting == "1,0", $"cards name the group's members (an unknown account shows its username) and only Review cards wait for you ('{names}', '{waiting}')");
                     var labels = await Q($"[...document.querySelectorAll('{Pane}[data-column=To-Do] [data-card-label]')].map(e => e.textContent + ':' + (e.style.backgroundColor || 'plain') + ':' + (e.style.color || '-')).join('|')", v => v.Length > 0).ConfigureAwait(false);
+                    var number = await Q($"(() => {{ const c = document.querySelector('{Pane}[data-card=\"{guide}\"]'); return c ? c.querySelector('[data-card-id]')?.textContent + '|' + c.querySelector('.bt-card-title')?.textContent : ''; }})()", v => v.Length > 0).ConfigureAwait(false);
+                    check(number == $"#{guide}|Write the guide", $"a card shows its board number beside its title ('{number}')");
                     check(labels == "docs:rgb(31, 143, 255):rgb(0, 0, 0)|later:plain:-", $"a card shows its board labels in their colours, with readable text, and a colourless label plainly ('{labels}')");
                     if (shots is not null) await SelfCheckConnections.ShotAsync(window, shots, "group-board-tab.png").ConfigureAwait(false);
                     await Click($"{Pane}[data-action=board-done-all]").ConfigureAwait(false);

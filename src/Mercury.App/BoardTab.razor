@@ -72,7 +72,7 @@
               {
                 <article class="bt-card @(_open == card.Id ? "sel" : "") @(_dragging == card.Id ? "dragging" : "")" data-card="@card.Id" @key="card.Id" tabindex="0" draggable="true"
                          @onclick="() => OpenCard(card.Id)" @onkeydown="e => CardKey(e, card.Id)" @ondragstart="() => _dragging = card.Id" @ondragend="EndDrag">
-                  <div class="bt-card-title">@card.Title</div>
+                  <div class="bt-card-head"><span class="bt-card-id" data-card-id>@card.Identifier</span><span class="bt-card-title">@card.Title</span></div>
                   @if (card.Labels.Count > 0)
                   {
                     <div class="bt-labels" data-card-labels>
