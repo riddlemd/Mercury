@@ -55,9 +55,22 @@
     // The machine menu sent us here for one machine: its version row (with the update's confirm card) comes into view.
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (Page.PendingMachine is null) return;
-        if (Page.TakePendingMachine() is { } machine) await JS.InvokeVoidAsync("mercury.scrollToMachine", machine);
+        if (Page.PendingMachine is not { } machine) return;
+        // The row may not exist yet (its version check is still arriving), so the request stays until a scroll finds it.
+        var found = await JS.InvokeAsync<bool>("mercury.scrollToMachine", machine);
+        if (found || ++_scrollTries >= MaxScrollTries)
+        {
+            _scrollTries = 0;
+            if (Page.PendingMachine == machine) Page.TakePendingMachine();
+            return;
+        }
+        await Task.Delay(300);
+        if (!_disposed) await InvokeAsync(StateHasChanged);
     }
+
+    private const int MaxScrollTries = 20;
+    private int _scrollTries;
+    private bool _disposed;
 
     // A machine that connects (or reconnects) after the page opened lists its agents and version then.
     private void OnPool() => InvokeAsync(() =>
@@ -228,6 +241,7 @@
 
     public void Dispose()
     {
+        _disposed = true;
         Page.Changed -= OnChanged;
         Groups.Changed -= OnChanged;
         Pool.Changed -= OnPool;
