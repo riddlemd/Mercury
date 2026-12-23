@@ -33,34 +33,18 @@ else
         <GroupSettings State="state" Section="@_section" SectionChanged="s => _section = s" OnBack="CloseSettings" OnAddMember="() => _adding = true" />
       </div>
     }
+    else if (ShowBoard(group))
+    {
+      <div class="group-board-page" id="group-board-@TabId">
+        @Additions(state)
+        <div class="group-board-head">@Header(state, group)</div>
+        <BoardTab State="state" Active="@(Tabs.ActiveId == TabId)" OnSettings='() => OpenSettings("board")' />
+      </div>
+    }
     else
     {
     <div class="group-scroll" id="group-scroll-@TabId">
-      <header class="group-header">
-        <div class="group-title-row">
-          <h2>@group.Name</h2>
-          @if (Groups.LoopingThreads(group.Key).Count is > 0 and var loops)
-          {
-            <button class="group-loop-pill" type="button" data-group-loop-pill data-action="jump-to-loop" title="Open the thread that is looping" @onclick="JumpToLoop">
-              @(loops == 1 ? "1 thread looping" : $"{loops} threads looping") <span class="th-link">· jump to it</span>
-            </button>
-          }
-          @if (Groups.BoardChip(state) is { } boardChip)
-          {
-            <button class="group-board-chip" type="button" data-board-chip data-action="open-board-settings" title="The group's task board and each member's board watch" @onclick='() => OpenSettings("board")'>@boardChip</button>
-          }
-          <button class="icon-button group-gear" type="button" data-action="group-settings" title="Group settings" aria-label="Group settings" @onclick='() => OpenSettings("general")'>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
-          </button>
-        </div>
-        @if (group.Goal is { } goal) { <p class="group-goal">@goal</p> }
-        @if (group.Repo is { } repo)
-        {
-          @if (RepoUrl(repo) is { } url) { <a class="group-repo ext-link" href="@url">@repo</a> }
-          else { <span class="group-repo">@repo</span> }
-        }
-        <GroupStoreLine Key="@Key" OnMakeHome='() => OpenSettings("general")' />
-      </header>
+      @Header(state, group)
 
       <section class="group-members" aria-label="Members">
         @foreach (var view in state.Members)
@@ -139,6 +123,7 @@ else
     private bool _adding;
     private MemberAddition? _dialogRun;
     private bool _boardAll;
+    private string _tab = "conversation";
     private object? _shownTimeline;
     private bool _wasShown;
 
@@ -204,6 +189,49 @@ else
         }
         _wasShown = shown;
     }
+
+    // The group's title row, goal and store line, shared by the Conversation page and the Board tab; the tab strip sits beside the name.
+    private RenderFragment Header(GroupState state, GroupFile group) => @<text>
+    <header class="group-header">
+      <div class="group-title-row">
+        <h2>@group.Name</h2>
+        @Tabs_(group)
+        @if (Groups.LoopingThreads(group.Key).Count is > 0 and var loops)
+        {
+          <button class="group-loop-pill" type="button" data-group-loop-pill data-action="jump-to-loop" title="Open the thread that is looping" @onclick="JumpToLoop">
+            @(loops == 1 ? "1 thread looping" : $"{loops} threads looping") <span class="th-link">· jump to it</span>
+          </button>
+        }
+        @if (Groups.BoardChip(state) is { } boardChip)
+        {
+          <button class="group-board-chip" type="button" data-board-chip data-action="open-board-settings" title="The group's task board and each member's board watch" @onclick='() => OpenSettings("board")'>@boardChip</button>
+        }
+        <button class="icon-button group-gear" type="button" data-action="group-settings" title="Group settings" aria-label="Group settings" @onclick='() => OpenSettings("general")'>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+      </div>
+      @if (group.Goal is { } goal) { <p class="group-goal">@goal</p> }
+      @if (group.Repo is { } repo)
+      {
+        @if (RepoUrl(repo) is { } url) { <a class="group-repo ext-link" href="@url">@repo</a> }
+        else { <span class="group-repo">@repo</span> }
+      }
+      <GroupStoreLine Key="@Key" OnMakeHome='() => OpenSettings("general")' />
+    </header>
+    </text>;
+
+    private RenderFragment Tabs_(GroupFile group) => @<text>
+      @if (group.Board.IsSet)
+      {
+        <div class="group-tabs" role="tablist" aria-label="Group page">
+          <button class="group-tab @(!ShowBoard(group) ? "on" : "")" type="button" role="tab" aria-selected="@(!ShowBoard(group))" data-group-tab="conversation" @onclick='() => _tab = "conversation"'>Conversation</button>
+          <button class="group-tab @(ShowBoard(group) ? "on" : "")" type="button" role="tab" aria-selected="@ShowBoard(group)" data-group-tab="board" @onclick='() => _tab = "board"'>Board</button>
+        </div>
+      }
+    </text>;
+
+    // The Board tab exists only while the group has a task board; without one the page is the Conversation.
+    private bool ShowBoard(GroupFile group) => _tab == "board" && group.Board.IsSet;
 
     // The additions in progress (or failed), shown above the page in both views.
     private RenderFragment Additions(GroupState state) => @<text>

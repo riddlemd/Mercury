@@ -79,6 +79,9 @@ services.AddSingleton(sp => new Mercury.Core.CommandCenter.CommandPaletteState(
 services.AddSingleton(sp => new ChatWindows(sp, tabs, sp.GetRequiredService<ChatHub>(), options.Headless));
 // Collaboration groups (docs/collab-groups.md): kept in the group store on the Hermes machines (no folder setting).
 services.AddSingleton(sp => new GroupsService(sp.GetRequiredService<GatewayPool>(), layout, tabs, sp.GetRequiredService<ChatHub>(), sp.GetRequiredService<ChatWindows>()));
+// The person's own board tokens (this computer only, never in the synced group) and the Board tab built on them.
+services.AddSingleton(new Mercury.Core.Groups.Board.BoardTokenStore(options.Ephemeral && options.DataDir is null ? null : Mercury.Core.Groups.Board.BoardTokenStore.FileIn(Path.GetDirectoryName(layoutPath)!)));
+services.AddSingleton(sp => new BoardTabService(sp.GetRequiredService<GroupsService>(), sp.GetRequiredService<Mercury.Core.Groups.Board.BoardTokenStore>()));
 // A self-check's group store sees no real machine (it never reads, let alone writes, a real store); its steps use in-memory machines.
 if (options.SelfCheck) GroupStoreService.CheckMachines = () => [];
 // Nor does a self-check's board watch (docs/board-watch-protocol.md): no real machine is read or written; its steps use memory machines.
@@ -155,7 +158,7 @@ app.Ready += (_, _) =>
     {
         try
         {
-            Environment.ExitCode = await SelfCheck.RunAsync(window, gateway, tabs, layout, hub, options.ExpectGateway, options.LiveTurn, options.LiveApproval, provider.GetRequiredService<ChatWindows>(), pool, previewPane, provider.GetRequiredService<GroupsService>(), provider.GetRequiredService<MercuryPluginService>()).ConfigureAwait(false);
+            Environment.ExitCode = await SelfCheck.RunAsync(window, gateway, tabs, layout, hub, options.ExpectGateway, options.LiveTurn, options.LiveApproval, provider.GetRequiredService<ChatWindows>(), pool, previewPane, provider.GetRequiredService<GroupsService>(), provider.GetRequiredService<MercuryPluginService>(), provider.GetRequiredService<BoardTabService>()).ConfigureAwait(false);
         }
         finally
         {

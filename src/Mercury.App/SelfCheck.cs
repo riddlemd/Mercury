@@ -15,7 +15,7 @@ internal static class SelfCheck
     private const string LocalCards = "'.device-group:has(> .device-header[data-device=local]) .profile-card'";
 
     public static async Task<int> RunAsync(BrowserWindow window, GatewayService gateway, TabStore tabs, ShellLayoutStore layout, ChatHub hub, bool expectGateway, bool liveTurn = false, bool liveApproval = false, ChatWindows? windows = null,
-        GatewayPool? pool = null, Mercury.Core.Preview.PreviewPaneState? preview = null, GroupsService? groups = null, MercuryPluginService? plugins = null)
+        GatewayPool? pool = null, Mercury.Core.Preview.PreviewPaneState? preview = null, GroupsService? groups = null, MercuryPluginService? plugins = null, BoardTabService? boards = null)
     {
         var page = window.WebContents;
         var failures = 0;
@@ -1256,7 +1256,7 @@ internal static class SelfCheck
         // Group settings › Board: the board saved in the group, the board watch on memory machines only (never a real one).
         // Runs before the store's steps, whose end state (its groups gone from the store with their tabs open) it doesn't need.
         if (groups is not null)
-            await SelfCheckBoard.RunAsync(window, groups, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+            await SelfCheckBoard.RunAsync(window, groups, boards, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
 
         // The group store, on in-memory machines only (never a real machine's files).
         if (groups is not null)

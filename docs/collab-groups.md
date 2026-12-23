@@ -439,6 +439,32 @@ project or interval rewrites nothing). The confirm lists exactly what applies:
 Nothing with content is ever deleted. A code fence that never closes inside the Board text makes the edit refuse (its end
 can't be found without eating the notes below). Members get the new rules in their next sessions (their rules files follow the save).
 
+## Board tab
+
+A group with a task board gets a **Board** tab beside Conversation (the Conversation tab and the gear are unchanged). It draws the
+board's own kanban, read from the board by Mercury itself (never through a member's machine) with the **person's own Vikunja
+token**:
+
+- **Columns** are whatever the project's kanban view holds, in its order: a board without Backlog or Review shows fewer. Backlog is
+  dimmed; the done column folds to its newest three (by the time they were finished) with "Show all N"; Review cards carry
+  "waiting for you" (by the workflow only a person moves them on).
+- **Cards** show the title, who holds it (the group member's plain name, `Name (machine)` read as `Name · machine`; an account that
+  is nobody in the group shows its username), and the comment count. The member filter lists the group's members and
+  "Unassigned". "Open in Vikunja ↗" opens the project.
+- **Refresh**: on open, when the group's tab comes to the front, and every 30 s while the Board tab is on screen. A read that
+  fails after a good one keeps the old board and says so in one line ("Couldn't reach the board. Showing the board as of 10:16."):
+  never a raw error. A first read that fails shows the same plain line with Try again.
+- **The token** is set in Group settings › Board › *Your Vikunja token* and is checked with the board before it is kept (it must be
+  a person's account, not a bot, and see the group's project). It lives in `board-tokens.json` in this Mercury's data folder with
+  owner-only permissions: never in the group store (which syncs to other machines), `layout.json`, a log or a member's machine. Mercury has no keychain-backed secret store, so this is
+  the same footing as an agent's `.env`. Without it the tab says "Add your Vikunja token in Board settings to see the board" and
+  reads nothing: the members' bot tokens are never borrowed, so an edit the person makes can never pose as a bot's.
+
+Code: `Mercury.Core/Groups/Board/` — `BoardClient` (the routes of `plugins/mercury/board.py`, plus `expand=comment_count`, no
+redirect followed), `BoardLayout`/`BoardPeople` (fold, filter, names), `BoardSession` (last good read, stale state),
+`BoardTokenStore`, `BoardTokenCheck`, `MemoryVikunja` (the in-memory board for tests and the self-check); App: `BoardTab.razor`,
+`BoardTabService.cs`, `GroupBoardSettings.razor`.
+
 ## Settings › Collab Groups
 
 Its own category (app-level, kept in `layout.json` under `Collab`, found by Settings search): **New

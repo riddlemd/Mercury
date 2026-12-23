@@ -2,6 +2,7 @@
 @using Mercury.Core.Groups
 @using Mercury.Core.Groups.Board
 @inject GroupsService Groups
+@inject BoardTabService Tab
 
 @* Group settings › Board: the group's external task board (saved in the group, synced like its other settings) and the board
    watch on each member's machine (a Hermes scheduled job running a silent check script). Tokens typed here go straight to that
@@ -60,6 +61,30 @@
     }
   </div>
 </section>
+
+@if (Saved.IsSet)
+{
+  <section class="settings-card" data-gs-panel="board-token">
+    <header class="settings-card-head"><h3>Your Vikunja token</h3></header>
+    <div class="settings-card-body">
+      <p class="setting-note gs-note">Optional. The group's Board tab reads and edits the board as you with this token, so your changes show as your own account and not as a member's bot. It is kept on this computer only: never in the group, never sent to a member's machine.</p>
+      <div class="setting-row"><div class="setting-main">
+        <div class="setting-text">
+          <span class="setting-label">Token</span>
+          <span class="setting-note">Create it in Vikunja under Settings › API tokens, for your own account: read access to the project's tasks and your user.</span>
+          @if (_myMsg is { } myMsg) { <span class="setting-note board-account @(_myFailed ? "warn" : "")" role="status" data-board-my-msg>@myMsg</span> }
+        </div>
+        <div class="setting-control board-member-controls">
+          <input class="setting-text-input" type="password" autocomplete="off" data-field="board-my-token" aria-label="Your Vikunja token"
+                 placeholder="@(Tab.HasToken(State.Key) ? "Token set: paste to replace" : "Paste your token")" value="@_myToken" @oninput="e => SetMyToken(e.Value?.ToString())" />
+          <span class="board-token-chip @(Tab.HasToken(State.Key) ? "set" : "")" data-board-my-token-state="@(Tab.HasToken(State.Key) ? "set" : "not set")">@(Tab.HasToken(State.Key) ? "set" : "not set")</span>
+          <button class="btn primary" type="button" data-action="save-my-token" disabled="@(_myBusy || _myToken.Trim().Length == 0)" @onclick="SaveMyTokenAsync">Check and save</button>
+          @if (Tab.HasToken(State.Key)) { <button class="btn" type="button" data-action="remove-my-token" disabled="@_myBusy" @onclick="RemoveMyToken">Remove</button> }
+        </div>
+      </div></div>
+    </div>
+  </section>
+}
 
 @if (Saved.IsSet || Groups.BoardStatuses(State.Key).Any(s => s.Active))
 {
@@ -173,6 +198,34 @@
     private IReadOnlyList<string>? _modeChanges;
 
     private BoardConfig Saved => State.Entry.Group?.Board ?? BoardConfig.None;
+
+    private string _myToken = "";
+    private string? _myMsg;
+    private bool _myFailed, _myBusy;
+
+    private void SetMyToken(string? value) => _myToken = value ?? "";
+
+    // The person's token: checked with the board, then kept on this computer. It leaves the page as soon as it is sent.
+    private async Task SaveMyTokenAsync()
+    {
+        _myBusy = true;
+        _myMsg = "Checking with the board…";
+        _myFailed = false;
+        await InvokeAsync(StateHasChanged);
+        try
+        {
+            var verdict = await Tab.SaveTokenAsync(State, _myToken);
+            (_myMsg, _myFailed) = (verdict.Message, !verdict.Accept);
+            if (verdict.Accept) _myToken = "";
+        }
+        finally { _myBusy = false; }
+    }
+
+    private void RemoveMyToken()
+    {
+        Tab.RemoveToken(State.Key);
+        (_myMsg, _myFailed) = ("Token removed. The Board tab asks for one again.", false);
+    }
 
     private IReadOnlyList<BoardTarget> Targets => GroupsService.BoardTargets(State);
 

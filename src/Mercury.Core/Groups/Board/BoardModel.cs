@@ -1,0 +1,56 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+
+namespace Mercury.Core.Groups.Board;
+
+/// <summary>An account on the board as a card or the project lists it.</summary>
+public sealed record BoardAssignee(long Id, string Username, string? Name);
+
+/// <summary>One card of the kanban, as the board's kanban view holds it.</summary>
+public sealed record BoardCard(long Id, string Identifier, string Title, string Description, long ColumnId, IReadOnlyList<BoardAssignee> Assignees,
+    int Comments, bool Done, DateTimeOffset? DoneAt, DateTimeOffset? Updated)
+{
+    /// <summary>The card from the board's task JSON; a zero date (<c>0001-01-01</c>) means "never".</summary>
+    public static BoardCard From(JsonObject task, long columnId) => new(
+        Number(task["id"]), task["identifier"]?.ToString() is { Length: > 0 } ident ? ident : $"#{Number(task["id"])}",
+        task["title"]?.ToString() ?? "", task["description"]?.ToString() ?? "", columnId,
+        [.. (task["assignees"] as JsonArray ?? []).OfType<JsonObject>().Select(Assignee)],
+        (int)Number(task["comment_count"]), task["done"] is JsonValue d && d.TryGetValue<bool>(out var done) && done,
+        Date(task["done_at"]), Date(task["updated"]));
+
+    public static BoardAssignee Assignee(JsonObject user) =>
+        new(Number(user["id"]), user["username"]?.ToString() ?? "", user["name"]?.ToString() is { Length: > 0 } name ? name : null);
+
+    internal static long Number(JsonNode? node) =>
+        node is JsonValue v && v.TryGetValue<long>(out var n) ? n : node is JsonValue s && long.TryParse(s.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) ? parsed : 0;
+
+    internal static DateTimeOffset? Date(JsonNode? node) =>
+        DateTimeOffset.TryParse(node?.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at) && at.Year > 1 ? at : null;
+}
+
+/// <summary>A kanban column (a Vikunja bucket) with its cards in the board's own order.</summary>
+public sealed record BoardColumn(long Id, string Title, IReadOnlyList<BoardCard> Cards, bool IsDone)
+{
+    public const string BacklogTitle = "backlog";
+    public const string ReviewTitle = "review";
+
+    public bool IsBacklog => Title.Trim().Equals(BacklogTitle, StringComparison.OrdinalIgnoreCase);
+
+    public bool IsReview => Title.Trim().Equals(ReviewTitle, StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>What the board's kanban view holds right now: its columns in order, and the ids a write needs.</summary>
+public sealed record BoardSnapshot(string Url, string Project, long ViewId, long DefaultColumnId, long DoneColumnId, IReadOnlyList<BoardColumn> Columns, IReadOnlyList<BoardAssignee> People)
+{
+    /// <summary>The project's page on the board.</summary>
+    public string ProjectUrl => $"{Url}/projects/{Project}";
+}
+
+/// <summary>Why a board call failed, so the page can word it for a person.</summary>
+public enum BoardProblem { Rejected, Forbidden, NotFound, Unreachable, Unreadable, Setup }
+
+/// <summary>A board failure in plain words: never carries a token, a stack trace or the board's raw answer.</summary>
+public sealed class BoardException(BoardProblem problem, string message) : Exception(message)
+{
+    public BoardProblem Problem => problem;
+}

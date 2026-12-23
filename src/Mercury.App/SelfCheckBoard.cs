@@ -18,7 +18,7 @@ internal static class SelfCheckBoard
     private const string Pane = ".tabpane.active ";
     private const string Token = "tok-selfcheck-not-a-real-token";
 
-    public static async Task RunAsync(BrowserWindow window, GroupsService groups, Func<string, Func<string, bool>?, int, Task<string>> js, Action<bool, string> check)
+    public static async Task RunAsync(BrowserWindow window, GroupsService groups, BoardTabService? boards, Func<string, Func<string, bool>?, int, Task<string>> js, Action<bool, string> check)
     {
         Task<string> Q(string expr, Func<string, bool>? done = null, int tries = 100) => js(expr, done, tries);
         Task Click(string selector) => Q(SelfCheckConnections.Wait(selector), v => v == "ok", 1);
@@ -241,6 +241,65 @@ internal static class SelfCheckBoard
                 && !near.Env("near").ContainsKey(BoardNames.TokenEnv(Key)) && near.Passthrough("near").SequenceEqual(["KEEP_ME"]),
                 $"Remove board watch… (after its confirm) deletes the job, script and token and takes only its names out of passthrough ('{removed}')");
             await Click($"{Pane}[data-action=settings-back]").ConfigureAwait(false);
+
+            // The Board tab on a memory board (read only here: no real board, no real token). Without the person's token it asks for
+            // one; the token is checked and kept from Board settings; then the board shows with the group's names, Done folded and
+            // Review cards waiting for the person; a read that fails afterwards keeps the board and says so.
+            if (boards is not null)
+            {
+                var vik = new MemoryVikunja { Token = "tok-mine", ProjectId = 12, ViewId = 40, Origin = "https://board.example.test" };
+                vik.AddUser(1, "mia", "Mia");
+                vik.AddUser(2, "bot-near", "Near bot");
+                vik.AddColumn("To-Do", isDefault: true);
+                vik.AddColumn("Review");
+                var doneColumn = vik.AddColumn("Done", done: true);
+                vik.AddCard(vik.Buckets[0].Id, "Write the guide", assignees: ["bot-near"]);
+                vik.AddCard(vik.Buckets[1].Id, "Check the release", assignees: ["bot-near", "mia"]);
+                for (var i = 1; i <= 5; i++) vik.AddCard(doneColumn, $"Shipped {i}", done: true, doneAt: $"2026-12-{10 + i}T08:00:00Z");
+                board.Accounts["tok-mine"] = new BoardAccount(BoardProbeStatus.Ok, "mia", "Mia");
+                BoardTabService.CheckHttp = () => new HttpClient(vik);
+                boards.RemoveToken(Key);
+                try
+                {
+                    await Need($"{Pane}[data-group-tab=board]", "the Board tab").ConfigureAwait(false);
+                    await Click($"{Pane}[data-group-tab=board]").ConfigureAwait(false);
+                    var ask = await Q(Text($"{Pane}[data-board-need-token]"), v => v.Length > 0).ConfigureAwait(false);
+                    check(ask.StartsWith("Add your Vikunja token in Board settings to see the board.", StringComparison.Ordinal) && vik.Calls.Count == 0,
+                        $"the Board tab without the person's token asks for it and reads nothing ('{ask}')");
+                    await Click($"{Pane}[data-action=board-open-settings]").ConfigureAwait(false);
+                    await Need($"{Pane}[data-field=board-my-token]", "the token field in Board settings").ConfigureAwait(false);
+                    await Type($"{Pane}[data-field=board-my-token]", "tok-refused").ConfigureAwait(false);
+                    await Click($"{Pane}[data-action=save-my-token]:not(:disabled)").ConfigureAwait(false);
+                    var refused = await Q(Text($"{Pane}[data-board-my-msg]"), v => v.Length > 0 && !v.StartsWith("Checking", StringComparison.Ordinal)).ConfigureAwait(false);
+                    check(refused.Contains("refused", StringComparison.Ordinal) && !boards.HasToken(Key), $"a token the board refuses is not kept ('{refused}')");
+                    await Type($"{Pane}[data-field=board-my-token]", "tok-mine").ConfigureAwait(false);
+                    await Click($"{Pane}[data-action=save-my-token]:not(:disabled)").ConfigureAwait(false);
+                    var signed = await Q(Text($"{Pane}[data-board-my-msg]"), v => v.StartsWith("Signed in", StringComparison.Ordinal)).ConfigureAwait(false);
+                    check(signed == "Signed in as mia." && boards.HasToken(Key), $"the person's token is checked with the board, then kept ('{signed}')");
+                    await Click($"{Pane}[data-action=settings-back]").ConfigureAwait(false);
+                    await Need($"{Pane}[data-board-columns]", "the board's columns").ConfigureAwait(false);
+                    var shape = await Q($"[...document.querySelectorAll('{Pane}[data-board-columns] .bt-col')].map(c => c.dataset.column + ':' + c.querySelector('[data-column-count]').textContent + ':' + c.querySelectorAll('.bt-card').length).join(',')", v => v.Length > 0).ConfigureAwait(false);
+                    check(shape == "To-Do:1:1,Review:1:1,Done:5:3", $"the Board tab shows the board's own columns with Done folded to its newest three ('{shape}')");
+                    var names = await Q($"[...document.querySelectorAll('{Pane}[data-board-columns] [data-card-who]')].slice(0, 2).map(e => e.textContent).join('|')", v => v.Length > 0).ConfigureAwait(false);
+                    var waiting = await Q($"document.querySelectorAll('{Pane}[data-column=Review] [data-card-waiting]').length + ',' + document.querySelectorAll('{Pane}[data-column=To-Do] [data-card-waiting]').length", null, 1).ConfigureAwait(false);
+                    check(names == "Near Member|Near Member, mia" && waiting == "1,0", $"cards name the group's members (an unknown account shows its username) and only Review cards wait for you ('{names}', '{waiting}')");
+                    if (shots is not null) await SelfCheckConnections.ShotAsync(window, shots, "group-board-tab.png").ConfigureAwait(false);
+                    await Click($"{Pane}[data-action=board-done-all]").ConfigureAwait(false);
+                    var all = await Q($"document.querySelectorAll('{Pane}[data-column=Done] .bt-card').length + ''", v => v == "5").ConfigureAwait(false);
+                    check(all == "5", "Show all unfolds every finished card");
+                    vik.Down = true;
+                    await Click($"{Pane}[data-action=board-refresh]:not(:disabled)").ConfigureAwait(false);
+                    var stale = await Q(Text($"{Pane}[data-board-status=stale]"), v => v.Length > 0).ConfigureAwait(false);
+                    var kept = await Q($"document.querySelectorAll('{Pane}[data-board-columns] .bt-card').length + ''", null, 1).ConfigureAwait(false);
+                    check(stale.StartsWith("Couldn't reach the board.", StringComparison.Ordinal) && stale.Contains("Showing the board as of", StringComparison.Ordinal) && kept == "7" && !stale.Contains("Exception", StringComparison.Ordinal),
+                        $"a failed refresh keeps the board and says so plainly ('{stale}', {kept} cards)");
+                }
+                finally
+                {
+                    BoardTabService.CheckHttp = null;
+                    boards.RemoveToken(Key);
+                }
+            }
         }
         catch (OperationCanceledException) { }
         finally
