@@ -9,6 +9,10 @@
   @if (Plugin.Gate == PluginGate.Checking)
   {
     <p class="muted plugin-gate-checking" role="status"><span class="mver-spinner" aria-hidden="true"></span> Checking the Mercury plugin on @Plugin.Label…</p>
+    @if (Plugin.Slow)
+    {
+      <p class="muted plugin-gate-slow" data-plugin-slow>@Plugin.Label is slow to answer. Trying again (try @Plugin.Try of @Plugin.SlowTries).</p>
+    }
   }
   else
   {

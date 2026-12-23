@@ -27,8 +27,13 @@ public class MachinePluginTests
             return ListFails is { } why ? throw new MachineFilesException(why) : Profiles;
         }
 
-        public Task<bool> IsOnAsync(string profile, CancellationToken ct) =>
-            OnFails is { } why ? throw new InvalidOperationException(why) : Task.FromResult(!Off.Contains(profile));
+        public Func<string, CancellationToken, Task>? OnHook { get; set; }
+
+        public async Task<bool> IsOnAsync(string profile, CancellationToken ct)
+        {
+            if (OnHook is { } hook) await hook(profile, ct);
+            return OnFails is { } why ? throw new InvalidOperationException(why) : !Off.Contains(profile);
+        }
 
         public Task<bool> EnableAsync(string profile, CancellationToken ct)
         {
@@ -581,6 +586,7 @@ public class MachinePluginTests
         // Given
         var machine = new FakeMachine { ListHook = _ => throw new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout") };
         var plugin = Plugin(machine);
+        plugin.SlowRetryDelay = TimeSpan.Zero;
 
         // When
         await plugin.CheckAsync();
@@ -597,6 +603,7 @@ public class MachinePluginTests
         var machine = new FakeMachine { ListHook = ct => Task.Delay(Timeout.Infinite, ct) };
         var plugin = Plugin(machine);
         plugin.CheckTimeout = TimeSpan.FromMilliseconds(50);
+        plugin.SlowRetryDelay = TimeSpan.Zero;
 
         // When
         await plugin.CheckAsync().WaitAsync(TimeSpan.FromSeconds(5));
@@ -888,5 +895,165 @@ public class MachinePluginTests
         Assert.Contains("hermes gateway start", PluginWording.NeedsService("Tower"));
         Assert.Contains("Tower", PluginWording.UnknownService("Tower"));
         Assert.Contains("hermes gateway restart", PluginWording.UnknownService("Tower"));
+    }
+
+    // ---- a slow machine is retried, not failed ----
+
+    private static (FakeMachine Machine, MachinePlugin Plugin, Func<int> Lists) SlowFor(int slowTries, FakeMachine? machine = null)
+    {
+        machine ??= new FakeMachine();
+        machine.Install("/u/.hermes", "0.2.0");
+        machine.Install("/u/.hermes/profiles/scribe", "0.2.0");
+        var lists = 0;
+        machine.ListHook = ct => ++lists <= slowTries ? Task.Delay(Timeout.Infinite, ct) : Task.CompletedTask;
+        var plugin = Plugin(machine);
+        plugin.CheckTimeout = TimeSpan.FromMilliseconds(40);
+        plugin.SlowRetryDelay = TimeSpan.Zero;
+        return (machine, plugin, () => lists);
+    }
+
+    [Fact]
+    public async Task Given_a_machine_that_answers_on_its_second_try_When_checked_Then_the_plugin_is_current_with_no_error()
+    {
+        // Given
+        var (_, plugin, lists) = SlowFor(1);
+
+        // When
+        await plugin.CheckAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Then
+        Assert.Equal((PluginState.Current, PluginGate.Open, null, false, 2), (plugin.State, plugin.Gate, plugin.Error, plugin.Slow, lists()));
+    }
+
+    [Fact]
+    public async Task Given_a_first_check_that_is_slow_When_it_tries_again_Then_the_machine_shows_as_still_checking_and_never_blocked()
+    {
+        // Given
+        var (_, plugin, _) = SlowFor(1);
+        var seen = new List<(PluginState State, PluginGate Gate, bool Slow, string? Error)>();
+        plugin.Changed += () => seen.Add((plugin.State, plugin.Gate, plugin.Slow, plugin.Error));
+
+        // When
+        await plugin.CheckAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Then
+        Assert.Contains((PluginState.Checking, PluginGate.Checking, true, (string?)null), seen);
+        Assert.DoesNotContain(seen, s => s.State == PluginState.Failed);
+        Assert.DoesNotContain(seen, s => s.Gate == PluginGate.Blocked);
+    }
+
+    [Fact]
+    public async Task Given_a_ready_machine_whose_recheck_is_slow_When_it_tries_again_Then_the_machine_stays_open_throughout()
+    {
+        // Given
+        var (machine, plugin, _) = SlowFor(0);
+        await plugin.CheckAsync();
+        var lists = 0;
+        machine.ListHook = ct => ++lists <= 2 ? Task.Delay(Timeout.Infinite, ct) : Task.CompletedTask;
+        var seen = new List<(PluginState State, PluginGate Gate, bool Slow)>();
+        plugin.Changed += () => seen.Add((plugin.State, plugin.Gate, plugin.Slow));
+
+        // When
+        await plugin.CheckAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Then
+        Assert.Contains((PluginState.Current, PluginGate.Open, true), seen);
+        Assert.All(seen, s => Assert.Equal(PluginGate.Open, s.Gate));
+        Assert.Equal((PluginState.Current, false), (plugin.State, plugin.Slow));
+    }
+
+    [Fact]
+    public async Task Given_a_machine_that_never_answers_When_checked_Then_it_fails_only_after_every_try_and_says_how_long_it_waited()
+    {
+        // Given
+        var (_, plugin, lists) = SlowFor(int.MaxValue);
+
+        // When
+        await plugin.CheckAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Then
+        Assert.Equal((PluginState.Failed, PluginGate.Blocked, false, plugin.SlowTries), (plugin.State, plugin.Gate, plugin.Slow, lists()));
+        Assert.Contains($"{plugin.SlowTries} tries", plugin.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Given_an_agent_call_that_times_out_on_the_machine_When_checked_Then_it_is_treated_as_slow_and_tried_again()
+    {
+        // Given
+        var machine = new FakeMachine();
+        machine.Install("/u/.hermes", "0.2.0");
+        machine.Install("/u/.hermes/profiles/scribe", "0.2.0");
+        var calls = 0;
+        machine.OnHook = (_, _) => ++calls == 1 ? throw new GatewayRpcException("plugins.manage", null, "request_timeout") : Task.CompletedTask;
+        var plugin = Plugin(machine);
+        plugin.SlowRetryDelay = TimeSpan.Zero;
+
+        // When
+        await plugin.CheckAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Then
+        Assert.Equal((PluginState.Current, (string?)null), (plugin.State, plugin.Error));
+    }
+
+    [Fact]
+    public async Task Given_a_connection_that_drops_a_request_as_cancelled_once_When_checked_Then_it_is_tried_again_and_succeeds()
+    {
+        // Given
+        var machine = new FakeMachine();
+        machine.Install("/u/.hermes", "0.2.0");
+        machine.Install("/u/.hermes/profiles/scribe", "0.2.0");
+        var lists = 0;
+        machine.ListHook = _ => ++lists == 1 ? throw new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout") : Task.CompletedTask;
+        var plugin = Plugin(machine);
+        plugin.SlowRetryDelay = TimeSpan.Zero;
+
+        // When
+        await plugin.CheckAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Then
+        Assert.Equal((PluginState.Current, 2), (plugin.State, lists));
+    }
+
+    [Fact]
+    public async Task Given_a_real_error_When_checked_Then_it_fails_at_once_without_retrying()
+    {
+        // Given
+        var machine = new FakeMachine { ListFails = "no such folder" };
+        var lists = 0;
+        machine.ListHook = _ => { lists++; return Task.CompletedTask; };
+        var plugin = Plugin(machine);
+        plugin.SlowRetryDelay = TimeSpan.Zero;
+
+        // When
+        await plugin.CheckAsync();
+
+        // Then
+        Assert.Equal((PluginState.Failed, 1), (plugin.State, lists));
+    }
+
+    [Fact]
+    public async Task Given_several_agents_When_checked_Then_their_plugin_switches_are_read_side_by_side_but_at_most_three_at_once()
+    {
+        // Given
+        var machine = new FakeMachine();
+        machine.Profiles.Clear();
+        for (var i = 0; i < 6; i++) { machine.Profiles.Add(new($"p{i}", $"/u/p{i}")); machine.Install($"/u/p{i}", "0.2.0"); }
+        var now = 0;
+        var peak = 0;
+        machine.OnHook = async (_, ct) =>
+        {
+            var n = Interlocked.Increment(ref now);
+            lock (machine) peak = Math.Max(peak, n);
+            await Task.Delay(30, ct);
+            Interlocked.Decrement(ref now);
+        };
+        var plugin = Plugin(machine);
+
+        // When
+        await plugin.CheckAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Then
+        Assert.Equal(PluginState.Current, plugin.State);
+        Assert.InRange(peak, 2, 3);
     }
 }

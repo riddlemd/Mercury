@@ -80,8 +80,22 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
 
     public PluginState State { get; private set; }
 
-    /// <summary>How long one check may take before it fails as "didn't answer" (a dropped request otherwise left it Checking).</summary>
+    /// <summary>How long one try of the check may take before it counts as slow (a dropped request otherwise left it Checking).</summary>
     public TimeSpan CheckTimeout { get; set; } = TimeSpan.FromSeconds(45);
+
+    /// <summary>How many tries a slow machine gets before the check fails.</summary>
+    public int SlowTries { get; set; } = 3;
+
+    /// <summary>The pause before trying a slow machine again.</summary>
+    public TimeSpan SlowRetryDelay { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>The machine is slow to answer and the check is trying again: still checking, not an error.</summary>
+    public bool Slow { get; private set; }
+
+    /// <summary>Which try a slow check is on (2 = the first retry).</summary>
+    public int Try { get; private set; }
+
+    private const int ParallelReads = 3;
 
     public PluginPhase Phase { get; private set; }
 
@@ -155,36 +169,68 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
             Set(() => (State, _settled) = (PluginState.Unknown, PluginState.Unknown));
             return;
         }
-        Set(() => State = PluginState.Checking);
-        // A dropped request can hang or arrive as a "cancelled" error; only the caller's own cancel may leave the check unfinished.
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(CheckTimeout);
-        try
+        Set(() => (State, Slow, Try) = (PluginState.Checking, false, 1));
+        for (var attempt = 1; ; attempt++)
         {
-            var profiles = await m.ProfilesAsync(deadline.Token).ConfigureAwait(false);
-            var copies = new List<PluginCopy>();
-            foreach (var p in profiles)
+            // A dropped request can hang or arrive as a "cancelled" error; only the caller's own cancel may leave the check unfinished.
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(CheckTimeout);
+            try
             {
-                var version = PluginManifest.Version(await m.Files.ReadTextAsync(PluginPaths.File(p.Home, "plugin.yaml"), deadline.Token).ConfigureAwait(false));
-                copies.Add(new PluginCopy(p.Name, p.Home, version, version is not null && await m.IsOnAsync(p.Name, deadline.Token).ConfigureAwait(false)));
+                var copies = await ReadCopiesAsync(m, deadline.Token).ConfigureAwait(false);
+                lock (_lock) _copies = copies;
+                var gaps = copies.Select(c => c.GapFor(_bundled)).ToList();
+                var state = copies.Count == 0 ? PluginState.Failed
+                    : gaps.All(g => g == PluginGap.NotInstalled) ? PluginState.NotInstalled
+                    : gaps.All(g => g == PluginGap.None) ? PluginState.Current
+                    : gaps.All(g => g is PluginGap.None or PluginGap.TurnedOff) ? PluginState.TurnedOff
+                    : PluginState.Outdated;
+                Set(() => (State, _settled, Error, Slow) = (state, state, copies.Count == 0 ? $"{label} reported no agents." : null, false));
+                return;
             }
-            lock (_lock) _copies = copies;
-            var gaps = copies.Select(c => c.GapFor(_bundled)).ToList();
-            var state = copies.Count == 0 ? PluginState.Failed
-                : gaps.All(g => g == PluginGap.NotInstalled) ? PluginState.NotInstalled
-                : gaps.All(g => g == PluginGap.None) ? PluginState.Current
-                : gaps.All(g => g is PluginGap.None or PluginGap.TurnedOff) ? PluginState.TurnedOff
-                : PluginState.Outdated;
-            Set(() => (State, _settled, Error) = (state, state, copies.Count == 0 ? $"{label} reported no agents." : null));
+            catch (Exception e) when (!ct.IsCancellationRequested && IsSlow(e, deadline))
+            {
+                if (attempt >= SlowTries)
+                {
+                    var waited = CheckTimeout.TotalSeconds * SlowTries;
+                    Set(() => (State, _settled, Error, Slow) = (PluginState.Failed, PluginState.Failed,
+                        $"{label} didn't answer the plugin check in {SlowTries} tries ({waited:0} s in all). It may be busy or asleep: check again once it answers.", false));
+                    return;
+                }
+                // A slow answer is not a broken plugin: keep the last known answer (a ready machine stays usable) and try again.
+                var next = attempt + 1;
+                Set(() => (State, Error, Slow, Try) = (_settled is PluginState.Unknown or PluginState.Checking ? PluginState.Checking : _settled, null, true, next));
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested)
+            {
+                Set(() => (State, _settled, Error, Slow) = (PluginState.Failed, PluginState.Failed, $"Couldn't read the plugin on {label}: {e.Message}", false));
+                return;
+            }
+            await Task.Delay(SlowRetryDelay, ct).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !ct.IsCancellationRequested)
+    }
+
+    // Our own deadline, a transport timeout surfacing as a cancel, or the gateway's own request timeout.
+    private static bool IsSlow(Exception e, CancellationTokenSource deadline) =>
+        e is OperationCanceledException or TimeoutException || deadline.IsCancellationRequested
+        || e is Gateway.GatewayRpcException { Reason: "request_timeout" };
+
+    // Each profile's version and switch is a round trip; a few side by side keeps a slow machine's check short.
+    private static async Task<List<PluginCopy>> ReadCopiesAsync(IPluginMachine m, CancellationToken ct)
+    {
+        var profiles = await m.ProfilesAsync(ct).ConfigureAwait(false);
+        using var gate = new SemaphoreSlim(ParallelReads);
+        var reads = profiles.Select(async p =>
         {
-            Set(() => (State, _settled, Error) = (PluginState.Failed, PluginState.Failed, $"{label} didn't answer the plugin check in {CheckTimeout.TotalSeconds:0} s."));
-        }
-        catch (Exception e) when (!ct.IsCancellationRequested)
-        {
-            Set(() => (State, _settled, Error) = (PluginState.Failed, PluginState.Failed, $"Couldn't read the plugin on {label}: {e.Message}"));
-        }
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                var version = PluginManifest.Version(await m.Files.ReadTextAsync(PluginPaths.File(p.Home, "plugin.yaml"), ct).ConfigureAwait(false));
+                return new PluginCopy(p.Name, p.Home, version, version is not null && await m.IsOnAsync(p.Name, ct).ConfigureAwait(false));
+            }
+            finally { gate.Release(); }
+        });
+        return [.. await Task.WhenAll(reads).ConfigureAwait(false)];
     }
 
     private bool Busy => Phase is PluginPhase.Installing or PluginPhase.Restarting;
