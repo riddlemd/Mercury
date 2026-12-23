@@ -10,7 +10,7 @@ own delivery (``agent_message.py``). Standard library only. See docs/mercury-plu
 import logging
 import os
 
-from . import agent_message, board, collab, rules
+from . import agent_message, board, collab, rules, rules_notice
 
 VERSION = "0.4.0"
 
@@ -40,8 +40,9 @@ def register(ctx, root=None, home=None):
     root_home = root or (lambda r=_root_home(own_home()): r)
     profile = str(getattr(ctx, "profile_name", "") or "default")
 
+    notice = rules_notice.Notice(root_home, lambda: profile)
     for index, section_id in enumerate(rules.SECTION_IDS):
-        ctx.register_system_prompt_section(section_id, rules.section_renderer(index, root_home, lambda: profile),
+        ctx.register_system_prompt_section(section_id, rules.section_renderer(index, root_home, lambda: profile, on_render=notice.record),
                                            position="after_memory", max_chars=rules.MAX_CHARS)
 
     # The always-on section is not gated on a group: every agent should know collab groups exist, members or not.
@@ -58,6 +59,8 @@ def register(ctx, root=None, home=None):
                       handler=messenger.send, check_fn=messenger.available,
                       description=agent_message.SCHEMA["description"], emoji="\u2709\ufe0f")
     ctx.register_hook("pre_llm_call", agent_message.Keeper(messenger))
+    # A session keeps the rules it started with; this says so on the turn after they change (docs/mercury-plugin.md).
+    ctx.register_hook("pre_llm_call", notice)
 
     collab_tool = collab.Tool(root_home, lambda: profile, peers_fn=collab.peers_from_hermes(root_home))
     ctx.register_tool(name=collab.TOOL, toolset=collab.TOOLSET, schema=collab.SCHEMA, handler=collab_tool.run,

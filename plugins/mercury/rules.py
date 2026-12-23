@@ -185,12 +185,15 @@ def render(root, profile):
     return pack(blocks) if blocks else ["" for _ in SECTION_IDS]
 
 
-def section_renderer(index, root_fn, profile_fn):
+def section_renderer(index, root_fn, profile_fn, on_render=None):
     """The callable Hermes calls once per new session for section ``index``: it reads the rules files of the session's
-    profile (the plugin's own profile when the session doesn't say) and returns that section's share."""
+    profile (the plugin's own profile when the session doesn't say) and returns that section's share. ``on_render(session_id,
+    profile)`` is told once per rendering (by the first section) what session was just given these rules."""
 
     def render_section(session_info):
         profile = str((session_info or {}).get("profile_name") or "").strip() or profile_fn()
+        if index == 0 and on_render is not None:
+            on_render(str((session_info or {}).get("session_id") or ""), profile)
         texts = render(root_fn(), profile)
         return texts[index] if 0 <= index < len(texts) else ""
 

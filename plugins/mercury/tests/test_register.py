@@ -89,7 +89,7 @@ class RegisterTests(unittest.TestCase):
     def test_given_the_plugin_when_registered_then_agent_message_watches_wake_turns_through_pre_llm_call(self):
         # Given / When: setUp registered it
         # Then
-        self.assertEqual([h[0] for h in self.ctx.hooks], ["pre_llm_call"])
+        self.assertEqual({h[0] for h in self.ctx.hooks}, {"pre_llm_call"})
         self.assertTrue(callable(self.ctx.hooks[0][1]))
 
     def test_given_a_rules_file_for_the_plugin_profile_when_a_section_renders_then_it_holds_the_rules(self):
