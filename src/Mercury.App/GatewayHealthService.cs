@@ -1,6 +1,7 @@
 using Mercury.Core;
 using Mercury.Core.Gateway;
 using Mercury.Core.Gateway.Health;
+using Mercury.Core.Groups;
 using Mercury.Core.Groups.Store;
 using Mercury.Core.Peers;
 using Mercury.Core.Plugin;
@@ -39,6 +40,9 @@ public sealed class GatewayHealthService : IDisposable
     /// <summary>A self-check turns it off: its steps measure the headers as they are, and it reaches real machines.</summary>
     internal static bool Off { get; set; }
 
+    /// <summary>The machine names collab group files give the members hosted on a machine (wired from the groups); the name warning needs them.</summary>
+    public Func<string, IReadOnlyList<string>> MemberMachines { get; set; } = _ => [];
+
     /// <summary>How often a connected machine is read again.</summary>
     public static TimeSpan Interval { get; set; } = TimeSpan.FromMinutes(2);
 
@@ -75,7 +79,8 @@ public sealed class GatewayHealthService : IDisposable
         if (facts is null) return [];
         var pending = _plugins.Find(hostId) is { RestartNeeded: true };
         var snoozed = _layout.Layout.IsGatewayWarningSnoozed(SnoozeKey(hostId), DateTimeOffset.UtcNow);
-        return [.. GatewayHealthRules.Evaluate(facts with { PluginRestartPending = pending }).Where(i => !(snoozed && i.Kind == GatewayIssueKind.NoService))];
+        var mismatch = CollabMachineName.Check(MemberMachines(hostId), facts.ConfiguredName, facts.Hostname);
+        return [.. GatewayHealthRules.Evaluate(facts with { PluginRestartPending = pending, NameMismatch = mismatch }).Where(i => !(snoozed && i.Kind == GatewayIssueKind.NoService))];
     }
 
     /// <summary>The warning as the mark and its popover show it; null when there is none.</summary>
@@ -92,6 +97,51 @@ public sealed class GatewayHealthService : IDisposable
         GatewayFacts? facts;
         lock (_lock) facts = _facts.GetValueOrDefault(hostId);
         return new(Issues(hostId), facts?.Supervision == GatewaySupervision.Installed);
+    }
+
+    /// <summary>What the machine calls itself for collab groups: the setting (null when blank) and its own hostname (null until read).</summary>
+    public (string? Configured, string? Hostname) CollabNameOf(string hostId)
+    {
+        lock (_lock) return _facts.TryGetValue(hostId, out var f) ? (f.ConfiguredName, f.Hostname) : (null, null);
+    }
+
+    /// <summary>Settings › Machines › Name in collab groups: writes <c>mercury.machine_name</c> to the machine's root config (a blank name clears it),
+    /// then reads the machine again so the warning follows. Null when saved, else why not.</summary>
+    public async Task<string?> SetCollabNameAsync(string hostId, string? name)
+    {
+        var patch = CollabMachineName.Patch(name);
+        if (CheckWrite is { } record)
+        {
+            // A self-check records the write instead of sending it, and takes the new setting as the machine's answer.
+            await record(hostId, patch).ConfigureAwait(false);
+            lock (_lock) _facts[hostId] = (_facts.GetValueOrDefault(hostId) ?? new GatewayFacts()) with { ConfiguredName = CollabMachineName.Configured(patch) };
+            Changed?.Invoke();
+            return null;
+        }
+        if (_pool.Find(hostId) is not { } host || Reader(host) is not { } machine) return "The machine isn't connected.";
+        try
+        {
+            await machine.Api.MergeConfigAsync(patch, _stop.Token).ConfigureAwait(false);
+            PeerLog.Write(host.Label, string.IsNullOrWhiteSpace(name) ? "collab-name cleared" : "collab-name set");
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !_stop.IsCancellationRequested)
+        {
+            PeerLog.Write(host.Label, $"collab-name save failed: {e.Message}");
+            return $"Couldn't save the name on {host.Label}: {e.Message}";
+        }
+        await ReadHostAsync(host, _stop.Token).ConfigureAwait(false);
+        Changed?.Invoke();
+        return null;
+    }
+
+    /// <summary>Self-check only: takes the place of the config write (host id, sparse patch).</summary>
+    internal static Func<string, System.Text.Json.Nodes.JsonObject, Task>? CheckWrite { get; set; }
+
+    /// <summary>Self-check only: a machine's facts as if read.</summary>
+    internal void SetFacts(string hostId, GatewayFacts facts)
+    {
+        lock (_lock) _facts[hostId] = facts;
+        Changed?.Invoke();
     }
 
     public GatewayRestartState RestartOf(string hostId)

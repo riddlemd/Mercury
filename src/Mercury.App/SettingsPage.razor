@@ -236,6 +236,10 @@
             {
               <MachinePluginRow @key="@($"{host.Id}:plugin")" Plugin="plugin" />
             }
+            @if (host.Service?.State == GatewayState.Connected)
+            {
+              <MachineNameRow @key="@($"{host.Id}:name")" HostId="@host.Id" Label="@host.Label" />
+            }
           }
         </ul>;
 

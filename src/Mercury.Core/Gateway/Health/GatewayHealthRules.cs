@@ -1,13 +1,13 @@
 namespace Mercury.Core.Gateway.Health;
 
-public enum GatewayIssueKind { NotRunning, LimitedMode, SchedulerStopped, PlatformFailed, NoService, PluginRestartPending }
+public enum GatewayIssueKind { NotRunning, LimitedMode, SchedulerStopped, PlatformFailed, NoService, PluginRestartPending, NameMismatch }
 
 /// <summary>Red: broken now. Amber: a risk, or one part failed.</summary>
 public enum IssueSeverity { Amber, Red }
 
 /// <summary>One thing wrong with a machine's gateway. <see cref="Subject"/> is the platform name for a platform; <see cref="Raw"/> is
 /// Hermes's own text, shown only under details; <see cref="Minutes"/> is how long the job scheduler has been quiet, and <see cref="State"/> the platform's state.</summary>
-public sealed record GatewayIssue(GatewayIssueKind Kind, IssueSeverity Severity, string? Subject = null, string? Raw = null, double? Minutes = null, string? State = null);
+public sealed record GatewayIssue(GatewayIssueKind Kind, IssueSeverity Severity, string? Subject = null, string? Raw = null, double? Minutes = null, string? State = null, string? Expected = null);
 
 /// <summary>
 /// What is wrong with a machine's gateway, from <see cref="GatewayFacts"/>. Red means broken now (the gateway is the limited stand-in or
@@ -42,6 +42,8 @@ public static class GatewayHealthRules
         }
         if ((facts.Running || down) && facts.Supervision == GatewaySupervision.None) issues.Add(new(GatewayIssueKind.NoService, IssueSeverity.Amber));
         if (facts.PluginRestartPending) issues.Add(new(GatewayIssueKind.PluginRestartPending, IssueSeverity.Amber));
+        if (facts.NameMismatch is { } mismatch)
+            issues.Add(new(GatewayIssueKind.NameMismatch, IssueSeverity.Amber, mismatch.Name, State: mismatch.Source, Expected: string.Join(", ", mismatch.Members)));
         return [.. issues.OrderByDescending(i => i.Severity)];
     }
 

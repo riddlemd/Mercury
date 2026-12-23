@@ -25,6 +25,7 @@
     <EmbeddedResource Include="../../plugins/mercury/reply_keeper.py" LogicalName="Mercury.Core.Plugin.reply_keeper.py" />
     <EmbeddedResource Include="../../plugins/mercury/collab.py" LogicalName="Mercury.Core.Plugin.collab.py" />
     <EmbeddedResource Include="../../plugins/mercury/request_watcher.py" LogicalName="Mercury.Core.Plugin.request_watcher.py" />
+    <EmbeddedResource Include="../../plugins/mercury/identity.py" LogicalName="Mercury.Core.Plugin.identity.py" />
   </ItemGroup>
 
 </Project>

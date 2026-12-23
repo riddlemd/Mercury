@@ -16,7 +16,7 @@ import re
 import secrets
 import time
 
-from . import agent_message, rules
+from . import agent_message, identity, rules
 
 TOOL = "collab_groups"
 TOOLSET = "mercury"
@@ -276,8 +276,8 @@ def outcome_text(request_id, result):
 class Tool:
     """The ``collab_groups`` handler for one profile; ``peers_fn`` returns the machine's peer names or None when Hermes can't say."""
 
-    def __init__(self, root_fn, profile_fn, peers_fn=None, watcher_fn=start_watcher):
-        self._root, self._profile = root_fn, profile_fn
+    def __init__(self, root_fn, profile_fn, peers_fn=None, watcher_fn=start_watcher, hostname_fn=identity.hostname):
+        self._root, self._profile, self._hostname = root_fn, profile_fn, hostname_fn
         self._peers = peers_fn or (lambda: None)
         self._watcher = watcher_fn
 
@@ -298,9 +298,14 @@ class Tool:
     # -- list --
 
     def _list(self):
-        groups = read_groups(self._root())
-        return json.dumps({"groups": [{"name": g["name"], "id": g["id"], "goal": g["goal"], "repo": g["repo"], "home": g["home"],
-                                       "board": g["board"] or "none", "members": g["members"]} for g in groups]})
+        root = self._root()
+        name, source = identity.my_name(root, self._hostname)
+        rows = []
+        for g in read_groups(root):
+            mine = identity.my_members(g, self._profile(), root, self._hostname)
+            rows.append({"name": g["name"], "id": g["id"], "goal": g["goal"], "repo": g["repo"], "home": g["home"],
+                         "board": g["board"] or "none", "members": g["members"], "you": mine[0]["name"] if mine else None})
+        return json.dumps({"this_machine": {"name": name, "source": source}, "groups": rows})
 
     # -- request --
 

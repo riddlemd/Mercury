@@ -123,7 +123,7 @@ provider.GetRequiredService<GroupsService>().WatchGate(plugins);
 provider.GetRequiredService<CollabRequestService>();
 provider.GetRequiredService<BotChatDefaultsService>();
 provider.GetRequiredService<AgentProblemsService>();
-provider.GetRequiredService<GatewayHealthService>();
+provider.GetRequiredService<GatewayHealthService>().MemberMachines = provider.GetRequiredService<GroupsService>().MemberMachinesOn;
 
 app.Ready += (_, _) =>
 {
@@ -163,7 +163,7 @@ app.Ready += (_, _) =>
     {
         try
         {
-            Environment.ExitCode = await SelfCheck.RunAsync(window, gateway, tabs, layout, hub, options.ExpectGateway, options.LiveTurn, options.LiveApproval, provider.GetRequiredService<ChatWindows>(), pool, previewPane, provider.GetRequiredService<GroupsService>(), provider.GetRequiredService<MercuryPluginService>(), provider.GetRequiredService<BoardTabService>(), provider.GetRequiredService<CollabRequestService>()).ConfigureAwait(false);
+            Environment.ExitCode = await SelfCheck.RunAsync(window, gateway, tabs, layout, hub, options.ExpectGateway, options.LiveTurn, options.LiveApproval, provider.GetRequiredService<ChatWindows>(), pool, previewPane, provider.GetRequiredService<GroupsService>(), provider.GetRequiredService<MercuryPluginService>(), provider.GetRequiredService<BoardTabService>(), provider.GetRequiredService<CollabRequestService>(), provider.GetRequiredService<GatewayHealthService>()).ConfigureAwait(false);
         }
         finally
         {

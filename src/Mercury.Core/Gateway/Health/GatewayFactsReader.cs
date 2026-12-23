@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Mercury.Core.Groups;
 using Mercury.Core.Groups.Store;
 
 namespace Mercury.Core.Gateway.Health;
@@ -26,7 +27,10 @@ public sealed class GatewayFactsReader(IRestClient rest, Func<string?> homeOf, I
         var plan = await QuietAsync(async () => (await rest.GetAsync("/api/gateway/migrate/plan", homeOf(), ct: ct).ConfigureAwait(false)).Body, ct).ConfigureAwait(false);
         var jobs = await QuietAsync(async () => (await rest.GetAsync("/api/cron/jobs", homeOf(), ct: ct).ConfigureAwait(false)).Body, ct).ConfigureAwait(false);
         var pid = files is null ? null : await QuietAsync(async () => await files.ReadTextAsync(StorePaths.Join(await files.HomeAsync(ct).ConfigureAwait(false), "gateway.pid"), ct).ConfigureAwait(false), ct).ConfigureAwait(false);
-        return Parse(status, plan, jobs, pid);
+        // The name the collab plugin matches against its groups: the hostname and the root config's setting.
+        var stats = await QuietAsync(async () => (await rest.GetAsync("/api/system/stats", homeOf(), ct: ct).ConfigureAwait(false)).Body, ct).ConfigureAwait(false);
+        var config = await QuietAsync(async () => (await rest.GetAsync("/api/config?profile=default", homeOf(), ct: ct).ConfigureAwait(false)).Body, ct).ConfigureAwait(false);
+        return Parse(status, plan, jobs, pid, stats, config);
     }
 
     // An older Hermes has no such route, or a file is missing: that fact stays unknown (a restart then asks instead of going ahead).
@@ -36,7 +40,7 @@ public sealed class GatewayFactsReader(IRestClient rest, Func<string?> homeOf, I
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested) { return default; }
     }
 
-    public static GatewayFacts Parse(JsonNode? status, JsonNode? plan, JsonNode? jobs = null, string? pidFile = null)
+    public static GatewayFacts Parse(JsonNode? status, JsonNode? plan, JsonNode? jobs = null, string? pidFile = null, JsonNode? stats = null, JsonNode? config = null)
     {
         var (supervision, kind) = SupervisionOf(plan);
         var running = Bool(status?["gateway_running"]);
@@ -52,6 +56,8 @@ public sealed class GatewayFactsReader(IRestClient rest, Func<string?> homeOf, I
             Platforms = PlatformsOf(status),
             ExitReason = Text(status?["gateway_exit_reason"]),
             Scheduler = Scheduler(jobs),
+            Hostname = HostSystem.FromStats(stats).Hostname,
+            ConfiguredName = CollabMachineName.Configured(config),
         };
     }
 

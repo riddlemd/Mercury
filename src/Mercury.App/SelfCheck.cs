@@ -15,7 +15,7 @@ internal static class SelfCheck
     private const string LocalCards = "'.device-group:has(> .device-header[data-device=local]) .profile-card'";
 
     public static async Task<int> RunAsync(BrowserWindow window, GatewayService gateway, TabStore tabs, ShellLayoutStore layout, ChatHub hub, bool expectGateway, bool liveTurn = false, bool liveApproval = false, ChatWindows? windows = null,
-        GatewayPool? pool = null, Mercury.Core.Preview.PreviewPaneState? preview = null, GroupsService? groups = null, MercuryPluginService? plugins = null, BoardTabService? boards = null, CollabRequestService? requests = null)
+        GatewayPool? pool = null, Mercury.Core.Preview.PreviewPaneState? preview = null, GroupsService? groups = null, MercuryPluginService? plugins = null, BoardTabService? boards = null, CollabRequestService? requests = null, GatewayHealthService? health = null)
     {
         var page = window.WebContents;
         var failures = 0;
@@ -1252,6 +1252,10 @@ internal static class SelfCheck
         // The Mercury plugin's install from the machine menu, on a fake machine only (never a real machine's files or plugins).
         if (plugins is not null)
             await SelfCheckPlugin.RunAsync(window, plugins, tabs, hub, pool?.Hosts[0].Chats?.Catalog?.Profiles.FirstOrDefault()?.Profile.Name, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+
+        // Settings › Machines › Name in collab groups and the name-mismatch mark, on staged facts and a recording config write.
+        if (health is not null)
+            await SelfCheckMachineName.RunAsync(health, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
 
         // Group settings › Board: the board saved in the group, the board watch on memory machines only (never a real one).
         // Runs before the store's steps, whose end state (its groups gone from the store with their tabs open) it doesn't need.

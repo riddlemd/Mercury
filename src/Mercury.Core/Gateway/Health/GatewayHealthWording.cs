@@ -46,6 +46,7 @@ public static class GatewayHealthWording
         GatewayIssueKind.SchedulerStopped => $"{machine}'s job scheduler stopped",
         GatewayIssueKind.PlatformFailed => $"{machine}: {TitleName(issue.Subject)} {Happened(issue.State)}",
         GatewayIssueKind.NoService => $"{machine} won't come back by itself after a restart",
+        GatewayIssueKind.NameMismatch => $"{machine}: its name doesn't match the collab group",
         _ => $"{machine} needs a gateway restart",
     };
 
@@ -63,6 +64,8 @@ public static class GatewayHealthWording
             GatewayIssueKind.PlatformFailed => new($"{PlatformName(issue.Subject ?? "")} {Happened(issue.State)}.", Impact(issue.Subject), [Restart]),
             GatewayIssueKind.NoService => new("It isn't set up to come back by itself.",
                 "Its gateway isn't installed as a service. It works now, but the next restart or Hermes update would leave it in a limited mode, so Mercury won't restart it for a plugin update. Install it as a service once.", [Install]),
+            GatewayIssueKind.NameMismatch => new("Its agents can't tell they are group members.",
+                $"The group calls this machine {issue.Expected}, but it calls itself {issue.Subject}{(issue.State == "setting" ? " (from its setting)" : "")}. Set \"Name in collab groups\" for this machine in Settings › Machines to {issue.Expected}.", []),
             _ => new("The Mercury plugin update isn't loaded yet.",
                 "A Mercury plugin update is installed, but the running gateway keeps the old version until it restarts.", hasService ? [] : [Install, Start]),
         };

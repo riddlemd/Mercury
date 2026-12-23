@@ -112,6 +112,11 @@ public sealed partial class GroupsService : IDisposable
         }),
     ];
 
+    /// <summary>The machine names the groups' files give the members Mercury resolved to this machine (its own spelling, one per name): what
+    /// the machine must call itself for those agents to know they are members.</summary>
+    public IReadOnlyList<string> MemberMachinesOn(string hostId) =>
+        [.. Groups.SelectMany(g => g.Members).Where(v => v.HostId == hostId).Select(v => v.Member.Machine).Where(m => !string.IsNullOrWhiteSpace(m)).Distinct(StringComparer.OrdinalIgnoreCase)];
+
     private void Rebuild()
     {
         if (Volatile.Read(ref _stopped) == 1) return;

@@ -182,7 +182,7 @@ public class MemberTagsTests
     {
         var host = HostSystem.FromStats(JsonNode.Parse("""{"os":"Linux","os_release":"6.1","platform":"Linux-6.1-x86_64","arch":"x86_64","hostname":"h","cpu_count":8}"""));
 
-        Assert.Equal(new HostSystem("Linux", "x86_64", "Linux-6.1-x86_64"), host);
+        Assert.Equal(new HostSystem("Linux", "x86_64", "Linux-6.1-x86_64", "h"), host);
         Assert.Equal("linux,x64", string.Join(",", MemberTags.Suggest(host)));
         Assert.Equal(new HostSystem(null, null, null), HostSystem.FromStats(JsonNode.Parse("[1]")));
         Assert.Equal(new HostSystem(null, null, null), HostSystem.FromStats(null));

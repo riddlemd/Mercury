@@ -44,4 +44,14 @@ public sealed record GatewayFacts
 
     /// <summary>Mercury installed a plugin update on this machine and the gateway hasn't been restarted since.</summary>
     public bool PluginRestartPending { get; init; }
+
+    /// <summary>The machine's own name (<c>/api/system/stats</c> <c>hostname</c>); null when it didn't say.</summary>
+    public string? Hostname { get; init; }
+
+    /// <summary>The <c>mercury.machine_name</c> setting of the machine's root config, when set.</summary>
+    public string? ConfiguredName { get; init; }
+
+    /// <summary>The machine hosts a collab member but calls itself something the group doesn't use. Not read from the machine:
+    /// the health service sets it from the groups.</summary>
+    public Groups.NameMismatch? NameMismatch { get; init; }
 }

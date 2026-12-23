@@ -12,12 +12,12 @@ public sealed record TagInfo(string Tag, TagCategory Category, string Hint);
 
 /// <summary>What a machine reports about itself: Hermes <c>GET /api/system/stats</c> <c>os</c> (<c>platform.system()</c>),
 /// <c>arch</c> (<c>platform.machine()</c>) and <c>platform</c> (<c>platform.platform()</c>). It reports no GPU.</summary>
-public sealed record HostSystem(string? Os, string? Arch, string? Platform)
+public sealed record HostSystem(string? Os, string? Arch, string? Platform, string? Hostname = null)
 {
     public static HostSystem FromStats(JsonNode? stats)
     {
         static string? Text(JsonObject o, string key) => o[key] is JsonValue v && v.TryGetValue<string>(out var s) && s.Trim() is { Length: > 0 } t ? t : null;
-        return stats is JsonObject o ? new HostSystem(Text(o, "os"), Text(o, "arch"), Text(o, "platform")) : new HostSystem(null, null, null);
+        return stats is JsonObject o ? new HostSystem(Text(o, "os"), Text(o, "arch"), Text(o, "platform"), Text(o, "hostname")) : new HostSystem(null, null, null);
     }
 
     /// <summary>This machine, from the runtime (no gateway needed).</summary>
