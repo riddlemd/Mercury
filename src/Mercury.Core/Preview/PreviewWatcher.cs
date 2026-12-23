@@ -12,6 +12,7 @@ public sealed class PreviewWatcher : IDisposable
     private readonly PreviewPaneState _pane;
     private readonly TimeSpan _debounce;
     private readonly Lock _lock = new();
+    private bool _disposed;
     private readonly Dictionary<(Guid Tab, string Path), Watch> _watches = [];
 
     public PreviewWatcher(PreviewPaneState pane, TimeSpan? debounce = null)
@@ -39,15 +40,17 @@ public sealed class PreviewWatcher : IDisposable
         }
     }
 
-    private void Fire(Guid tab, string path)
+    // A timer callback already queued when Dispose ran still lands here, so the flag is checked at the point of effect.
+    internal void Fire(Guid tab, string path)
     {
-        if (_pane.Find(tab) is null) return;
+        if (Volatile.Read(ref _disposed) || _pane.Find(tab) is null) return;
         if (File.Exists(path)) _pane.Reload(tab);
         else _pane.SetMissing(tab, true);
     }
 
     public void Dispose()
     {
+        Volatile.Write(ref _disposed, true);
         _pane.Changed -= Sync;
         lock (_lock)
         {
