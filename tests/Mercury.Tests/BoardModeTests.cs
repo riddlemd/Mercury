@@ -64,6 +64,7 @@ public class BoardModeTests
         Assert.StartsWith("Work is tracked on the group's task board, not in the group file.", text, StringComparison.Ordinal);
         Assert.Contains("Pick up only the cards assigned to you from the to-do column; leave unassigned cards for the user to assign.", text, StringComparison.Ordinal);
         Assert.Contains("in-progress column", text, StringComparison.Ordinal);
+        Assert.Contains("Before starting a card, check you aren't already working on it in another chat.", text, StringComparison.Ordinal);
         Assert.Contains("goes back to the to-do column with a comment saying what it waits on", text, StringComparison.Ordinal);
         Assert.Contains("waiting on the user, another member or an outside event", text, StringComparison.Ordinal);
         Assert.Contains("If the board has a Backlog column, never pull from it", text, StringComparison.Ordinal);
