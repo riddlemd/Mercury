@@ -369,7 +369,7 @@ public class ProviderSignInTests
         var problem = ProviderSignIn.Problem(options);
 
         // Then
-        Assert.Equal("Can't run turns: no Anthropic sign-in", problem);
+        Assert.Equal(new SignInProblem("anthropic", "Anthropic", Expired: false), problem);
     }
 
     [Fact]
@@ -395,7 +395,7 @@ public class ProviderSignInTests
         var problem = ProviderSignIn.Problem(options);
 
         // Then
-        Assert.Equal("Can't run turns: Nous Portal sign-in expired", problem);
+        Assert.Equal(new SignInProblem("nous", "Nous Portal", Expired: true), problem);
     }
 
     [Fact]
@@ -421,7 +421,7 @@ public class ProviderSignInTests
         var problem = ProviderSignIn.Problem(options);
 
         // Then
-        Assert.Equal("Can't run turns: no anthropic sign-in", problem);
+        Assert.Equal(new SignInProblem("anthropic", "anthropic", Expired: false), problem);
     }
 
     [Fact]
@@ -481,6 +481,7 @@ public class ProviderSignInTests
 public class AgentProblemTests
 {
     private static readonly DeliveryFailure Failure = new("d1", "No Anthropic credentials found", DateTimeOffset.Parse("2030-01-01T10:00:00Z"));
+    private static readonly SignInProblem AnthropicMissing = new("anthropic", "Anthropic", Expired: false);
 
     [Fact]
     public void Given_a_dismissed_delivery_and_nothing_else_When_filtered_Then_the_agent_has_no_problem()
@@ -499,13 +500,13 @@ public class AgentProblemTests
     public void Given_a_dismissed_delivery_and_a_sign_in_problem_When_filtered_Then_only_the_sign_in_problem_stays()
     {
         // Given
-        var problem = new AgentProblem("coder", Failure, "Can't run turns: no Anthropic sign-in");
+        var problem = new AgentProblem("coder", Failure, AnthropicMissing);
 
         // When
         var shown = problem.Without(new HashSet<string> { "d1" });
 
         // Then
-        Assert.Equal(new AgentProblem("coder", null, "Can't run turns: no Anthropic sign-in"), shown);
+        Assert.Equal(new AgentProblem("coder", null, AnthropicMissing), shown);
     }
 
     [Fact]
@@ -525,75 +526,13 @@ public class AgentProblemTests
     public void Given_nothing_dismissed_When_a_problem_with_a_sign_in_issue_only_is_filtered_Then_it_stays()
     {
         // Given
-        var problem = new AgentProblem("coder", null, "Can't run turns: no Anthropic sign-in");
+        var problem = new AgentProblem("coder", null, AnthropicMissing);
 
         // When
         var shown = problem.Without(new HashSet<string>());
 
         // Then
         Assert.Same(problem, shown);
-    }
-
-    [Fact]
-    public void Given_a_failure_with_an_error_When_worded_Then_the_line_says_what_failed_in_plain_words()
-    {
-        // Given / When
-        var text = AgentProblem.DeliveryText(Failure);
-
-        // Then
-        Assert.Equal("Couldn't run a delivered message: No Anthropic credentials found", text);
-    }
-
-    [Fact]
-    public void Given_a_failure_without_an_error_When_worded_Then_the_line_has_no_dangling_colon()
-    {
-        // Given / When
-        var text = AgentProblem.DeliveryText(Failure with { Error = "" });
-
-        // Then
-        Assert.Equal("Couldn't run a delivered message", text);
-    }
-
-    [Fact]
-    public void Given_a_long_multi_line_error_When_worded_Then_it_is_one_line_cut_with_an_ellipsis()
-    {
-        // Given
-        var error = "first line\nsecond line " + new string('x', 400);
-
-        // When
-        var text = AgentProblem.DeliveryText(Failure with { Error = error });
-
-        // Then
-        Assert.DoesNotContain('\n', text);
-        Assert.StartsWith("Couldn't run a delivered message: first line second line xxx", text);
-        Assert.EndsWith("…", text);
-        Assert.Equal("Couldn't run a delivered message: ".Length + AgentProblem.MaxErrorLength + 1, text.Length);
-    }
-
-    [Fact]
-    public void Given_an_error_of_exactly_the_limit_When_worded_Then_it_is_kept_whole()
-    {
-        // Given
-        var error = new string('x', AgentProblem.MaxErrorLength);
-
-        // When
-        var text = AgentProblem.DeliveryText(Failure with { Error = error });
-
-        // Then
-        Assert.Equal("Couldn't run a delivered message: " + error, text);
-    }
-
-    [Fact]
-    public void Given_an_error_cut_just_after_a_space_When_worded_Then_no_space_is_left_before_the_ellipsis()
-    {
-        // Given
-        var error = new string('x', AgentProblem.MaxErrorLength - 1) + " tail";
-
-        // When
-        var text = AgentProblem.DeliveryText(Failure with { Error = error });
-
-        // Then
-        Assert.EndsWith("x…", text);
     }
 
     [Theory]
@@ -686,7 +625,7 @@ public class MachineProblemScanTests
 
         // Then
         var problem = Assert.Single(found);
-        Assert.Equal(("coder", "Can't run turns: no Anthropic sign-in"), (problem.Profile, problem.SignIn));
+        Assert.Equal(("coder", new SignInProblem("anthropic", "Anthropic", Expired: false)), (problem.Profile, problem.SignIn));
     }
 
     [Fact]
@@ -702,7 +641,7 @@ public class MachineProblemScanTests
 
         // Then
         var problem = Assert.Single(found);
-        Assert.Equal(("d1", "Can't run turns: no x sign-in"), (problem.Delivery?.DeliveryId, problem.SignIn));
+        Assert.Equal(("d1", new SignInProblem("x", "x", Expired: false)), (problem.Delivery?.DeliveryId, problem.SignIn));
     }
 
     [Fact]

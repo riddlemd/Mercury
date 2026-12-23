@@ -1858,14 +1858,19 @@ span.group-repo { color: var(--muted-foreground); }
 .schedule-fold[aria-expanded="true"] .chevron { transform: none; }
 .schedule-fold:hover .chevron { opacity: 1; }
 
-/* ── Agent problems: a delivered message that failed to run, a provider with no sign-in (card and group settings) ── */
-.agent-problem { margin: 4px 0 2px; padding: 0 6px; font-size: 12px; color: var(--warning); }
-.agent-problem-line { display: flex; align-items: flex-start; gap: 6px; margin: 2px 0; line-height: 1.35; }
-.agent-problem-line > svg { flex: none; width: 13px; height: 13px; margin-top: 2px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.agent-problem-text { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.agent-problem-when { flex: none; color: var(--muted-foreground); white-space: nowrap; }
-.agent-problem-dismiss { flex: none; display: grid; place-items: center; width: 18px; height: 18px; margin-left: auto; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--muted-foreground); cursor: pointer; }
-.agent-problem-dismiss:hover { background: var(--border); color: var(--foreground); }
-.agent-problem-dismiss:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-.agent-problem-dismiss svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-.agent-problem.compact { margin: 4px 0 0; padding: 0; }
+/* ── Agent problems: a warning mark on the agent's card / group row that opens a popover ── */
+.agent-problem-mark { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--warning); cursor: pointer; vertical-align: middle; }
+.setting-label .agent-problem-mark { margin-left: 6px; }
+.agent-problem-mark:hover, .agent-problem-mark[aria-expanded="true"] { background: var(--border); }
+.agent-problem-mark:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.agent-problem-mark svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.agent-problem-popover { width: 300px; padding: 10px 12px; font-size: 12px; line-height: 1.4; font-weight: 400; cursor: default; user-select: text; white-space: normal; }
+.agent-problem-popover p { margin: 0 0 4px; }
+.apm-title { display: block; margin-bottom: 4px; font-size: 13px; }
+.apm-hint { color: var(--muted-foreground); }
+.apm-code { display: block; margin: 6px 0; padding: 4px 6px; border-radius: 5px; background: rgb(127 127 127 / .15); font-size: 11px; overflow-wrap: anywhere; user-select: all; }
+.apm-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.apm-actions .btn { padding: 2px 8px; font-size: 11px; }
+.apm-details { margin-top: 8px; }
+.apm-details summary { color: var(--muted-foreground); cursor: pointer; user-select: none; }
+.apm-raw { max-height: 140px; margin: 4px 0 0; padding: 6px; overflow: auto; border-radius: 5px; background: rgb(127 127 127 / .15); font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }

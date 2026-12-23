@@ -99,11 +99,19 @@ receipt: `<profile home>/runtime/bot_live_delivery/<delivery id>.json` (`gateway
 - A problem is the newest `failed` receipt that no later `settled` receipt followed (a tie stays shown). Only the newest is
   shown, so dismissing it clears the notice and older failures never resurface. Finished receipts never change and are read
   once; waiting ones are re-read only when their change stamp moves; at most 100 are fetched per agent per pass.
-- Dismissals are kept in `layout.json` (`DismissedDeliveries`) by delivery id and apply on every machine and in every place the
-  notice shows: the agent's card in the chats panel and its row in group settings.
+- A failed delivery whose error is about signing in (missing, expired, revoked or rejected credentials, per
+  `AgentProblemWording`) is dropped, not dismissed, once the agent's model options report its current provider
+  `authenticated` and not `reauth_required`: it is fixed. Other failures (rate limit, unknown) need a later settled receipt
+  or Dismiss. A lookup that fails or a row that doesn't say keeps the failure.
+- Dismissals are kept in `layout.json` (`DismissedDeliveries`): a failed delivery by its id, a sign-in problem by
+  `sign-in:<machine>:<agent>:<provider>:<missing|expired>` (it returns when the problem changes). They apply on every
+  machine and in every place the notice shows.
 - Sign-in: `GET /api/model/options?profile=<name>` (Hermes's picker payload) lists providers with `is_current` and
-  `authenticated` (and `reauth_required`). A current provider that says `authenticated: false`, or that the list omits, shows
-  "Can't run turns: no <provider> sign-in" (or "… sign-in expired").
+  `authenticated` (and `reauth_required`). A current provider that says `authenticated: false`, or that the list omits, is
+  "Not signed in to <provider>" (or "Sign-in expired for <provider>" on `reauth_required`).
+- Shown as a warning mark on the agent's card (one line) and on its group-settings row; its popover gives the plain reason,
+  the fix command (`hermes -p <profile> auth add <provider>`) and Copy / Open agent / Dismiss. The raw error is only under
+  "Show details". An open sign-in failure says the message won't re-run by itself.
 - Polled when a machine connects (and its agents arrive), then every 2 minutes, connected machines only; a machine that refuses
   the files API (older Hermes) or a lookup that fails is skipped quietly (a pass that times out is logged once per outage).
   A self-check reads none.

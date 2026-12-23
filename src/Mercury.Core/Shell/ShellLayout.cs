@@ -87,7 +87,7 @@ public sealed record ShellLayout
         CollapsedScheduleSections = CollapsedScheduleSections.Contains(key) ? CollapsedScheduleSections.Remove(key) : CollapsedScheduleSections.Add(key),
     };
 
-    /// <summary>Delivery ids whose "couldn't run a delivered message" notice the person dismissed (a receipt's id is unique, so no machine is needed).</summary>
+    /// <summary>What the person dismissed from an agent's problem notice: failed delivery ids (unique, so no machine is needed) and sign-in keys (which carry machine, agent, provider and state).</summary>
     public System.Collections.Immutable.ImmutableHashSet<string> DismissedDeliveries { get; init; } =
         System.Collections.Immutable.ImmutableHashSet<string>.Empty;
 

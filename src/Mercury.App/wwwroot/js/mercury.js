@@ -2062,3 +2062,18 @@ window.mercuryGroups.scrollToThread = (id) => {
   setTimeout(() => el.classList.remove('group-flash'), 1800);
   return true;
 };
+
+// ---- Agent problem popover ----
+// Opens under its warning mark, kept inside the window (flips above when it would run off the bottom).
+window.mercuryProblem = {
+  place(pop, anchor) {
+    if (!pop || !anchor) return;
+    const a = anchor.getBoundingClientRect(), r = pop.getBoundingClientRect(), pad = 8;
+    const left = Math.max(pad, Math.min(a.left, innerWidth - pad - r.width));
+    const below = a.bottom + 6;
+    const top = below + r.height > innerHeight - pad ? Math.max(pad, a.top - 6 - r.height) : below;
+    pop.style.left = left + 'px';
+    pop.style.top = top + 'px';
+    pop.querySelector('button:not([hidden])')?.focus({ preventScroll: true });
+  },
+};

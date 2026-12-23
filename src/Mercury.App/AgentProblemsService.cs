@@ -11,7 +11,7 @@ namespace Mercury.App;
 /// What is wrong with each connected machine's agents, for the chats panel and group settings: a delivered Bot Chat message that
 /// failed to run (read from the delivery receipts on the machine) and a current provider with no sign-in. Read-only. One pass when a
 /// machine connects (and its agents arrive), then at most every <see cref="Interval"/>, only for connected machines; a machine
-/// whose files API refuses (an older Hermes) is skipped quietly. Dismissals are remembered in the layout by delivery id.
+/// whose files API refuses (an older Hermes) is skipped quietly. Dismissals are remembered in the layout (a delivery id, or a sign-in key that changes when the problem does).
 /// Rules: <c>docs/bot-chat-protocol.md</c> § Failed deliveries.
 /// </summary>
 public sealed class AgentProblemsService : IDisposable
@@ -63,13 +63,14 @@ public sealed class AgentProblemsService : IDisposable
         if (hostId is null || profile is null) return null;
         AgentProblem? found;
         lock (_lock) found = _found.TryGetValue(hostId, out var list) ? list.FirstOrDefault(p => p.Profile == profile) : null;
-        return found?.Without(_layout.Layout.DismissedDeliveries);
+        return found?.Without(_layout.Layout.DismissedDeliveries, hostId);
     }
 
-    /// <summary>Hides one failed delivery's notice for good (everywhere it shows).</summary>
-    public void Dismiss(string deliveryId)
+    /// <summary>Hides what the popover listed (a failed delivery by its id, a sign-in problem by its key) everywhere it shows.</summary>
+    public void Dismiss(IEnumerable<string> keys)
     {
-        _layout.Update(l => l.DismissDelivery(deliveryId));
+        var all = keys.ToList();
+        _layout.Update(l => all.Aggregate(l, (layout, key) => layout.DismissDelivery(key)));
         Changed?.Invoke();
     }
 

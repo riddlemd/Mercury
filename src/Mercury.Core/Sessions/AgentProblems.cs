@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using Mercury.Core.Groups.Store;
 
 namespace Mercury.Core.Sessions;
@@ -89,15 +88,25 @@ public sealed class DeliveryReceipts(IMachineFiles files)
     }
 }
 
+/// <summary>An agent's current provider that can't run turns: <see cref="Expired"/> is a sign-in that has to be redone, otherwise there is none.</summary>
+public sealed record SignInProblem(string Slug, string Name, bool Expired)
+{
+    /// <summary>
+    /// What the person's dismissal is kept under: machine, agent, provider and which of the two states it is in, so the
+    /// notice stays hidden until the problem changes (missing becoming expired, another provider) and returns then.
+    /// </summary>
+    public string DismissKey(string hostId, string profile) => $"sign-in:{hostId}:{profile}:{Slug}:{(Expired ? "expired" : "missing")}";
+}
+
 /// <summary>Whether an agent's current provider has a sign-in, read from <c>GET /api/model/options</c> (Hermes's own picker payload).</summary>
 public static class ProviderSignIn
 {
     /// <summary>
-    /// The plain line for an agent whose current provider can't run turns, or null. A current provider row that says
+    /// The sign-in problem of an agent whose current provider can't run turns, or null. A current provider row that says
     /// <c>authenticated: false</c> is the problem (<c>reauth_required</c> reads as expired); a current provider the list omits entirely
     /// is one too (Hermes drops a provider that lost its credentials). A row that doesn't say is taken as fine.
     /// </summary>
-    public static string? Problem(JsonNode? modelOptions)
+    public static SignInProblem? Problem(JsonNode? modelOptions)
     {
         if (modelOptions is not JsonObject options) return null;
         var providers = (options["providers"] as JsonArray ?? []).OfType<JsonObject>().ToList();
@@ -105,12 +114,21 @@ public static class ProviderSignIn
         if (current is not null)
         {
             if (Flag(current["authenticated"]) != false) return null;
-            var name = Str(current["name"]) ?? Str(current["slug"]) ?? "provider";
-            return Flag(current["reauth_required"]) == true ? $"Can't run turns: {name} sign-in expired" : $"Can't run turns: no {name} sign-in";
+            var slug = Str(current["slug"]);
+            var name = Str(current["name"]) ?? slug ?? "provider";
+            return new SignInProblem(slug ?? name, name, Flag(current["reauth_required"]) == true);
         }
-        var slug = Str(options["provider"]);
-        if (slug is null) return null;
-        return providers.Any(p => Str(p["slug"]) == slug) ? null : $"Can't run turns: no {slug} sign-in";
+        var chosen = Str(options["provider"]);
+        if (chosen is null) return null;
+        return providers.Any(p => Str(p["slug"]) == chosen) ? null : new SignInProblem(chosen, chosen, Expired: false);
+    }
+
+    /// <summary>The current provider positively reports it is signed in (and needs no new sign-in): a failure about signing in is then fixed.</summary>
+    public static bool IsSignedIn(JsonNode? modelOptions)
+    {
+        if (modelOptions is not JsonObject options) return false;
+        var current = (options["providers"] as JsonArray ?? []).OfType<JsonObject>().FirstOrDefault(p => Flag(p["is_current"]) == true);
+        return current is not null && Flag(current["authenticated"]) == true && Flag(current["reauth_required"]) != true;
     }
 
     private static bool? Flag(JsonNode? node) => node is JsonValue v && v.GetValueKind() is JsonValueKind.True or JsonValueKind.False ? v.GetValueKind() == JsonValueKind.True : null;
@@ -119,25 +137,51 @@ public static class ProviderSignIn
 }
 
 /// <summary>What is wrong with one agent: a delivered message it couldn't run, and/or its provider having no sign-in.</summary>
-public sealed partial record AgentProblem(string Profile, DeliveryFailure? Delivery, string? SignIn)
+public sealed record AgentProblem(string Profile, DeliveryFailure? Delivery, SignInProblem? SignIn)
 {
-    /// <summary>The error text kept on the line; a provider's own message can run to a page.</summary>
-    public const int MaxErrorLength = 160;
+    private const string NotRerun = "That message won't run again by itself. Send it again once signed in.";
 
-    /// <summary>The problem without a delivery the person dismissed; null when nothing is left, the same instance when nothing changed.</summary>
-    public AgentProblem? Without(IReadOnlySet<string> dismissed)
+    /// <summary>The problem without what the person dismissed; null when nothing is left, the same instance when nothing changed.</summary>
+    public AgentProblem? Without(IReadOnlySet<string> dismissed, string hostId = "")
     {
-        if (Delivery is not { } delivery || !dismissed.Contains(delivery.DeliveryId)) return this;
-        return SignIn is null ? null : this with { Delivery = null };
+        var delivery = Delivery is { } d && dismissed.Contains(d.DeliveryId) ? null : Delivery;
+        var signIn = SignIn is { } s && dismissed.Contains(s.DismissKey(hostId, Profile)) ? null : SignIn;
+        if (ReferenceEquals(delivery, Delivery) && ReferenceEquals(signIn, SignIn)) return this;
+        return delivery is null && signIn is null ? null : this with { Delivery = delivery, SignIn = signIn };
     }
 
-    /// <summary>The failed delivery as one short line.</summary>
-    public static string DeliveryText(DeliveryFailure failure)
+    /// <summary>The popover's content: sign-in first, then the failed delivery; raw Hermes text only in <see cref="ProblemNotice.Raw"/>.</summary>
+    public ProblemNotice Notice(string hostId, string agentLabel, string machine, DateTimeOffset now)
     {
-        var error = Whitespace().Replace(failure.Error, " ").Trim();
-        if (error.Length == 0) return "Couldn't run a delivered message";
-        if (error.Length > MaxErrorLength) error = error[..MaxErrorLength].TrimEnd() + "…";
-        return $"Couldn't run a delivered message: {error}";
+        var items = new List<ProblemItem>();
+        var reasons = new List<string>();
+        ProblemWording? signInWording = null;
+        if (SignIn is { } signIn)
+        {
+            var wording = signInWording = AgentProblemWording.ForSignIn(signIn, Profile);
+            items.Add(new(wording.Kind, $"{wording.Reason} on {machine}.", wording.Command, signIn.DismissKey(hostId, Profile)));
+            reasons.Add(wording.Reason);
+        }
+        string? raw = null, hint = null;
+        if (Delivery is { } delivery)
+        {
+            var wording = AgentProblemWording.ForError(delivery.Error, Profile);
+            var ago = $"A message sent to it {When(delivery.At, now)} didn't run";
+            var first = items.Count == 0;
+            var text = wording.Kind == ProblemKind.Unknown
+                ? (first ? $"{ago} on {machine}." : $"{ago}.")
+                : signInWording?.Reason == wording.Reason ? $"{ago}."
+                : first ? $"{wording.Reason} on {machine}. {ago}." : $"{wording.Reason}. {ago}.";
+            items.Add(new(wording.Kind, text, wording.Command, delivery.DeliveryId));
+            reasons.Add(wording.Reason);
+            raw = delivery.Error.Trim() is { Length: > 0 } trimmed ? trimmed : null;
+            if (wording.IsSignIn) hint = NotRerun;
+        }
+        var kinds = items.Select(i => i.Kind).ToList();
+        var title = kinds.Any(k => k is ProblemKind.NotSignedIn or ProblemKind.SignInExpired or ProblemKind.SignInRejected) ? $"{agentLabel} can't run messages"
+            : kinds.All(k => k == ProblemKind.RateLimited) ? $"{agentLabel} is being rate limited"
+            : $"A message to {agentLabel} didn't run";
+        return new ProblemNotice(title, string.Join(" · ", reasons.Distinct()), items, [.. items.Select(i => i.Command).OfType<string>().Distinct()], raw, hint);
     }
 
     /// <summary>How long ago: the panel's short form with "ago" (<c>5m ago</c>), <c>just now</c>, or a date once it is a week old.</summary>
@@ -149,8 +193,6 @@ public sealed partial record AgentProblem(string Profile, DeliveryFailure? Deliv
         return age < TimeSpan.FromDays(7) ? $"{short1} ago" : short1;
     }
 
-    [GeneratedRegex(@"\s+")]
-    private static partial Regex Whitespace();
 }
 
 /// <summary>An agent and its profile home on a machine.</summary>
@@ -182,10 +224,16 @@ public sealed class MachineProblemScan(IMachineFiles files, Func<string, Cancell
     private async Task<AgentProblem?> OneAsync(AgentHome agent, CancellationToken ct)
     {
         DeliveryFailure? delivery = null;
-        string? signIn = null;
+        SignInProblem? signIn = null;
         try { delivery = await _receipts.LatestFailureAsync(agent.Home, ct).ConfigureAwait(false); }
         catch (MachineFilesException) { }
-        try { signIn = ProviderSignIn.Problem(await modelOptions(agent.Profile, ct).ConfigureAwait(false)); }
+        try
+        {
+            var options = await modelOptions(agent.Profile, ct).ConfigureAwait(false);
+            signIn = ProviderSignIn.Problem(options);
+            // A failure about signing in is fixed once the provider reports it is signed in: not a dismissal, so it comes back if the sign-in goes again.
+            if (delivery is not null && ProviderSignIn.IsSignedIn(options) && AgentProblemWording.ForError(delivery.Error, agent.Profile).IsSignIn) delivery = null;
+        }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested) { }
         return delivery is null && signIn is null ? null : new AgentProblem(agent.Profile, delivery, signIn);
     }
