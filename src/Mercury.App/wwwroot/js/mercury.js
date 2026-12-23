@@ -1383,7 +1383,8 @@ window.mercury = (() => {
     const older = new IntersectionObserver(async entries => {
       if (loading || !entries.some(en => en.isIntersecting)) return;
       loading = true;
-      try { await view.invokeMethodAsync('LoadOlder'); } finally { loading = false; }
+      // A failed load (the connection dropped) must not become an unhandled rejection; the next intersection retries.
+      try { await view.invokeMethodAsync('LoadOlder'); } catch { /* retried on the next intersection */ } finally { loading = false; }
     }, { root: scroller, rootMargin: '400px 0px 0px 0px' });
     const watchSentinel = () => {
       older.disconnect();
