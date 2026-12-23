@@ -55,9 +55,12 @@ internal static class SelfCheckConnections
         var shots = Environment.GetEnvironmentVariable("MERCURY_CHECK_SHOTS");
 
         // A member chip on an unlinked machine says so; the composer's hint says it for the chosen member, and both lead to
-        // Group settings › Connections (the section lives there now).
+        // Group settings › Connections (the section lives there now). Chips sit on the Members tab, the composer on Conversation.
+        await js(Wait(".tabpane.active [data-group-tab=members]"), v => v == "ok", 5).ConfigureAwait(false);
         var chip = await js("document.querySelector('.tabpane.active [data-chip-not-linked]')?.textContent?.trim() ?? ''", v => v.Length > 0, 100).ConfigureAwait(false);
         check(chip == "Not linked — Set up connections", $"a member chip on an unlinked machine says 'Not linked — Set up connections' ('{chip}')");
+        await js(Wait(".tabpane.active [data-group-tab=conversation]"), v => v == "ok", 5).ConfigureAwait(false);
+        await Task.Delay(150).ConfigureAwait(false);
         await js($$"""
             (() => {
               const to = document.querySelector('.tabpane.active [data-group-to]');

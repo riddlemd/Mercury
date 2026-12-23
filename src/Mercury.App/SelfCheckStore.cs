@@ -76,6 +76,7 @@ internal static class SelfCheckStore
             far.Put(mirrorPath, far.Read(mirrorPath)!.Replace("- Now: far", "- Now: far board edit", StringComparison.Ordinal));
             await store.RefreshAsync().ConfigureAwait(false);
             await Click($"{Pane}[data-action=settings-back]").ConfigureAwait(false);
+            await Click($"{Pane}[data-group-tab=members]").ConfigureAwait(false);
             var board = await Q($"document.querySelector('{Pane}[data-group-view={Key}] [data-board]')?.textContent ?? ''", v => v.Contains("far board edit", StringComparison.Ordinal)).ConfigureAwait(false);
             check(board.Contains("far board edit", StringComparison.Ordinal) && mac.Read(StorePaths.GroupFile(mac.Home, Key))!.Contains("far board edit", StringComparison.Ordinal),
                 "a member's board edit on its own machine shows in the group after a sync tick and lands in the home");

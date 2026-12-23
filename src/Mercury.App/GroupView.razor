@@ -41,10 +41,12 @@ else
         <BoardTab State="state" Active="@(Tabs.ActiveId == TabId)" OnSettings='() => OpenSettings("board")' />
       </div>
     }
-    else
+    else if (_tab == "members")
     {
-    <div class="group-scroll" id="group-scroll-@TabId">
+    <div class="group-scroll" id="group-members-@TabId" data-group-page="members">
       @Header(state, group)
+      @Additions(state)
+      @if (_chatProblem is { } chatProblem) { <p class="group-problem" role="alert">@chatProblem</p> }
 
       <section class="group-members" aria-label="Members">
         @foreach (var view in state.Members)
@@ -76,12 +78,10 @@ else
       {
         <p class="conn-warn group-rules-warn" data-group-rules-warning="@warning.Member">@warning.Text <button class="link" type="button" data-action="rules-warning-settings" @onclick='() => OpenSettings("rules")'>Edit rules</button></p>
       }
-      @Additions(state)
-      @if (_chatProblem is { } chatProblem) { <p class="group-problem" role="alert">@chatProblem</p> }
 
-      <section class="group-board" aria-label="Board">
+      <section class="group-board" aria-label="Group notes">
         <div class="group-section-head">
-          <h3>Board</h3>
+          <h3>Group notes</h3>
         </div>
         <div class="markdown group-board-body @(_boardAll || !LongBoard(group.Body) ? "" : "clamp")" data-board>@((MarkupString)MarkdownRenderer.ToHtml(group.Body))</div>
         @if (LongBoard(group.Body))
@@ -89,6 +89,15 @@ else
           <button class="al-more" type="button" data-action="board-more" @onclick="() => _boardAll = !_boardAll">@(_boardAll ? "Show less" : "Show all")</button>
         }
       </section>
+
+    </div>
+    }
+    else
+    {
+    <div class="group-scroll" id="group-scroll-@TabId" data-group-page="conversation">
+      @Header(state, group)
+      @Additions(state)
+      @if (_chatProblem is { } chatProblem) { <p class="group-problem" role="alert">@chatProblem</p> }
 
       <section class="group-conversation" aria-label="Conversation">
         <div class="group-section-head">
@@ -133,6 +142,8 @@ else
     private async Task JumpToLoop()
     {
         if (Key is not { } key || Groups.LoopingThreads(key).FirstOrDefault() is not { Thread: { } thread }) return;
+        // The looping thread lives on the Conversation tab: show it before scrolling to it.
+        if (_tab != "conversation") { _tab = "conversation"; StateHasChanged(); await Task.Delay(50); }
         await JS.InvokeVoidAsync("mercuryGroups.scrollToThread", thread.Id);
     }
 
@@ -182,7 +193,7 @@ else
         if (Tabs.ActiveId == TabId) Groups.Watch.IsUnread(state.Key, state.Newest, viewing: true, state.Read);
         // New conversation: the pane follows to the newest end when the person was at the end (or the tab just opened).
         var shown = Tabs.ActiveId == TabId;
-        if (!_settings && (!ReferenceEquals(_shownTimeline, state.Timeline) || (shown && !_wasShown)))
+        if (!_settings && _tab != "members" && (!ReferenceEquals(_shownTimeline, state.Timeline) || (shown && !_wasShown)))
         {
             _shownTimeline = state.Timeline;
             await JS.InvokeVoidAsync("mercuryGroups.followEnd", $"group-scroll-{TabId}");
@@ -221,14 +232,18 @@ else
     </text>;
 
     private RenderFragment Tabs_(GroupFile group) => @<text>
-      @if (group.Board.IsSet)
-      {
-        <div class="group-tabs" role="tablist" aria-label="Group page">
-          <button class="group-tab @(!ShowBoard(group) ? "on" : "")" type="button" role="tab" aria-selected="@(!ShowBoard(group))" data-group-tab="conversation" @onclick='() => _tab = "conversation"'>Conversation</button>
-          <button class="group-tab @(ShowBoard(group) ? "on" : "")" type="button" role="tab" aria-selected="@ShowBoard(group)" data-group-tab="board" @onclick='() => _tab = "board"'>Board</button>
-        </div>
-      }
+      <div class="group-tabs" role="tablist" aria-label="Group page">
+        <button class="group-tab @(Page(group) == "conversation" ? "on" : "")" type="button" role="tab" aria-selected="@(Page(group) == "conversation")" data-group-tab="conversation" @onclick='() => { _tab = "conversation"; _shownTimeline = null; }'>Conversation</button>
+        <button class="group-tab @(Page(group) == "members" ? "on" : "")" type="button" role="tab" aria-selected="@(Page(group) == "members")" data-group-tab="members" @onclick='() => _tab = "members"'>Members</button>
+        @if (group.Board.IsSet)
+        {
+          <button class="group-tab @(Page(group) == "board" ? "on" : "")" type="button" role="tab" aria-selected="@(Page(group) == "board")" data-group-tab="board" @onclick='() => _tab = "board"'>Board</button>
+        }
+      </div>
     </text>;
+
+    // A Board tab left open falls back to the Conversation once the group's board is removed.
+    private string Page(GroupFile group) => _tab == "board" && !group.Board.IsSet ? "conversation" : _tab;
 
     // The Board tab exists only while the group has a task board; without one the page is the Conversation.
     private bool ShowBoard(GroupFile group) => _tab == "board" && group.Board.IsSet;

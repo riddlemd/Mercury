@@ -345,6 +345,8 @@ internal static class SelfCheckCollab
         // contact) are listed in one confirm; nothing is written before Move.
         souls.Soul = "I am a check agent.\n\n<!-- collab-group:studio -->\nOld rules.\n<!-- /collab-group:studio -->\n";
         await Q(Click($"{Pane}[data-action=settings-back]"), null, 1).ConfigureAwait(false);
+        // The rules warnings and the SOUL.md move sit with the members, on the Members tab.
+        await Q(Click($"{Pane}[data-group-tab=members]"), null, 1).ConfigureAwait(false);
         await groups.ScanLeftoversAsync("studio").ConfigureAwait(false);
         var move = await Q($"[...document.querySelectorAll('{Pane}[data-rules-move] [data-move-agent]')].map(a => a.dataset.moveAgent).join(',') + '|' + (document.querySelector('{Pane}[data-group-rules-warning]') ? 'warn' : '')", v => v.Contains(localAgent, StringComparison.Ordinal), 100).ConfigureAwait(false);
         check(move == $"{localAgent}|warn" && souls.Saved.Count == 0, $"the group view lists the agents whose SOUL.md still carries the group's block in one confirm, beside the rules warning, and writes nothing yet ('{move}')");
@@ -376,7 +378,7 @@ internal static class SelfCheckCollab
 
         // Back returns to the group's page.
         await Q(Click($"{Pane}[data-action=settings-back]"), null, 1).ConfigureAwait(false);
-        var back = await Q($"document.querySelector('{Pane}[data-group-settings]') ? 'settings' : (document.querySelector('{Pane}[data-group-composer]') ? 'group' : '')", v => v == "group", 100).ConfigureAwait(false);
+        var back = await Q($"document.querySelector('{Pane}[data-group-settings]') ? 'settings' : (document.querySelector('{Pane}[data-group-page]') ? 'group' : '')", v => v == "group", 100).ConfigureAwait(false);
         check(back == "group", "Back returns to the group page");
 
         // The panel row's menu: right-click opens it with the group's items.

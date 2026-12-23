@@ -1049,23 +1049,30 @@ internal static class SelfCheck
                 Check(faces is "online,offline" or "working,offline", $"each member face has a status dot: connected agent up, unknown machine offline ('{faces}')");
                 await page.ExecuteJavaScriptAsync("document.querySelector('.group-row[data-group=studio]').click()").ConfigureAwait(false);
                 var view = await Js("""
-                    (() => {
+                    (async () => {
                       const v = document.querySelector('.tabpane.active [data-group-view=studio]');
                       if (!v) return '';
-                      const m = [...v.querySelectorAll('.group-member')].map(x => x.querySelector('.group-member-state').textContent + '/' + x.querySelector('.group-open-chat').disabled);
                       const opts = [...v.querySelectorAll('[data-group-to] option')].map(o => o.disabled ? 'x' : 'o').join('');
-                      return [v.querySelector('.group-header h2')?.textContent, v.querySelector('.group-repo')?.textContent, m.join(';'), !!v.querySelector('[data-board] h3'), opts, v.querySelector('[data-group-send]')?.disabled].join('|');
+                      const send = v.querySelector('[data-group-send]')?.disabled;
+                      const membersOnConversation = v.querySelectorAll('.group-member').length;
+                      v.querySelector('[data-group-tab=members]')?.click();
+                      const t = performance.now();
+                      while (!v.querySelector('[data-group-page=members] .group-member') && performance.now() - t < 3000) await new Promise(r => setTimeout(r, 50));
+                      const m = [...v.querySelectorAll('.group-member')].map(x => x.querySelector('.group-member-state').textContent + '/' + x.querySelector('.group-open-chat').disabled);
+                      return [v.querySelector('.group-header h2')?.textContent, v.querySelector('.group-repo')?.textContent, m.join(';'), !!v.querySelector('[data-board] h3'), opts, send, membersOnConversation].join('|');
                     })()
                     """, v => v.Length > 0, 100).ConfigureAwait(false);
                 var parts = view.Split('|');
-                Check(parts.Length == 6 && parts[0] == "Studio" && parts[1] == "acme/studio" && parts[2].EndsWith(";not connected in Mercury/true", StringComparison.Ordinal) && parts[3] == "true" && parts[4] == "ooo" && parts[5] == "true",
-                    $"the group tab shows header, members (one not connected, its Open Bot Chat disabled), the board, a selectable All members option and an idle Send ('{view}')");
+                Check(parts.Length == 7 && parts[0] == "Studio" && parts[1] == "acme/studio" && parts[2].EndsWith(";not connected in Mercury/true", StringComparison.Ordinal) && parts[3] == "true" && parts[4] == "ooo" && parts[5] == "true" && parts[6] == "0",
+                    $"the group tab shows header, a selectable All members option and an idle Send on Conversation, and the members (one not connected, its Open Bot Chat disabled) and notes on their own Members tab ('{view}')");
                 var pills = await Js("[...document.querySelectorAll('.tabpane.active [data-group-view=studio] .group-member')].map(m => [...m.querySelectorAll('.tag-pills .tag-pill')].map(p => p.textContent + '/' + p.dataset.cat).join('+')).join('|')", v => v.Length > 0, 100).ConfigureAwait(false);
                 Check(pills == "macos/os|windows/os", $"the members strip shows each member's tags as pills (old platforms lines read as tags) ('{pills}')");
                 if (Environment.GetEnvironmentVariable("MERCURY_CHECK_SHOTS") is { } stripShots) await SelfCheckConnections.ShotAsync(window, stripShots, "tags-members-strip.png").ConfigureAwait(false);
                 var tabCount = tabs.Tabs.Count(t => t.Group == "studio");
                 await page.ExecuteJavaScriptAsync("document.querySelector('.group-row[data-group=studio]').click()").ConfigureAwait(false);
                 Check(tabCount == 1 && tabs.Tabs.Count(t => t.Group == "studio") == 1, "opening the group twice keeps one tab");
+                await Js(SelfCheckConnections.Wait(".tabpane.active [data-group-tab=conversation]"), v => v == "ok", 5).ConfigureAwait(false);
+                await Task.Delay(150).ConfigureAwait(false);
                 await page.ExecuteJavaScriptAsync("""
                     (() => {
                       const v = document.querySelector('.tabpane.active [data-group-view=studio]');
@@ -1086,6 +1093,7 @@ internal static class SelfCheck
                 // Add member / Remove from group on the in-memory group. The dialog is filled in and read but never submitted:
                 // a submit would create an agent on a real machine, so the check asserts the request it WOULD send instead.
                 var original = world.Text("studio");
+                await Js(SelfCheckConnections.Wait(".tabpane.active [data-group-tab=members]"), v => v == "ok", 5).ConfigureAwait(false);
                 await Js(SelfCheckConnections.Wait(".tabpane.active [data-action=add-member]"), v => v == "ok", 5).ConfigureAwait(false);
                 var machines = await Js("""
                     (() => {
