@@ -89,8 +89,26 @@ class RegisterTests(unittest.TestCase):
     def test_given_the_plugin_when_registered_then_agent_message_watches_wake_turns_through_pre_llm_call(self):
         # Given / When: setUp registered it
         # Then
-        self.assertEqual({h[0] for h in self.ctx.hooks}, {"pre_llm_call"})
-        self.assertTrue(callable(self.ctx.hooks[0][1]))
+        self.assertEqual({h[0] for h in self.ctx.hooks}, {"pre_llm_call", "post_tool_call"})
+        self.assertTrue(all(callable(h[1]) for h in self.ctx.hooks))
+
+    def test_given_the_plugin_when_registered_then_card_claims_watch_every_tool_call_and_notes_reach_the_next_turn(self):
+        # Given / When: setUp registered it
+        from mercury import claims
+        # Then
+        self.assertEqual([type(h[1]) for h in self.ctx.hooks if h[0] == "post_tool_call"], [claims.Recorder])
+        self.assertIn(claims.Notes, [type(h[1]) for h in self.ctx.hooks if h[0] == "pre_llm_call"])
+
+    def test_given_the_manifest_when_read_then_it_declares_both_hooks_it_registers(self):
+        # Given
+        import os
+        with open(os.path.join(os.path.dirname(mercury.__file__), "plugin.yaml"), encoding="utf-8") as f:
+            manifest = f.read()
+        # When
+        hooks = manifest.split("provides_hooks:", 1)[1]
+        # Then
+        self.assertIn("  - pre_llm_call", hooks)
+        self.assertIn("  - post_tool_call", hooks)
 
     def test_given_a_rules_file_for_the_plugin_profile_when_a_section_renders_then_it_holds_the_rules(self):
         # Given

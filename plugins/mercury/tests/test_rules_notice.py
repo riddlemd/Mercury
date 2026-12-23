@@ -218,7 +218,8 @@ class RegisteredTests(unittest.TestCase):
     def test_given_the_plugin_when_registered_then_a_second_pre_llm_call_hook_carries_the_note(self):
         # Given / When: setUp registered it
         # Then
-        self.assertEqual([h[0] for h in self.ctx.hooks], ["pre_llm_call", "pre_llm_call"])
+        self.assertEqual([h[0] for h in self.ctx.hooks][:2], ["pre_llm_call", "pre_llm_call"])
+        self.assertIsInstance(self.ctx.hooks[1][1], rules_notice.Notice)
 
     def test_given_a_session_that_rendered_its_rules_when_they_change_then_the_next_turn_through_the_hook_gets_the_note_once(self):
         # Given: the session's first prompt build renders the rules sections (that records what it was given)

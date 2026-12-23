@@ -2,7 +2,8 @@
 
 Mercury ships a small Hermes plugin (`plugins/mercury/` in this repo) and **requires** it on every machine it connects to: it is the
 only way group rules reach the bots. It serves each bot its **collaboration-group rules** in every new session, tells **every** agent what collab groups are and gives it the
-**`collab_groups` tool** (list them, ask Mercury to change one), and gives bots in a group with a task board three **board tools**. Python, standard library only; macOS, Linux and Windows.
+**`collab_groups` tool** (list them, ask Mercury to change one), and gives bots in a group with a task board three **board tools**. It also
+records which chat is working on which board card (**card claims**), so the board check never hands that card to a second chat. Python, standard library only; macOS, Linux and Windows.
 
 Everything here runs inside each machine's Hermes gateway, so it holds while Mercury is closed. It is a plugin through Hermes's own
 extension point, not a Hermes patch, and any Mercury user can install it.
@@ -176,6 +177,34 @@ constants mirror `board_watch.py` (`api/v1`). Board watch setup, removal and sta
 saying so, and descriptions come back as plain-text excerpts (400 characters). Failures come back as `{"error": "…"}` in plain words,
 never a traceback.
 
+## Card claims
+
+A real run: an agent made a card in an ordinary chat, assigned it to its own board account and worked on it there; 11 minutes later its
+board check reported the card as `assigned` into its Bot Chat, which started the same work in parallel. The rule since: **no chat is ever
+handed a card that another chat of the same agent is working on**, whatever made the board check report it. The plugin records the
+claims (`plugins/mercury/claims.py`); the board check honours them (`docs/board-watch-protocol.md` § Card claims, script v5).
+
+- **What claims a card.** A `post_tool_call` hook (Hermes passes `tool_name`, `args`, `result`, `session_id`, …: `tools/calls.py`,
+  `agent/tool_executor.py`) runs in every session of the profile and notices a tool call that touches a card of one of the profile's
+  boards (its board groups' addresses, the `MERCURY_BOARD_<ID>_URL` override first): `board_move` / `board_comment` with a `card_id`
+  (the board is the group the call names, else the only board group; with several and none named the card isn't told apart, as the
+  tool itself refuses that call), and any tool whose arguments hold `<board>/tasks/<n>` or `<board>/api/v1/tasks/<n>`, or whose result
+  holds exactly one such card address (a result naming several is a listing). Calls through Hermes's `tool_call` bridge (tools behind
+  tool_search) are unwrapped. `board_cards` is a listing and claims nothing; neither does `#<n>` in text (too fuzzy).
+- **Where.** `<profile home>/mercury/board-claims.json`: `{"<board address>|<card id>": {"session", "at", "title"}}`; the address with
+  scheme and host lowercased and no trailing slash, the card id is the task id (as in its URL and `board_cards`), `title` the chat's title
+  from Hermes's own store (`sessions.get_title`, read-only) or empty. Most recent toucher wins; claims older than two hours are dropped
+  on each write. Owner-only, written to a temporary file and renamed over the old one. Never a token or card text.
+- **Notes to the working chat.** When the board check finds a comment by someone else on a card another chat claims, it leaves one small
+  file per comment in `<profile home>/mercury/board-notes/<first 32 hex of sha256(session id)>/` (card, its URL, the group, the author and
+  the comment's time; no comment text). The plugin's `pre_llm_call` hook hands that chat its notes on its next turn, once, and deletes them.
+  Hermes has no way to start a turn in an ordinary chat from outside it without a patch (`bot_relay.deliver` reaches only the Bot Chat,
+  `bots/live_delivery.py`), so a note waits for that turn; the Bot Chat's notice carries the same comment marked `claimed_by`, so it is
+  never lost.
+- **Unverified live:** that `post_tool_call`'s `session_id` is the one `pre_llm_call` later reports for the same chat after a context
+  compaction rotates the session (a note for a rotated chat is never taken and is removed after two days; the Bot Chat's marked copy
+  still has it); that the title lookup is cheap enough on a busy store (it runs only on a call that touches a card).
+
 ## agent_message
 
 Hermes gives `message_agent` only to a bot's Bot Chat, so a bot asked something in an ordinary chat had no way to reach a teammate
@@ -262,6 +291,9 @@ chat (the same `terminal_tool(background, notify_on_complete)` wake `reply_keepe
   the note's) and joins their contexts, that the rules sections' `session_id` is the one `pre_llm_call` later reports for the same chat, and
   `platform.node()` against the name a person gave a machine in the group file.
 - The note reaches only chats that run the 0.5.0 plugin; an older gateway module keeps serving rules without it until its gateway restarts.
+- Card claims (plugin 0.5.1) start only once the gateway runs 0.5.1 (a plugin update needs a gateway restart, or `plugins disable` then
+  `enable` for one profile); until then the v5 board check finds no claims file and behaves as v4 (plus the footer line about other chats). Covered by unit tests and the board
+  check's runs against a fake Vikunja; not run in a live gateway.
 
 - `collab_groups`: the watcher started from inside a tool call (Keeper starts its process from a hook), the always-on section in a real
   session, and a request from a remote machine to a second Mercury instance were not run against a live gateway. The card and the remove

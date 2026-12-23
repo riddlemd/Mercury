@@ -261,6 +261,17 @@ class Tools:
         except Exception:
             return False
 
+    def boards(self):
+        """``[{id, name, url}]`` for every board group of the profile, the address as the tools reach it (the ``_URL``
+        override first, no trailing slash); a group with no address is left out. Reads no token (card claims use it)."""
+        found = []
+        for g in self._groups():
+            board = g["meta"]["board"]
+            url = (self._env(str(board.get("url_env") or "")) or str(board.get("url") or "")).strip().rstrip("/")
+            if url:
+                found.append({"id": g["id"], "name": g["name"], "url": url})
+        return found
+
     def _group(self, args):
         groups = self._groups()
         if not groups:

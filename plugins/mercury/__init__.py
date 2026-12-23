@@ -4,15 +4,16 @@ chat), task-board tools, agent_message, and the ``collab_groups`` tool with the 
 Mercury (the desktop client) installs this folder into each profile's ``plugins/mercury`` on a machine and turns it on.
 Rules come from the group store Mercury keeps on the machine (``rules.py``); the board tools talk to the group's Vikunja
 board with the agent's own token (``board.py``); ``agent_message`` lets any chat message a group member through Hermes's
-own delivery (``agent_message.py``). ``identity.py`` says which collab member this machine is. Standard library only. See docs/mercury-plugin.md in the Mercury repo.
+own delivery (``agent_message.py``). ``identity.py`` says which collab member this machine is. ``claims.py`` records which chat works on
+which board card, for the board check. Standard library only. See docs/mercury-plugin.md in the Mercury repo.
 """
 
 import logging
 import os
 
-from . import agent_message, board, collab, rules, rules_notice
+from . import agent_message, board, claims, collab, rules, rules_notice
 
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +62,10 @@ def register(ctx, root=None, home=None):
     ctx.register_hook("pre_llm_call", agent_message.Keeper(messenger))
     # A session keeps the rules it started with; this says so on the turn after they change (docs/mercury-plugin.md).
     ctx.register_hook("pre_llm_call", notice)
+
+    # Card claims: which chat works on which board card, so the board check never hands it to a second chat (claims.py).
+    ctx.register_hook("post_tool_call", claims.Recorder(own_home, tools.boards))
+    ctx.register_hook("pre_llm_call", claims.Notes(own_home))
 
     collab_tool = collab.Tool(root_home, lambda: profile, peers_fn=collab.peers_from_hermes(root_home))
     ctx.register_tool(name=collab.TOOL, toolset=collab.TOOLSET, schema=collab.SCHEMA, handler=collab_tool.run,

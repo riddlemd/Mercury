@@ -1,7 +1,7 @@
 name: mercury
 label: Mercury
 kind: standalone
-version: "0.5.0"
+version: "0.5.1"
 author: Mercury
 homepage: https://github.com/riddlemd/Mercury/blob/main/docs/mercury-plugin.md
 description: >
@@ -15,8 +15,9 @@ description: >
   Knows which collab member each machine is (its hostname, or the
   mercury.machine_name setting), shows machines with no member a read-only
   copy of the groups, and tells a long-running chat once when its rules
-  changed. Installed and updated from Mercury's machine menu. Standard
-  library only.
+  changed. Records which chat is working on which board card, so the board
+  check never hands that card to a second chat. Installed and updated from
+  Mercury's machine menu. Standard library only.
 provides_tools:
   - board_cards
   - board_move
@@ -25,3 +26,4 @@ provides_tools:
   - collab_groups
 provides_hooks:
   - pre_llm_call
+  - post_tool_call
