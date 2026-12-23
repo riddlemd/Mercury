@@ -1,3 +1,4 @@
+using Mercury.Core.Peers;
 using System.Text.Json;
 
 namespace Mercury.Core.Shell;
@@ -195,10 +196,11 @@ public sealed record ShellLayout
 }
 
 /// <summary>Holds the <see cref="ShellLayout"/> and writes it on change (rare: a drag's end, a toggle).</summary>
-public sealed class ShellLayoutStore(string? path = null)
+public sealed class ShellLayoutStore(string? path = null, Action<string>? log = null)
 {
     public static string DefaultPath => AppPaths.LayoutPath(null);
 
+    private readonly Lock _gate = new();
     private ShellLayout _layout = Introduce(path, Load(path));
 
     public event Action? Changed;
@@ -207,11 +209,15 @@ public sealed class ShellLayoutStore(string? path = null)
 
     public void Update(Func<ShellLayout, ShellLayout> change)
     {
-        var next = change(_layout);
-        next = next.WithChatsWidth(next.ChatsWidth);
-        if (next == _layout) return;
-        _layout = next;
-        Save();
+        // Two callers read-modify-write the same layout, so one change must not overwrite the other.
+        lock (_gate)
+        {
+            var next = change(_layout);
+            next = next.WithChatsWidth(next.ChatsWidth);
+            if (next == _layout) return;
+            _layout = next;
+            Save();
+        }
         Changed?.Invoke();
     }
 
@@ -230,13 +236,13 @@ public sealed class ShellLayoutStore(string? path = null)
     private static ShellLayout Introduce(string? path, ShellLayout loaded)
     {
         var next = loaded.WithIntroducedFooterItems();
-        if (next != loaded && path is not null && File.Exists(path)) Write(path, next);
+        if (next != loaded && path is not null && File.Exists(path)) Write(path, next, null);
         return next;
     }
 
-    private void Save() => Write(path, _layout);
+    private void Save() => Write(path, _layout, log);
 
-    private static void Write(string? path, ShellLayout layout)
+    private static void Write(string? path, ShellLayout layout, Action<string>? log)
     {
         if (path is null) return;
         try
@@ -245,6 +251,9 @@ public sealed class ShellLayoutStore(string? path = null)
             File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(layout));
             File.Move(path + ".tmp", path, overwrite: true);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            (log ?? (m => PeerLog.Write("layout", m)))($"layout write failed: {e.GetType().Name}: {e.Message}");
+        }
     }
 }
