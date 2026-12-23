@@ -371,10 +371,13 @@ bots read them. `members: []` is allowed: a new group has no members until one i
 
 ## Task board and board watch
 
-A group can use an external task board (first: **Vikunja**) as its shared work queue. Each member bot gets a Hermes
-**scheduled job on its own machine** that runs a small stdlib Python check script with no agent: the script prints nothing
-when the board has no new work for that member (no model tokens), and otherwise prints the new or changed tasks, which Hermes
-delivers into the member's own **Bot Chat**, where the bot takes a normal turn. Only built-in Hermes pieces (dashboard routes,
+A group can use an external task board (first: **Vikunja**) as its shared work queue. Each member **agent** gets ONE Hermes
+**scheduled job on its own machine** ("Board check" on the Schedules page) that runs a small stdlib Python check script with no
+agent and covers **every group with a board that the agent is in**: the script prints nothing when no board has new work for that
+agent (no model tokens), and otherwise prints one combined notice with the new or changed tasks of each group, which Hermes
+delivers into the agent's own **Bot Chat**, where the bot takes a normal turn. The job runs at the shortest interval among the agent's
+groups. Older Mercury builds made one job per member per group; **Update** (the Outdated badge) retires those after the agent's own job
+is in place (`docs/board-watch-protocol.md` § One check per agent). Only built-in Hermes pieces (dashboard routes,
 cron, `.env`, `terminal.env_passthrough`); no relay, no Hermes patch; it keeps running with Mercury closed. Protocol, Hermes
 facts with file:line, the script contract and what is unverified live: `docs/board-watch-protocol.md`.
 
@@ -542,7 +545,11 @@ home outside Mercury says so instead) and nothing is overwritten; the group's he
 Otherwise `group.md` is written, every other member machine that answers gets the same `group.md` + `meta.json` (a
 mirror; the folder is made first, `mkdir` makes parents), and the home's `meta.json` is written last with `rev + 1`. Hermes
 has no atomic compare-and-swap: the window between the stat and the write is small but real (documented, not hidden).
-A mirror whose `rev` is below the home's is stale and is brought up to date on the next sync (no new revision). An edit
+A mirror whose `rev` is below the home's is stale and is brought up to date on the next sync (no new revision). **Read-only copies:** a
+machine whose agents have the current Mercury plugin also gets a mirror of every group, member there or not (`StoreMachine.WantsCopies`,
+set from the plugin gate), so its agents know the group exists. On a machine with no member of the group the copy's `meta.json` carries
+`"mirror": "read-only"`; an edit made there is overwritten (never merged, never waited for), and such a copy is never a home or a
+rival (`docs/mercury-plugin.md` § Read-only copies of groups). An edit
 made straight in the home's `group.md` (the home member's bot updating its section) shows as a stamp that no longer
 matches `stamp_of_group_md`; the next sync copies it to the mirrors as a new revision.
 

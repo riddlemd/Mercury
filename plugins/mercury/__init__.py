@@ -1,10 +1,10 @@
-"""Mercury's Hermes plugin: collaboration-group rules for each new session, task-board tools, agent_message, and the
-``collab_groups`` tool with the section that tells every agent what collab groups are.
+"""Mercury's Hermes plugin: collaboration-group rules for each new session (and a one-time note when they change under a running
+chat), task-board tools, agent_message, and the ``collab_groups`` tool with the section that tells every agent what collab groups are.
 
 Mercury (the desktop client) installs this folder into each profile's ``plugins/mercury`` on a machine and turns it on.
 Rules come from the group store Mercury keeps on the machine (``rules.py``); the board tools talk to the group's Vikunja
 board with the agent's own token (``board.py``); ``agent_message`` lets any chat message a group member through Hermes's
-own delivery (``agent_message.py``). Standard library only. See docs/mercury-plugin.md in the Mercury repo.
+own delivery (``agent_message.py``). ``identity.py`` says which collab member this machine is. Standard library only. See docs/mercury-plugin.md in the Mercury repo.
 """
 
 import logging
@@ -12,7 +12,7 @@ import os
 
 from . import agent_message, board, collab, rules, rules_notice
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 
 logger = logging.getLogger(__name__)
 

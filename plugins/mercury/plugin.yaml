@@ -1,7 +1,7 @@
 name: mercury
 label: Mercury
 kind: standalone
-version: "0.4.0"
+version: "0.5.0"
 author: Mercury
 homepage: https://github.com/riddlemd/Mercury/blob/main/docs/mercury-plugin.md
 description: >
@@ -12,7 +12,11 @@ description: >
   chat message a member of its groups with agent_message. Tells every agent
   what Mercury's collaboration groups are and gives it collab_groups, to list
   them and to ask Mercury for a change (Mercury asks the user to confirm).
-  Installed and updated from Mercury's machine menu. Standard library only.
+  Knows which collab member each machine is (its hostname, or the
+  mercury.machine_name setting), shows machines with no member a read-only
+  copy of the groups, and tells a long-running chat once when its rules
+  changed. Installed and updated from Mercury's machine menu. Standard
+  library only.
 provides_tools:
   - board_cards
   - board_move
