@@ -1801,7 +1801,7 @@ window.mercury = (() => {
       state.query = '';
       if (state.prepared) { state.prepared = false; chat._view?.invokeMethodAsync('FindClose').catch(() => {}); }
     }
-    paintFind([], null);
+    paintFind(chat, [], null);
     setFindCount(chat, '');
     focusComposer(chat.closest('[data-tab]')?.dataset.tab);
   }
@@ -1810,8 +1810,10 @@ window.mercury = (() => {
     const el = findBar(chat)?.querySelector('[data-find-count]');
     if (el) el.textContent = text;
   }
-  function paintFind(ranges, active) {
-    if (!window.CSS?.highlights) return;
+  // The highlight registry is page-wide: only the chat on screen may set or clear it, or a background chat's stream or
+  // close would repaint or wipe the visible chat's matches.
+  function paintFind(chat, ranges, active) {
+    if (!window.CSS?.highlights || chat.offsetParent === null) return;
     if (ranges.length === 0) { CSS.highlights.delete('find-hit'); CSS.highlights.delete('find-active'); return; }
     CSS.highlights.set('find-hit', new Highlight(...ranges));
     if (active) CSS.highlights.set('find-active', new Highlight(active)); else CSS.highlights.delete('find-active');
@@ -1877,7 +1879,7 @@ window.mercury = (() => {
     if (!query) {
       state.ranges = [];
       state.index = -1;
-      paintFind([], null);
+      paintFind(chat, [], null);
       setFindCount(chat, '');
       if (state.prepared) { state.prepared = false; chat._view?.invokeMethodAsync('FindClose').catch(() => {}); }
       return;
@@ -1914,7 +1916,7 @@ window.mercury = (() => {
     state.ranges = state.query ? collectHits(content, state.query) : [];
     if (state.ranges.length === 0) {
       state.index = -1;
-      paintFind([], null);
+      paintFind(chat, [], null);
       setFindCount(chat, 'No matches');
       return;
     }
@@ -1933,7 +1935,7 @@ window.mercury = (() => {
     const state = chat._find;
     const range = state.ranges[state.index];
     setFindCount(chat, `${state.index + 1} of ${state.ranges.length}${state.more || state.ranges.length >= FIND_MAX_HITS ? '+' : ''}`);
-    paintFind(state.ranges, range);
+    paintFind(chat, state.ranges, range);
     if (!scroll || !range) return;
     // A match inside a folded part (the reader's collapsed thought process, a notice) opens it.
     for (let d = range.startContainer.parentElement?.closest('details:not([open])'); d; d = d.parentElement?.closest('details:not([open])')) d.open = true;
