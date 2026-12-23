@@ -2000,3 +2000,8 @@ span.group-repo { color: var(--muted-foreground); }
 
 /* ---- Name in collab groups (Settings > Machines): the plugin-lane follow-ups ---- */
 .mname .mname-input { width: 180px; height: 26px; }
+/* ── Left pane: one button per line (the pane is narrow, side-by-side buttons crowd and mis-click) ── */
+.agent-problem-popover .apm-actions { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
+.agent-problem-popover .apm-actions .btn { width: 100%; text-align: center; }
+.panel-body .plugin-gate-actions, .panel-body .mver-confirm-actions { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+.panel-body .plugin-gate-actions .btn, .panel-body .mver-confirm-actions .btn { width: 100%; text-align: center; }
