@@ -6,12 +6,12 @@ namespace Mercury.Tests;
 public class MercuryPluginPackageTests
 {
     [Fact]
-    public void Given_the_embedded_plugin_When_its_files_are_listed_Then_the_four_runtime_files_ship_and_no_tests()
+    public void Given_the_embedded_plugin_When_its_files_are_listed_Then_the_runtime_files_ship_and_no_tests()
     {
         // Given / When
         var names = MercuryPluginPackage.Files.Select(f => f.Name).ToList();
         // Then
-        Assert.Equal(["plugin.yaml", "__init__.py", "rules.py", "board.py"], names);
+        Assert.Equal(["plugin.yaml", "__init__.py", "rules.py", "board.py", "agent_message.py"], names);
         Assert.All(MercuryPluginPackage.Files, f => Assert.False(string.IsNullOrWhiteSpace(f.Text)));
     }
 

@@ -17,7 +17,7 @@ public static class MercuryPluginPackage
     /// <summary>The plugin's key in Hermes (folder name, <c>plugins.enabled</c> entry).</summary>
     public const string Key = "mercury";
 
-    private static readonly string[] Names = ["plugin.yaml", "__init__.py", "rules.py", "board.py"];
+    private static readonly string[] Names = ["plugin.yaml", "__init__.py", "rules.py", "board.py", "agent_message.py"];
 
     private static readonly Lazy<IReadOnlyList<PluginFile>> Loaded = new(() =>
     [

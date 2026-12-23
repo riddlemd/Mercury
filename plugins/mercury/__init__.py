@@ -1,14 +1,15 @@
-"""Mercury's Hermes plugin: collaboration-group rules for each new session, and task-board tools.
+"""Mercury's Hermes plugin: collaboration-group rules for each new session, task-board tools, and agent_message.
 
 Mercury (the desktop client) installs this folder into each profile's ``plugins/mercury`` on a machine and turns it on.
 Rules come from the group store Mercury keeps on the machine (``rules.py``); the board tools talk to the group's Vikunja
-board with the agent's own token (``board.py``). Standard library only. See docs/mercury-plugin.md in the Mercury repo.
+board with the agent's own token (``board.py``); ``agent_message`` lets any chat message a group member through Hermes's
+own delivery (``agent_message.py``). Standard library only. See docs/mercury-plugin.md in the Mercury repo.
 """
 
 import logging
 import os
 
-from . import board, rules
+from . import agent_message, board, rules
 
 VERSION = "0.2.0"
 
@@ -46,4 +47,9 @@ def register(ctx, root=None, home=None):
     for name, handler in (("board_cards", tools.cards), ("board_move", tools.move), ("board_comment", tools.comment)):
         ctx.register_tool(name=name, toolset=board.TOOLSET, schema=board.SCHEMAS[name], handler=handler,
                           check_fn=tools.available, description=board.SCHEMAS[name]["description"], emoji="\U0001F4CB")
+
+    messenger = agent_message.Tool(root_home, lambda: profile)
+    ctx.register_tool(name=agent_message.TOOL, toolset=agent_message.TOOLSET, schema=agent_message.SCHEMA,
+                      handler=messenger.send, check_fn=messenger.available,
+                      description=agent_message.SCHEMA["description"], emoji="\u2709\ufe0f")
     logger.debug("mercury plugin %s registered for profile %s", VERSION, profile)

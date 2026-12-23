@@ -21,6 +21,7 @@
     <EmbeddedResource Include="../../plugins/mercury/__init__.py" LogicalName="Mercury.Core.Plugin.__init__.py" />
     <EmbeddedResource Include="../../plugins/mercury/rules.py" LogicalName="Mercury.Core.Plugin.rules.py" />
     <EmbeddedResource Include="../../plugins/mercury/board.py" LogicalName="Mercury.Core.Plugin.board.py" />
+    <EmbeddedResource Include="../../plugins/mercury/agent_message.py" LogicalName="Mercury.Core.Plugin.agent_message.py" />
   </ItemGroup>
 
 </Project>

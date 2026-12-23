@@ -40,10 +40,10 @@ class RegisterTests(unittest.TestCase):
         self.assertEqual(ids, ["mercury.group-rules", "mercury.group-rules-2"])
         self.assertTrue(all(callable(s[1]) and s[2] == "after_memory" and 0 < s[3] <= 4000 for s in self.ctx.sections))
 
-    def test_given_the_plugin_when_registered_then_the_three_board_tools_share_its_toolset_and_override_nothing(self):
+    def test_given_the_plugin_when_registered_then_the_board_tools_and_agent_message_share_its_toolset_and_override_nothing(self):
         # Given / When: setUp registered it
         # Then
-        self.assertEqual([t["name"] for t in self.ctx.tools], ["board_cards", "board_move", "board_comment"])
+        self.assertEqual([t["name"] for t in self.ctx.tools], ["board_cards", "board_move", "board_comment", "agent_message"])
         self.assertTrue(all(t["toolset"] == "mercury" and not t["override"] and callable(t["check_fn"]) for t in self.ctx.tools))
 
     def test_given_each_tool_schema_when_read_then_its_name_matches_and_required_fields_are_declared(self):
@@ -55,6 +55,7 @@ class RegisterTests(unittest.TestCase):
             self.assertEqual(schema["parameters"]["type"], "object")
         self.assertEqual(schemas["board_move"]["parameters"]["required"], ["card_id", "column"])
         self.assertEqual(schemas["board_comment"]["parameters"]["required"], ["card_id", "text"])
+        self.assertEqual(schemas["agent_message"]["parameters"]["required"], ["target", "message"])
 
     def test_given_a_rules_file_for_the_plugin_profile_when_a_section_renders_then_it_holds_the_rules(self):
         # Given
