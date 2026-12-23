@@ -91,6 +91,10 @@ services.AddSingleton(sp => new GroupConnectionsService(sp.GetRequiredService<Ga
 // is a plugin-ready fake, so its other steps run as before; its plugin step swaps in a fake that lacks it.
 if (options.SelfCheck) MercuryPluginService.CheckMachine = host => new SelfCheckPlugin.ReadyMachine(host);
 services.AddSingleton(sp => new MercuryPluginService(sp.GetRequiredService<GatewayPool>()));
+// Every agent gets a Bot Chat when its machine connects (docs/bot-chat-protocol.md). A self-check or headless run reaches the user's
+// real machines, so it creates none.
+if (options.Ephemeral) BotChatDefaultsService.Off = true;
+services.AddSingleton(sp => new BotChatDefaultsService(sp.GetRequiredService<GatewayPool>(), sp.GetRequiredService<MercuryPluginService>()));
 var provider = services.BuildServiceProvider();
 var gateway = provider.GetRequiredService<GatewayService>();
 var chats = provider.GetRequiredService<ChatsService>();
@@ -101,6 +105,7 @@ var plugins = provider.GetRequiredService<MercuryPluginService>();
 hub.Blocked = plugins.Blocks;
 plugins.GateOpened += hub.Reopen;
 provider.GetRequiredService<GroupsService>().WatchGate(plugins);
+provider.GetRequiredService<BotChatDefaultsService>();
 
 app.Ready += (_, _) =>
 {

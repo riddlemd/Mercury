@@ -75,6 +75,16 @@ If still nothing and the roster named an id, probe `session.info {session_id}`: 
 
 `profile` is omitted for the launch profile (`default`), as for every other Mercury call.
 
+## Every agent has one
+
+When a machine's roster is read (connect, reconnect, the agent list changing, an agent created) and its Mercury plugin
+gate is open, Mercury runs the creation above for each listed agent whose roster row names no Bot Chat
+(`BotChatDefaults`, the same `BotChatClient.EnsureAsync`: title lookup first, so a Bot Chat that REST `/api/sessions`
+hides is found, never doubled). It only creates: no prompt, so no turn starts. An agent is tried once per machine per
+run, success or failure; the pinned row's click stays the retry. An offline machine waits for its connection, and a
+self-check or headless run creates nothing (they reach real machines). Each outcome is a line in the peer-links log:
+`machine=<label> bot-chat <profile> Created|Exists|Failed <reason>`.
+
 ## Context menu
 
 Desktop's tab menu omits only Rename on a Bot Chat (`workspaceSessionRenameable`); the roster row's own menu
