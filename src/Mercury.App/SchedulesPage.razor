@@ -345,7 +345,11 @@
             var targets = await agents.DeliveryTargetsAsync(agent);
             if (form.Host == host && form.Agent == agent) form.Targets = targets;
         }
-        catch (Exception e) when (SettingsPageState.IsRefusal(e)) { form.Targets = []; }
+        catch (Exception e) when (SettingsPageState.IsRefusal(e))
+        {
+            // A refusal for an agent the form has left must not blank the current agent's targets.
+            if (form.Host == host && form.Agent == agent) form.Targets = [];
+        }
         await InvokeAsync(StateHasChanged);
     }
 
@@ -372,7 +376,8 @@
             }
             else await agents.CreateRoutineAsync(form.Agent, form.Draft.CreateBody());
             await ReloadAgentAsync(form.Host, form.Agent);
-            _form = null;
+            // The form may have been closed and another opened while the save ran; only this form closes.
+            if (ReferenceEquals(_form, form)) _form = null;
         }
         catch (Exception e) when (SettingsPageState.IsRefusal(e)) { form.Error = SettingsPageState.Why(e); }
         finally { form.Saving = false; }
