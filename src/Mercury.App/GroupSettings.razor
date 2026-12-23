@@ -72,7 +72,7 @@
                       <span class="group-remove-confirm" role="group" aria-label="Remove @view.Member.Name from the group" data-role="remove-confirm">
                         <span>Remove from this group? Only the group's file changes: the agent is not deleted and keeps its chats.</span>
                         <span class="group-remove-actions">
-                          <button class="btn danger" type="button" data-action="confirm-remove" @onclick="() => Remove(view)">Remove</button>
+                          <button class="btn danger" type="button" data-action="confirm-remove" disabled="@_working" @onclick="() => Remove(view)">Remove</button>
                           <button class="btn quiet" type="button" data-action="cancel-remove" @onclick="() => _removing = null">Cancel</button>
                         </span>
                       </span>
@@ -102,7 +102,7 @@
               <textarea data-field="rules" rows="14" spellcheck="false" aria-label="Rules" @bind="_rules" @bind:event="oninput"></textarea>
             </div>
             <div class="gs-actions">
-              <button class="btn primary" type="button" data-action="save-rules" disabled="@(!RulesDirty(group))" @onclick="SaveRules">Save rules</button>
+              <button class="btn primary" type="button" data-action="save-rules" disabled="@(!RulesDirty(group) || _working)" @onclick="SaveRules">Save rules</button>
               <button class="btn" type="button" data-action="reset-rules" title="Fills the box from Settings › Collab Groups › Rules template; Save to keep it" @onclick="() => ResetRules(group)">Reset to default</button>
               @if (_rulesMsg is { } m) { <span class="gs-msg @(_rulesFailed ? "bad" : "ok")" role="status" data-gs-msg="rules">@m</span> }
             </div>
@@ -154,7 +154,7 @@
               <div class="setting-below"><ApprovalPicker Value="_opts.NeedsApproval" ValueChanged="a => SetOpts(_opts with { NeedsApproval = a })" /></div>
             </div>
             <div class="gs-actions">
-              <button class="btn primary" type="button" data-action="save-options" disabled="@_opts.Same(group.Options)" @onclick="SaveOptions">Save options</button>
+              <button class="btn primary" type="button" data-action="save-options" disabled="@(_opts.Same(group.Options) || _working)" @onclick="SaveOptions">Save options</button>
               @if (_optionsMsg is { } m) { <span class="gs-msg @(_optionsFailed ? "bad" : "ok")" role="status" data-gs-msg="options">@m</span> }
             </div>
             <p class="setting-note gs-note">What the members will read:</p>
@@ -181,7 +181,7 @@
               <div class="setting-control"><input class="setting-text-input wide" data-field="repo" aria-label="Repo" @bind="_repo" @bind:event="oninput" /></div>
             </div></div>
             <div class="gs-actions">
-              <button class="btn primary" type="button" data-action="save-general" disabled="@(!GeneralDirty(group))" @onclick="SaveGeneral">Save</button>
+              <button class="btn primary" type="button" data-action="save-general" disabled="@(!GeneralDirty(group) || _working)" @onclick="SaveGeneral">Save</button>
               @if (_generalMsg is { } m) { <span class="gs-msg @(_generalFailed ? "bad" : "ok")" role="status" data-gs-msg="general">@m</span> }
             </div>
           </div>
@@ -214,6 +214,16 @@
     private GroupFile? _seenGroup;
     private string? _generalMsg, _rulesMsg, _optionsMsg, _removeProblem, _removing;
     private bool _generalFailed, _rulesFailed, _optionsFailed;
+    // A second click while a write is in flight would send it twice; one write runs at a time.
+    private bool _working;
+
+    private async Task Once(Func<Task> write)
+    {
+        if (_working) return;
+        _working = true;
+        try { await write(); }
+        finally { _working = false; }
+    }
 
     private static bool On(ChangeEventArgs e) => e.Value is true || (e.Value is string s && bool.TryParse(s, out var b) && b);
 
@@ -286,17 +296,17 @@
         return Connections.MemberLinked(State.Key, view) ? "Linked to the other machines" : "Not linked to every other machine";
     }
 
-    private async Task SaveGeneral()
+    private Task SaveGeneral() => Once(async () =>
     {
         var err = await Groups.SaveHeaderAsync(State.Key, _name, _goal, _repo);
         (_generalMsg, _generalFailed) = (err ?? "Saved.", err is not null);
-    }
+    });
 
-    private async Task SaveRules()
+    private Task SaveRules() => Once(async () =>
     {
         var err = await Groups.SaveRulesAsync(State.Key, _rules);
         (_rulesMsg, _rulesFailed) = (err ?? "Saved. Each member's rules file follows; bots get the new rules in their next sessions.", err is not null);
-    }
+    });
 
     private void ResetRules(GroupFile g)
     {
@@ -311,17 +321,17 @@
         _optionsMsg = null;
     }
 
-    private async Task SaveOptions()
+    private Task SaveOptions() => Once(async () =>
     {
         var err = await Groups.SaveOptionsAsync(State.Key, _opts);
         (_optionsMsg, _optionsFailed) = (err ?? "Saved.", err is not null);
-    }
+    });
 
-    private async Task Remove(MemberView view)
+    private Task Remove(MemberView view) => Once(async () =>
     {
         _removeProblem = await Groups.RemoveMemberAsync(State.Key, view);
         _removing = null;
-    }
+    });
 
     public void Dispose()
     {

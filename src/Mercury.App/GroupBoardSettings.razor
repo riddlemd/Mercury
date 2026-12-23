@@ -43,7 +43,7 @@
       </div>
     }
     <div class="gs-actions">
-      <button class="btn primary" type="button" data-action="save-board" disabled="@(!Dirty || Errors.Any)" title="@(Errors.Any ? "Fix the field marked in red first" : !Dirty ? "Nothing to save" : "Saves the board in the group")" @onclick="SaveClickAsync">Save board</button>
+      <button class="btn primary" type="button" data-action="save-board" disabled="@(!Dirty || Errors.Any || _saving)" title="@(Errors.Any ? "Fix the field marked in red first" : !Dirty ? "Nothing to save" : "Saves the board in the group")" @onclick="SaveClickAsync">Save board</button>
       @if (_msg is { } boardMsg) { <span class="gs-msg @(_failed ? "bad" : "ok")" role="status" data-gs-msg="board">@boardMsg</span> }
     </div>
     @if (_modeChanges is { } modeChanges)
@@ -54,7 +54,7 @@
         <p class="setting-note">Nothing with content is deleted: notes in member sections and the Hand-offs log stay in the file (under “Old notes”, read-only, once a board is set).</p>
         <div class="conn-buttons">
           <button class="btn" type="button" data-action="cancel-board-mode" @onclick="() => _modeChanges = null">Cancel</button>
-          <button class="btn primary" type="button" data-action="confirm-board-mode" @onclick="SaveAsync">Save board and rewrite</button>
+          <button class="btn primary" type="button" data-action="confirm-board-mode" disabled="@_saving" @onclick="SaveAsync">Save board and rewrite</button>
         </div>
       </div>
     }
@@ -217,6 +217,8 @@
     }
 
     // A board set where there was none (or removed) also rewrites the group file's track-your-work rule and Board text: ask first.
+    private bool _saving;
+
     private async Task SaveClickAsync()
     {
         var changes = Groups.BoardModeChangesFor(State.Key, Draft.Normalized());
@@ -226,9 +228,16 @@
 
     private async Task SaveAsync()
     {
+        // A second click while the write is in flight would send it twice.
+        if (_saving) return;
         _modeChanges = null;
-        var err = await Groups.SaveBoardAsync(State.Key, Draft.Normalized());
-        (_msg, _failed) = (err ?? (Draft.IsSet ? "Saved. Set up board watch to apply it on the members' machines, and update members' instructions (Rules)." : "Saved."), err is not null);
+        _saving = true;
+        try
+        {
+            var err = await Groups.SaveBoardAsync(State.Key, Draft.Normalized());
+            (_msg, _failed) = (err ?? (Draft.IsSet ? "Saved. Set up board watch to apply it on the members' machines, and update members' instructions (Rules)." : "Saved."), err is not null);
+        }
+        finally { _saving = false; }
     }
 
     private async Task RefreshAsync()
