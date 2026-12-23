@@ -253,7 +253,9 @@
         {
             if (!_thumbsAsked.Add(item.Id)) continue;
             var thumb = await Thumb(item);
-            if (thumb is null || _chat != chat) continue;
+            // A chat switch mid-read drops the result; the item is asked again when its chat returns.
+            if (_chat != chat) { _thumbsAsked.Remove(item.Id); return; }
+            if (thumb is null) continue;
             await InvokeAsync(() => { _thumbs[item.Id] = thumb; StateHasChanged(); });
         }
     }
