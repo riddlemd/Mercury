@@ -64,6 +64,10 @@ public sealed partial class ChatSession
     private Timer? _processPoll, _processExpiry;
     private int _processReading;
     private bool _processAgain;
+    private (IGatewayRpc Rpc, string Runtime, string Subscription)? _superseded;
+
+    /// <summary>The last background drop of a superseded subscription (never faults); tests await it.</summary>
+    internal Task? SubscriptionDrop { get; private set; }
 
     /// <summary>The chat's background processes (<c>terminal(background=true)</c>): running ones, and finished ones until
     /// they linger out. Copies, safe to read while snapshots arrive.</summary>
@@ -372,6 +376,8 @@ public sealed partial class ChatSession
     {
         lock (_lock)
         {
+            // The old link may still be alive on the gateway: its subscription is dropped once the new one is known.
+            if (RuntimeId is { } runtime && SubscriptionId is { } subscription) _superseded = (_rpc, runtime, subscription);
             _rpc = rpc;
             ConnectionNote = null;
             if (StoredId is null || State == ChatLoadState.NotLoaded && !_attached) return false;
@@ -469,11 +475,14 @@ public sealed partial class ChatSession
         // The ring holds the turn from its start: it rebuilds the live bubble, replacing the turn's partial stored rows.
         var ringOwnsTurn = replay.Any(e => e.Type == "message.start");
 
+        (IGatewayRpc Rpc, string Runtime, string Subscription)? stale;
         lock (_lock)
         {
             RuntimeId = Str(snapshot, "session_id") ?? StoredId;
             StoredId = Str(snapshot, "stored_session_id") ?? StoredId;
             SubscriptionId = Str(snapshot, "subscription_id");
+            stale = _superseded is { } old && old.Subscription != SubscriptionId ? old : null;
+            _superseded = null;
             ExecutionGeneration = generation;
             _lastSeq = lastSeq;
             _attached = true;
@@ -510,9 +519,19 @@ public sealed partial class ChatSession
             foreach (var ev in _early.OrderBy(e => e.Seq ?? long.MaxValue)) ApplyLocked(ev);
             _early.Clear();
         }
+        if (stale is { } old2) SubscriptionDrop = DropSubscriptionAsync(old2.Rpc, old2.Runtime, old2.Subscription);
         Trace("open", RuntimeId);
         FlushPreviewEvents();
         Changed?.Invoke(true);
+    }
+
+    private async Task DropSubscriptionAsync(IGatewayRpc rpc, string runtime, string subscription)
+    {
+        try
+        {
+            await rpc.RequestAsync("session.detach", Scoped(new JsonObject { ["session_id"] = runtime, ["subscription_id"] = subscription }), TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException) { }
     }
 
     /// <summary>
@@ -1346,11 +1365,7 @@ public sealed partial class ChatSession
         string? runtime, subscription;
         lock (_lock) (runtime, subscription) = (RuntimeId, SubscriptionId);
         if (runtime is null || subscription is null) return;
-        try
-        {
-            await _rpc.RequestAsync("session.detach", Scoped(new JsonObject { ["session_id"] = runtime, ["subscription_id"] = subscription }), TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-        }
-        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException) { }
+        await DropSubscriptionAsync(_rpc, runtime, subscription).ConfigureAwait(false);
     }
 
     /// <summary>Self-check seam: applies events as if the gateway had streamed them, to a chat that has no session to stream
