@@ -2011,3 +2011,7 @@ span.group-repo { color: var(--muted-foreground); }
 .groups-loading-spin { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--muted-foreground); border-top-color: transparent; animation: groups-spin .8s linear infinite; flex: none; }
 @keyframes groups-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .groups-loading-spin { animation: none; } }
+
+/* ── Settings › Boards: the default token block under its row ── */
+.board-default-token { display: grid; gap: 6px; }
+.board-default-token .board-member-controls { flex-wrap: wrap; }

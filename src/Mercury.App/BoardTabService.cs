@@ -27,17 +27,35 @@ public sealed class BoardTabService
         _tokens = tokens;
         _tokens.Changed += key =>
         {
-            // A new or removed token redraws the tab and re-reads at once.
-            BoardSession? session;
-            lock (_lock) _sessions.TryGetValue(key, out session);
-            if (session is not null) _ = session.RefreshAsync();
+            // A new or removed token redraws the tab and re-reads at once; the default token reaches every group on its address.
+            List<BoardSession> refresh = [];
+            lock (_lock)
+            {
+                if (key == BoardDefaults.TokenKey) refresh.AddRange(_sessions.Values);
+                else if (_sessions.TryGetValue(key, out var session)) refresh.Add(session);
+            }
+            foreach (var session in refresh) _ = session.RefreshAsync();
             Changed?.Invoke();
         };
     }
 
     public event Action? Changed;
 
-    public bool HasToken(string key) => _tokens.Get(key) is { Length: > 0 };
+    /// <summary>Whether the group's board has a token to use: its own, or the default one when the board is at the default address.</summary>
+    public bool HasToken(string key) => TokenFor(key).Token is not null;
+
+    /// <summary>Whether the group has a token of its own (the group's Remove button and chip read this).</summary>
+    public bool HasOwnToken(string key) => _tokens.Get(key) is { Length: > 0 };
+
+    /// <summary>Whether the group's board runs on the default token from Settings › Boards (it has none of its own).</summary>
+    public bool UsesDefaultToken(string key) => TokenFor(key).Source == BoardTokenSource.Default;
+
+    /// <summary>Whether a default token is kept (Settings › Boards).</summary>
+    public bool HasDefaultToken => _tokens.GetDefault() is { Length: > 0 };
+
+    /// <summary>The token a group's board uses, and where it came from. The default one is never handed to another server.</summary>
+    internal BoardTokenChoice TokenFor(string key) =>
+        BoardDefaults.Resolve(_groups.Find(key)?.Entry.Group?.Board, _tokens.Get(key), _tokens.GetDefault(), _groups.Defaults.BoardUrl);
 
     /// <summary>The group's board session (made on first ask). Its client is built from the group's current board and the person's token.</summary>
     public BoardSession SessionFor(string key)
@@ -52,7 +70,7 @@ public sealed class BoardTabService
     }
 
     private BoardClient? ClientFor(string key) =>
-        _groups.Find(key)?.Entry.Group?.Board is { IsSet: true } board && _tokens.Get(key) is { Length: > 0 } token
+        _groups.Find(key)?.Entry.Group?.Board is { IsSet: true } board && TokenFor(key).Token is { Length: > 0 } token
             ? new BoardClient(CheckHttp?.Invoke() ?? RealHttp.Value, board.Url, token, board.Project ?? "")
             : null;
 
@@ -78,4 +96,30 @@ public sealed class BoardTabService
     }
 
     public void RemoveToken(string key) => _tokens.Set(key, null);
+
+    /// <summary>Checks the person's default token against the default address (and project) and keeps it when it is theirs.</summary>
+    public async Task<BoardVerdict> SaveDefaultTokenAsync(string token)
+    {
+        var defaults = _groups.Defaults;
+        if (BoardConfig.CleanUrl(defaults.BoardUrl).Length == 0) return new(false, "Set the default Address first.");
+        if (BoardDefaults.Check(defaults.BoardUrl, defaults.BoardProject, BoardDefaults.EveryText(defaults)).Any) return new(false, "Fix the default Address and Project first.");
+        var verdict = await BoardTokenCheck.RunAsync(GroupsService.CheckBoardProbe?.Invoke() ?? RealProbe.Value, BoardConfig.CleanUrl(defaults.BoardUrl), defaults.BoardProject, token).ConfigureAwait(false);
+        if (verdict.Accept)
+        {
+            try { _tokens.SetDefault(token); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return new(false, "Couldn't save the token on this computer."); }
+        }
+        return verdict;
+    }
+
+    public void RemoveDefaultToken() => _tokens.SetDefault(null);
+
+    /// <summary>The default address changed in Settings › Boards: which groups the default token reaches changed with it, so every open board re-reads.</summary>
+    public void DefaultsChanged()
+    {
+        List<BoardSession> all;
+        lock (_lock) all = [.. _sessions.Values];
+        foreach (var session in all) _ = session.RefreshAsync();
+        Changed?.Invoke();
+    }
 }

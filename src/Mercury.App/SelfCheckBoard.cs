@@ -359,6 +359,45 @@ internal static class SelfCheckBoard
                     var kept = await Q($"document.querySelectorAll('{Pane}[data-board-columns] .bt-card').length + ''", null, 1).ConfigureAwait(false);
                     check(stale.StartsWith("Couldn't reach the board.", StringComparison.Ordinal) && stale.Contains("Showing the board as of", StringComparison.Ordinal) && kept == vik.TaskIds.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) && !stale.Contains("Exception", StringComparison.Ordinal),
                         $"a failed refresh keeps the board and says so plainly ('{stale}', {kept} cards)");
+
+                    // Settings › Boards: the default address is checked as typed, the default token is checked with the board and kept,
+                    // and a group whose board is at that address (with no token of its own) reports it as in use.
+                    boards.RemoveToken(Key);
+                    check(!boards.HasToken(Key), "the group has no token before a default one is saved");
+                    await Click("#rail-settings").ConfigureAwait(false);
+                    await Click("[data-area=boards]").ConfigureAwait(false);
+                    await Need("[data-row=boards-token] [data-field=boards-token]", "the default token field in Settings › Boards").ConfigureAwait(false);
+                    var boardRows = await Q("[...document.querySelectorAll('.settings-area[data-area=boards] [data-row]')].map(r => r.dataset.row).join(',')", v => v.Length > 0, 20).ConfigureAwait(false);
+                    check(boardRows == "boards-address,boards-project,boards-every,boards-token", $"Settings › Boards lists Address, Project, Check every and your token ('{boardRows}')");
+                    await Type("[data-field=boards-address]", "ftp://nowhere", "change").ConfigureAwait(false);
+                    var badAddress = await Q(Text("[data-row=boards-address] .setting-error"), v => v.Length > 0).ConfigureAwait(false);
+                    check(badAddress.Length > 0 && groups.Defaults.BoardUrl.Length == 0, $"an address that isn't a web address is refused on its row and not kept ('{badAddress}')");
+                    await Type("[data-field=boards-address]", "https://BOARD.example.test/", "change").ConfigureAwait(false);
+                    var addressSaved = await Until(() => groups.Defaults.BoardUrl == "https://BOARD.example.test");
+                    check(addressSaved, "the default address is saved with the other collab defaults");
+                    await Type("[data-field=boards-token]", BadToken).ConfigureAwait(false);
+                    await Click("[data-action=save-default-token]:not(:disabled)").ConfigureAwait(false);
+                    var defaultRefused = await Q(Text("[data-boards-token-msg]"), v => v.Length > 0 && !v.StartsWith("Checking", StringComparison.Ordinal)).ConfigureAwait(false);
+                    check(defaultRefused.Contains("refused", StringComparison.Ordinal) && !boards.HasDefaultToken, $"a default token the board refuses is not kept ('{defaultRefused}')");
+                    await Type("[data-field=boards-token]", "tok-mine").ConfigureAwait(false);
+                    await Click("[data-action=save-default-token]:not(:disabled)").ConfigureAwait(false);
+                    var defaultSigned = await Q(Text("[data-boards-token-msg]"), v => v.StartsWith("Signed in", StringComparison.Ordinal)).ConfigureAwait(false);
+                    var defaultChip = await Q("document.querySelector('[data-boards-token-state]')?.dataset.boardsTokenState ?? ''", v => v == "set", 20).ConfigureAwait(false);
+                    check(defaultSigned == "Signed in as mia." && defaultChip == "set" && boards.HasDefaultToken && boards.HasToken(Key) && boards.UsesDefaultToken(Key) && !boards.HasOwnToken(Key),
+                        $"the default token is checked with the board, kept, and the group at that address uses it ('{defaultSigned}')");
+                    await Click("#settings-close").ConfigureAwait(false);
+                    await Click($"{Pane}[data-action=board-open-settings]").ConfigureAwait(false);
+                    var using_ = await Q(Text($"{Pane}[data-board-default-token]"), v => v.Length > 0).ConfigureAwait(false);
+                    var ownChip = await Q($"document.querySelector('{Pane}[data-board-my-token-state]')?.dataset.boardMyTokenState ?? ''", v => v.Length > 0, 20).ConfigureAwait(false);
+                    check(using_.StartsWith("Using your default token from Settings › Boards", StringComparison.Ordinal) && ownChip == "not set", $"the group's token card says it uses the default token and shows no token of its own ('{using_}')");
+                    await Click($"{Pane}[data-action=settings-back]").ConfigureAwait(false);
+                    await Click("#rail-settings").ConfigureAwait(false);
+                    await Click("[data-action=remove-default-token]").ConfigureAwait(false);
+                    var removedDefault = await Until(() => !boards.HasDefaultToken && !boards.HasToken(Key));
+                    check(removedDefault, "Remove forgets the default token, and the group is without a token again");
+                    await Type("[data-field=boards-address]", "", "change").ConfigureAwait(false);
+                    await Until(() => groups.Defaults.BoardUrl.Length == 0);
+                    await Click("#settings-close").ConfigureAwait(false);
                 }
                 finally
                 {

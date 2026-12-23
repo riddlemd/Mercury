@@ -60,6 +60,15 @@ public sealed record CollabDefaults
     public static int ParseLoopAfter(string? text, int current) =>
         int.TryParse(text?.Trim(), out var n) ? Math.Clamp(n, ChatterWatch.MinLoopAfter, ChatterWatch.MaxLoopAfter) : current;
 
+    /// <summary>Settings › Boards: the board address a new group's Board starts with (blank: none). The token is not here, it stays on this computer.</summary>
+    public string BoardUrl { get; init; } = "";
+
+    /// <summary>The project id a new group's board starts with (blank: every project).</summary>
+    public string BoardProject { get; init; } = "";
+
+    /// <summary>Minutes between board checks a new group's board starts with.</summary>
+    public int BoardEvery { get; init; } = Board.BoardConfig.DefaultEvery;
+
     public string Template => string.IsNullOrWhiteSpace(RulesTemplate) ? GroupTemplates.DefaultRules : RulesTemplate;
 
     public bool LeaderIfFirst => Leader == LeaderPolicy.FirstMember;

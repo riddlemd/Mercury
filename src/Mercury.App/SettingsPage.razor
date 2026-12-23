@@ -166,6 +166,7 @@
                 <option value="@PeerBindMode.AllNetworks" selected="@(layout.Collab.PeerBind == PeerBindMode.AllNetworks)">All networks (0.0.0.0)</option>
               </select>,
             "collab-peer-restart" => Toggle(row.Key, layout.Collab.RestartAuto, on => SaveCollab(row.Key, c => c with { RestartAuto = on })),
+            "boards-address" or "boards-project" or "boards-every" or "boards-token" => @<BoardDefaultRow Key="@row.Key" />,
             "panel-order" => @<button class="btn" data-action="reset-order" disabled="@(layout.Orders.IsEmpty)" @onclick='() => SaveApp("panel-order", l => l with { Orders = l.Orders.Clear() })'>Reset</button>,
             "footer-reset" => @<button class="btn" data-action="reset-footer" disabled="@(layout.Footer is null)" @onclick='() => SaveApp("footer-reset", l => l with { Footer = null })'>Reset</button>,
             "theme-mode" => @<span class="setting-value">Follows macOS</span>,

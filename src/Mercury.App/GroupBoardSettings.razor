@@ -14,7 +14,7 @@
     <div class="setting-row"><div class="setting-main">
       <div class="setting-text"><span class="setting-label">Board</span><span class="setting-note">None turns the board off (members' watches stay until you remove them below).</span></div>
       <div class="setting-control">
-        <select data-field="board-kind" aria-label="Board" @onchange="e => { _kind = BoardConfig.ParseKind(e.Value?.ToString()); _msg = null; _modeChanges = null; }">
+        <select data-field="board-kind" aria-label="Board" @onchange="e => PickKind(BoardConfig.ParseKind(e.Value?.ToString()))">
           <option value="none" selected="@(_kind == BoardKind.None)">None</option>
           <option value="vikunja" selected="@(_kind == BoardKind.Vikunja)">Vikunja</option>
         </select>
@@ -72,14 +72,15 @@
         <div class="setting-text">
           <span class="setting-label">Token</span>
           <span class="setting-note">Create it in Vikunja under Settings › API tokens, for your own account: read access to the project's tasks and your user.</span>
+          @if (!Tab.HasOwnToken(State.Key) && Tab.UsesDefaultToken(State.Key)) { <span class="setting-note board-account" data-board-default-token>Using your default token from Settings › Boards. A token set here replaces it for this group.</span> }
           @if (_myMsg is { } myMsg) { <span class="setting-note board-account @(_myFailed ? "warn" : "")" role="status" data-board-my-msg>@myMsg</span> }
         </div>
         <div class="setting-control board-member-controls">
           <input class="setting-text-input" type="password" autocomplete="off" data-field="board-my-token" aria-label="Your Vikunja token"
-                 placeholder="@(Tab.HasToken(State.Key) ? "Paste to replace" : "Paste your token")" value="@_myToken" @oninput="e => SetMyToken(e.Value?.ToString())" />
-          <span class="board-token-chip @(Tab.HasToken(State.Key) ? "set" : "")" data-board-my-token-state="@(Tab.HasToken(State.Key) ? "set" : "not set")">@(Tab.HasToken(State.Key) ? "set" : "not set")</span>
+                 placeholder="@(Tab.HasOwnToken(State.Key) ? "Paste to replace" : "Paste your token")" value="@_myToken" @oninput="e => SetMyToken(e.Value?.ToString())" />
+          <span class="board-token-chip @(Tab.HasOwnToken(State.Key) ? "set" : "")" data-board-my-token-state="@(Tab.HasOwnToken(State.Key) ? "set" : "not set")">@(Tab.HasOwnToken(State.Key) ? "set" : "not set")</span>
           <button class="btn primary" type="button" data-action="save-my-token" disabled="@(_myBusy || _myToken.Trim().Length == 0)" @onclick="SaveMyTokenAsync">Check and save</button>
-          @if (Tab.HasToken(State.Key)) { <button class="btn" type="button" data-action="remove-my-token" disabled="@_myBusy" @onclick="RemoveMyToken">Remove</button> }
+          @if (Tab.HasOwnToken(State.Key)) { <button class="btn" type="button" data-action="remove-my-token" disabled="@_myBusy" @onclick="RemoveMyToken">Remove</button> }
         </div>
       </div></div>
     </div>
@@ -204,6 +205,18 @@
     private bool _myFailed, _myBusy;
 
     private void SetMyToken(string? value) => _myToken = value ?? "";
+
+    // Vikunja picked where there was none and the form is empty: it starts from the person's defaults (Settings › Boards).
+    private void PickKind(BoardKind kind)
+    {
+        var from = _kind;
+        _kind = kind;
+        _msg = null;
+        _modeChanges = null;
+        if (from != BoardKind.None || kind != BoardKind.Vikunja) return;
+        var fields = BoardDefaults.Prefill(_url, _project, _every, Groups.Defaults);
+        (_url, _project, _every) = (fields.Url, fields.Project, fields.Every);
+    }
 
     // The person's token: checked with the board, then kept on this computer. It leaves the page as soon as it is sent.
     private async Task SaveMyTokenAsync()

@@ -82,6 +82,17 @@ public static class SettingsCatalog
                 new("collab-peer-restart", "Restart gateways automatically", "Off asks in Link machines' confirm, with a box to leave the restart out. On restarts a gateway when linking needs it. Running work on that machine is interrupted.", Keywords: "collaboration group peer link restart gateway"),
             ]),
         ]),
+        new("boards", "Boards", "layers", SettingsScope.App,
+            "Your defaults for group task boards. New group boards start from these, and your token is used for boards at the default address. Kept on this Mac: the token never leaves this computer.",
+        [
+            new("boards-vikunja", "Vikunja defaults", "layers",
+            [
+                new("boards-address", "Address", "The default board web address, e.g. https://tasks.example.com. Empty means no default.", Keywords: "vikunja board url server kanban tasks"),
+                new("boards-project", "Project", "The default project id (the number in its address on the board). Empty watches every project.", Keywords: "vikunja board kanban id"),
+                new("boards-every", "Check every", "Minutes between board checks for a new group's board, from 1 to 1440.", Keywords: "vikunja board kanban interval minutes schedule"),
+                new("boards-token", "Your Vikunja token", "Create it in Vikunja under Settings › API tokens, for your own account (read access to tasks and your user). Used for any group's board at the default address that has no token of its own. Checked with the board before it is kept; never sent anywhere else.", Keywords: "vikunja board kanban api access token secret password account", Below: true),
+            ]),
+        ]),
         new("appearance", "Appearance", "palette", SettingsScope.App,
             "How Mercury looks. Kept on this Mac.",
         [

@@ -18,23 +18,42 @@ public sealed class BoardTokenStore(string? path)
 
     public static string FileIn(string dataFolder) => Path.Combine(dataFolder, "board-tokens.json");
 
+    /// <summary>A group's own token; the reserved default key reads nothing here (<see cref="GetDefault"/>).</summary>
     public string? Get(string groupKey)
     {
+        if (IsReserved(groupKey)) return null;
         lock (_gate) return Load().GetValueOrDefault(groupKey.Trim());
     }
 
     /// <summary>Saves the token (trimmed), or forgets it when blank. A write that fails throws and leaves the old file.</summary>
     public void Set(string groupKey, string? token)
     {
+        if (IsReserved(groupKey)) throw new ArgumentException("That key is reserved for the default token.", nameof(groupKey));
+        Write(groupKey, token);
+    }
+
+    /// <summary>The person's default token (Settings › Boards), kept under <see cref="BoardDefaults.TokenKey"/>.</summary>
+    public string? GetDefault()
+    {
+        lock (_gate) return Load().GetValueOrDefault(BoardDefaults.TokenKey);
+    }
+
+    /// <summary>Saves the default token, or forgets it when blank.</summary>
+    public void SetDefault(string? token) => Write(BoardDefaults.TokenKey, token);
+
+    private static bool IsReserved(string groupKey) => string.Equals(groupKey.Trim(), BoardDefaults.TokenKey, StringComparison.OrdinalIgnoreCase);
+
+    private void Write(string key, string? token)
+    {
         lock (_gate)
         {
             var tokens = Load();
             var clean = token?.Trim() ?? "";
-            if (clean.Length == 0) tokens.Remove(groupKey.Trim());
-            else tokens[groupKey.Trim()] = clean;
+            if (clean.Length == 0) tokens.Remove(key.Trim());
+            else tokens[key.Trim()] = clean;
             Save(tokens);
         }
-        Changed?.Invoke(groupKey);
+        Changed?.Invoke(key);
     }
 
     private Dictionary<string, string> Load()
