@@ -125,7 +125,7 @@
     private int _shown = PageSize;
     private LibraryItem? _viewing;
     private bool _reading;
-    private bool _dirty;
+    private bool _dirty, _disposed;
     private IReadOnlyList<LibraryMachineState> _machines = [];
     private LibraryView _view = LibraryView.Of([], "", null);
     private IReadOnlyList<LibraryItem> _rows = [];
@@ -152,7 +152,8 @@
     {
         if (_dirty) return;
         _dirty = true;
-        _ = Task.Delay(120).ContinueWith(_ => InvokeAsync(() => { _dirty = false; Update(); StateHasChanged(); }), TaskScheduler.Default);
+        // The page may close during the wait; a repaint then would touch a disposed component.
+        _ = Task.Delay(120).ContinueWith(_ => InvokeAsync(() => { _dirty = false; if (_disposed) return; Update(); StateHasChanged(); }), TaskScheduler.Default);
     }
 
     private void SetAgent(ChangeEventArgs e) => Narrow(() => _agent = e.Value?.ToString() ?? "");
@@ -266,6 +267,7 @@
 
     public void Dispose()
     {
+        _disposed = true;
         Library.Changed -= OnChanged;
         Pool.Changed -= OnChanged;
         Library.PageClosed();
