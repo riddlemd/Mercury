@@ -1,3 +1,4 @@
+using System.Globalization;
 using Mercury.Core.Gateway;
 
 namespace Mercury.Core.Updates;
@@ -424,8 +425,12 @@ public sealed class MachineUpdate(string id, string label, Func<HermesUpdateClie
         string? actionId;
         lock (_gate) actionId = _actionId;
         if (receipt.ActionId is not null) return actionId is not null && receipt.ActionId == actionId;
-        return DateTimeOffset.TryParse(receipt.StartedAt, out var at) && at >= _startedAt - TimeSpan.FromMinutes(2);
+        return StartedAtOrAfter(receipt.StartedAt, _startedAt - TimeSpan.FromMinutes(2));
     }
+
+    // Invariant culture and UTC for a time with no offset: the machine's receipt does not follow this PC's locale or zone.
+    internal static bool StartedAtOrAfter(string? startedAt, DateTimeOffset floor) =>
+        DateTimeOffset.TryParse(startedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at) && at >= floor;
 
     /// <summary>Steps a finished, committed run still owes (follow-ups, the user's own action): only this action's receipt counts.</summary>
     internal static string? Owed(UpdateReceipt? receipt, string? actionId)
