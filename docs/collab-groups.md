@@ -136,8 +136,8 @@ agent of that profile shows *no agent … on …*.
   member-to-member exchange arrived since the group was last shown. Absent while no machine can hold the store and the store
   has no group. The panel's search matches group and member names.
 * **The group's tab** (one tab per group, a page, not a chat): header (name, goal, repo), a member strip (name, machine,
-  tags as pills, status, **Open Bot Chat**), the **Board** (the file's body; **Edit file** opens it in the default app, and
-  Mercury re-reads it when the file changes), the **Conversation**, and a composer.
+  tags as pills, status, **Open Bot Chat**), the **Board** (the file's body, shown read-only: a long board is clamped with
+  **Show all** / **Show less**; Mercury reads the store every two minutes and soon after a machine connects), the **Conversation**, and a composer.
 * **Conversation**: **threads**, oldest first, merged from each member's Bot Chat (details in § Threads below). Every message
   you send from the group (to one member or to all) is a thread root, and the bot-to-bot messages and answers that followed
   from it sit under it, so the cause is always right above the effect. Exchanges between members that none of your sends

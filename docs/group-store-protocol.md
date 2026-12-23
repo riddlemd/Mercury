@@ -16,7 +16,7 @@ the gateway host itself (a profile whose terminal backend is an SSH workspace wo
 | Read | `GET /api/fs/read-text?path=` | | `{text, byteSize, truncated, …}`; reads at most 512 KiB (`_FS_TEXT_PREVIEW_MAX_BYTES`): a `truncated` answer is refused, never written back; 404 when missing |
 | Write | `POST /api/fs/write-text` | `{path, content}` | `{ok, path, byteSize}`. Temp file + `os.replace` (`atomic_write_text`); the parent folder must exist (`400 Parent directory does not exist`); max 8 MiB (`413`) |
 | Make folder | `POST /api/files/mkdir` | `{path}` | `mkdir(parents=True, exist_ok=True)`: not atomic, not a lock |
-| Delete | `DELETE /api/files` | `{path, recursive}` | not used by the store today (kept on `IMachineFiles` for clean-up tools) |
+| Delete | `DELETE /api/files` | `{path, recursive}` | non-recursive; used by the member-rules clean-up (`MemberRulesSync`), which removes the rules and details files of members no longer in the group. The store never deletes a group's own files |
 | List | `GET /api/fs/list?path=` | | `{entries:[{name, path, isDirectory}]}`; a missing folder is `{entries:[], error:"ENOENT"}` (not a 404) |
 
 Paths are the machine's own: `C:\Users\…\AppData\Local\hermes\mercury\groups\<id>\group.md` on Windows,

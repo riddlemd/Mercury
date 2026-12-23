@@ -50,10 +50,10 @@ public sealed record StoreGroup(string Id, string Key, string Text, GroupFile? G
     public IReadOnlyList<string> Rivals { get; init; } = [];
 }
 
-/// <summary>A refused write: who changed the home since this Mercury read it, and when.</summary>
 /// <summary>A new group's outcome: its key and home machine, or why it wasn't made.</summary>
 public sealed record NewStoreGroup(string? Key, string? Home, string? Error);
 
+/// <summary>A refused write: who changed the home since this Mercury read it, and when.</summary>
 public sealed record StoreConflict(string By, DateTimeOffset? At, string Message);
 
 /// <summary>A write's outcome: null refusal = written.</summary>
