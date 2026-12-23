@@ -94,7 +94,9 @@
     private GroupState? _menu;
     private double _menuX, _menuY;
     private bool _newGroup;
-    private (string Text, bool Failed)? _notice;
+    // A newer notice's timer is the only one that clears it.
+    private readonly NoticeSlot<(string Text, bool Failed)> _slot = new();
+    private (string Text, bool Failed)? _notice => _slot.Current;
 
     // The section shows when there is a group to list, or a machine can hold the store (so a first group can be made with the +).
     private bool Visible => Shown.Count > 0 || (Filter.Length == 0 && Groups.Shared.NewGroupHome is not null);
@@ -106,11 +108,10 @@
 
     private async Task Notice((string Text, bool Failed) notice)
     {
-        _notice = notice;
+        var ticket = _slot.Show(notice);
         StateHasChanged();
         await Task.Delay(3500);
-        _notice = null;
-        StateHasChanged();
+        if (_slot.Expire(ticket)) StateHasChanged();
     }
 
     private bool Matches(GroupState g) => Filter.Length == 0

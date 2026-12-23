@@ -61,8 +61,9 @@
     private SessionRow? _menuRow;
     private Guid? _menuTab;
     private double _menuX, _menuY;
-    private (string Text, bool Failed)? _notice;
-    private CancellationTokenSource? _noticeTimer;
+    // A newer notice's timer is the only one that clears it.
+    private readonly NoticeSlot<(string Text, bool Failed)> _slot = new();
+    private (string Text, bool Failed)? _notice => _slot.Current;
 
     // A tab's menu is its chat's actions plus the tab verbs. A new chat not yet sent has no chat to act on,
     // so it gets no menu, as in the reference client.
@@ -79,14 +80,10 @@
 
     private async Task Notice((string Text, bool Failed) notice)
     {
-        _noticeTimer?.Cancel();
-        var timer = _noticeTimer = new CancellationTokenSource();
-        _notice = notice;
+        var ticket = _slot.Show(notice);
         await InvokeAsync(StateHasChanged);
-        try { await Task.Delay(notice.Failed ? 6000 : 2500, timer.Token); }
-        catch (TaskCanceledException) { return; }
-        _notice = null;
-        await InvokeAsync(StateHasChanged);
+        await Task.Delay(notice.Failed ? 6000 : 2500);
+        if (_slot.Expire(ticket)) await InvokeAsync(StateHasChanged);
     }
 
     protected override void OnInitialized()

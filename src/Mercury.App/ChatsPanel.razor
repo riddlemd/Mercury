@@ -286,8 +286,9 @@
 
     private SessionRow? _menuRow;
     private double _menuX, _menuY;
-    private (string Text, bool Failed)? _notice;
-    private CancellationTokenSource? _noticeTimer;
+    // A newer notice's timer is the only one that clears it.
+    private readonly NoticeSlot<(string Text, bool Failed)> _slot = new();
+    private (string Text, bool Failed)? _notice => _slot.Current;
 
     private void ShowActions((SessionRow Row, double X, double Y) at)
     {
@@ -326,14 +327,10 @@
 
     private async Task Notice((string Text, bool Failed) notice)
     {
-        _noticeTimer?.Cancel();
-        var timer = _noticeTimer = new CancellationTokenSource();
-        _notice = notice;
+        var ticket = _slot.Show(notice);
         await InvokeAsync(StateHasChanged);
-        try { await Task.Delay(notice.Failed ? 6000 : 2500, timer.Token); }
-        catch (TaskCanceledException) { return; }
-        _notice = null;
-        await InvokeAsync(StateHasChanged);
+        await Task.Delay(notice.Failed ? 6000 : 2500);
+        if (_slot.Expire(ticket)) await InvokeAsync(StateHasChanged);
     }
 
     private void OnTabsChanged()
