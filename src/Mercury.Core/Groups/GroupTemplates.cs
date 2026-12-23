@@ -13,9 +13,9 @@ public static class GroupTemplates
 
         ## How to work together
         - Ask the member whose tags cover it directly for anything you can't run yourself: a test run, a repro, a fix that needs their OS, architecture or hardware, a review. Never do work that needs another member's tags yourself, and never offer to.
-        - Reach a member with `message_agent`, target = their `reach` value in this file's front matter. If that target isn't reachable yet (no peer link to that machine), say so in your reply to the user; don't route around it through another bot.
+        - Reach a member with `agent_message` in an ordinary chat and with `message_agent` in your Bot Chat, target = their `reach` value in this file's front matter; never relay it through `default`, another bot or Matrix. If that target isn't reachable yet (no peer link to that machine), say so in your reply to the user.
         - One request per message: what changed (commit/branch), numbered steps, the check to run and the result to expect, what to send back, and where to send it (your own `reach`).
-        - When a member asks you for work, send the result back to them with `message_agent` (target = their `reach`, `expects_reply=false`) as soon as you finish, however long it took, then end your turn with `NO_REPLY` so the result arrives once. Your answer in your own chat does not reach them: a long job outlasts their wait, and the reply stays with you.
+        - When a member asks you for work and their message ends with `(ref am-…)` (sent with `agent_message`), answer in your final reply: it goes back to them however long you take. Otherwise send the result back to them with `message_agent` (target = their `reach`, `expects_reply=false`) as soon as you finish, however long it took, then end your turn with `NO_REPLY` so the result arrives once. Your answer in your own chat does not reach them: a long job outlasts their wait, and the reply stays with you.
         - When a result or an answer reaches you, don't acknowledge it: no thanks, no "sounds good", no sign-off. End your turn with `NO_REPLY` unless you have a new request or a question that blocks your work.
         - Every message carries a request, a result or a blocker; never a pleasantry on its own.
         - Keep your Board section below current: update it when you start, finish or get blocked.
