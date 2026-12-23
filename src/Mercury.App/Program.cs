@@ -116,8 +116,20 @@ app.Ready += (_, _) =>
         window.WebContents.ConsoleMessage += (_, e) => { if (e.Level >= ConsoleMessageLevel.Warning) Console.WriteLine($"console {e.Level}: {e.Message} ({e.SourceId}:{e.LineNumber})"); };
         _ = Task.Run(async () =>
         {
-            Environment.ExitCode = await Capture.RunAsync(window, capturePath, options.CaptureScript, provider).ConfigureAwait(false);
-            app.Quit();
+            // The app quits however the capture ends; a throw otherwise leaves the headless window running forever.
+            try
+            {
+                Environment.ExitCode = await Capture.RunAsync(window, capturePath, options.CaptureScript, provider).ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine($"capture failed: {e}");
+                Environment.ExitCode = 1;
+            }
+            finally
+            {
+                app.Quit();
+            }
         });
         return;
     }
