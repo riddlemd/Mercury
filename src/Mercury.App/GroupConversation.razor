@@ -1,3 +1,4 @@
+@implements IDisposable
 @using Mercury.Core.Groups
 @inject GroupsService Groups
 @* The group's conversation as threads: each send the person made from the group (to one member or to all) is a root, with the
@@ -41,5 +42,17 @@
         _threads = GroupThreads.Build(Items, busy);
     }
 
-    protected override bool ShouldRender() => _changed;
+    // The cards' relative times ("5m") only move when they redraw, so a tick each minute redraws them.
+    private Timer? _clock;
+    private bool _tick;
+
+    protected override void OnInitialized() =>
+        _clock = new Timer(_ => InvokeAsync(() => { _tick = true; StateHasChanged(); }), null,
+            TimeSpan.FromSeconds(60 - DateTimeOffset.Now.Second), TimeSpan.FromMinutes(1));
+
+    protected override bool ShouldRender() => _changed || _tick;
+
+    protected override void OnAfterRender(bool firstRender) => _tick = false;
+
+    public void Dispose() => _clock?.Dispose();
 }
