@@ -148,6 +148,8 @@
     {
         _hostId = id;
         _error = null;
+        // The clone source names an agent on the old machine; the new machine's default replaces it.
+        (_clone, _cloneTouched) = ("", false);
         _suggested = [];
         _ = LoadAsync();
     }
