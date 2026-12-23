@@ -31,6 +31,7 @@ public sealed class MercuryPluginService : IDisposable
         foreach (var host in pool.Hosts)
         {
             var plugin = new MachinePlugin(host.Id, host.Label, () => MachineFor(host), connected: () => host.Service?.State == GatewayState.Connected);
+            plugin.Note += line => PeerLog.Write(host.Label, "mercury-plugin " + line);
             plugin.Changed += () => OnPluginChanged(plugin);
             _plugins[host.Id] = plugin;
             // A remote's chat changes already reach pool.Changed; only this device's don't.

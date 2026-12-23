@@ -80,8 +80,9 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
 
     public PluginState State { get; private set; }
 
-    /// <summary>How long one try of the check may take before it counts as slow (a dropped request otherwise left it Checking).</summary>
-    public TimeSpan CheckTimeout { get; set; } = TimeSpan.FromSeconds(45);
+    /// <summary>How long one try of the check may take before it counts as slow (a dropped request otherwise left it Checking).
+    /// Generous: Hermes answers each agent's plugin list from a full catalogue scan, which takes many seconds on a slow machine.</summary>
+    public TimeSpan CheckTimeout { get; set; } = TimeSpan.FromSeconds(90);
 
     /// <summary>How many tries a slow machine gets before the check fails.</summary>
     public int SlowTries { get; set; } = 3;
@@ -95,7 +96,10 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
     /// <summary>Which try a slow check is on (2 = the first retry).</summary>
     public int Try { get; private set; }
 
-    private const int ParallelReads = 3;
+    private const int ParallelFileReads = 3;
+
+    /// <summary>A line for the peer log about how a check try went (which try, how many agents it read, how long it took).</summary>
+    public event Action<string>? Note;
 
     public PluginPhase Phase { get; private set; }
 
@@ -170,14 +174,18 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
             return;
         }
         Set(() => (State, Slow, Try) = (PluginState.Checking, false, 1));
+        // What this check already learned: a try that runs out of time keeps it, so the next try asks only the rest.
+        var known = new Dictionary<string, PluginCopy>(StringComparer.Ordinal);
         for (var attempt = 1; ; attempt++)
         {
+            var started = DateTimeOffset.UtcNow;
             // A dropped request can hang or arrive as a "cancelled" error; only the caller's own cancel may leave the check unfinished.
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
             deadline.CancelAfter(CheckTimeout);
             try
             {
-                var copies = await ReadCopiesAsync(m, deadline.Token).ConfigureAwait(false);
+                var copies = await ReadCopiesAsync(m, known, deadline.Token).ConfigureAwait(false);
+                Note?.Invoke($"check try {attempt} done: {copies.Count} agents in {(DateTimeOffset.UtcNow - started).TotalSeconds:0.0} s");
                 lock (_lock) _copies = copies;
                 var gaps = copies.Select(c => c.GapFor(_bundled)).ToList();
                 var state = copies.Count == 0 ? PluginState.Failed
@@ -190,6 +198,7 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
             }
             catch (Exception e) when (!ct.IsCancellationRequested && IsSlow(e, deadline))
             {
+                Note?.Invoke($"check try {attempt} slow: {known.Count} agents read in {(DateTimeOffset.UtcNow - started).TotalSeconds:0.0} s");
                 if (attempt >= SlowTries)
                 {
                     var waited = CheckTimeout.TotalSeconds * SlowTries;
@@ -215,23 +224,34 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
         e is OperationCanceledException or TimeoutException || deadline.IsCancellationRequested
         || e is Gateway.GatewayRpcException { Reason: "request_timeout" };
 
-    // Each profile's version and switch is a round trip; a few side by side keeps a slow machine's check short.
-    private static async Task<List<PluginCopy>> ReadCopiesAsync(IPluginMachine m, CancellationToken ct)
+    // Versions are cheap file reads, read a few side by side. Whether the plugin is on comes from Hermes's plugin list, which scans
+    // the whole plugin catalogue per call: asked one agent at a time, since parallel scans slow a slow machine past every deadline.
+    private static async Task<List<PluginCopy>> ReadCopiesAsync(IPluginMachine m, Dictionary<string, PluginCopy> known, CancellationToken ct)
     {
         var profiles = await m.ProfilesAsync(ct).ConfigureAwait(false);
-        using var gate = new SemaphoreSlim(ParallelReads);
-        var reads = profiles.Select(async p =>
+        using var gate = new SemaphoreSlim(ParallelFileReads);
+        var versions = await Task.WhenAll(profiles.Select(async p =>
         {
+            if (known.TryGetValue(KnownKey(p), out var done)) return done.Version;
             await gate.WaitAsync(ct).ConfigureAwait(false);
-            try
-            {
-                var version = PluginManifest.Version(await m.Files.ReadTextAsync(PluginPaths.File(p.Home, "plugin.yaml"), ct).ConfigureAwait(false));
-                return new PluginCopy(p.Name, p.Home, version, version is not null && await m.IsOnAsync(p.Name, ct).ConfigureAwait(false));
-            }
+            try { return PluginManifest.Version(await m.Files.ReadTextAsync(PluginPaths.File(p.Home, "plugin.yaml"), ct).ConfigureAwait(false)); }
             finally { gate.Release(); }
-        });
-        return [.. await Task.WhenAll(reads).ConfigureAwait(false)];
+        })).ConfigureAwait(false);
+        var copies = new List<PluginCopy>(profiles.Count);
+        for (var i = 0; i < profiles.Count; i++)
+        {
+            var p = profiles[i];
+            if (!known.TryGetValue(KnownKey(p), out var copy))
+            {
+                copy = new PluginCopy(p.Name, p.Home, versions[i], versions[i] is not null && await m.IsOnAsync(p.Name, ct).ConfigureAwait(false));
+                known[KnownKey(p)] = copy;
+            }
+            copies.Add(copy);
+        }
+        return copies;
     }
+
+    private static string KnownKey(PluginProfile p) => p.Name + "\n" + p.Home;
 
     private bool Busy => Phase is PluginPhase.Installing or PluginPhase.Restarting;
 

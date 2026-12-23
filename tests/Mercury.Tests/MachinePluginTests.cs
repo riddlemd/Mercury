@@ -1032,7 +1032,7 @@ public class MachinePluginTests
     }
 
     [Fact]
-    public async Task Given_several_agents_When_checked_Then_their_plugin_switches_are_read_side_by_side_but_at_most_three_at_once()
+    public async Task Given_several_agents_When_checked_Then_their_plugin_switches_are_asked_one_at_a_time()
     {
         // Given
         var machine = new FakeMachine();
@@ -1044,7 +1044,7 @@ public class MachinePluginTests
         {
             var n = Interlocked.Increment(ref now);
             lock (machine) peak = Math.Max(peak, n);
-            await Task.Delay(30, ct);
+            await Task.Delay(10, ct);
             Interlocked.Decrement(ref now);
         };
         var plugin = Plugin(machine);
@@ -1053,7 +1053,66 @@ public class MachinePluginTests
         await plugin.CheckAsync().WaitAsync(TimeSpan.FromSeconds(5));
 
         // Then
+        Assert.Equal((PluginState.Current, 1), (plugin.State, peak));
+    }
+
+    [Fact]
+    public async Task Given_a_try_that_ran_out_of_time_partway_When_it_tries_again_Then_agents_already_answered_are_not_asked_again()
+    {
+        // Given
+        var machine = new FakeMachine();
+        machine.Profiles.Clear();
+        for (var i = 0; i < 4; i++) { machine.Profiles.Add(new($"p{i}", $"/u/p{i}")); machine.Install($"/u/p{i}", "0.2.0"); }
+        var asked = new List<string>();
+        var hung = false;
+        machine.OnHook = async (profile, ct) =>
+        {
+            lock (asked) asked.Add(profile);
+            if (profile == "p2" && !hung) { hung = true; await Task.Delay(Timeout.Infinite, ct); }
+        };
+        var plugin = Plugin(machine);
+        plugin.CheckTimeout = TimeSpan.FromMilliseconds(200);
+        plugin.SlowRetryDelay = TimeSpan.Zero;
+
+        // When
+        await plugin.CheckAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Then
         Assert.Equal(PluginState.Current, plugin.State);
-        Assert.InRange(peak, 2, 3);
+        Assert.Equal(["p0", "p1", "p2", "p2", "p3"], asked);
+    }
+
+    [Fact]
+    public async Task Given_a_new_check_When_it_starts_Then_answers_from_the_last_check_are_not_reused()
+    {
+        // Given
+        var machine = new FakeMachine();
+        machine.Install("/u/.hermes", "0.2.0");
+        machine.Install("/u/.hermes/profiles/scribe", "0.2.0");
+        var plugin = Plugin(machine);
+        await plugin.CheckAsync();
+        machine.Off.Add("scribe");
+
+        // When
+        await plugin.CheckAsync();
+
+        // Then
+        Assert.Equal(PluginState.TurnedOff, plugin.State);
+    }
+
+    [Fact]
+    public async Task Given_a_slow_try_When_it_ends_Then_the_check_reports_how_far_it_got()
+    {
+        // Given
+        var (_, plugin, _) = SlowFor(1);
+        var notes = new List<string>();
+        plugin.Note += notes.Add;
+
+        // When
+        await plugin.CheckAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Then
+        Assert.Contains(notes, n => n.StartsWith("check try 1 slow", StringComparison.Ordinal));
+        Assert.Contains(notes, n => n.StartsWith("check try 2 done", StringComparison.Ordinal));
     }
 }

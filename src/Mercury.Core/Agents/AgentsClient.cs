@@ -353,7 +353,7 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
         AgentParse.ChatApps((await http.GetAsync($"/api/messaging/platforms?{Q(profile)}", Home(profile), ct: ct).ConfigureAwait(false)).Body);
 
     public async Task<IReadOnlyList<PluginRow>> PluginsAsync(string profile, CancellationToken ct = default) =>
-        AgentParse.Plugins(await rpc.RequestAsync("plugins.manage", new JsonObject { ["action"] = "list", ["profile"] = profile }, TimeSpan.FromSeconds(30), ct).ConfigureAwait(false));
+        AgentParse.Plugins(await rpc.RequestAsync("plugins.manage", new JsonObject { ["action"] = "list", ["profile"] = profile }, TimeSpan.FromSeconds(75), ct).ConfigureAwait(false));
 
     /// <summary>Turns a plugin on or off; true when the agent's gateway must restart for it to take effect.</summary>
     public async Task<bool> SetPluginAsync(string profile, string key, bool enabled, CancellationToken ct = default)
