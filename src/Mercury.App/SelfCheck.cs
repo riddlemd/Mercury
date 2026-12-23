@@ -15,7 +15,7 @@ internal static class SelfCheck
     private const string LocalCards = "'.device-group:has(> .device-header[data-device=local]) .profile-card'";
 
     public static async Task<int> RunAsync(BrowserWindow window, GatewayService gateway, TabStore tabs, ShellLayoutStore layout, ChatHub hub, bool expectGateway, bool liveTurn = false, bool liveApproval = false, ChatWindows? windows = null,
-        GatewayPool? pool = null, Mercury.Core.Preview.PreviewPaneState? preview = null, GroupsService? groups = null, MercuryPluginService? plugins = null, BoardTabService? boards = null)
+        GatewayPool? pool = null, Mercury.Core.Preview.PreviewPaneState? preview = null, GroupsService? groups = null, MercuryPluginService? plugins = null, BoardTabService? boards = null, CollabRequestService? requests = null)
     {
         var page = window.WebContents;
         var failures = 0;
@@ -1261,6 +1261,10 @@ internal static class SelfCheck
         // The group store, on in-memory machines only (never a real machine's files).
         if (groups is not null)
             await SelfCheckStore.RunAsync(window, groups, tabs, layout, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+
+        // The confirm card for an agent's collab_groups request, on in-memory data only.
+        if (groups is not null && requests is not null)
+            await SelfCheckRequests.RunAsync(window, groups, requests, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
 
         Console.WriteLine(failures == 0 ? "SELF-CHECK PASS" : $"SELF-CHECK FAIL ({failures})");
         return failures == 0 ? 0 : 1;
