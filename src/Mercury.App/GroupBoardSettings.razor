@@ -227,7 +227,7 @@
         (_myMsg, _myFailed) = ("Token removed. The Board tab asks for one again.", false);
     }
 
-    private IReadOnlyList<BoardTarget> Targets => GroupsService.BoardTargets(State);
+    private IReadOnlyList<BoardTarget> Targets => Groups.BoardTargets(State);
 
     private BoardMemberStatus? StatusOf(string key) => Groups.BoardStatuses(State.Key).FirstOrDefault(s => s.Target.Key == key);
 

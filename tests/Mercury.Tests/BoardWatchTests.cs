@@ -7,8 +7,8 @@ namespace Mercury.Tests;
 public class BoardWatchTests
 {
     private const string GroupId = "crew-abc123";
-    private static readonly string Script = BoardNames.ScriptFile(GroupId);
-    private static readonly string Job = BoardNames.JobName(GroupId);
+    private static readonly string Script = BoardNames.AgentScriptFile;
+    private static readonly string Job = BoardNames.AgentJobName;
     private static readonly string Token = BoardNames.TokenEnv(GroupId);
 
     private static BoardConfig Config(int every = 2, string adaUser = "ada-board") => new(BoardKind.Vikunja, "https://board.example", "12", every,
@@ -652,7 +652,7 @@ public class BoardWatchTests
         Assert.Equal("Ada (Studio) → bot-ada ✓", member.Line);
         Assert.Equal("bot-ada", member.Target.BoardUser);
         Assert.Empty(member.Warnings ?? []);
-        Assert.Contains("BOARD_USER = \"bot-ada\"", world.Studio.Files["/home/u/.hermes/profiles/ada/scripts/" + Script], StringComparison.Ordinal);
+        Assert.Contains("bot-ada", world.Studio.Files["/home/u/.hermes/profiles/ada/scripts/" + Script], StringComparison.Ordinal);
         Assert.Equal(["GET https://board.example/api/v1/user", "GET https://board.example/api/v1/projects/12"], probe.Calls);
     }
 

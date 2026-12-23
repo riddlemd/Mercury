@@ -35,18 +35,33 @@ public sealed partial class GroupsService
     public static BoardGroup BoardGroupOf(GroupState state) =>
         new(state.Entry.Group?.Id ?? state.Key, state.Entry.Group?.Name ?? state.Entry.Name, state.Entry.Group?.Board ?? BoardConfig.None);
 
-    /// <summary>One board target per member: its agent, machine, whether it can be reached and its board username.</summary>
-    public static IReadOnlyList<BoardTarget> BoardTargets(GroupState state)
+    /// <summary>One board target per member: its agent, machine, whether it can be reached and its board username, and every board the agent
+    /// has across its groups (the agent has one check for all of them).</summary>
+    public IReadOnlyList<BoardTarget> BoardTargets(GroupState state)
     {
         if (CheckBoardTargets is { } fake) return fake(state);
         var board = state.Entry.Group?.Board ?? BoardConfig.None;
+        var all = Groups;
         return
         [
             .. state.Members.Select(v => new BoardTarget(BoardNames.MemberKey(v.Member.Profile, v.Member.Machine), v.Member.Name, v.ProfileName ?? v.Member.Profile,
                 v.HostId ?? "", v.HostLabel ?? v.Member.Machine, v.Online && v.HostId is not null, board.UserFor(v.Member.Profile, v.Member.Machine))
             {
                 Away = v.Online ? null : v.StateText,
+                Boards = AgentBoards(all, v.HostId, v.ProfileName ?? v.Member.Profile),
             }),
+        ];
+    }
+
+    // Every group with a board that has this agent (the same profile on the same machine) as a member, each with the agent's account there.
+    private static IReadOnlyList<BoardScriptValues> AgentBoards(IReadOnlyList<GroupState> all, string? hostId, string profile)
+    {
+        if (hostId is null) return [];
+        return
+        [
+            .. all.Where(g => g.Entry.Group?.Board is { IsSet: true })
+                .SelectMany(g => g.Members.Where(m => m.HostId == hostId && string.Equals(m.ProfileName ?? m.Member.Profile, profile, StringComparison.OrdinalIgnoreCase))
+                    .Select(m => BoardScript.ValuesFor(BoardGroupOf(g), new BoardTarget("", "", profile, hostId, "", true, g.Entry.Group!.Board.UserFor(m.Member.Profile, m.Member.Machine))))),
         ];
     }
 

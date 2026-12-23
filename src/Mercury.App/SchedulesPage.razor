@@ -81,8 +81,9 @@
                   <li @key="key" class="schedule-row @(state == JobState.Failing ? "failing" : "")" data-job="@job.Id" data-state="@state">
                     <div class="schedule-main">
                       <span class="schedule-name">
-                        <strong>@job.Name</strong>
+                        <strong>@ScheduleWording.DisplayName(job)</strong>
                         @if (job.NoAgent) { <span class="schedule-tag" title="Runs a script, not a prompt">Script</span> }
+                        @if (ScheduleWording.Note(job) is { } note) { <span class="muted schedule-note">@note</span> }
                       </span>
                       <span class="muted schedule-when">@job.Schedule</span>
                     </div>

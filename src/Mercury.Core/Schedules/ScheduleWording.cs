@@ -44,6 +44,16 @@ public static class ScheduleWording
         job.LastRunAt is not { } last ? "never run"
         : $"{Relative(last, now)}{(job.LastStatus switch { "ok" => " · ok", "error" => " · failed", _ => "" })}";
 
+    /// <summary>What a job is called in the list: the agent's board check reads "Board check" (one per agent, for all its groups); an older
+    /// per-group check says so; any other job keeps its own name.</summary>
+    public static string DisplayName(RoutineRow job) =>
+        job.Name == Groups.Board.BoardNames.AgentJobName ? "Board check"
+        : job.NoAgent && job.Name.StartsWith("mercury-board-", StringComparison.Ordinal) && job.Name.Length > "mercury-board-".Length ? "Board check (older, one group)"
+        : job.Name;
+
+    /// <summary>A short note under a job's name, when it has one.</summary>
+    public static string? Note(RoutineRow job) => job.Name == Groups.Board.BoardNames.AgentJobName ? "Covers every group this agent is in" : null;
+
     /// <summary>A script job has no prompt to edit; it can still be paused, run and deleted.</summary>
     public static bool CanEdit(RoutineRow job) => !job.NoAgent;
 

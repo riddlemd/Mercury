@@ -1,23 +1,25 @@
 using System.Globalization;
 using System.Reflection;
 using System.Text;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
 namespace Mercury.Core.Groups.Board;
 
-/// <summary>What one member's check script has baked in: everything but secrets.</summary>
-public sealed record BoardScriptValues(string GroupId, string GroupName, BoardKind Kind, string Url, string? Project, string User);
+/// <summary>What one group's entry in an agent's check script has baked in: everything but secrets. <see cref="EveryMinutes"/> is not
+/// part of the script; the agent's job runs at the shortest of its groups'.</summary>
+public sealed record BoardScriptValues(string GroupId, string GroupName, BoardKind Kind, string Url, string? Project, string User, int EveryMinutes = BoardConfig.DefaultEvery);
 
 /// <summary>
-/// The board-neutral check script Mercury writes into each member's <c>&lt;profile home&gt;/scripts/</c>: a stdlib-only Python
-/// file (template <c>board_watch.py</c>, embedded) with the group's values baked in. Its first line is a version marker, and a
-/// script on a machine is current only when it is exactly the text Mercury would write now, so any change to the template or
-/// the values reads as Outdated. Contract: <c>docs/board-watch-protocol.md</c>.
+/// The board-neutral check script Mercury writes into each agent's <c>&lt;profile home&gt;/scripts/</c>: ONE stdlib-only Python file
+/// (template <c>board_watch.py</c>, embedded) per agent that covers every group the agent is in, with each group's values baked in
+/// as one JSON list. Its first line is a version marker, and a script on a machine is current only when it is exactly the text Mercury
+/// would write now, so any change to the template or the values reads as Outdated. Contract: <c>docs/board-watch-protocol.md</c>.
 /// </summary>
 public static partial class BoardScript
 {
-    /// <summary>The template's version (its <c>SCRIPT_VERSION</c> and first-line marker).</summary>
-    public const int Version = 3;
+    /// <summary>The template's version (its <c>SCRIPT_VERSION</c> and first-line marker). 4: one script per agent, all its groups.</summary>
+    public const int Version = 4;
 
     private static readonly Lazy<string> Template = new(() =>
     {
@@ -28,28 +30,40 @@ public static partial class BoardScript
     });
 
     public static BoardScriptValues ValuesFor(BoardGroup group, BoardTarget target) =>
-        new(group.Id, group.Name, group.Config.Kind, BoardConfig.CleanUrl(group.Config.Url), group.Config.Project, target.BoardUser ?? "");
+        new(group.Id, group.Name, group.Config.Kind, BoardConfig.CleanUrl(group.Config.Url), group.Config.Project, target.BoardUser ?? "", group.Config.EveryMinutes);
 
-    /// <summary>The script text for one member.</summary>
-    public static string Render(BoardScriptValues v)
+    /// <summary>The job's interval: the shortest among the groups (<see cref="BoardConfig.DefaultEvery"/> with none).</summary>
+    public static int EveryMinutes(IReadOnlyList<BoardScriptValues> boards) => boards.Count == 0 ? BoardConfig.DefaultEvery : boards.Min(b => b.EveryMinutes);
+
+    /// <summary>The script text for an agent's groups, in the groups' id order (so the same groups always read the same).</summary>
+    public static string Render(IReadOnlyList<BoardScriptValues> boards)
     {
+        var groups = new JsonArray([.. boards.OrderBy(b => b.GroupId, StringComparer.Ordinal).Select(v => (JsonNode)new JsonObject
+        {
+            ["id"] = v.GroupId,
+            ["name"] = v.GroupName,
+            ["kind"] = BoardConfig.KindKey(v.Kind),
+            ["url"] = BoardConfig.CleanUrl(v.Url),
+            ["project"] = v.Project?.Trim() ?? "",
+            ["user"] = v.User.Trim(),
+            ["token_env"] = BoardNames.TokenEnv(v.GroupId),
+            ["url_env"] = BoardNames.UrlEnv(v.GroupId),
+            ["user_env"] = BoardNames.UserEnv(v.GroupId),
+            ["legacy_job"] = BoardNames.LegacyJobName(v.GroupId),
+            ["legacy_script"] = BoardNames.LegacyScriptFile(v.GroupId),
+        })]);
         var values = new Dictionary<string, string>
         {
-            ["GROUP_ID"] = v.GroupId,
-            ["GROUP_NAME"] = v.GroupName,
-            ["BOARD_KIND"] = BoardConfig.KindKey(v.Kind),
-            ["BOARD_URL"] = BoardConfig.CleanUrl(v.Url),
-            ["BOARD_PROJECT"] = v.Project?.Trim() ?? "",
-            ["BOARD_USER"] = v.User.Trim(),
-            ["JOB_NAME"] = BoardNames.JobName(v.GroupId),
-            ["TOKEN_ENV"] = BoardNames.TokenEnv(v.GroupId),
-            ["URL_ENV"] = BoardNames.UrlEnv(v.GroupId),
-            ["USER_ENV"] = BoardNames.UserEnv(v.GroupId),
+            ["JOB_NAME"] = BoardNames.AgentJobName,
+            ["STATE_NAME"] = BoardNames.AgentStateName,
+            ["GROUPS"] = groups.ToJsonString(),
         };
         var text = Template.Value;
         foreach (var (name, value) in values) text = text.Replace($"\"__MERCURY_{name}__\"", PythonString(value), StringComparison.Ordinal);
         return text;
     }
+
+    public static string Render(BoardScriptValues single) => Render([single]);
 
     /// <summary>The version a script's first line declares, or null when it isn't a board script.</summary>
     public static int? VersionOf(string? text)
@@ -60,8 +74,10 @@ public static partial class BoardScript
     }
 
     /// <summary>Is <paramref name="text"/> exactly what Mercury would write now (line endings aside)?</summary>
-    public static bool IsCurrent(string? text, BoardScriptValues values) =>
-        text is not null && text.Replace("\r\n", "\n") == Render(values);
+    public static bool IsCurrent(string? text, IReadOnlyList<BoardScriptValues> boards) =>
+        text is not null && text.Replace("\r\n", "\n") == Render(boards);
+
+    public static bool IsCurrent(string? text, BoardScriptValues single) => IsCurrent(text, [single]);
 
     /// <summary>A double-quoted Python string literal that reads back as <paramref name="value"/>, ASCII only.</summary>
     internal static string PythonString(string value)

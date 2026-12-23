@@ -56,9 +56,12 @@ public sealed class BoardTabService
             ? new BoardClient(CheckHttp?.Invoke() ?? RealHttp.Value, board.Url, token, board.Project ?? "")
             : null;
 
+    /// <summary>The group's members as board targets (their agents and board accounts).</summary>
+    public IReadOnlyList<BoardTarget> TargetsOf(GroupState state) => _groups.BoardTargets(state);
+
     /// <summary>The group's members by their board account, for names on cards and the pickers.</summary>
     public BoardPeople PeopleFor(GroupState state) =>
-        new(GroupsService.BoardTargets(state).Where(t => t.BoardUser is { Length: > 0 }).Select(t => (t.BoardUser!, t.MemberName)));
+        new(_groups.BoardTargets(state).Where(t => t.BoardUser is { Length: > 0 }).Select(t => (t.BoardUser!, t.MemberName)));
 
     /// <summary>Checks the person's token with the board and keeps it when it is theirs and sees the project; the answer is what to show.</summary>
     public async Task<BoardVerdict> SaveTokenAsync(GroupState state, string token)

@@ -160,7 +160,7 @@ internal static class SelfCheckBoard
 
             await Click($"{Pane}[data-action=confirm-board]").ConfigureAwait(false);
             var outcomes = await Q($"[...document.querySelectorAll('{Pane}[data-board-result]')].map(r => r.dataset.outcome).join(',')", v => v.Length > 0).ConfigureAwait(false);
-            var scriptPath = "/home/check/.hermes/profiles/near/scripts/" + BoardNames.ScriptFile(Key);
+            var scriptPath = "/home/check/.hermes/profiles/near/scripts/" + BoardNames.AgentScriptFile;
             var job = near.Jobs("near").FirstOrDefault();
             check(outcomes == "done,skipped" && near.Files.TryGetValue(scriptPath, out var script) && BoardScript.VersionOf(script) == BoardScript.Version
                 && near.Env("near").GetValueOrDefault(BoardNames.TokenEnv(Key)) == Token
@@ -169,7 +169,7 @@ internal static class SelfCheckBoard
                 && job["schedule"]?["minutes"]?.GetValue<int>() == 2,
                 $"confirming writes the script, the token, the passthrough names (keeping the others) and a script-only job into Bot Chat ('{outcomes}')");
             var savedFile = mac.Read(StorePaths.GroupFile(mac.Home, Key)) ?? "";
-            check(savedFile.Contains($"{nearKey}: bot-near", StringComparison.Ordinal) && !savedFile.Contains("tok", StringComparison.OrdinalIgnoreCase) && near.Files[scriptPath].Contains("BOARD_USER = \"bot-near\"", StringComparison.Ordinal),
+            check(savedFile.Contains($"{nearKey}: bot-near", StringComparison.Ordinal) && !savedFile.Contains("tok", StringComparison.OrdinalIgnoreCase) && near.Files[scriptPath].Contains("bot-near", StringComparison.Ordinal),
                 "the username found from the token is saved in the group (no token) and baked into the script as the fallback");
             var accountRow = await Q(Text($"{Pane}[data-board-member=\"{nearKey}\"] [data-board-account]"), v => v.Length > 0).ConfigureAwait(false);
             check(accountRow == "bot-near · bot", $"the member's row shows its discovered account ('{accountRow}')");
@@ -222,7 +222,7 @@ internal static class SelfCheckBoard
                 $"a changed interval reads Outdated; Update lists only the job update and applies it ('{update}')");
 
             // A script from the first version reads Outdated; Update rewrites only the script (no token needed).
-            near.Files[scriptPath] = near.Files[scriptPath].Replace("# mercury-board-watch v3", "# mercury-board-watch v1", StringComparison.Ordinal);
+            near.Files[scriptPath] = near.Files[scriptPath].Replace("# mercury-board-watch v4", "# mercury-board-watch v1", StringComparison.Ordinal);
             await Click($"{Pane}[data-action=board-refresh]:not(:disabled)").ConfigureAwait(false);
             await Q(Text($"{Pane}[data-board-member=\"{nearKey}\"] [data-board-status]"), v => v == "Outdated").ConfigureAwait(false);
             await Click($"{Pane}[data-board-member=\"{nearKey}\"] [data-action=board-update-member]:not(:disabled)").ConfigureAwait(false);
@@ -231,6 +231,23 @@ internal static class SelfCheckBoard
             await Q($"[...document.querySelectorAll('{Pane}[data-board-result]')].map(r => r.dataset.outcome).join(',')", v => v == "done").ConfigureAwait(false);
             check(rewrite.Contains("[\"WriteScript\"]", StringComparison.Ordinal) && BoardScript.VersionOf(near.Files[scriptPath]) == BoardScript.Version && near.Env("near").GetValueOrDefault(BoardNames.TokenEnv(Key)) == Token,
                 $"an old script reads Outdated; Update rewrites only the script and keeps the machine's token ('{rewrite}')");
+
+            // An older per-group job (a previous Mercury's set-up) reads Outdated; Update lists its retirement after the agent's own job and
+            // applies it: the agent keeps its one job, the older job and script are gone.
+            var oldScript = "/home/check/.hermes/profiles/near/scripts/" + BoardNames.LegacyScriptFile(Key);
+            near.Files[oldScript] = "# mercury-board-watch v3\n";
+            await near.SendAsync(HttpMethod.Post, "/api/cron/jobs?profile=near", new System.Text.Json.Nodes.JsonObject
+            {
+                ["name"] = BoardNames.LegacyJobName(Key), ["schedule"] = "every 5m", ["script"] = BoardNames.LegacyScriptFile(Key), ["no_agent"] = true, ["deliver"] = "bot-chat",
+            }, null).ConfigureAwait(false);
+            await Click($"{Pane}[data-action=board-refresh]:not(:disabled)").ConfigureAwait(false);
+            await Q(Text($"{Pane}[data-board-member=\"{nearKey}\"] [data-board-status]"), v => v == "Outdated").ConfigureAwait(false);
+            await Click($"{Pane}[data-board-member=\"{nearKey}\"] [data-action=board-update-member]:not(:disabled)").ConfigureAwait(false);
+            var retire = await Q($"document.querySelector('{Pane}[data-board-confirm=setup]')?.dataset.request ?? ''", v => v.Length > 0).ConfigureAwait(false);
+            await Click($"{Pane}[data-action=confirm-board]").ConfigureAwait(false);
+            await Q($"[...document.querySelectorAll('{Pane}[data-board-result]')].map(r => r.dataset.outcome).join(',')", v => v == "done").ConfigureAwait(false);
+            check(retire.Contains("[\"DeleteJob\",\"DeleteScript\"]", StringComparison.Ordinal) && near.Jobs("near").Select(j => j["name"]?.ToString()).SequenceEqual([BoardNames.AgentJobName]) && !near.Files.ContainsKey(oldScript),
+                $"an older per-group job reads Outdated; Update retires it (job, then script) and the agent keeps its one board check ('{retire}')");
 
             // Remove board watch: its confirm, then job, script, token and passthrough names are gone; other names stay.
             await Click($"{Pane}[data-action=board-remove]:not(:disabled)").ConfigureAwait(false);

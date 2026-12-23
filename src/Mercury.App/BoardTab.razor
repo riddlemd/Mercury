@@ -144,7 +144,7 @@
     // The member's colour and initial for a board account (a group member's own avatar), else a grey dot with the account's first letter.
     private (string? Color, string Initial) Face(string username)
     {
-        var target = GroupsService.BoardTargets(State).FirstOrDefault(t => string.Equals(t.BoardUser, username, StringComparison.OrdinalIgnoreCase));
+        var target = Boards.TargetsOf(State).FirstOrDefault(t => string.Equals(t.BoardUser, username, StringComparison.OrdinalIgnoreCase));
         var view = target is null ? null : State.Members.FirstOrDefault(m => BoardNames.MemberKey(m.Member.Profile, m.Member.Machine) == target.Key);
         return view is null ? (null, username.Replace("bot-", "").FirstOrDefault().ToString().ToUpperInvariant()) : (view.Color, view.Initial);
     }

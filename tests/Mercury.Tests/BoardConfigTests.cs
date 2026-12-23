@@ -313,10 +313,10 @@ public class BoardConfigTests
     [InlineData("crew-abc123", "mercury-board-crew-abc123", "mercury-board-crew-abc123.py", "MERCURY_BOARD_CREW_ABC123_TOKEN")]
     [InlineData("Crew Team_1", "mercury-board-crew-team-1", "mercury-board-crew-team-1.py", "MERCURY_BOARD_CREW_TEAM_1_TOKEN")]
     [InlineData("--Crew  Team--", "mercury-board-crew-team", "mercury-board-crew-team.py", "MERCURY_BOARD_CREW_TEAM_TOKEN")]
-    public void Given_a_group_id_When_naming_the_job_script_and_token_Then_they_are_namespaced_by_the_group(string id, string job, string script, string token)
+    public void Given_a_group_id_When_naming_the_older_job_script_and_the_token_Then_they_are_namespaced_by_the_group(string id, string job, string script, string token)
     {
-        Assert.Equal(job, BoardNames.JobName(id));
-        Assert.Equal(script, BoardNames.ScriptFile(id));
+        Assert.Equal(job, BoardNames.LegacyJobName(id));
+        Assert.Equal(script, BoardNames.LegacyScriptFile(id));
         Assert.Equal(token, BoardNames.TokenEnv(id));
         Assert.Equal(["MERCURY_BOARD_" + token[14..^6] + "_TOKEN", "MERCURY_BOARD_" + token[14..^6] + "_URL", "MERCURY_BOARD_" + token[14..^6] + "_USER"], BoardNames.EnvNames(id));
     }

@@ -1,8 +1,8 @@
 """The board token stays with the board's own host: a redirect elsewhere is not followed (board tools and board watch)."""
 
-import importlib.util
 import json
 import os
+import types
 import unittest
 
 from .support import FakeVikunja, PLUGINS_DIR, Store, board_meta
@@ -13,9 +13,13 @@ WATCH_PATH = os.path.join(os.path.dirname(PLUGINS_DIR), "src", "Mercury.Core", "
 
 
 def load_watch():
-    spec = importlib.util.spec_from_file_location("board_watch_under_test", WATCH_PATH)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    """The check script as Mercury renders it for an agent in no group (its HTTP helpers are what these tests read)."""
+    with open(WATCH_PATH, encoding="utf-8") as f:
+        text = f.read()
+    for name, value in (("GROUPS", "[]"), ("JOB_NAME", "job"), ("STATE_NAME", "state")):
+        text = text.replace('"__MERCURY_%s__"' % name, json.dumps(value))
+    module = types.ModuleType("board_watch_under_test")
+    exec(compile(text, WATCH_PATH, "exec"), module.__dict__)
     return module
 
 

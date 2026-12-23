@@ -96,9 +96,19 @@ public static class BoardNames
         return slug.Length == 0 ? "group" : slug;
     }
 
-    public static string JobName(string groupId) => $"mercury-board-{Slug(groupId)}";
+    /// <summary>The one board-check job an agent has, whatever groups it is in. Its name has spaces and capitals, which no group job's name
+    /// ever has.</summary>
+    public const string AgentJobName = "Mercury board check";
 
-    public static string ScriptFile(string groupId) => JobName(groupId) + ".py";
+    /// <summary>Its script in the agent's <c>scripts/</c> folder, and the name of its state file (<c>scripts/.state/&lt;name&gt;.json</c>).</summary>
+    public const string AgentScriptFile = "mercury-agent-board-check.py";
+
+    public const string AgentStateName = "mercury-agent-board-check";
+
+    /// <summary>The job an older Mercury made per group and member; the agent's job retires it.</summary>
+    public static string LegacyJobName(string groupId) => $"mercury-board-{Slug(groupId)}";
+
+    public static string LegacyScriptFile(string groupId) => LegacyJobName(groupId) + ".py";
 
     private static string EnvPrefix(string groupId) => "MERCURY_BOARD_" + Slug(groupId).Replace('-', '_').ToUpperInvariant();
 

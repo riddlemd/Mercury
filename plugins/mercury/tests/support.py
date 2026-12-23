@@ -81,6 +81,7 @@ class FakeVikunja:
         self.moves = []
         self.comments = []
         self.fail_with = None
+        self.comment_rows = {}  # task id -> the comments GET /tasks/<id>/comments answers, oldest first
         self.redirects = {}  # request path -> Location header, answered 302 before the token is checked
         self.tasks = {
             1: {"id": 1, "title": "Write the notes", "description": "<p>Draft them</p>", "done": False, "assignees": ["bot-scribe"], "updated": "2026-01-01T10:00:00Z"},
@@ -161,6 +162,8 @@ class FakeVikunja:
                     expression = (query.get("filter") or [""])[0]
                     user = expression.split("assignees in '")[1].split("'")[0] if "assignees in '" in expression else ""
                     return self._send(200, fake._page(fake._mine(user), query))
+                if method == "GET" and len(parts) == 5 and parts[:3] == ["api", "v1", "tasks"] and parts[4] == "comments":
+                    return self._send(200, fake.comment_rows.get(int(parts[3]), []))
                 if method == "GET" and parts == ["api", "v1", "projects", proj, "views"]:
                     return self._send(200, [{"id": 29, "view_kind": "list"}, {"id": fake.view, "view_kind": "kanban", "done_bucket_id": fake.done_bucket}])
                 if method == "GET" and parts == ["api", "v1", "projects", proj, "views", view, "tasks"]:

@@ -445,3 +445,45 @@ public class ScheduleGroupsTests
         Assert.Equal(["soon", "late", "n", "d", "p2", "p"], order);
     }
 }
+
+public class BoardCheckRowTests
+{
+    private static RoutineRow Job(string name) => new("j", name, "every 2m", true, "scheduled", null, null, null, null, "", NoAgent: true, Script: "x.py", Deliver: "bot-chat");
+
+    [Fact]
+    public void Given_the_agents_board_check_job_When_its_row_is_named_Then_it_reads_Board_check()
+    {
+        // Given
+        var job = Job(Mercury.Core.Groups.Board.BoardNames.AgentJobName);
+
+        // When
+        var name = ScheduleWording.DisplayName(job);
+
+        // Then
+        Assert.Equal("Board check", name);
+    }
+
+    [Theory]
+    [InlineData("mercury-board-studio-1a2b3c", "Board check (older, one group)")]
+    [InlineData("Morning summary", "Morning summary")]
+    [InlineData("mercury-board", "mercury-board")]
+    [InlineData("mercury-board-", "mercury-board-")]
+    public void Given_other_jobs_When_named_Then_an_older_per_group_check_is_labelled_and_every_other_name_is_kept(string name, string shown)
+    {
+        Assert.Equal(shown, ScheduleWording.DisplayName(Job(name)));
+    }
+
+    [Fact]
+    public void Given_a_prompt_job_that_merely_starts_like_an_older_check_When_named_Then_it_keeps_its_own_name()
+    {
+        var job = Job("mercury-board-notes") with { NoAgent = false };
+        Assert.Equal("mercury-board-notes", ScheduleWording.DisplayName(job));
+    }
+
+    [Fact]
+    public void Given_the_board_check_job_When_its_tag_is_asked_Then_it_says_it_covers_every_group_of_the_agent()
+    {
+        Assert.Equal("Covers every group this agent is in", ScheduleWording.Note(Job(Mercury.Core.Groups.Board.BoardNames.AgentJobName)));
+        Assert.Null(ScheduleWording.Note(Job("Morning summary")));
+    }
+}
