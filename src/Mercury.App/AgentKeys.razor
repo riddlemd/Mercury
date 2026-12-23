@@ -103,10 +103,15 @@ else
     {
         var value = _value;
         (_editing, _value) = (null, "");
+        // A refused save reopens the box with what was typed, so a long key isn't lost.
         _ = Page.SaveAsync($"env:{name}", async () =>
         {
             await Client.SetEnvAsync(Agent, name, value.Trim());
             _keys = await Client.EnvKeysAsync(Agent);
+        }, () =>
+        {
+            _editing ??= name;
+            if (_editing == name) _value = SecretDrafts.Restore(_value, value);
         });
     }
 
@@ -129,6 +134,10 @@ else
             await Client.SetEnvAsync(Agent, name, value.Trim());
             _keys = await Client.EnvKeysAsync(Agent);
             _all = true;
+        }, () =>
+        {
+            _newName = SecretDrafts.Restore(_newName, name);
+            _newValue = SecretDrafts.Restore(_newValue, value);
         });
     }
 }

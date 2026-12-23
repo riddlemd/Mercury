@@ -125,6 +125,6 @@ else
             var setup = await Client.ToolsetSetupAsync(Agent, t.Name);
             if (_open == t.Name) _setup = setup;
             await OnSetUp.InvokeAsync();
-        });
+        }, () => SecretDrafts.Restore(_values, env));
     }
 }

@@ -82,7 +82,8 @@ else
     {
         var env = _values.Where(kv => kv.Value.Trim().Length > 0).ToDictionary(kv => kv.Key, kv => kv.Value.Trim());
         _values.Clear();
-        _ = Page.SaveAsync($"app:{app.Id}", async () => { await Client.SetChatAppAsync(Agent, app.Id, null, env); await OnChanged.InvokeAsync(); });
+        _ = Page.SaveAsync($"app:{app.Id}", async () => { await Client.SetChatAppAsync(Agent, app.Id, null, env); await OnChanged.InvokeAsync(); },
+            () => SecretDrafts.Restore(_values, env));
     }
 
     private void Clear(ChatAppRow app, string field) =>

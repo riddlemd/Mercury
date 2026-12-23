@@ -157,6 +157,10 @@ else
             await Client.UnlockVaultAsync(Agent, s.Name, password);
             _sources = await Client.VaultSourcesAsync(Agent);
             await SourcesChanged();
+        }, () =>
+        {
+            _unlocking ??= s.Name;
+            if (_unlocking == s.Name) _password = SecretDrafts.Restore(_password, password);
         });
     }
 
@@ -186,6 +190,6 @@ else
             await Client.AddVaultLoginAsync(Agent, site, site, identifier, password);
             (_site, _identifier) = ("", "");
             _items = await Client.VaultItemsAsync(Agent);
-        });
+        }, () => _newPassword = SecretDrafts.Restore(_newPassword, password));
     }
 }
