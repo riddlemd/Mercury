@@ -305,19 +305,28 @@ public sealed class TabStore
         {
             for (var i = 0; i < _tabs.Count; i++)
             {
-                var t = _tabs[i];
-                if (!Belongs(t, gateway, from)) continue;
-                _tabs[i] = t with
-                {
-                    Profile = t.Profile == from && t.Gateway == gateway ? to : t.Profile,
-                    Session = t.Session is { } s && s.Gateway == gateway && s.Profile == from ? s with { Profile = to } : t.Session,
-                };
-                changed.Add(t.Id);
+                if (!Belongs(_tabs[i], gateway, from)) continue;
+                _tabs[i] = Renamed(_tabs[i], gateway, from, to);
+                changed.Add(_tabs[i].Id);
             }
-            return changed.Count > 0;
+            // The reopen history is renamed too, so a reopened tab opens in the agent's folder under its new name.
+            var history = _closed.Reverse().ToList();
+            var historyChanged = history.Any(e => Belongs(e.Tab, gateway, from));
+            if (historyChanged)
+            {
+                _closed.Clear();
+                foreach (var e in history) _closed.Push((Renamed(e.Tab, gateway, from, to), e.Index));
+            }
+            return changed.Count > 0 || historyChanged;
         });
         return changed;
     }
+
+    private static ChatTab Renamed(ChatTab t, string gateway, string from, string to) => t with
+    {
+        Profile = t.Profile == from && t.Gateway == gateway ? to : t.Profile,
+        Session = t.Session is { } s && s.Gateway == gateway && s.Profile == from ? s with { Profile = to } : t.Session,
+    };
 
     public TabSnapshot Snapshot() { lock (_lock) return new TabSnapshot([.. _tabs], _activeId); }
 
