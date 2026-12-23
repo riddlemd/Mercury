@@ -18,6 +18,7 @@ from . import rules
 TOOLSET = "mercury"
 TIMEOUT_SECONDS = 20  # as board_watch.py
 PAGE_SIZE = 100  # as board_watch.py
+MAX_PAGES = 50  # a stop for a board that never runs out of pages
 EXCERPT_CHARS = 400  # as board_watch.py
 KANBAN_KINDS = ("kanban", 3)  # as board_watch.py: Vikunja writes a view's kind as a word; accept the number too
 REVIEW_COLUMN = "review"
@@ -133,12 +134,21 @@ class Vikunja:
         return expression
 
     def open_tasks(self, user, project):
-        query = urllib.parse.urlencode({"filter": self.filter_for(user, project), "filter_include_nulls": "false",
-                                        "sort_by": "updated", "order_by": "desc", "per_page": str(PAGE_SIZE), "page": "1"})
-        tasks = self._call("GET", "/api/v1/tasks?" + query)
-        if not isinstance(tasks, list):
-            raise BoardError("the board's task list was not a list")
-        return [t for t in tasks if isinstance(t, dict) and "id" in t]
+        found = {}
+        for page in range(1, MAX_PAGES + 1):
+            query = urllib.parse.urlencode({"filter": self.filter_for(user, project), "filter_include_nulls": "false",
+                                            "sort_by": "updated", "order_by": "desc", "per_page": str(PAGE_SIZE), "page": str(page)})
+            tasks = self._call("GET", "/api/v1/tasks?" + query)
+            if not isinstance(tasks, list):
+                raise BoardError("the board's task list was not a list")
+            rows = [t for t in tasks if isinstance(t, dict) and "id" in t]
+            fresh = [t for t in rows if t["id"] not in found]
+            for t in fresh:
+                found[t["id"]] = t
+            # A short page is the last; a page with nothing new means the board ignores the page number.
+            if len(tasks) < PAGE_SIZE or not fresh:
+                break
+        return list(found.values())
 
     def kanban_view(self, project):
         views = self._call("GET", "/api/v1/projects/%s/views" % project)
@@ -154,16 +164,24 @@ class Vikunja:
     def placed(self, project, view, user):
         """{task id: column title} for the user's open cards, read through the kanban view (a task's bucket is only
         filled in that way, as board_watch.py's layout())."""
-        query = urllib.parse.urlencode({"filter": self.filter_for(user, project), "filter_include_nulls": "false",
-                                        "per_page": str(PAGE_SIZE), "page": "1"})
-        buckets = self._call("GET", "/api/v1/projects/%s/views/%s/tasks?%s" % (project, view["id"], query))
         where = {}
-        for bucket in buckets if isinstance(buckets, list) else []:
-            if not isinstance(bucket, dict):
-                continue
-            for t in bucket.get("tasks") or []:
-                if isinstance(t, dict) and "id" in t:
-                    where[t["id"]] = str(bucket.get("title") or "").strip()
+        for page in range(1, MAX_PAGES + 1):
+            query = urllib.parse.urlencode({"filter": self.filter_for(user, project), "filter_include_nulls": "false",
+                                            "per_page": str(PAGE_SIZE), "page": str(page)})
+            buckets = self._call("GET", "/api/v1/projects/%s/views/%s/tasks?%s" % (project, view["id"], query))
+            full, fresh = False, False
+            for bucket in buckets if isinstance(buckets, list) else []:
+                if not isinstance(bucket, dict):
+                    continue
+                tasks = bucket.get("tasks") or []
+                # The view pages each column on its own: go on while any column filled its page.
+                full = full or len(tasks) >= PAGE_SIZE
+                for t in tasks:
+                    if isinstance(t, dict) and "id" in t and t["id"] not in where:
+                        where[t["id"]] = str(bucket.get("title") or "").strip()
+                        fresh = True
+            if not full or not fresh:
+                break
         return where
 
     def move(self, project, view, bucket, task_id):

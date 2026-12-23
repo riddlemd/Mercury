@@ -103,7 +103,20 @@ class FakeVikunja:
         self._server.server_close()
 
     def _mine(self, user):
-        return [t for t in self.tasks.values() if not t["done"] and user in t["assignees"]]
+        return sorted((t for t in self.tasks.values() if not t["done"] and user in t["assignees"]), key=lambda t: t["id"])
+
+    def add_cards(self, count, bucket=101, user="bot-scribe", first_id=10):
+        """``count`` more open cards for ``user``, all in the column with id ``bucket``."""
+        for i in range(first_id, first_id + count):
+            self.tasks[i] = {"id": i, "title": "Card %d" % i, "description": "", "done": False, "assignees": [user], "updated": "2026-01-02T10:00:00Z"}
+            next(b for b in self.buckets if b["id"] == bucket)["tasks"].append(i)
+
+    @staticmethod
+    def _page(rows, query):
+        """What Vikunja returns for ``per_page`` and ``page``: the page's slice, 1-based."""
+        per = int((query.get("per_page") or ["50"])[0])
+        page = int((query.get("page") or ["1"])[0])
+        return rows[(page - 1) * per:page * per]
 
     def _handler(self):
         fake = self
@@ -147,7 +160,7 @@ class FakeVikunja:
                 if method == "GET" and url.path == "/api/v1/tasks":
                     expression = (query.get("filter") or [""])[0]
                     user = expression.split("assignees in '")[1].split("'")[0] if "assignees in '" in expression else ""
-                    return self._send(200, fake._mine(user))
+                    return self._send(200, fake._page(fake._mine(user), query))
                 if method == "GET" and parts == ["api", "v1", "projects", proj, "views"]:
                     return self._send(200, [{"id": 29, "view_kind": "list"}, {"id": fake.view, "view_kind": "kanban", "done_bucket_id": fake.done_bucket}])
                 if method == "GET" and parts == ["api", "v1", "projects", proj, "views", view, "tasks"]:
@@ -155,7 +168,7 @@ class FakeVikunja:
                     user = expression.split("assignees in '")[1].split("'")[0] if "assignees in '" in expression else ""
                     mine = {t["id"] for t in fake._mine(user)}
                     return self._send(200, [{"id": b["id"], "title": b["title"], "project_view_id": fake.view,
-                                              "tasks": [fake.tasks[i] for i in b["tasks"] if i in mine]} for b in fake.buckets])
+                                              "tasks": fake._page([fake.tasks[i] for i in sorted(b["tasks"]) if i in mine], query)} for b in fake.buckets])
                 if method == "GET" and parts == ["api", "v1", "projects", proj, "views", view, "buckets"]:
                     return self._send(200, [{"id": b["id"], "title": b["title"], "project_view_id": fake.view} for b in fake.buckets])
                 if method == "POST" and len(parts) == 9 and parts[:7] == ["api", "v1", "projects", proj, "views", view, "buckets"] and parts[8] == "tasks":
