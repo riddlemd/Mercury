@@ -32,7 +32,7 @@ else
           }
           else if (p.LoggedIn && p.Disconnectable)
           {
-            <button class="btn" data-action="sign-out" disabled="@(_flow is not null)" @onclick="() => SignOut(p)">Sign out</button>
+            <button class="btn" data-action="sign-out" disabled="@(_flow is not null || _starting)" @onclick="() => SignOut(p)">Sign out</button>
           }
           else if (p.LoggedIn)
           {
@@ -40,7 +40,7 @@ else
           }
           else
           {
-            <button class="btn" data-action="sign-in" disabled="@(_flow is not null)" @onclick="() => SignIn(p)">Sign in</button>
+            <button class="btn" data-action="sign-in" disabled="@(_flow is not null || _starting)" @onclick="() => SignIn(p)">Sign in</button>
           }
         </div>
         @if (_flow is { } flow && flow.Provider == p.Id)
@@ -88,6 +88,7 @@ else
     private string? _error;
     private Flow? _flow;
     private string _code = "";
+    private bool _starting;
 
     protected override Task OnInitializedAsync() => LoadAsync();
 
@@ -107,9 +108,19 @@ else
         _providers = await Client.OAuthProvidersAsync(Agent);
     });
 
-    private void SignIn(OAuthProvider p) => _ = Page.SaveAsync($"oauth:{p.Id}", async () =>
+    private void SignIn(OAuthProvider p)
     {
-        var start = await Client.StartOAuthAsync(Agent, p.Id);
+        // A second click while the start is in flight would open a second sign-in.
+        if (_starting || _flow is not null) return;
+        _starting = true;
+        _ = Page.SaveAsync($"oauth:{p.Id}", () => RunSignIn(p));
+    }
+
+    private async Task RunSignIn(OAuthProvider p)
+    {
+        OAuthStart start;
+        try { start = await Client.StartOAuthAsync(Agent, p.Id); }
+        finally { _starting = false; }
         var flow = _flow = new Flow(p.Id, start, new CancellationTokenSource(TimeSpan.FromSeconds(start.ExpiresSeconds)));
         _code = "";
         if (flow.Url is { } url) await Open(url);
@@ -143,7 +154,7 @@ else
             flow.Stop.Dispose();
         }
         _providers = await Client.OAuthProvidersAsync(Agent);
-    });
+    }
 
     private async Task SubmitAsync()
     {
