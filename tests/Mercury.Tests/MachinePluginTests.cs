@@ -815,6 +815,37 @@ public class MachinePluginTests
     }
 
     [Fact]
+    public async Task Given_a_restart_is_owed_When_the_gateway_was_restarted_elsewhere_Then_none_is_owed_any_more()
+    {
+        // Given
+        var machine = new FakeMachine();
+        var plugin = await InstalledNeedingRestartAsync(machine);
+        var changes = 0;
+        plugin.Changed += () => changes++;
+        // When
+        plugin.MarkRestarted();
+        // Then
+        Assert.False(plugin.RestartNeeded);
+        Assert.Equal(RestartPlan.Unread, plugin.RestartPlan);
+        Assert.Null(plugin.RestartNote);
+        Assert.True(changes > 0);
+    }
+
+    [Fact]
+    public async Task Given_no_restart_is_owed_When_the_gateway_was_restarted_elsewhere_Then_nothing_changes()
+    {
+        // Given
+        var plugin = Plugin(new FakeMachine());
+        var changes = 0;
+        plugin.Changed += () => changes++;
+        // When
+        plugin.MarkRestarted();
+        await Task.CompletedTask;
+        // Then
+        Assert.Equal(0, changes);
+    }
+
+    [Fact]
     public async Task Given_the_gateway_cannot_be_read_When_the_restart_is_confirmed_Then_it_fails_with_the_reason_and_nothing_restarts()
     {
         // Given

@@ -65,3 +65,37 @@ for this client.
   so nothing shows until its first turn reports usage (the reference client shows nothing there either).
 - Mercury: `ChatSession.RefreshContextEstimateAsync` + `SessionMeter.WithEstimate`; `ChatSession.Meter` lays the
   estimate over the context figures while no turn runs.
+
+## Gateway health (the ⚠ on a machine's header)
+
+Code: `src/Mercury.Core/Gateway/Health/` (facts, rules, wording), `GatewayHealthService` (reads each connected machine when it connects and
+every 2 minutes, GETs only) and `MachineHealthMark.razor` (the mark and its popover, the same `ProblemPopover` as an agent's problem mark).
+
+What is read, and where Hermes produces it:
+
+| Fact | Route / file | Hermes source |
+|---|---|---|
+| gateway running, exit reason, each platform's `state` / `error_code` / `error_message` / `needs_attention`, `gateway_busy`, `active_agents` | `GET /api/status` | `hermes_cli/web_routers/status.py` `get_status` |
+| service supervisor: the default profile's installed service (`services[].kind`: launchd, systemd, windows, s6) | `GET /api/gateway/migrate/plan` | `hermes_cli/gateway_migrate.py` `_installed_services`, `build_migration_plan` |
+| the sessions-only stand-in | `gateway.pid` in the Hermes home, `argv` contains `--sessions-only` (file API) | `gateway/run_sessions_only.py` `running_gateway_is_sessions_only` |
+| job scheduler heartbeat | `GET /api/cron/jobs` (all profiles), each job's `scheduler_heartbeat_age_s` | `hermes_cli/web_server_cron.py` `_annotate_cron_job` |
+
+No route reports the running gateway's own supervisor or `sessions_only`: `launch_supervisor` and `sessions_only` are answered only by the
+gateway's local control socket (`gateway/control_socket.py` `build_identify_payload`). "A service is installed" stands in for the first
+(`hermes gateway restart` restarts through an installed service, `hermes_cli/gateway.py` `_cmd_restart`), the pid record's argv for the second.
+A route that fails leaves its fact unknown: an unknown supervisor never warns and never allows a restart.
+
+Rules (`GatewayHealthRules`), worst first:
+
+1. **Red** the gateway is the sessions-only stand-in, or isn't running while platforms or enabled jobs are configured.
+2. **Red / amber** a platform is `fatal`, `disconnected`, `paused`, or `retrying` with an error (`parked` at start-up is `fatal`). Red when no platform is
+   connected, else amber. Named in plain words; the API server's failure says Collab Groups can't link.
+3. **Red** the job scheduler stopped: the stalest profile with enabled repeating jobs has a heartbeat older than max(5 min, 3 × its shortest interval).
+   A cron-expression job counts as hourly; a one-time job doesn't count.
+4. **Amber** no service supervisor ("won't come back by itself after a restart", `hermes gateway install`). "Remind me later" hides it 24 h
+   (`ShellLayout.SnoozedGatewayWarnings`); Mercury still won't restart that gateway.
+5. **Amber** a Mercury plugin update is installed and its gateway restart is still owed (`docs/mercury-plugin.md`).
+
+A stand-in or stopped gateway explains its own missing platforms and scheduler, so those aren't listed again. The popover's **Restart gateway**
+(only with a service) is the plugin update's `SafeGatewayRestart`: it waits for running chats. The warning clears on the next read after the
+condition does.

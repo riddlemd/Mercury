@@ -1874,3 +1874,21 @@ span.group-repo { color: var(--muted-foreground); }
 .apm-details { margin-top: 8px; }
 .apm-details summary { color: var(--muted-foreground); cursor: pointer; user-select: none; }
 .apm-raw { max-height: 140px; margin: 4px 0 0; padding: 6px; overflow: auto; border-radius: 5px; background: rgb(127 127 127 / .15); font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+
+/* ── Machine gateway warning: a ⚠ on the machine header (before the update arrow) that opens the agent-problem popover family ── */
+.machine-health-mark { flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; margin: 0 0 0 2px; padding: 0; border: 0; border-radius: 5px; background: transparent; cursor: pointer; }
+.machine-health-mark.amber { color: var(--warning); }
+.machine-health-mark.red { color: var(--destructive, #f85149); }
+.machine-health-mark:hover, .machine-health-mark[aria-expanded="true"] { background: var(--border); }
+.machine-health-mark:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.machine-health-mark svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.device-name:has(+ .machine-health-mark) { flex: 0 1 auto; min-width: 0; }
+.machine-health-mark:not(:has(+ .update-mark)) { margin-right: auto; }
+.machine-health-popover { width: 330px; }
+.apm-heading { display: block; margin-bottom: 2px; font-size: 12.5px; }
+.apm-cmd { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+.apm-cmd .apm-code { flex: 1; min-width: 0; margin: 0; }
+.apm-copy { flex: none; padding: 0 7px; border: 1px solid var(--border); border-radius: 5px; background: transparent; color: inherit; font: inherit; font-size: 11px; cursor: pointer; }
+.apm-copy:hover { background: var(--border); }
+.apm-actions .btn.primary { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground, #fff); }
+.apm-actions .btn:disabled { opacity: .6; cursor: default; }

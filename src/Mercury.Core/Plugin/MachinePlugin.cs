@@ -94,6 +94,13 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
     /// <summary>The gateway must restart before new sessions get the installed version.</summary>
     public bool RestartNeeded { get; private set; }
 
+    /// <summary>The gateway was restarted by something other than this flow (the machine warning's button): no restart is owed any more.</summary>
+    public void MarkRestarted()
+    {
+        if (!RestartNeeded) return;
+        Set(() => (RestartNeeded, RestartPlan, RestartNote) = (false, RestartPlan.Unread, null));
+    }
+
     /// <summary>Whether Mercury may restart the gateway for this install, read once the install finished.</summary>
     public RestartPlan RestartPlan { get; private set; }
 

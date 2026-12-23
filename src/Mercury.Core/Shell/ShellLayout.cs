@@ -93,6 +93,20 @@ public sealed record ShellLayout
 
     public ShellLayout DismissDelivery(string deliveryId) => this with { DismissedDeliveries = DismissedDeliveries.Add(deliveryId) };
 
+    /// <summary>Machine warnings the person asked to be reminded of later, by key, with the Unix time (seconds) they come back.</summary>
+    public System.Collections.Immutable.ImmutableDictionary<string, long> SnoozedGatewayWarnings { get; init; } =
+        System.Collections.Immutable.ImmutableDictionary<string, long>.Empty;
+
+    /// <summary>Hides a machine warning for <paramref name="length"/> from <paramref name="now"/>; reminders already past are dropped so the file stays small.</summary>
+    public ShellLayout SnoozeGatewayWarning(string key, DateTimeOffset now, TimeSpan length)
+    {
+        var kept = SnoozedGatewayWarnings.Where(p => p.Value > now.ToUnixTimeSeconds());
+        return this with { SnoozedGatewayWarnings = System.Collections.Immutable.ImmutableDictionary.CreateRange(kept).SetItem(key, (now + length).ToUnixTimeSeconds()) };
+    }
+
+    public bool IsGatewayWarningSnoozed(string key, DateTimeOffset now) =>
+        SnoozedGatewayWarnings.TryGetValue(key, out var until) && now.ToUnixTimeSeconds() < until;
+
     /// <summary>The person's collaboration-group defaults (Settings › Collab Groups).</summary>
     public Groups.CollabDefaults Collab { get; init; } = new();
 

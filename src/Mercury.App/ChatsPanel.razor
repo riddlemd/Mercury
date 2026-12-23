@@ -6,6 +6,7 @@
 @inject ChatWindows Windows
 @inject ChatHub Hub
 @inject MercuryPluginService Plugins
+@inject GatewayHealthService Health
 
 <aside class="chats-panel" aria-label="Chats">
   <header class="panel-header">
@@ -40,6 +41,8 @@
            aria-haspopup="menu" data-context-menu data-device="@host.Id" data-sort-handle title="@(statusText ?? (open ? "Minimize" : "Expand"))"
            @onclick="() => Layout.Update(l => l.ToggleDevice(host.Id))" @oncontextmenu="e => ShowMachineMenu(host, e.ClientX, e.ClientY)" @oncontextmenu:preventDefault>
         <span class="device-dot"></span><span class="device-name">@host.Label</span>
+        @* The gateway warning sits before the update arrow; it draws nothing while the gateway is fine. *@
+        <MachineHealthMark HostId="@host.Id" Label="@host.Label" />
         @{ var update = Pool.Updates.Find(host.Id); var dot = update is null ? null : DotOf(update); }
         @if (dot is { } d)
         {
@@ -204,6 +207,7 @@
         // Only the machine headers show update state; Pool.Changed would re-render every pane on each check.
         Pool.Updates.Changed += OnChanged;
         Plugins.Changed += OnChanged;
+        Health.Changed += OnChanged;
         Layout.Changed += OnChanged;
         Hub.SubagentsChanged += OnSubagents;
         _subagentBusy = Hub.WithSubagentsWorking();
@@ -358,6 +362,7 @@
         Pool.Changed -= OnChanged;
         Plugins.Changed -= OnChanged;
         Pool.Updates.Changed -= OnChanged;
+        Health.Changed -= OnChanged;
         Layout.Changed -= OnChanged;
         _clock?.Dispose();
     }

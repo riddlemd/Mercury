@@ -4,6 +4,14 @@ namespace Mercury.Core.Gateway.Health;
 /// after a restart. <see cref="Unknown"/> when the machine's answer couldn't be read: never treated as "yes".</summary>
 public enum GatewaySupervision { Unknown, None, Installed }
 
+/// <summary>One messaging platform in <c>/api/status</c> <c>gateway_platforms</c>: its <c>state</c> (connected, connecting, retrying,
+/// fatal, disconnected, paused, disabled; <c>gateway/status.py</c> platform states) and the error Hermes recorded for it.</summary>
+public sealed record PlatformFact(string Name, string State, string? ErrorCode = null, string? ErrorMessage = null, bool NeedsAttention = false);
+
+/// <summary>The job scheduler as <c>/api/cron/jobs</c> shows it: the stalest enabled profile's <c>scheduler_heartbeat_age_s</c>
+/// (<c>hermes_cli/web_server_cron.py</c>) and the shortest repeat interval among that profile's enabled jobs.</summary>
+public sealed record SchedulerFact(double HeartbeatAgeSeconds, double ShortestIntervalMinutes, int EnabledJobs);
+
 /// <summary>What Mercury knows about one machine's gateway right now, read from the machine's own routes
 /// (<see cref="GatewayFactsReader"/>). The defaults describe a healthy gateway so each rule's test names only what differs.</summary>
 public sealed record GatewayFacts
@@ -18,4 +26,22 @@ public sealed record GatewayFacts
 
     /// <summary>How many agent turns are running (<c>active_agents</c>).</summary>
     public int ActiveAgents { get; init; }
+
+    /// <summary>The gateway process is alive (<c>gateway_running</c>).</summary>
+    public bool Running { get; init; } = true;
+
+    /// <summary>The gateway is the stand-in Hermes's session relay starts (<c>gateway run --sessions-only</c>): no platforms, no scheduler.
+    /// Read from the argv in the gateway's <c>gateway.pid</c>; no route reports it.</summary>
+    public bool SessionsOnly { get; init; }
+
+    public IReadOnlyList<PlatformFact> Platforms { get; init; } = [];
+
+    /// <summary>Why the gateway last exited (<c>gateway_exit_reason</c>), when it recorded one.</summary>
+    public string? ExitReason { get; init; }
+
+    /// <summary>Null when the machine has no enabled scheduled job (or none could be read).</summary>
+    public SchedulerFact? Scheduler { get; init; }
+
+    /// <summary>Mercury installed a plugin update on this machine and the gateway hasn't been restarted since.</summary>
+    public bool PluginRestartPending { get; init; }
 }

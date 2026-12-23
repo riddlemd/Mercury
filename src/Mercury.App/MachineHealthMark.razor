@@ -1,0 +1,92 @@
+@using Mercury.Core.Gateway.Health
+@using Mercury.Core.Settings
+@using Mercury.Core.Shell
+@implements IDisposable
+@inject GatewayHealthService Health
+@inject SettingsPageState Settings
+@inject ShellLayoutStore Layout
+@* A machine's gateway warning: a ⚠ on its header (red = broken now, amber = a risk or one part failed) that opens the same popover family as
+   an agent's problem mark. Drawn only while something is wrong; it clears itself when the condition does. Rules: docs/gateway-protocol.md. *@
+@if (Health.Notice(HostId, Label) is { } notice)
+{
+  var state = Health.RestartOf(HostId);
+  <button type="button" class="machine-health-mark @(notice.Severity == IssueSeverity.Red ? "red" : "amber")" data-machine-health="@HostId" data-severity="@(notice.Severity == IssueSeverity.Red ? "red" : "amber")"
+          title="@notice.Tooltip" aria-label="@notice.Title" aria-haspopup="dialog" aria-expanded="@(_open ? "true" : "false")" data-popup-anchor="@(_open ? "" : null)"
+          @ref="_mark" @onclick="Toggle" @onclick:stopPropagation>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 3 20h18zM12 10v5M12 17.5v.01"/></svg>
+  </button>
+  @if (_open)
+  {
+    <ProblemPopover Title="@notice.Title" Items="notice.Items" Raw="@notice.Raw" Anchor="_mark" Class="machine-health-popover" OnClose="Close"
+                    Hint="@HintFor(notice, state)" data-machine-health-popover="@HostId">
+      <Actions>
+        @if (notice.CanRestart)
+        {
+          <button type="button" class="btn primary" data-action="restart-gateway" disabled="@state.Running" @onclick="() => _ = Health.RestartAsync(HostId)">@(state.Running ? "Restarting…" : "Restart gateway")</button>
+        }
+        @if (notice.Commands.Count > 1)
+        {
+          <button type="button" class="btn" data-action="copy-both" @onclick="() => CopyAsync(notice.CopyAll)">@(_copied ? "Copied" : "Copy both commands")</button>
+        }
+        <button type="button" class="btn" data-action="open-machines" @onclick="OpenSettings">Open Settings › Machines</button>
+        @if (notice.CanSnooze)
+        {
+          <button type="button" class="btn" data-action="snooze-warning" @onclick="Snooze">Remind me later</button>
+        }
+      </Actions>
+    </ProblemPopover>
+  }
+}
+
+@code {
+    /// <summary>The machine's id (<c>local</c> is this device).</summary>
+    [Parameter, EditorRequired] public string HostId { get; set; } = "";
+    /// <summary>The machine's name as shown to the person.</summary>
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+
+    private ElementReference _mark;
+    private bool _open, _copied;
+
+    protected override void OnInitialized() => Health.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    protected override void OnParametersSet()
+    {
+        if (_open && Health.Notice(HostId, Label) is null) _open = false;
+    }
+
+    // The restart's progress or result beside its button; otherwise what the button does and why it is safe.
+    private string? HintFor(MachineNotice notice, GatewayRestartState state) =>
+        state.Progress ?? state.Note
+        ?? (notice.CanRestart ? $"Restart waits for running chats to finish. {Label}'s gateway runs as a service, so it comes straight back." : null);
+
+    private void Toggle()
+    {
+        _open = !_open;
+        _copied = false;
+    }
+
+    private void Close() => _open = false;
+
+    private async Task CopyAsync(string text)
+    {
+        await Riftway.Clipboard.WriteTextAsync(text);
+        _copied = true;
+    }
+
+    private void OpenSettings()
+    {
+        _open = false;
+        Settings.OpenMachine(HostId);
+        Layout.Update(l => l with { Section = ShellSection.Settings });
+    }
+
+    private void Snooze()
+    {
+        _open = false;
+        Health.Snooze(HostId);
+    }
+
+    public void Dispose() => Health.Changed -= OnChanged;
+}

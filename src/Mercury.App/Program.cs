@@ -99,6 +99,10 @@ services.AddSingleton(sp => new BotChatDefaultsService(sp.GetRequiredService<Gat
 // steps measure the cards as they are, so it reads none.
 if (options.SelfCheck) AgentProblemsService.Off = true;
 services.AddSingleton(sp => new AgentProblemsService(sp.GetRequiredService<GatewayPool>(), layout));
+// What is wrong with each machine's gateway (a stand-in, a failed platform, no service, a stopped scheduler), for the mark on its header;
+// GETs only. A self-check reads none.
+if (options.SelfCheck) GatewayHealthService.Off = true;
+services.AddSingleton(sp => new GatewayHealthService(sp.GetRequiredService<GatewayPool>(), layout, sp.GetRequiredService<MercuryPluginService>()));
 var provider = services.BuildServiceProvider();
 var gateway = provider.GetRequiredService<GatewayService>();
 var chats = provider.GetRequiredService<ChatsService>();
@@ -111,6 +115,7 @@ plugins.GateOpened += hub.Reopen;
 provider.GetRequiredService<GroupsService>().WatchGate(plugins);
 provider.GetRequiredService<BotChatDefaultsService>();
 provider.GetRequiredService<AgentProblemsService>();
+provider.GetRequiredService<GatewayHealthService>();
 
 app.Ready += (_, _) =>
 {

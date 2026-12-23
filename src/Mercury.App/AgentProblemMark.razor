@@ -1,10 +1,10 @@
 @using Mercury.Core.Sessions
 @using Mercury.Core.Gateway
+@using Mercury.Core.Gateway.Health
 @implements IDisposable
 @inject AgentProblemsService Problems
 @inject GatewayPool Pool
 @inject AppPaletteHost Palette
-@inject IJSRuntime JS
 @* What is wrong with one agent, as a small warning mark that opens a popover (the chats card stays one line). The raw Hermes
    error is only under "Show details". Drawn on the agent's card and on its row in group settings; one dismissal clears both.
    Nothing is drawn while all is well. *@
@@ -17,38 +17,17 @@
   </button>
   @if (_open)
   {
-    <div class="chat-actions-menu agent-problem-popover" role="dialog" aria-label="@notice.Title" data-popup-open="" data-agent-problem-popover="@Profile" @ref="_pop"
-         @onclick:stopPropagation @onkeydown:stopPropagation @oncontextmenu:stopPropagation>
-      <button class="popup-close" data-popup-close hidden @onclick="Close"></button>
-      <b class="apm-title">@notice.Title</b>
-      @foreach (var item in notice.Items)
-      {
-        <p class="apm-text" data-problem-item>@item.Text</p>
-      }
-      @if (notice.Hint is { } hint)
-      {
-        <p class="apm-hint" data-problem-hint>@hint</p>
-      }
-      @foreach (var command in notice.Commands)
-      {
-        <code class="apm-code" data-problem-command>@command</code>
-      }
-      <div class="apm-actions">
+    <ProblemPopover Title="@notice.Title" Items="@(notice.Items.Select(i => new NoticeItem(null, i.Text, [])).ToList())" Hint="@notice.Hint" Commands="@notice.Commands"
+                    Raw="@notice.Raw" Anchor="_mark" OnClose="Close" data-agent-problem-popover="@Profile">
+      <Actions>
         @if (notice.Commands.Count > 0)
         {
           <button type="button" class="btn" data-action="copy-problem-command" @onclick="() => CopyAsync(notice.CopyText)">@(_copied ? "Copied" : "Copy command")</button>
         }
         <button type="button" class="btn" data-action="open-problem-agent" @onclick="OpenAgent">Open agent</button>
         <button type="button" class="btn" data-action="dismiss-problem" @onclick="() => Dismiss(notice.DismissKeys)">Dismiss</button>
-      </div>
-      @if (notice.Raw is { } raw)
-      {
-        <details class="apm-details" data-problem-details>
-          <summary>Show details</summary>
-          <pre class="apm-raw">@raw</pre>
-        </details>
-      }
-    </div>
+      </Actions>
+    </ProblemPopover>
   }
 }
 
@@ -59,8 +38,8 @@
     /// <summary>The agent's name as shown to the person.</summary>
     [Parameter] public string? AgentLabel { get; set; }
 
-    private ElementReference _mark, _pop;
-    private bool _open, _copied, _place;
+    private ElementReference _mark;
+    private bool _open, _copied;
 
     protected override void OnInitialized() => Problems.Changed += OnChanged;
 
@@ -71,17 +50,10 @@
         if (_open && Problems.Problem(HostId, Profile) is null) _open = false;
     }
 
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        if (!_place) return;
-        _place = false;
-        await JS.InvokeVoidAsync("mercuryProblem.place", _pop, _mark);
-    }
-
     private void Toggle()
     {
         _open = !_open;
-        (_copied, _place) = (false, _open);
+        _copied = false;
     }
 
     private void Close() => _open = false;
