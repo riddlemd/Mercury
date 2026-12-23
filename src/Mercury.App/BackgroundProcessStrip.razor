@@ -118,7 +118,19 @@
         _busy = true;
         _note = await Session.KillProcessAsync(id);
         (_busy, _confirm) = (false, null);
-        if (_note is null) _selected = null;
+        if (_note is null && _selected == id) Select(id);
+    }
+
+    protected override void OnParametersSet()
+    {
+        // A row that left the list (finished and pruned) takes its poll with it.
+        if (_selected is not null && Items.All(p => p.Id != _selected)) (_selected, _confirm, _note, _timer) = (null, null, null, StopTimer());
+    }
+
+    private Timer? StopTimer()
+    {
+        _timer?.Dispose();
+        return null;
     }
 
     protected override void OnAfterRender(bool firstRender)
