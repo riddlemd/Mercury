@@ -1,4 +1,5 @@
-"""Mercury's Hermes plugin: collaboration-group rules for each new session, task-board tools, and agent_message.
+"""Mercury's Hermes plugin: collaboration-group rules for each new session, task-board tools, agent_message, and the
+``collab_groups`` tool with the section that tells every agent what collab groups are.
 
 Mercury (the desktop client) installs this folder into each profile's ``plugins/mercury`` on a machine and turns it on.
 Rules come from the group store Mercury keeps on the machine (``rules.py``); the board tools talk to the group's Vikunja
@@ -9,7 +10,7 @@ own delivery (``agent_message.py``). Standard library only. See docs/mercury-plu
 import logging
 import os
 
-from . import agent_message, board, rules
+from . import agent_message, board, collab, rules
 
 VERSION = "0.3.0"
 
@@ -43,6 +44,10 @@ def register(ctx, root=None, home=None):
         ctx.register_system_prompt_section(section_id, rules.section_renderer(index, root_home, lambda: profile),
                                            position="after_memory", max_chars=rules.MAX_CHARS)
 
+    # The always-on section is not gated on a group: every agent should know collab groups exist, members or not.
+    ctx.register_system_prompt_section(collab.SECTION_ID, collab.section_renderer(root_home), position="after_memory",
+                                       max_chars=collab.MAX_CHARS)
+
     tools = board.Tools(root_home, lambda: profile, own_home)
     for name, handler in (("board_cards", tools.cards), ("board_move", tools.move), ("board_comment", tools.comment)):
         ctx.register_tool(name=name, toolset=board.TOOLSET, schema=board.SCHEMAS[name], handler=handler,
@@ -53,4 +58,8 @@ def register(ctx, root=None, home=None):
                       handler=messenger.send, check_fn=messenger.available,
                       description=agent_message.SCHEMA["description"], emoji="\u2709\ufe0f")
     ctx.register_hook("pre_llm_call", agent_message.Keeper(messenger))
+
+    collab_tool = collab.Tool(root_home, lambda: profile, peers_fn=collab.peers_from_hermes(root_home))
+    ctx.register_tool(name=collab.TOOL, toolset=collab.TOOLSET, schema=collab.SCHEMA, handler=collab_tool.run,
+                      check_fn=collab_tool.available, description=collab.SCHEMA["description"], emoji="\U0001F465")
     logger.debug("mercury plugin %s registered for profile %s", VERSION, profile)

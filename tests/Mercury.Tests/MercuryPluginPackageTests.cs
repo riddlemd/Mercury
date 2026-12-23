@@ -11,7 +11,7 @@ public class MercuryPluginPackageTests
         // Given / When
         var names = MercuryPluginPackage.Files.Select(f => f.Name).ToList();
         // Then
-        Assert.Equal(["plugin.yaml", "__init__.py", "rules.py", "board.py", "agent_message.py", "reply_keeper.py"], names);
+        Assert.Equal(["plugin.yaml", "__init__.py", "rules.py", "board.py", "agent_message.py", "reply_keeper.py", "collab.py", "request_watcher.py"], names);
         Assert.All(MercuryPluginPackage.Files, f => Assert.False(string.IsNullOrWhiteSpace(f.Text)));
     }
 

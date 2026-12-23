@@ -16,5 +16,6 @@ provides_tools:
   - board_move
   - board_comment
   - agent_message
+  - collab_groups
 provides_hooks:
   - pre_llm_call

@@ -10,10 +10,10 @@ import os
 import re
 
 # Hermes renders sections in id order, skips one longer than its max_chars, and caps all plugin sections at 8000
-# characters with framing, so the second section's budget leaves room for both frames.
+# characters with framing; collab.py's always-on section takes up to 1400 of them, so the rules keep 6000 and the frames fit.
 SECTION_IDS = ("mercury.group-rules", "mercury.group-rules-2")
 MAX_CHARS = 4000
-TOTAL_CHARS = 7700
+TOTAL_CHARS = 6000
 
 LEAD = "Rules of the collaboration groups you belong to (kept by Mercury). Each applies to your work in that group."
 CUT_NOTE = "[Rules cut here: longer than the Mercury plugin can serve. Ask the user to shorten them.]"

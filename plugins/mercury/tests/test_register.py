@@ -37,17 +37,35 @@ class RegisterTests(unittest.TestCase):
     def tearDown(self):
         self.store.close()
 
-    def test_given_the_plugin_when_registered_then_it_adds_two_sections_within_hermes_limits(self):
+    def test_given_the_plugin_when_registered_then_it_adds_the_always_on_section_and_two_rules_sections_within_hermes_limits(self):
         # Given / When: setUp registered it
         # Then
         ids = [s[0] for s in self.ctx.sections]
-        self.assertEqual(ids, ["mercury.group-rules", "mercury.group-rules-2"])
+        self.assertEqual(ids, ["mercury.group-rules", "mercury.group-rules-2", "mercury.collab-groups"])
         self.assertTrue(all(callable(s[1]) and s[2] == "after_memory" and 0 < s[3] <= 4000 for s in self.ctx.sections))
+
+    def test_given_the_three_sections_at_their_limits_when_framed_then_they_fit_hermes_aggregate_budget_of_8000_characters(self):
+        # Given: the rules never exceed TOTAL_CHARS together, the awareness section never exceeds its max
+        from mercury import collab, rules
+        # When
+        worst = rules.TOTAL_CHARS + collab.MAX_CHARS
+        # Then: three frames (heading, length comment, separators) cost under 300 and the container about 60
+        self.assertLessEqual(worst + 3 * 100 + 60, 8000)
+
+    def test_given_an_agent_in_no_group_when_the_always_on_section_renders_then_it_still_tells_it_about_collab_groups(self):
+        # Given
+        self.store.group_md("studio-1a2b3c", "---\ngroup: Studio\nmembers:\n  - name: Other\n    profile: other\n    machine: Tower\n    reach: tower/other\n---\n")
+        section = next(s for s in self.ctx.sections if s[0] == "mercury.collab-groups")
+        # When
+        text = section[1]({"profile_name": "stranger"})
+        # Then
+        self.assertIn("collab_groups", text)
+        self.assertIn("Studio", text)
 
     def test_given_the_plugin_when_registered_then_the_board_tools_and_agent_message_share_its_toolset_and_override_nothing(self):
         # Given / When: setUp registered it
         # Then
-        self.assertEqual([t["name"] for t in self.ctx.tools], ["board_cards", "board_move", "board_comment", "agent_message"])
+        self.assertEqual([t["name"] for t in self.ctx.tools], ["board_cards", "board_move", "board_comment", "agent_message", "collab_groups"])
         self.assertTrue(all(t["toolset"] == "mercury" and not t["override"] and callable(t["check_fn"]) for t in self.ctx.tools))
 
     def test_given_each_tool_schema_when_read_then_its_name_matches_and_required_fields_are_declared(self):
@@ -60,6 +78,13 @@ class RegisterTests(unittest.TestCase):
         self.assertEqual(schemas["board_move"]["parameters"]["required"], ["card_id", "column"])
         self.assertEqual(schemas["board_comment"]["parameters"]["required"], ["card_id", "text"])
         self.assertEqual(schemas["agent_message"]["parameters"]["required"], ["target", "message"])
+        self.assertEqual(schemas["collab_groups"]["parameters"]["required"], ["action"])
+
+    def test_given_an_agent_with_no_group_when_the_collab_tool_is_checked_then_it_is_still_available(self):
+        # Given / When
+        tool = next(t for t in self.ctx.tools if t["name"] == "collab_groups")
+        # Then
+        self.assertTrue(tool["check_fn"]())
 
     def test_given_the_plugin_when_registered_then_agent_message_watches_wake_turns_through_pre_llm_call(self):
         # Given / When: setUp registered it

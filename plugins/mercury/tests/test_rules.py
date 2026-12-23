@@ -184,7 +184,7 @@ class BudgetTests(unittest.TestCase):
     def test_given_groups_with_no_room_left_when_rendered_then_the_last_section_names_them(self):
         # Given
         self.store.add("alpha-000001", "scribe", rules="A" * 3800, name="Alpha")
-        self.store.add("beta-000002", "scribe", rules="B" * 3500, name="Beta")
+        self.store.add("beta-000002", "scribe", rules="B" * 1500, name="Beta")
         self.store.add("gamma-000003", "scribe", rules="C" * 3000, name="Gamma")
         # When
         first, second = self.sections()

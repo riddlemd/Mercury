@@ -177,8 +177,8 @@ public class RulesBudgetTests
     public void Given_two_groups_that_fit_together_When_checked_Then_there_is_no_warning()
     {
         // Given
-        var studio = E("Studio", "Ann", new string('a', 3000));
-        var lab = E("Lab", "Ann", new string('b', 3000));
+        var studio = E("Studio", "Ann", new string('a', 2500));
+        var lab = E("Lab", "Ann", new string('b', 2500));
         // When / Then
         Assert.Empty(RulesBudget.Check([studio], [studio, lab]));
     }
