@@ -365,6 +365,8 @@ function frameEngine(token) {
     if (a.kind === 'scroll') {
       var target = a.ref || a.selector ? resolve(a) : {};
       if (target.error) return fail(target.error);
+      // A page scroll aims at nothing; keeping the last target would cue the element from an earlier command.
+      holder.aimed = target.el || null;
       var by = a.to === 'top' ? -1e7 : a.to === 'bottom' ? 1e7 : (typeof a.amount === 'number' ? a.amount : Math.round(w.innerHeight * 0.9));
       if (target.el) target.el.scrollBy({ behavior: glide, top: by }); else w.scrollBy({ behavior: glide, top: by });
       return answer({ acted: target.el ? 'scrolled ' + describe(target.el) : 'scrolled the page', success: true });
