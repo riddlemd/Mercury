@@ -182,7 +182,7 @@ public class BoardScriptTests
             .SelectMany(l => l.Split(' ')[1].Split(',')).Select(m => m.Trim().Split('.')[0]).Distinct().Order().ToList();
 
         // Then
-        Assert.Equal(["datetime", "html", "json", "os", "re", "sys", "urllib"], imports);
+        Assert.Equal(["datetime", "hashlib", "html", "json", "os", "re", "sys", "time", "urllib"], imports);
         Assert.DoesNotContain("Bearer ey", text, StringComparison.Ordinal);
     }
 

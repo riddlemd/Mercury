@@ -381,6 +381,12 @@ is in place (`docs/board-watch-protocol.md` § One check per agent). Only built-
 cron, `.env`, `terminal.env_passthrough`); no relay, no Hermes patch; it keeps running with Mercury closed. Protocol, Hermes
 facts with file:line, the script contract and what is unverified live: `docs/board-watch-protocol.md`.
 
+**One chat per card.** A card that another chat of the same agent touched within the last two hours (a board tool on it, or its
+address in a tool call: the Mercury plugin's **card claims**, `docs/mercury-plugin.md` § Card claims) is never handed to the Bot Chat as
+new or changed work, so the Bot Chat doesn't start work an ordinary chat is already doing; a comment someone else leaves on it is marked
+in the notice and passed to the working chat on its next turn (script v5, `docs/board-watch-protocol.md` § Card claims). The notice's
+footer also tells the bot not to start a card it is already working on in another chat.
+
 **In the group** (front matter, synced by the store like every other setting; never a token):
 
 ```yaml
@@ -438,7 +444,7 @@ track its work. The texts live in `BoardModeText` (`Mercury.Core/Groups/`), each
 | Who moves Review → Done | n/a | A person, after checking the card, never the bot. Without a Review column the bot moves its own finished card to Done |
 | `### <member>` sections | One per member, created when a member is added | None: Mercury never creates them (adding a member, the template, the board merge all skip them); leftover ones are handled when the mode switches |
 | `## Hand-offs` log | In the template | Not in a new group's file |
-| Board check script | n/a | Reports only cards assigned to the member that are not in a column titled Backlog and not in the done column; each item carries its `column` (script v3, see `docs/board-watch-protocol.md`) |
+| Board check script | n/a | Reports only cards assigned to the member that are not in a column titled Backlog and not in the done column; each item carries its `column` (script v3, see `docs/board-watch-protocol.md`). A card another chat of the same agent is working on (the plugin's card claims) is never reported as new or changed; a comment on it is marked `claimed_by` and passed to that chat (script v5) |
 | New groups | Template as before | A group made with a board starts with the task-board bullet and text and no Hand-offs log |
 | Switching modes | n/a | Save board lists the changes in a confirm, then rewrites the group file (below); refused if the file can't be edited safely |
 

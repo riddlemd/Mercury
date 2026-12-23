@@ -18,8 +18,9 @@ public sealed record BoardScriptValues(string GroupId, string GroupName, BoardKi
 /// </summary>
 public static partial class BoardScript
 {
-    /// <summary>The template's version (its <c>SCRIPT_VERSION</c> and first-line marker). 4: one script per agent, all its groups.</summary>
-    public const int Version = 4;
+    /// <summary>The template's version (its <c>SCRIPT_VERSION</c> and first-line marker). 4: one script per agent, all its groups.
+    /// 5: honours the Mercury plugin's card claims (a card another chat of the agent works on is not handed to the Bot Chat).</summary>
+    public const int Version = 5;
 
     private static readonly Lazy<string> Template = new(() =>
     {

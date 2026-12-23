@@ -222,7 +222,7 @@ internal static class SelfCheckBoard
                 $"a changed interval reads Outdated; Update lists only the job update and applies it ('{update}')");
 
             // A script from the first version reads Outdated; Update rewrites only the script (no token needed).
-            near.Files[scriptPath] = near.Files[scriptPath].Replace("# mercury-board-watch v4", "# mercury-board-watch v1", StringComparison.Ordinal);
+            near.Files[scriptPath] = near.Files[scriptPath].Replace($"# mercury-board-watch v{BoardScript.Version}", "# mercury-board-watch v1", StringComparison.Ordinal);
             await Click($"{Pane}[data-action=board-refresh]:not(:disabled)").ConfigureAwait(false);
             await Q(Text($"{Pane}[data-board-member=\"{nearKey}\"] [data-board-status]"), v => v == "Outdated").ConfigureAwait(false);
             await Click($"{Pane}[data-board-member=\"{nearKey}\"] [data-action=board-update-member]:not(:disabled)").ConfigureAwait(false);

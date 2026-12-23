@@ -1,11 +1,14 @@
 """The per-agent board check script (src/Mercury.Core/Groups/Board/board_watch.py): one run covers every group the agent is in and
 prints one combined notice, or nothing. Mercury bakes the groups in; the tests bake them the same way and run the script as Hermes does."""
 
+import datetime
 import json
 import os
+import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 from .support import FakeVikunja
@@ -424,6 +427,252 @@ class MigrationTests(unittest.TestCase):
             home.close()
         finally:
             other.close()
+
+
+def claims_module():
+    from mercury import claims  # the plugin's side of the contract: the same keys and folders
+    return claims
+
+
+class ClaimTests(unittest.TestCase):
+    """A card another chat of this agent works on (the plugin's claims file in the profile home) is never handed to the Bot Chat."""
+
+    def setUp(self):
+        self.fake = FakeVikunja()
+        self.home = Home([group(self.fake)])
+        self.claims = claims_module()
+
+    def tearDown(self):
+        self.home.close()
+        self.fake.close()
+
+    def now(self, **delta):
+        return (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(**delta)).isoformat(timespec="seconds")
+
+    def claim(self, card, session="s-work", title="Fix the login", at=None, url=None):
+        path = self.claims.claims_path(self.home.home)
+        data = {}
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        data[self.claims.claim_key(url or self.fake.url, card)] = {"session": session, "at": at or self.now(), "title": title}
+        self.write_claims(data)
+
+    def write_claims(self, data):
+        path = self.claims.claims_path(self.home.home)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(data if isinstance(data, str) else json.dumps(data))
+
+    def comment(self, author="someone"):
+        self.fake.tasks[2]["updated"] = "2026-01-03T10:00:00Z"
+        self.fake.comment_rows = {2: [{"id": 1, "comment": "<p>Please look</p>", "created": "2026-01-03T09:59:00Z", "author": {"username": author}}]}
+
+    def notes(self, session="s-work"):
+        folder = self.claims.notes_dir(self.home.home, session)
+        if not os.path.isdir(folder):
+            return []
+        found = []
+        for name in sorted(os.listdir(folder)):
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                found.append(json.load(f))
+        return found
+
+    def test_given_a_new_card_another_chat_works_on_when_it_runs_then_it_is_not_reported_but_remembered(self):
+        # Given: the agent made card 2 and assigned it to itself in an ordinary chat, which touched it
+        self.claim(2)
+        # When
+        first = self.home.run()
+        os.remove(self.claims.claims_path(self.home.home))
+        second = self.home.run()
+        # Then: never reported, not even once the claim is gone
+        self.assertEqual((first.returncode, first.stdout, first.stderr), (0, "", ""))
+        self.assertEqual(second.stdout, "")
+        self.assertEqual(self.home.state()["groups"]["studio-1a2b3c"]["seen"], {"2": "2026-01-01T11:00:00Z"})
+
+    def test_given_a_changed_card_another_chat_works_on_when_it_runs_then_it_is_not_reported_but_remembered(self):
+        # Given
+        self.home.run()
+        self.claim(2)
+        self.fake.tasks[2]["updated"] = "2026-01-03T10:00:00Z"
+        # When
+        run = self.home.run()
+        # Then
+        self.assertEqual(run.stdout, "")
+        self.assertEqual(self.home.state()["groups"]["studio-1a2b3c"]["seen"], {"2": "2026-01-03T10:00:00Z"})
+
+    def test_given_a_comment_by_someone_else_on_a_card_another_chat_works_on_when_it_runs_then_it_is_marked_and_routed_to_that_chat(self):
+        # Given
+        self.home.run()
+        at = self.now(minutes=-10)
+        self.claim(2, at=at)
+        self.comment()
+        # When
+        run = self.home.run()
+        # Then: the Bot Chat sees it marked, and the working chat gets a note (no card text in it)
+        item = notice(run)["boards"][0]["items"][0]
+        self.assertEqual((item["kind"], item["claimed_by"]), ("comment", {"chat": "Fix the login", "at": at}))
+        self.assertIn("claimed_by", run.stdout.split("\n\n", 1)[1])
+        self.assertIn("don't start it here", run.stdout)
+        notes = self.notes()
+        self.assertEqual([(n["card"], n["url"], n["author"], n["group"]) for n in notes], [(2, self.fake.url + "/tasks/2", "someone", "Studio")])
+        self.assertNotIn("Please look", json.dumps(notes))
+
+    def test_given_a_routed_note_when_the_working_chat_takes_its_next_turn_then_the_plugin_tells_it_once(self):
+        # Given
+        self.home.run()
+        self.claim(2)
+        self.comment()
+        self.home.run()
+        hook = self.claims.Notes(lambda: self.home.home)
+        # When
+        first, second = hook(session_id="s-work"), hook(session_id="s-work")
+        # Then
+        self.assertIn(self.fake.url + "/tasks/2", first["context"])
+        self.assertIsNone(second)
+
+    def test_given_a_card_claimed_by_a_chat_with_no_title_when_a_comment_comes_then_the_mark_names_the_session(self):
+        # Given
+        self.home.run()
+        self.claim(2, title="")
+        self.comment()
+        # When
+        run = self.home.run()
+        # Then
+        self.assertEqual(notice(run)["boards"][0]["items"][0]["claimed_by"]["chat"], "s-work")
+
+    def test_given_a_card_the_bot_chat_itself_works_on_when_a_comment_comes_then_it_is_reported_as_before(self):
+        # Given: the Bot Chat is where this notice goes, so it is the working chat
+        self.home.run()
+        self.claim(2, session="s-bot", title="Bot Chat")
+        self.comment()
+        # When
+        run = self.home.run()
+        # Then
+        item = notice(run)["boards"][0]["items"][0]
+        self.assertEqual(item["kind"], "comment")
+        self.assertNotIn("claimed_by", item)
+        self.assertNotIn("claimed_by", run.stdout.split("\n\n", 1)[1])
+        self.assertEqual(self.notes("s-bot"), [])
+
+    def test_given_the_agents_own_comment_on_a_claimed_card_when_it_runs_then_it_stays_quiet(self):
+        # Given
+        self.home.run()
+        self.claim(2)
+        self.comment(author="bot-scribe")
+        # When
+        run = self.home.run()
+        # Then
+        self.assertEqual(run.stdout, "")
+        self.assertEqual(self.notes(), [])
+
+    def test_given_a_claim_older_than_two_hours_when_it_runs_then_the_card_is_reported_as_before(self):
+        # Given
+        self.claim(2, at=self.now(hours=-2, minutes=-1))
+        # When
+        run = self.home.run()
+        # Then
+        self.assertEqual([(i["id"], i["kind"]) for i in notice(run)["boards"][0]["items"]], [(2, "assigned")])
+
+    def test_given_a_claim_stamped_far_ahead_of_the_clock_when_it_runs_then_it_does_not_count(self):
+        # Given
+        self.claim(2, at=self.now(hours=3))
+        # When
+        run = self.home.run()
+        # Then
+        self.assertEqual([i["id"] for i in notice(run)["boards"][0]["items"]], [2])
+
+    def test_given_a_claim_on_another_board_when_it_runs_then_this_boards_card_is_reported(self):
+        # Given
+        self.claim(2, url="https://elsewhere.example")
+        # When
+        run = self.home.run()
+        # Then
+        self.assertEqual([i["id"] for i in notice(run)["boards"][0]["items"]], [2])
+
+    def test_given_no_claims_file_when_it_runs_then_it_reports_as_before_and_the_footer_warns_about_other_chats(self):
+        # Given / When
+        run = self.home.run()
+        # Then
+        self.assertEqual([i["id"] for i in notice(run)["boards"][0]["items"]], [2])
+        self.assertIn("If you are already working on one of these cards in another chat, don't start it again here.", run.stdout)
+        self.assertNotIn("claimed_by", run.stdout)
+
+    def test_given_a_broken_claims_file_when_it_runs_then_it_reports_as_before(self):
+        for broken in ("{nope", "[1, 2]", json.dumps({self.claims.claim_key(self.fake.url, 2): "nope"}),
+                       json.dumps({self.claims.claim_key(self.fake.url, 2): {"session": "s", "at": "yesterday"}}),
+                       json.dumps({self.claims.claim_key(self.fake.url, 2): {"session": "s", "at": "2026-12-23T12:00:00"}})):
+            with self.subTest(broken=broken):
+                # Given
+                self.home.close()
+                self.home = Home([group(self.fake)])
+                self.write_claims(broken)
+                # When
+                run = self.home.run()
+                # Then
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual([i["id"] for i in notice(run)["boards"][0]["items"]], [2])
+
+    def test_given_a_claim_with_no_session_when_a_comment_comes_then_it_counts_as_no_claim(self):
+        # Given: the plugin always names the chat; a claim without one is malformed
+        self.home.run()
+        self.write_claims({self.claims.claim_key(self.fake.url, 2): {"at": self.now(), "title": "Fix"}})
+        self.comment()
+        # When
+        run = self.home.run()
+        # Then
+        self.assertNotIn("claimed_by", notice(run)["boards"][0]["items"][0])
+        self.assertFalse(os.path.isdir(os.path.join(self.home.home, "mercury", "board-notes")))
+
+    def test_given_old_notes_nobody_took_when_a_new_note_is_written_then_notes_older_than_two_days_are_removed(self):
+        # Given
+        stale_dir = self.claims.notes_dir(self.home.home, "s-gone")
+        empty_dir = self.claims.notes_dir(self.home.home, "s-left")
+        os.makedirs(stale_dir)
+        os.makedirs(empty_dir)
+        stale = os.path.join(stale_dir, "old.json")
+        fresh = os.path.join(stale_dir, "fresh.json")
+        lone = os.path.join(empty_dir, "old.json")
+        for path in (stale, fresh, lone):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("{}")
+        old = time.time() - 2 * 86400 - 60
+        os.utime(stale, (old, old))
+        os.utime(lone, (old, old))
+        self.home.run()
+        self.claim(2)
+        self.comment()
+        # When
+        self.home.run()
+        # Then: a folder left empty goes too
+        self.assertEqual(os.listdir(stale_dir), ["fresh.json"])
+        self.assertFalse(os.path.exists(empty_dir))
+        self.assertEqual(len(self.notes()), 1)
+
+    def test_given_the_plugin_and_the_script_when_they_key_a_claim_then_both_normalize_the_board_address_alike(self):
+        # Given: the rendered script loaded as a module (it runs nothing on import)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("rendered_board_watch", self.home.path)
+        script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(script)
+        # When / Then
+        for url in ("HTTPS://Board.Example/", "https://board.example/vikunja/", "http://10.0.0.5:3456", "board.example/"):
+            self.assertEqual(script.claim_key(url, 7), self.claims.claim_key(url, 7), url)
+            self.assertEqual(script.notes_dir("s-1").split(os.sep)[-1], self.claims.notes_dir("x", "s-1").split(os.sep)[-1])
+
+    def test_given_a_note_when_written_then_it_is_owner_only(self):
+        # Given
+        self.home.run()
+        self.claim(2)
+        self.comment()
+        # When
+        self.home.run()
+        # Then
+        folder = self.claims.notes_dir(self.home.home, "s-work")
+        name = os.listdir(folder)[0]
+        if os.name == "posix":
+            self.assertEqual(stat.S_IMODE(os.stat(os.path.join(folder, name)).st_mode), 0o600)
+        self.assertTrue(name.endswith(".json"))
 
 
 if __name__ == "__main__":
