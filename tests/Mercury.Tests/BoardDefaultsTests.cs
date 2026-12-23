@@ -129,23 +129,23 @@ public class BoardDefaultsTests : IDisposable
     // ---- prefill ----
 
     [Fact]
-    public void Given_an_empty_board_form_When_prefilled_Then_address_project_and_interval_come_from_the_defaults()
+    public void Given_an_empty_board_form_When_prefilled_Then_address_and_interval_come_from_the_defaults_and_the_project_stays_empty()
     {
         // Given
-        var defaults = new CollabDefaults { BoardUrl = "tasks.example.com", BoardProject = "7", BoardEvery = 15 };
+        var defaults = new CollabDefaults { BoardUrl = "tasks.example.com", BoardEvery = 15 };
 
         // When
         var fields = BoardDefaults.Prefill("", "", "2", defaults);
 
         // Then
-        Assert.Equal(("https://tasks.example.com", "7", "15"), (fields.Url, fields.Project, fields.Every));
+        Assert.Equal(("https://tasks.example.com", "", "15"), (fields.Url, fields.Project, fields.Every));
     }
 
     [Fact]
     public void Given_a_form_with_an_address_When_prefilled_Then_nothing_is_overwritten()
     {
         // Given
-        var defaults = new CollabDefaults { BoardUrl = "https://tasks.example.com", BoardProject = "7", BoardEvery = 15 };
+        var defaults = new CollabDefaults { BoardUrl = "https://tasks.example.com", BoardEvery = 15 };
 
         // When
         var fields = BoardDefaults.Prefill("https://mine.example", "", "30", defaults);
@@ -157,7 +157,7 @@ public class BoardDefaultsTests : IDisposable
     [Fact]
     public void Given_a_form_with_only_a_project_When_prefilled_Then_it_is_left_alone()
     {
-        var fields = BoardDefaults.Prefill("", "9", "2", new CollabDefaults { BoardUrl = "https://tasks.example.com", BoardProject = "7", BoardEvery = 15 });
+        var fields = BoardDefaults.Prefill("", "9", "2", new CollabDefaults { BoardUrl = "https://tasks.example.com", BoardEvery = 15 });
 
         Assert.Equal(("", "9", "2"), (fields.Url, fields.Project, fields.Every));
     }
@@ -181,25 +181,24 @@ public class BoardDefaultsTests : IDisposable
     [Fact]
     public void Given_a_blank_default_address_When_checked_Then_it_is_fine_since_the_default_is_optional()
     {
-        Assert.False(BoardDefaults.Check("", "", "2").Any);
+        Assert.False(BoardDefaults.Check("", "2").Any);
     }
 
     [Fact]
-    public void Given_a_bad_address_project_and_interval_When_checked_Then_each_is_reported_like_the_group_form()
+    public void Given_a_bad_address_and_interval_When_checked_Then_each_is_reported_like_the_group_form()
     {
         // When
-        var errors = BoardDefaults.Check("ftp://x", "abc", "0");
+        var errors = BoardDefaults.Check("ftp://x", "0");
 
         // Then
         Assert.NotNull(errors.Url);
-        Assert.NotNull(errors.Project);
         Assert.NotNull(errors.Every);
     }
 
     [Fact]
     public void Given_good_values_When_checked_Then_no_error()
     {
-        Assert.False(BoardDefaults.Check("tasks.example.com", "12", "1440").Any);
+        Assert.False(BoardDefaults.Check("tasks.example.com", "1440").Any);
     }
 
     // ---- the reserved token key ----
@@ -278,6 +277,21 @@ public class BoardDefaultsTests : IDisposable
     // ---- CollabDefaults round trip ----
 
     [Fact]
+    public void Given_a_layout_saved_with_a_default_project_When_loaded_Then_it_loads_and_keeps_the_other_board_defaults()
+    {
+        // Given
+        Directory.CreateDirectory(_dir);
+        var path = Path.Combine(_dir, "layout.json");
+        File.WriteAllText(path, "{\"Collab\":{\"BoardUrl\":\"https://tasks.example.com\",\"BoardProject\":\"7\",\"BoardEvery\":30}}");
+
+        // When
+        var collab = new ShellLayoutStore(path).Layout.Collab;
+
+        // Then
+        Assert.Equal(("https://tasks.example.com", 30), (collab.BoardUrl, collab.BoardEvery));
+    }
+
+    [Fact]
     public void Given_a_layout_from_before_boards_When_loaded_Then_the_board_defaults_are_empty_and_the_interval_is_the_default()
     {
         // Given
@@ -290,7 +304,6 @@ public class BoardDefaultsTests : IDisposable
 
         // Then
         Assert.Equal("", collab.BoardUrl);
-        Assert.Equal("", collab.BoardProject);
         Assert.Equal(BoardConfig.DefaultEvery, collab.BoardEvery);
         Assert.False(collab.MarkBroadcast);
     }
@@ -301,27 +314,27 @@ public class BoardDefaultsTests : IDisposable
         // Given
         Directory.CreateDirectory(_dir);
         var path = Path.Combine(_dir, "layout.json");
-        new ShellLayoutStore(path).Update(l => l with { Collab = l.Collab with { BoardUrl = "https://tasks.example.com", BoardProject = "7", BoardEvery = 30 } });
+        new ShellLayoutStore(path).Update(l => l with { Collab = l.Collab with { BoardUrl = "https://tasks.example.com", BoardEvery = 30 } });
 
         // When
         var collab = new ShellLayoutStore(path).Layout.Collab;
 
         // Then
-        Assert.Equal(("https://tasks.example.com", "7", 30), (collab.BoardUrl, collab.BoardProject, collab.BoardEvery));
+        Assert.Equal(("https://tasks.example.com", 30), (collab.BoardUrl, collab.BoardEvery));
     }
 
     [Fact]
     public void Given_board_defaults_When_shared_between_Mercurys_and_read_back_Then_they_survive_and_no_token_is_in_the_text()
     {
         // Given
-        var doc = new Mercury.Core.Groups.Store.SharedSettingsDoc(3, new CollabDefaults { BoardUrl = "https://tasks.example.com", BoardProject = "7", BoardEvery = 30 }, "me", null);
+        var doc = new Mercury.Core.Groups.Store.SharedSettingsDoc(3, new CollabDefaults { BoardUrl = "https://tasks.example.com", BoardEvery = 30 }, "me", null);
 
         // When
         var text = Mercury.Core.Groups.Store.SharedSettings.ToText(doc);
         var back = Mercury.Core.Groups.Store.SharedSettings.Parse(text)!.Collab;
 
         // Then
-        Assert.Equal(("https://tasks.example.com", "7", 30), (back.BoardUrl, back.BoardProject, back.BoardEvery));
+        Assert.Equal(("https://tasks.example.com", 30), (back.BoardUrl, back.BoardEvery));
     }
 
     [Fact]
@@ -342,7 +355,7 @@ public class BoardDefaultsTests : IDisposable
     // ---- the catalog ----
 
     [Fact]
-    public void Given_the_catalog_When_listed_Then_Boards_follows_Collab_Groups_with_its_four_rows()
+    public void Given_the_catalog_When_listed_Then_Boards_follows_Collab_Groups_with_address_interval_and_token()
     {
         // Given
         var keys = SettingsCatalog.Areas.Select(a => a.Key).ToList();
@@ -351,7 +364,7 @@ public class BoardDefaultsTests : IDisposable
         // Then
         Assert.Equal(keys.IndexOf("collab-groups") + 1, keys.IndexOf("boards"));
         Assert.Equal(SettingsScope.App, boards.Scope);
-        Assert.Equal(["boards-address", "boards-project", "boards-every", "boards-token"], boards.Panels.SelectMany(p => p.Rows).Select(r => r.Key));
+        Assert.Equal(["boards-address", "boards-every", "boards-token"], boards.Panels.SelectMany(p => p.Rows).Select(r => r.Key));
         Assert.Equal("Vikunja defaults", Assert.Single(boards.Panels).Title);
     }
 

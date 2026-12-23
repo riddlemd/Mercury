@@ -97,13 +97,13 @@ public sealed class BoardTabService
 
     public void RemoveToken(string key) => _tokens.Set(key, null);
 
-    /// <summary>Checks the person's default token against the default address (and project) and keeps it when it is theirs.</summary>
+    /// <summary>Checks the person's default token against the default address and keeps it when it is theirs.</summary>
     public async Task<BoardVerdict> SaveDefaultTokenAsync(string token)
     {
         var defaults = _groups.Defaults;
         if (BoardConfig.CleanUrl(defaults.BoardUrl).Length == 0) return new(false, "Set the default Address first.");
-        if (BoardDefaults.Check(defaults.BoardUrl, defaults.BoardProject, BoardDefaults.EveryText(defaults)).Any) return new(false, "Fix the default Address and Project first.");
-        var verdict = await BoardTokenCheck.RunAsync(GroupsService.CheckBoardProbe?.Invoke() ?? RealProbe.Value, BoardConfig.CleanUrl(defaults.BoardUrl), defaults.BoardProject, token).ConfigureAwait(false);
+        if (BoardDefaults.Check(defaults.BoardUrl, BoardDefaults.EveryText(defaults)).Any) return new(false, "Fix the default Address first.");
+        var verdict = await BoardTokenCheck.RunAsync(GroupsService.CheckBoardProbe?.Invoke() ?? RealProbe.Value, BoardConfig.CleanUrl(defaults.BoardUrl), null, token).ConfigureAwait(false);
         if (verdict.Accept)
         {
             try { _tokens.SetDefault(token); }

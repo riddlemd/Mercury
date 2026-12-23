@@ -368,7 +368,7 @@ internal static class SelfCheckBoard
                     await Click("[data-area=boards]").ConfigureAwait(false);
                     await Need("[data-row=boards-token] [data-field=boards-token]", "the default token field in Settings › Boards").ConfigureAwait(false);
                     var boardRows = await Q("[...document.querySelectorAll('.settings-area[data-area=boards] [data-row]')].map(r => r.dataset.row).join(',')", v => v.Length > 0, 20).ConfigureAwait(false);
-                    check(boardRows == "boards-address,boards-project,boards-every,boards-token", $"Settings › Boards lists Address, Project, Check every and your token ('{boardRows}')");
+                    check(boardRows == "boards-address,boards-every,boards-token", $"Settings › Boards lists Address, Check every and your token ('{boardRows}')");
                     await Type("[data-field=boards-address]", "ftp://nowhere", "change").ConfigureAwait(false);
                     var badAddress = await Q(Text("[data-row=boards-address] .setting-error"), v => v.Length > 0).ConfigureAwait(false);
                     check(badAddress.Length > 0 && groups.Defaults.BoardUrl.Length == 0, $"an address that isn't a web address is refused on its row and not kept ('{badAddress}')");

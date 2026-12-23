@@ -88,7 +88,6 @@ public static class SettingsCatalog
             new("boards-vikunja", "Vikunja defaults", "layers",
             [
                 new("boards-address", "Address", "The default board web address, e.g. https://tasks.example.com. Empty means no default.", Keywords: "vikunja board url server kanban tasks"),
-                new("boards-project", "Project", "The default project id (the number in its address on the board). Empty watches every project.", Keywords: "vikunja board kanban id"),
                 new("boards-every", "Check every", "Minutes between board checks for a new group's board, from 1 to 1440.", Keywords: "vikunja board kanban interval minutes schedule"),
                 new("boards-token", "Your Vikunja token", "Create it in Vikunja under Settings › API tokens, for your own account (read access to tasks and your user). Used for any group's board at the default address that has no token of its own. Checked with the board before it is kept; never sent anywhere else.", Keywords: "vikunja board kanban api access token secret password account", Below: true),
             ]),

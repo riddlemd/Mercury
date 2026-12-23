@@ -6,23 +6,19 @@
 @inject SettingsPageState Page
 @inject BoardTabService Tab
 
-@* One control of Settings › Boards. Address, Project and Check every save at once into the Collab defaults (the same file the other
+@* One control of Settings › Boards. Address and Check every save at once into the Collab defaults (the same file the other
    collab defaults live in); a value that isn't valid is refused on its row and the box goes back. The token is checked with the
    default address, then kept on this computer only (BoardTokenStore, under its reserved key) and never in the layout. *@
 @switch (Key)
 {
   case "boards-address":
     <input @key="@($"{Key}:{_rev}")" class="setting-text-input wide" value="@Layout.Layout.Collab.BoardUrl" placeholder="https://tasks.example.com" spellcheck="false" autocomplete="off"
-           aria-label="Default board address" data-field="boards-address" @onchange="e => SaveAsync(c => c with { BoardUrl = BoardConfig.CleanUrl(Text(e)) }, Text(e), Layout.Layout.Collab.BoardProject, BoardDefaults.EveryText(Layout.Layout.Collab))" />
-    break;
-  case "boards-project":
-    <input @key="@($"{Key}:{_rev}")" class="setting-text-input" inputmode="numeric" value="@Layout.Layout.Collab.BoardProject" placeholder="All projects"
-           aria-label="Default project" data-field="boards-project" @onchange="e => SaveAsync(c => c with { BoardProject = (Text(e) ?? string.Empty).Trim() }, Layout.Layout.Collab.BoardUrl, Text(e), BoardDefaults.EveryText(Layout.Layout.Collab))" />
+           aria-label="Default board address" data-field="boards-address" @onchange="e => SaveAsync(c => c with { BoardUrl = BoardConfig.CleanUrl(Text(e)) }, Text(e), BoardDefaults.EveryText(Layout.Layout.Collab))" />
     break;
   case "boards-every":
     <span class="board-every">
       <input @key="@($"{Key}:{_rev}")" class="setting-text-input narrow" inputmode="numeric" value="@BoardDefaults.EveryText(Layout.Layout.Collab)"
-             aria-label="Default check interval (minutes)" data-field="boards-every" @onchange="e => SaveAsync(c => c with { BoardEvery = BoardConfig.ParseEvery(Text(e)) ?? c.BoardEvery }, Layout.Layout.Collab.BoardUrl, Layout.Layout.Collab.BoardProject, Text(e))" />
+             aria-label="Default check interval (minutes)" data-field="boards-every" @onchange="e => SaveAsync(c => c with { BoardEvery = BoardConfig.ParseEvery(Text(e)) ?? c.BoardEvery }, Layout.Layout.Collab.BoardUrl, Text(e))" />
       <span class="muted">min</span>
     </span>
     break;
@@ -55,11 +51,11 @@
     private static string? Text(ChangeEventArgs e) => e.Value?.ToString();
 
     // The three boxes check as the group's Board form does (a blank address is fine here: no default), then save at once.
-    private void SaveAsync(Func<CollabDefaults, CollabDefaults> change, string? url, string? project, string? every) =>
+    private void SaveAsync(Func<CollabDefaults, CollabDefaults> change, string? url, string? every) =>
         _ = Page.SaveAsync(Key, () =>
         {
-            var errors = BoardDefaults.Check(url, project, every);
-            if ((errors.Url ?? errors.Project ?? errors.Every) is { } problem) throw new SettingInputException(problem);
+            var errors = BoardDefaults.Check(url, every);
+            if ((errors.Url ?? errors.Every) is { } problem) throw new SettingInputException(problem);
             Layout.Update(l => l with { Collab = change(l.Collab) });
             Tab.DefaultsChanged();
             return Task.CompletedTask;
