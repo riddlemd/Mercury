@@ -2005,3 +2005,9 @@ span.group-repo { color: var(--muted-foreground); }
 .agent-problem-popover .apm-actions .btn { width: 100%; text-align: center; }
 .panel-body .plugin-gate-actions, .panel-body .mver-confirm-actions { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
 .panel-body .plugin-gate-actions .btn, .panel-body .mver-confirm-actions .btn { width: 100%; text-align: center; }
+
+/* ── Collab Groups loading line ─────────────────────────────────────────── */
+.groups-loading { display: flex; align-items: center; gap: 8px; margin: 2px 0 6px; padding: 4px 12px; font-size: 12px; color: var(--muted-foreground); }
+.groups-loading-spin { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--muted-foreground); border-top-color: transparent; animation: groups-spin .8s linear infinite; flex: none; }
+@keyframes groups-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .groups-loading-spin { animation: none; } }

@@ -17,7 +17,7 @@
          title="@(open ? "Minimize" : "Expand")" @onclick="() => Layout.Update(l => l.ToggleDevice(CollapseKey))">
       <svg class="groups-glyph" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.4"/><path d="M16 14.2c3 0 5 2.2 5 5.2"/></svg>
       <span class="device-name">Collab Groups</span>
-      <span class="count">@Shown.Count</span>
+      @if (!Loading) { <span class="count">@Shown.Count</span> }
       <button class="groups-new" type="button" data-action="new-group" title="New group" aria-label="New group" @onclick:stopPropagation @onclick="() => _newGroup = true">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
       </button>
@@ -30,6 +30,10 @@
     @if (open)
     {
       @* The rows reorder by dragging (mercury.js, the same drag as machines and agents); the saved order is the file keys. *@
+      @if (Loading)
+      {
+        <p class="groups-loading" role="status" data-groups-loading><span class="groups-loading-spin" aria-hidden="true"></span>Loading groups…</p>
+      }
       <div class="groups-rows" data-sort="@ShellLayout.GroupsList">
       @foreach (var group in Shown)
       {
@@ -99,7 +103,10 @@
     private (string Text, bool Failed)? _notice => _slot.Current;
 
     // The section shows when there is a group to list, or a machine can hold the store (so a first group can be made with the +).
-    private bool Visible => Shown.Count > 0 || (Filter.Length == 0 && Groups.Shared.NewGroupHome is not null);
+    private bool Visible => Shown.Count > 0 || (Filter.Length == 0 && (Loading || Groups.Shared.NewGroupHome is not null));
+
+    // Machines take a while to connect after Mercury starts; until the first real read an empty list would read as "no groups".
+    private bool Loading => Groups.Shared.Loading(Groups.Groups.Count > 0);
 
     // The person's dragged order first; groups not in it follow in the store's order.
     private IReadOnlyList<GroupState> Shown => GroupOrder.Apply([.. Groups.Groups.Where(Matches)], g => g.Key, Layout.Layout.GroupOrder);

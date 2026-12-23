@@ -26,6 +26,14 @@ public sealed class GroupStoreService : IDisposable
     private CollabDefaults _syncedCollab;
     private bool _applyingSettings;
 
+    private readonly GroupsLoadState _load = new(DateTimeOffset.Now, LoadGiveUp);
+
+    /// <summary>How long the list may say "Loading…" when no machine comes online.</summary>
+    public static TimeSpan LoadGiveUp { get; set; } = TimeSpan.FromSeconds(90);
+
+    /// <summary>True until the first read with a machine online (or the give-up time), while no group is shown yet.</summary>
+    public bool Loading(bool anyGroups) { lock (_lock) return _load.Loading(DateTimeOffset.Now, anyGroups); }
+
     /// <summary>How often the store is read again.</summary>
     public static TimeSpan Interval { get; set; } = TimeSpan.FromMinutes(2);
 
@@ -53,6 +61,8 @@ public sealed class GroupStoreService : IDisposable
             if (host.IsLocal && host.Service is { } local) local.Changed += OnMachines;
         _loop = new SupervisedLoop(NewLoop, _stop.Token);
         _loop.Start();
+        // Repaint once the give-up time passes, so a list whose machines never came online stops saying "Loading…".
+        _ = Task.Delay(LoadGiveUp, _stop.Token).ContinueWith(_ => Changed?.Invoke(), TaskContinuationOptions.OnlyOnRanToCompletion);
         _watchdog = new Timer(_ => Watch(), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
     }
 
@@ -111,6 +121,11 @@ public sealed class GroupStoreService : IDisposable
         {
             await Engine.RefreshAsync(deadline.Token).ConfigureAwait(false);
             await SyncSettingsAsync(deadline.Token).ConfigureAwait(false);
+            var online = Machines().Any(m => m.Online);
+            bool flipped;
+            lock (_lock) flipped = _load.ReadFinished(online);
+            // An empty first read changes no group, so Engine.Changed stays quiet: repaint here to drop "Loading…".
+            if (flipped) Changed?.Invoke();
         }
         catch (Exception e) when (!_stop.IsCancellationRequested)
         {
