@@ -235,7 +235,11 @@ public static class AgentParse
     public static IReadOnlyList<McpServer> McpServers(JsonNode? body) =>
         [.. (body?["servers"] as JsonArray ?? []).OfType<JsonObject>().Where(s => Str(s, "name") is { Length: > 0 })
             .Select(s => new McpServer(Str(s, "name")!, s["enabled"] is null || Bool(s, "enabled"), Str(s, "transport") ?? (Str(s, "url") is null ? "stdio" : "http"),
-                Str(s, "url"), Str(s, "command"), Str(s, "description"), Str(s, "source") == "plugin" || s["plugin"] is JsonValue or JsonObject))];
+                Str(s, "url"), Str(s, "command"), Str(s, "description"), PluginOwned(s)))];
+
+    // Hermes always sends source ("plugin" or "config"); the plugin name only decides when source is missing.
+    private static bool PluginOwned(JsonObject s) =>
+        Str(s, "source") is { } source ? source == "plugin" : Str(s, "plugin") is { Length: > 0 };
 
     public static IReadOnlyList<ToolProviderSetup> ToolsetSetup(JsonNode? body) =>
         [.. (body?["providers"] as JsonArray ?? []).OfType<JsonObject>().Where(p => Str(p, "name") is { Length: > 0 })
