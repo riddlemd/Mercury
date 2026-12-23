@@ -35,7 +35,7 @@ public sealed class GatewayService(GatewayTarget target, GatewayConnector? conne
     public string? Error { get; private set; }
     public GatewayChannel? Channel => _channel;
 
-    /// <summary>The gateway refused the credentials; retrying cannot help until they change.</summary>
+    /// <summary>The gateway refused the credentials; a retry only helps once they change or a restarting gateway accepts them, so it waits <see cref="AuthRetry"/>.</summary>
     public bool AuthRejected { get; private set; }
 
     /// <summary>How long the last connect took, ensure and handshake included.</summary>
@@ -94,8 +94,8 @@ public sealed class GatewayService(GatewayTarget target, GatewayConnector? conne
     }
 
     /// <summary>
-    /// Keeps this gateway connected: connects now, and after any drop (not a refused token) retries with a growing
-    /// pause (1 s doubling to 30 s) until connected. One attempt at a time; ends with <see cref="DisposeAsync"/>.
+    /// Keeps this gateway connected: connects now, and after any drop retries with a growing pause (1 s doubling to
+    /// 30 s, or <see cref="AuthRetry"/> after a refused token) until connected. One attempt at a time; ends with <see cref="DisposeAsync"/>.
     /// </summary>
     public void KeepConnected()
     {

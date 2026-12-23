@@ -13,7 +13,7 @@ public sealed record GatewayHost(string Id, string Label, GatewayService? Servic
 /// <summary>
 /// This device's gateway plus every remote in the Hermes home's shared registry, each with its own connection and
 /// chat list, in the registry's order. Remotes connect alongside this device; one that doesn't answer (asleep,
-/// offline, dropped) is retried with a growing pause, one that refuses its token is not.
+/// offline, dropped) is retried with a growing pause, one that refuses its token every 2 minutes.
 /// </summary>
 public sealed class GatewayPool : IAsyncDisposable
 {
@@ -96,7 +96,7 @@ public sealed class GatewayPool : IAsyncDisposable
     public event Action? Changed;
 
     /// <summary>Connects every remote (this device connects on its own) and keeps each connected: a remote that doesn't
-    /// answer, or drops (sleep, network), is retried by its service; one that refuses its token is not.</summary>
+    /// answer, or drops (sleep, network), is retried by its service, a refused token every 2 minutes.</summary>
     public void Start()
     {
         foreach (var host in _hosts)
