@@ -134,7 +134,7 @@ public class GroupDefaultsTests
         Assert.Empty(group.Members);
         Assert.True(group.Options.Handoff);
         Assert.Contains("Rules for Studio.", GroupMembership.Rules(group.Body));
-        Assert.Contains("<!-- collab-options -->", GroupMembership.Rules(group.Body));
+        Assert.DoesNotContain("Group options", group.Body);
         Assert.Contains("## Board", group.Body);
     }
 

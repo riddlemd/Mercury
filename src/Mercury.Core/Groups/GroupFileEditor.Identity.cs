@@ -67,23 +67,15 @@ public static partial class GroupFileEditor
         return result;
     }
 
-    // The leader line written as the options say; a file with an options block gets the block rewritten too, one without keeps having none.
     private static string WriteLeader(string text, GroupOptions options)
     {
-        if (GroupMembership.Rules(ReadFile(text).Body).Contains(GroupRules.OptionsOpen, StringComparison.Ordinal)) return SetOptions(text, options);
         var doc = new Doc(text);
         doc.SetKey("leader", options.Leader is null ? null : Scalar(options.Leader));
         return doc.Text();
     }
 
-    // Does the file still write the leader other than as read (another spelling of the reach), or carry an options block that says otherwise?
-    private static bool LeaderNeedsWrite(string text, GroupOptions options)
-    {
-        if (options.Leader is null) return false;
-        if (RawLeader(text) != options.Leader) return true;
-        var rules = GroupMembership.Rules(ReadFile(text).Body);
-        return rules.Contains(GroupRules.OptionsOpen, StringComparison.Ordinal) && GroupRules.Refresh(rules, options) != rules;
-    }
+    // Does the file still write the leader other than as read (another spelling of the reach)?
+    private static bool LeaderNeedsWrite(string text, GroupOptions options) => options.Leader is not null && RawLeader(text) != options.Leader;
 
     // The leader exactly as the front matter writes it (before it is read as a member's reach).
     private static string? RawLeader(string text)

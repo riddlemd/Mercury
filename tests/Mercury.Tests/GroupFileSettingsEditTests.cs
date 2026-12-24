@@ -76,16 +76,16 @@ public class GroupFileSettingsEditTests
     }
 
     [Fact]
-    public void Given_options_When_saved_Then_the_rules_gain_the_generated_block_and_the_board_is_untouched()
+    public void Given_options_When_saved_Then_the_body_is_byte_identical_and_has_no_marker()
     {
         // When
         var text = GroupFileEditor.SetOptions(Studio, new GroupOptions(null, true, null, []));
 
         // Then
-        var group = Read(text);
-        Assert.Contains("<!-- collab-options -->", GroupMembership.Rules(group.Body));
-        Assert.EndsWith("## Board\n### laptop/scribe-mac\n- Now: drafting\n\n## Hand-offs\n<!-- Newest first. -->\n", text);
-        Assert.Contains("Be kind.", GroupMembership.Rules(group.Body));
+        Assert.Equal(Read(Studio).Body, Read(text).Body);
+        Assert.EndsWith("\n---\n\n# Studio rules\n\nBe kind.\n\n## Board\n### laptop/scribe-mac\n- Now: drafting\n\n## Hand-offs\n<!-- Newest first. -->\n", text);
+        Assert.DoesNotContain("collab-options", text);
+        Assert.DoesNotContain("## Group options", text);
     }
 
     [Fact]
@@ -102,20 +102,7 @@ public class GroupFileSettingsEditTests
     }
 
     [Fact]
-    public void Given_options_saved_twice_When_the_second_differs_Then_one_block_remains_with_the_new_text()
-    {
-        // When
-        var once = GroupFileEditor.SetOptions(Studio, new GroupOptions(null, true, null, []));
-        var twice = GroupFileEditor.SetOptions(once, new GroupOptions(null, false, 4, []));
-
-        // Then
-        Assert.Equal(2, twice.Split("<!-- collab-options -->").Length);
-        Assert.Contains("4 messages", twice);
-        Assert.DoesNotContain("- Hand-off:", twice);
-    }
-
-    [Fact]
-    public void Given_new_rules_When_saved_Then_the_old_rules_are_replaced_and_the_options_block_is_kept()
+    public void Given_new_rules_When_saved_Then_the_old_rules_are_replaced_and_no_block_is_added()
     {
         // Given
         var withOptions = GroupFileEditor.SetOptions(Studio, new GroupOptions(null, true, null, []));
@@ -125,9 +112,10 @@ public class GroupFileSettingsEditTests
 
         // Then
         var rules = GroupMembership.Rules(Read(text).Body);
-        Assert.Contains("Be bold.", rules);
-        Assert.DoesNotContain("Be kind.", rules);
-        Assert.Contains("Hand-off", rules);
+        Assert.Equal("# Studio rules\n\nBe bold.", rules.Trim());
+        Assert.DoesNotContain("collab-options", text);
+        Assert.True(Read(text).Options.Handoff);
+        Assert.Contains("## Board\n### laptop/scribe-mac\n- Now: drafting", text);
         Assert.StartsWith("---\ngroup: Studio", text);
     }
 
@@ -182,7 +170,7 @@ public class GroupFileSettingsEditTests
         // Then
         Assert.Equal("laptop/desk", Read(text).Options.Leader);
         Assert.Contains("leader: laptop/desk\n", text);
-        Assert.Contains("- Leader: laptop/desk.", GroupMembership.Rules(Read(text).Body));
+        Assert.DoesNotContain("## Group options", text);
     }
 
     [Fact]
@@ -193,22 +181,5 @@ public class GroupFileSettingsEditTests
 
         // Then
         Assert.Null(Read(text).Options.Leader);
-    }
-
-    [Fact]
-    public void Given_rules_with_an_options_block_When_refreshed_Then_the_block_is_rewritten_in_place_and_the_rest_stays()
-    {
-        // Given
-        var rules = "Be kind.\n\n<!-- collab-options -->\n## Group options\n- Leader: laptop/other. Ask them first.\n<!-- /collab-options -->\n\nAfter.";
-        var options = GroupOptions.None with { Leader = "laptop/desk" };
-
-        // When
-        var fresh = GroupRules.Refresh(rules, options);
-
-        // Then
-        Assert.StartsWith("Be kind.\n\n<!-- collab-options -->\n## Group options\n- Leader: laptop/desk.", fresh);
-        Assert.EndsWith("<!-- /collab-options -->\n\nAfter.", fresh);
-        Assert.Equal("No block here.", GroupRules.Refresh("No block here.", options));
-        Assert.Equal("Be kind.\n\nAfter.", GroupRules.Refresh(rules, GroupOptions.None));
     }
 }

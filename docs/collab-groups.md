@@ -372,7 +372,7 @@ laid out like Mercury's Settings: sections on the left, grouped rows on the righ
 * **Connections**: the peer-link section (`GroupConnections`), moved here. The composer hint and the chips' **Not linked
   — Set up connections** button (new on every member chip whose machine isn't linked to all the others) open it.
 * **Rules**: the markdown above `## Board`, in a box. **Save rules** writes the file
-  (`SetRules`; the generated options block is re-appended). **Reset to default** fills the box from the default
+  (`SetRules`). **Reset to default** fills the box from the default
   template. **Members' rules** says that every save writes each member's rules file on its own machine (new sessions read it;
   there is no push and no Update members' instructions any more), warns **"Would be cut for <member>"** when a member's rendered
   rules exceed 3,800 characters and when one profile's groups together exceed what the plugin serves, and names members on a
@@ -387,9 +387,9 @@ laid out like Mercury's Settings: sections on the left, grouped rows on the righ
 | `max_exchanges` | positive whole number, blank = none | messages traded before checking with the user |
 | `needs_approval` | `[merge, push]`, a dash list or `merge, push` | waits for the user's say-so (merge, push, release, issue, delete, free text) |
 
-On save they are also written into the rules as a short `## Group options` paragraph between
-`<!-- collab-options -->` and `<!-- /collab-options -->` (regenerated each time; removed when no option is set), so the
-bots read them. `members: []` is allowed: a new group has no members until one is added.
+The options are added to each member's rules file as a short `## Group options` paragraph (after the rules, before the
+board lines; nothing when no option is set); `group.md` keeps only the front-matter keys. The paragraph counts toward the
+rules-length warnings. `members: []` is allowed: a new group has no members until one is added.
 * **Board**: the group's external task board and each member's board watch (below, *Task board and board watch*).
 
 ## Task board and board watch

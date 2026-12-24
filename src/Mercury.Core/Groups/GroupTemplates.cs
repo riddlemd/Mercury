@@ -35,7 +35,7 @@ public static class GroupTemplates
         .Replace("{repo}", string.IsNullOrWhiteSpace(repo) ? "the group's repository" : repo.Trim(), StringComparison.Ordinal)
         .Replace("{members}", members.Count == 0 ? "(none yet)" : string.Join(", ", members), StringComparison.Ordinal);
 
-    /// <summary>A new group file: front matter (no members yet), the rendered rules with the options block, the board and hand-offs.
+    /// <summary>A new group file: front matter (no members yet), the rendered rules, the board and hand-offs.
     /// With a board set it starts in task-board mode: the board in the front matter, the task-board track rule and Board text, and
     /// no hand-offs log.</summary>
     public static string NewFile(string name, string? goal, string? repo, string template, GroupOptions options, Board.BoardConfig? board = null)
@@ -48,7 +48,7 @@ public static class GroupTemplates
         foreach (var line in GroupFileEditor.OptionLines(options)) sb.Append(line).Append('\n');
         sb.Append("members: []\n---\n\n");
         var rendered = Render(template, name, goal, repo, []);
-        var rules = GroupRules.Compose(taskBoard ? BoardModeText.SwapTrackRule(rendered, taskBoard: true) : rendered, options);
+        var rules = (taskBoard ? BoardModeText.SwapTrackRule(rendered, taskBoard: true) : rendered).Trim();
         sb.Append(rules).Append("\n\n## Board\n").Append(BoardModeText.BoardBody(taskBoard, oldNotes: false)).Append('\n');
         if (!taskBoard) sb.Append('\n').Append(HandOffs.Replace("\r\n", "\n")).Append('\n');
         var text = sb.ToString();

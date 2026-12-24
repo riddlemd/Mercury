@@ -96,7 +96,7 @@
         <section class="settings-card" data-gs-panel="rules">
           <header class="settings-card-head"><h3>Rules for the members</h3></header>
           <div class="settings-card-body">
-            <p class="setting-note gs-note">The markdown above <code>## Board</code> in the group's file. Mercury writes it into each member's rules file on its own machine, and the Mercury plugin serves it. The Group options block is added after it when you save.</p>
+            <p class="setting-note gs-note">The markdown above <code>## Board</code> in the group's file. Mercury writes it into each member's rules file on its own machine, and the Mercury plugin serves it. The “Group options” paragraph is added to each member's rules file after it.</p>
             <div class="gs-rules-edit">
               <textarea data-field="rules" rows="14" spellcheck="false" aria-label="Rules" @bind="_rules" @bind:event="oninput"></textarea>
             </div>
@@ -123,7 +123,7 @@
         <section class="settings-card" data-gs-panel="options">
           <header class="settings-card-head"><h3>How members work</h3></header>
           <div class="settings-card-body">
-            <p class="setting-note gs-note">Saved in the file's front matter and written into the rules as a short “Group options” block the bots read. Members' rules files follow on save.</p>
+            <p class="setting-note gs-note">Saved in the file's front matter and added to each member's rules file as a short “Group options” paragraph the bots read. Members' rules files follow on save.</p>
             <div class="setting-row"><div class="setting-main">
               <div class="setting-text"><span class="setting-label">Leader</span><span class="setting-note">One member the others ask first about priorities. None leaves it open.</span></div>
               <div class="setting-control">

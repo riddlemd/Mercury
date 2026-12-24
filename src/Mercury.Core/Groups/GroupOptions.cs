@@ -5,7 +5,7 @@ namespace Mercury.Core.Groups;
 
 /// <summary>
 /// A group's options, kept in its file's front matter (<c>leader</c>, <c>handoff</c>, <c>max_exchanges</c>,
-/// <c>needs_approval</c>) and written into the rules as a short generated block so the bots read them. Rules:
+/// <c>needs_approval</c>) and added to each member's rules file as a short generated paragraph so the bots read them. Rules:
 /// <c>docs/collab-groups.md</c>.
 /// </summary>
 /// <param name="Leader">A member's reach, or null for none.</param>
@@ -37,17 +37,14 @@ public sealed record GroupOptions(string? Leader, bool Handoff, int? MaxExchange
     public static int? ParseCount(string? text) => int.TryParse(text?.Trim(), out var n) && n > 0 ? n : null;
 }
 
-/// <summary>The rules part of a group's body: the text people edit, and the generated options block after it.</summary>
+/// <summary>The rules part of a group's body, and the options paragraph added to each member's rules file.</summary>
 public static class GroupRules
 {
-    public const string OptionsOpen = "<!-- collab-options -->";
-    public const string OptionsClose = "<!-- /collab-options -->";
-
-    /// <summary>The generated block (markers included), or "" when no option is set.</summary>
+    /// <summary>The generated paragraph, or "" when no option is set.</summary>
     public static string Block(GroupOptions o)
     {
         if (o.IsEmpty) return "";
-        var lines = new List<string> { OptionsOpen, "## Group options" };
+        var lines = new List<string> { "## Group options" };
         if (!string.IsNullOrWhiteSpace(o.Leader))
             lines.Add($"- Leader: {o.Leader!.Trim()}. Ask them first about priorities, and tell them when you finish something the others depend on.");
         if (o.Handoff)
@@ -56,43 +53,16 @@ public static class GroupRules
             lines.Add($"- Exchanges: after {n} messages traded with other members on one matter, stop and check with the user before going on.");
         if (o.NeedsApproval.Count > 0)
             lines.Add($"- Needs the user's approval first: {string.Join(", ", o.NeedsApproval)}. Wait for their say-so, whoever asks.");
-        lines.Add(OptionsClose);
         return string.Join("\n", lines);
     }
 
-    /// <summary>The rules with an existing generated block rewritten in place for <paramref name="o"/>; rules without a block are returned as they are.</summary>
-    public static string Refresh(string rules, GroupOptions o)
-    {
-        var open = rules.IndexOf(OptionsOpen, StringComparison.Ordinal);
-        if (open < 0) return rules;
-        var close = rules.IndexOf(OptionsClose, open, StringComparison.Ordinal);
-        if (close < 0) return rules;
-        var block = Block(o);
-        // No option left: the block goes with the blank lines around it.
-        if (block.Length == 0) return Strip(rules);
-        return rules[..open] + block + rules[(close + OptionsClose.Length)..];
-    }
+    /// <summary>The part of the body a person edits: the text before <c>## Board</c>.</summary>
+    public static string Editable(string body) => GroupFileEditor.BeforeBoard(body).Replace("\r\n", "\n").Trim();
 
-    /// <summary>The rules without the generated block and the blank lines around it.</summary>
-    public static string Strip(string rules)
+    /// <summary>The rules followed by a blank line and the options paragraph; the rules as they are when no option is set.</summary>
+    public static string WithOptions(string rules, GroupOptions? o)
     {
-        var text = rules.Replace("\r\n", "\n");
-        var open = text.IndexOf(OptionsOpen, StringComparison.Ordinal);
-        if (open < 0) return text.Trim();
-        var close = text.IndexOf(OptionsClose, open, StringComparison.Ordinal);
-        if (close < 0) return text.Trim();
-        var end = close + OptionsClose.Length;
-        return (text[..open].TrimEnd() + "\n\n" + text[end..].TrimStart()).Trim();
-    }
-
-    /// <summary>The part of the body a person edits: the text before <c>## Board</c>, minus the generated block.</summary>
-    public static string Editable(string body) => Strip(GroupFileEditor.BeforeBoard(body));
-
-    /// <summary>Edited rules followed by the generated block for these options.</summary>
-    public static string Compose(string editable, GroupOptions o)
-    {
-        var rules = Strip(editable);
-        var block = Block(o);
-        return block.Length == 0 ? rules : rules.Length == 0 ? block : rules + "\n\n" + block;
+        var block = o is null ? "" : Block(o);
+        return block.Length == 0 ? rules : rules.TrimEnd() + "\n\n" + block;
     }
 }

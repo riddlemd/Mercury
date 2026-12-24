@@ -474,7 +474,7 @@ public sealed partial class GroupsService : IDisposable
     /// <summary>The person's defaults (Settings › Collab Groups).</summary>
     public CollabDefaults Defaults => _layout.Layout.Collab;
 
-    public static string RulesOf(GroupState state) => GroupMembership.Rules(state.Entry.Group?.Body ?? "");
+    public static string RulesOf(GroupState state) => GroupRules.WithOptions(GroupMembership.Rules(state.Entry.Group?.Body ?? ""), state.Entry.Group?.Options);
 
     // ---- going to a part of a group's page from outside it (the panel's menu, the composer's hint) ----
 

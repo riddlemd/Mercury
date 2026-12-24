@@ -288,7 +288,7 @@ internal static class SelfCheckCollab
         var after = groupText();
         check(msg == "Saved." && after == before.Replace("goal: Ship the app.", "goal: Ship it everywhere"), $"General saves the goal into the front matter and nothing else moves ('{msg}')");
 
-        // Group options: leader, hand-off, limit and approvals go into the front matter and the rules block.
+        // Group options: leader, hand-off, limit and approvals go into the front matter, and into each member's rules file as a paragraph.
         await Section("options").ConfigureAwait(false);
         await Q($$"""
             (() => {
@@ -306,11 +306,13 @@ internal static class SelfCheckCollab
         await Q(Click($"{Pane}[data-action=save-options]"), null, 1).ConfigureAwait(false);
         await Q($"document.querySelector('{Pane}[data-gs-msg=options]')?.textContent ?? ''", v => v == "Saved.", 100).ConfigureAwait(false);
         var withOptions = groupText();
-        check(withOptions.Contains($"leader: laptop/{localAgent}\n", StringComparison.Ordinal) && withOptions.Contains($"- Leader: laptop/{localAgent}.", StringComparison.Ordinal) && withOptions.Contains("handoff: on\n", StringComparison.Ordinal)
+        var optionsState = groups.Groups.FirstOrDefault(g => g.Entry.Group?.Name == "Studio");
+        var memberRules = optionsState is { Members.Count: > 0 } ? groups.RulesForMember(optionsState, "local", optionsState.Members[0].Member.Label) : "";
+        check(withOptions.Contains($"leader: laptop/{localAgent}\n", StringComparison.Ordinal) && withOptions.Contains("handoff: on\n", StringComparison.Ordinal)
             && withOptions.Contains("max_exchanges: 6\n", StringComparison.Ordinal) && withOptions.Contains("needs_approval: [merge, send invoices]\n", StringComparison.Ordinal)
-            && withOptions.Contains("<!-- collab-options -->", StringComparison.Ordinal) && withOptions.Contains("## Group options", StringComparison.Ordinal)
-            && withOptions.Contains("6 messages", StringComparison.Ordinal) && previewGone == "gone",
-            $"Group options write leader, handoff, max_exchanges and needs_approval, and the generated block into the rules; the page shows no preview of that block ('{previewGone}')");
+            && !withOptions.Contains("collab-options", StringComparison.Ordinal) && !withOptions.Contains("## Group options", StringComparison.Ordinal)
+            && memberRules.Contains("## Group options", StringComparison.Ordinal) && memberRules.Contains("6 messages", StringComparison.Ordinal) && previewGone == "gone",
+            $"Group options write leader, handoff, max_exchanges and needs_approval into the front matter only, the paragraph goes into the member's rules; the page shows no preview of it ('{previewGone}')");
 
         // Rules: no push any more; every save writes the members' rules files. Long rules warn, naming the member.
         await Section("rules").ConfigureAwait(false);
@@ -336,15 +338,15 @@ internal static class SelfCheckCollab
         await Section("rules").ConfigureAwait(false);
         await Q(Click($"{Pane}[data-action=reset-rules]"), null, 1).ConfigureAwait(false);
         var reset = await Q($"document.querySelector('{Pane}[data-field=rules]')?.value ?? ''", v => v.Contains("How to work together", StringComparison.Ordinal), 100).ConfigureAwait(false);
-        check(reset.Contains("# Collaboration group: Studio", StringComparison.Ordinal) && !reset.Contains("collab-options", StringComparison.Ordinal), "Reset to default fills the rules from the template with the group's own name, without the options block");
+        check(reset.Contains("# Collaboration group: Studio", StringComparison.Ordinal) && !reset.Contains("collab-options", StringComparison.Ordinal), "Reset to default fills the rules from the template with the group's own name");
         var rulesPreview = await Q($"document.querySelectorAll('{Pane}[data-gs-panel=rules] .markdown').length + ''", null, 1).ConfigureAwait(false);
         check(rulesPreview == "0", $"the group's rules are a markdown box only, with no rendered preview beside it ({rulesPreview})");
         await Q(Click($"{Pane}[data-action=save-rules]"), null, 1).ConfigureAwait(false);
         await Q($"document.querySelector('{Pane}[data-gs-msg=rules]')?.textContent ?? ''", v => v.StartsWith("Saved", StringComparison.Ordinal), 100).ConfigureAwait(false);
         var saved = groupText();
         var cleared = await Q($"document.querySelectorAll('{Pane}[data-rules-warning]').length + ''", v => v == "0", 100).ConfigureAwait(false);
-        check(saved.Contains("## How to work together", StringComparison.Ordinal) && saved.Contains("<!-- collab-options -->", StringComparison.Ordinal) && saved.Contains("\n- Now: testing", StringComparison.Ordinal) && cleared == "0",
-            "saving the rules replaces the text above the board, keeps the options block, leaves the board alone and clears the warning");
+        check(saved.Contains("## How to work together", StringComparison.Ordinal) && !saved.Contains("collab-options", StringComparison.Ordinal) && saved.Contains("\n- Now: testing", StringComparison.Ordinal) && cleared == "0",
+            "saving the rules replaces the text above the board, adds no options marker, leaves the board alone and clears the warning");
 
         // Back returns to the group's page.
         await Q(Click($"{Pane}[data-action=settings-back]"), null, 1).ConfigureAwait(false);

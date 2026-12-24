@@ -143,27 +143,25 @@ public static partial class GroupFileEditor
 
     private static string? Blank(string? v) => string.IsNullOrWhiteSpace(v) ? null : SingleLine(v);
 
-    /// <summary>The text with the group's options set in the front matter (unset ones removed) and the generated
-    /// options block in the rules rewritten to match.</summary>
+    /// <summary>The text with the group's options set in the front matter (unset ones removed).</summary>
     public static string SetOptions(string text, GroupOptions options)
     {
         var before = ReadFile(text);
         var o = GroupFileParser.LeaderAsReach(Normalize(options), before.Members);
         var doc = new Doc(text);
         foreach (var (key, value) in OptionValues(o)) doc.SetKey(key, value);
-        var result = ReplaceRules(doc.Text(), GroupRules.Compose(GroupRules.Editable(before.Body), o));
+        var result = doc.Text();
         var after = ReadFile(result);
         if (!after.Options.Same(o) || after.Members.Count != before.Members.Count)
             throw new GroupEditException("The group file couldn't be updated safely; edit it by hand.");
         return result;
     }
 
-    /// <summary>The text with the rules (the body above <c>## Board</c>) replaced by <paramref name="editable"/> followed by the
-    /// generated options block for the file's own options. The board and hand-offs stay.</summary>
+    /// <summary>The text with the rules (the body above <c>## Board</c>) replaced by <paramref name="editable"/>. The board and hand-offs stay.</summary>
     public static string SetRules(string text, string editable)
     {
         var before = ReadFile(text);
-        var result = ReplaceRules(text, GroupRules.Compose(editable, before.Options));
+        var result = ReplaceRules(text, editable);
         var after = ReadFile(result);
         if (!after.Options.Same(before.Options) || after.Members.Count != before.Members.Count)
             throw new GroupEditException("The group file couldn't be updated safely; edit it by hand.");

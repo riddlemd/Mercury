@@ -270,7 +270,7 @@ public class AgentIdTests
 
     // ---- the group file follows ----
 
-    private const string Crew = "---\ngroup: Crew\nleader: tower/desk\ntask_board:\n  kind: vikunja\n  url: https://board.example.test\n  project: 3\n  users:\n    desk@Tower: bot-desk\n    ops@Laptop: bot-ops\nmembers:\n  - profile: desk\n    machine: Tower\n    tags: [linux]\n    reach: tower/desk\n  - profile: ops\n    machine: Laptop\n    reach: laptop/ops\n---\n\nBe kind.\n\n<!-- collab-options -->\n## Group options\n- Leader: tower/desk. Ask them first about priorities, and tell them when you finish something the others depend on.\n<!-- /collab-options -->\n";
+    private const string Crew = "---\ngroup: Crew\nleader: tower/desk\ntask_board:\n  kind: vikunja\n  url: https://board.example.test\n  project: 3\n  users:\n    desk@Tower: bot-desk\n    ops@Laptop: bot-ops\nmembers:\n  - profile: desk\n    machine: Tower\n    tags: [linux]\n    reach: tower/desk\n  - profile: ops\n    machine: Laptop\n    reach: laptop/ops\n---\n\nBe kind.\n";
 
     [Fact]
     public void Given_a_renamed_member_When_its_identity_is_set_Then_profile_reach_id_board_account_and_leader_follow()
@@ -289,7 +289,7 @@ public class AgentIdTests
         Assert.Equal("bot-ops", group.Board.UserFor("ops", "Laptop"));
         Assert.Equal("tower/studio-desk", group.Options.Leader);
         Assert.Contains("leader: tower/studio-desk\n", text);
-        Assert.Contains("- Leader: tower/studio-desk.", text);
+        Assert.DoesNotContain("collab-options", text);
         Assert.Contains("  - profile: ops\n    machine: Laptop\n", text);
     }
 
