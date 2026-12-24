@@ -1068,6 +1068,22 @@ internal static class SelfCheck
                 var pills = await Js("[...document.querySelectorAll('.tabpane.active [data-group-view=studio] .group-member')].map(m => [...m.querySelectorAll('.tag-pills .tag-pill')].map(p => p.textContent + '/' + p.dataset.cat).join('+')).join('|')", v => v.Length > 0, 100).ConfigureAwait(false);
                 Check(pills == "macos/os|windows/os", $"the members strip shows each member's tags as pills (old platforms lines read as tags) ('{pills}')");
                 if (Environment.GetEnvironmentVariable("MERCURY_CHECK_SHOTS") is { } stripShots) await SelfCheckConnections.ShotAsync(window, stripShots, "tags-members-strip.png").ConfigureAwait(false);
+                var tagEdit = await Js("""
+                    (async () => {
+                      const v = document.querySelector('.tabpane.active [data-group-view=studio]');
+                      const row = v.querySelector('.group-member');
+                      row.querySelector('[data-action=edit-member-tags]').click();
+                      const t = performance.now();
+                      while (!row.querySelector('[data-member-tags] [data-tag-editor]') && performance.now() - t < 3000) await new Promise(r => setTimeout(r, 50));
+                      const chips = [...row.querySelectorAll('[data-member-tags] .tag-chip')].map(c => c.dataset.tag).join(',');
+                      const open = row.querySelector('[data-action=edit-member-tags]').getAttribute('aria-expanded');
+                      row.querySelector('[data-action=edit-member-tags]').click();
+                      const t2 = performance.now();
+                      while (row.querySelector('[data-member-tags]') && performance.now() - t2 < 3000) await new Promise(r => setTimeout(r, 50));
+                      return chips + '|' + open + '|' + (row.querySelector('[data-member-tags]') ? 'still' : 'closed');
+                    })()
+                    """, v => v.Length > 0, 100).ConfigureAwait(false);
+                Check(tagEdit == "macos|true|closed", $"a member row's pencil opens its tag box with its tags, and closes it again ('{tagEdit}')");
                 var tabCount = tabs.Tabs.Count(t => t.Group == "studio");
                 await page.ExecuteJavaScriptAsync("document.querySelector('.group-row[data-group=studio]').click()").ConfigureAwait(false);
                 Check(tabCount == 1 && tabs.Tabs.Count(t => t.Group == "studio") == 1, "opening the group twice keeps one tab");

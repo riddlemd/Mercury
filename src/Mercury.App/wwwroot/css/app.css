@@ -2042,3 +2042,11 @@ span.group-repo { color: var(--muted-foreground); }
 .member-row-extra { flex-basis: 100%; padding-left: 18px; }
 .member-row-extra .member-relink { margin-top: 0; }
 .group-members:has(.member-row) .group-add-chip { flex: none; align-self: stretch; justify-content: flex-start; min-height: 0; margin: 0 -12px; padding: 8px 12px; border: 0; border-top: 1px solid var(--border); border-radius: 0 0 9px 9px; font-size: 12.5px; }
+
+/* ── Members tab: inline tag editing ────────────────────────────────────── */
+.member-row-edit { flex: none; width: 24px; height: 24px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted-foreground); cursor: pointer; opacity: .55; }
+.member-row:hover .member-row-edit, .member-row-edit:focus-visible, .member-row-edit[aria-expanded=true] { opacity: 1; }
+.member-row-edit:hover, .member-row-edit[aria-expanded=true] { background: var(--muted); color: var(--foreground); }
+.member-row-edit svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.member-row-tags { padding: 4px 0 4px 18px; }
+.member-row-tags .tag-editor { max-width: 520px; }
