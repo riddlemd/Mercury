@@ -90,9 +90,6 @@ public sealed partial class GroupsService
     // The heading of the member's own board section (file mode): its reach, or an older file's display-name heading still there.
     private static string SectionName(GroupState state, GroupMember member) => BoardSections.NameIn(state.Entry.Group?.Body ?? "", member);
 
-    private string RulesFor(GroupState state, SoulTarget target) =>
-        RulesForMember(state, target.HostId, state.Members.FirstOrDefault(v => $"{v.Member.Profile}@{v.Member.Machine}" == target.Key) is { } v ? SectionName(state, v.Member) : target.MemberName, target.Key);
-
     // ---- the Mercury plugin's rules files (docs/mercury-plugin.md): the only way group rules reach the bots ----
 
     /// <summary>Off in a self-check unless a step turns it on: keeping rules files in step writes to the store machines.</summary>
@@ -112,18 +109,14 @@ public sealed partial class GroupsService
 
     private bool Gated(string machineId) => _plugins?.Blocks(machineId) == true;
 
-    /// <summary>The member's details file beside its rules file: the group, its board, the member's board username and the SOUL.md
-    /// marker the plugin checks before serving (so a block not moved yet never doubles the rules).</summary>
+    /// <summary>The member's details file beside its rules file: the group, its board, the member's board username and its agent id.</summary>
     private string MetaFor(GroupState state, string groupId, string profile, string memberKey)
     {
         var board = state.Entry.Group?.Board ?? Core.Groups.Board.BoardConfig.None;
         var user = board.Users.FirstOrDefault(kv => kv.Key.Equals(memberKey, StringComparison.OrdinalIgnoreCase)).Value;
         var agentId = state.Members.FirstOrDefault(v => $"{v.Member.Profile}@{v.Member.Machine}".Equals(memberKey, StringComparison.OrdinalIgnoreCase))?.Member.AgentId;
-        return MemberRulesFiles.MetaJson(state.Entry.Group?.Name ?? state.Key, groupId, profile, board, user, GroupMembership.OpenMarker(state.Key), agentId);
+        return MemberRulesFiles.MetaJson(state.Entry.Group?.Name ?? state.Key, groupId, profile, board, user, agentId);
     }
-
-    private IRulesFiles? RulesFiles(GroupState state) =>
-        Shared.Find(state.Key) is { } g ? new StoreRulesFiles(this, state, g.Id) : null;
 
     // Every reachable member's rules as the plugin would serve them, on the machine each one resolves to (gated machines are skipped).
     private IReadOnlyList<MemberRulesItem> RulesItems(GroupState state, string groupId) =>
@@ -150,8 +143,7 @@ public sealed partial class GroupsService
         return RulesBudget.Check([.. EntriesOf(state)], [.. Groups.SelectMany(EntriesOf)]);
     }
 
-    // Rules files follow every save and sync: written for every reachable member, removed for members gone; a machine reached for the first
-    // time is then read for SOUL.md blocks left from before the plugin (the group view offers to move them). The keeper runs one pass per
+    // Rules files follow every save and sync: written for every reachable member, removed for members gone. The keeper runs one pass per
     // group at a time and does nothing when every reachable member's file is already confirmed, so a sync tick costs nothing.
     private void ScheduleRulesFiles()
     {
@@ -163,11 +155,11 @@ public sealed partial class GroupsService
             var items = RulesItems(state, g.Id);
             var prune = g.CopyMachines.Concat(items.Select(i => i.MachineId)).Distinct().ToList();
             var key = state.Key;
-            _ = _rulesKeeper.RunAsync(key, g.Id, items, machines, prune, async results =>
+            _ = _rulesKeeper.RunAsync(key, g.Id, items, machines, prune, results =>
             {
                 foreach (var r in results.Where(r => r.Outcome is RulesFileOutcome.Written or RulesFileOutcome.Removed or RulesFileOutcome.Failed))
                     PeerLog.Write(machines.FirstOrDefault(m => m.Id == r.MachineId)?.Label ?? r.MachineId, $"rules-file {g.Id} {r.Profile} {r.Outcome}{(r.Note is { } n ? ": " + n : "")}");
-                await ScanLeftoversAsync(key).ConfigureAwait(false);
+                return Task.CompletedTask;
             });
         }
     }
@@ -184,15 +176,6 @@ public sealed partial class GroupsService
             ?? throw new MachineFilesException($"{request.Label} isn't reachable on {request.HostLabel}");
         if (RulesMachines().FirstOrDefault(m => m.Id == request.HostId) is not { Online: true } machine) throw new MachineFilesException($"{request.HostLabel} isn't connected");
         await MemberRulesSync.WriteAsync(machine.Files, g.Id, item, ct).ConfigureAwait(false);
-    }
-
-    /// <summary>A store group's rules files for the move out of SOUL.md: each agent's file on its own machine.</summary>
-    private sealed class StoreRulesFiles(GroupsService groups, GroupState state, string groupId) : IRulesFiles
-    {
-        public Task WriteAsync(SoulTarget t, string rules, CancellationToken ct) =>
-            groups.RulesMachines().FirstOrDefault(m => m.Id == t.HostId) is { Online: true } m
-                ? MemberRulesSync.WriteAsync(m.Files, groupId, new MemberRulesItem(t.HostId, t.Profile, rules, groups.MetaFor(state, groupId, t.Profile, t.Key)), ct)
-                : throw new MachineFilesException($"{t.HostLabel} isn't connected or lacks the Mercury plugin");
     }
 
     // ---- activity ----

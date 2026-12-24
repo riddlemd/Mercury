@@ -1031,7 +1031,6 @@ internal static class SelfCheck
         if (groups is not null && pool?.Hosts[0].Chats?.Catalog?.Profiles.FirstOrDefault()?.Profile.Name is { } localAgent)
         {
             var connections = SelfCheckConnections.World(localAgent);
-            var souls = new SelfCheckCollab.RecordingSouls();
             GroupConnectionsService.CheckWorld = connections;
             var world = new SelfCheckGroups(groups);
             var putStudio = await world.PutAsync("studio",
@@ -1117,8 +1116,7 @@ internal static class SelfCheck
                 Check(refused.Contains("not connected in Mercury", StringComparison.Ordinal) && tabs.Tabs.All(t => t.Profile != "scribe"),
                     $"a message to a member Mercury can't reach is refused and goes nowhere ('{refused}')");
                 await SelfCheckConnections.RunAsync(window, connections, localAgent, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
-                GroupsService.CheckSouls = souls;
-                await SelfCheckCollab.GroupPageAsync(window, groups, world, () => world.Text("studio"), localAgent, souls, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+                await SelfCheckCollab.GroupPageAsync(window, groups, world, () => world.Text("studio"), localAgent, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
 
 
                 // Add member / Remove from group on the in-memory group. The dialog is filled in and read but never submitted:
@@ -1320,7 +1318,6 @@ internal static class SelfCheck
             finally
             {
                 GroupConnectionsService.CheckWorld = null;
-                GroupsService.CheckSouls = null;
                 layout.Update(l => l with { GroupOrder = [] });
                 world.Dispose();
                 await groups.Shared.RefreshAsync().ConfigureAwait(false);

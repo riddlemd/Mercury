@@ -147,16 +147,6 @@ class NoteTests(unittest.TestCase):
         self.assertLessEqual(len(note), rules_notice.NOTE_CHARS + 200)
         self.assertIn("new chat", note)
 
-    def test_given_a_group_whose_rules_sit_in_soul_when_the_snapshot_is_taken_then_it_is_left_out_as_the_renderer_leaves_it_out(self):
-        # Given
-        self.store.add("garden-9f8e7d", "scribe", rules="Water daily.", name="Garden", marker="<!-- collab-group:garden -->")
-        self.store.soul("scribe", "x <!-- collab-group:garden --> y")
-        self.start()
-        # When: its file changes while SOUL.md still serves it
-        self.store.add("garden-9f8e7d", "scribe", rules="Water twice.", name="Garden", marker="<!-- collab-group:garden -->")
-        # Then
-        self.assertIsNone(self.notice(session_id="s1"))
-
     def test_given_many_sessions_when_recorded_then_only_the_newest_are_kept(self):
         # Given
         clock = [1000.0]

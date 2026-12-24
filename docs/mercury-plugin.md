@@ -77,12 +77,11 @@ machine, Mercury renders `GroupsService.RulesForMember` and writes it to the gro
 
 ```
 <root Hermes home>/mercury/groups/<group id>/members/<profile>.md     the rules, as the bot reads them
-<root Hermes home>/mercury/groups/<group id>/members/<profile>.json   {version, group, group_id, profile, board, user?, soul_marker, agent_id?}
+<root Hermes home>/mercury/groups/<group id>/members/<profile>.json   {version, group, group_id, profile, board, user?, agent_id?}
 ```
 
 `board` is null without a task board, else `{kind, url, project, token_env, url_env, user_env}` (the env names of `BoardNames`;
-never a token). `user` is the member's board username when the group names it. `soul_marker` is the group's exact SOUL.md open marker
-(`GroupMembership.OpenMarker`, `<!-- collab-group:<slug> -->`). `agent_id` is the member's permanent id (`docs/collab-groups.md` § Agent
+never a token). `user` is the member's board username when the group names it. `agent_id` is the member's permanent id (`docs/collab-groups.md` § Agent
 ids), when the group file has one.
 
 **When:** every save and every store sync (a machine connecting, the 2-minute loop, any edit) writes each reachable member's file when
@@ -96,9 +95,7 @@ settings › Rules › **Members' rules** says so.
 session with a read-only session-info mapping whose `profile_name` names the session's profile (`agent/system_prompt.py`
 `_plugin_session_info`); the plugin's own profile is the fallback. The section reads every `members/<profile>.md` for that profile
 across all groups (matched without regard to case; a name with path pieces reads nothing) and returns them as `### <group name>`
-blocks ordered by name. **Guard:** before serving a group, the plugin reads that profile's `SOUL.md` (the root home for `default`,
-`profiles/<name>/SOUL.md` otherwise) and skips the group while the file still contains its `soul_marker`, so a block not moved yet (or
-re-added by an older Mercury elsewhere) never doubles the rules. **Renamed profile:** a group with no file under the session's profile
+blocks ordered by name. **Renamed profile:** a group with no file under the session's profile
 name serves the member file whose `.json` carries the profile's own permanent id (`<profile home>/mercury/agent-id.json`, which moved
 with the home), so a renamed agent keeps its rules until Mercury's next sync rewrites them under the new name.
 
@@ -151,19 +148,6 @@ rules the session was given (session id → `{at, groups:{id: [name, hash]}}`; 3
 `{"context": <note>}` once, adds the changed groups' current text (or "no longer applies" for a removed one; at most 1800 characters, then
 a pointer to a new chat), and records the new state, so each revision is announced once per session. A session the plugin never saw start
 (an old Bot Chat when 0.5.0 is installed) takes the current rules as its baseline silently and is told about later changes.
-
-## Migration (from SOUL.md blocks)
-
-Before the plugin, Mercury wrote each member's rules between `<!-- collab-group:<slug> -->` markers in its SOUL.md. Mercury no longer
-writes those blocks; it only reads them once to move them:
-
-- On first contact with a plugin-ready machine (the rules-files pass for a group runs when the set of reachable machines changes),
-  Mercury reads its members' SOUL.md (reads only) and lists the ones still carrying the group's block.
-- The **group view** shows one confirm listing those agents per machine; nothing is written before **Move N agents**.
-- Move writes each agent's rules file first, then removes the group's block (and the blank lines around it) from its SOUL.md, read
-  again just before; the agent's other text and other groups' blocks stay. A block without its closing marker is refused for that
-  agent. If the block can't be removed, the rules file stays: the plugin's guard keeps serving nothing for that group until the block
-  is gone, so the bot keeps its SOUL.md rules and never reads them twice. Results show per agent and go to the activity log.
 
 ## Board tools
 
@@ -311,8 +295,8 @@ chat (the same `terminal_tool(background, notify_on_complete)` wake `reply_keepe
 
 - Not yet run against a live gateway: file API writes under `<home>/plugins/` (a locked managed-files root would refuse, which gates
   the machine for good until fixed there), the `plugins.manage` toggle and list for a plugin installed this way, the prompt section and
-  its SOUL.md guard in a real session, and the gate against a real reconnect. The plugin was loaded through Hermes's real loader in a
-  throwaway `HERMES_HOME`; the gate, install and migration run in the self-check on fakes.
+  its prompt section in a real session, and the gate against a real reconnect. The plugin was loaded through Hermes's real loader in a
+  throwaway `HERMES_HOME`; the gate and install run in the self-check on fakes.
 - A new agent created on a machine gates that machine until the plugin is installed for it too (the check follows the agent list).
 - The check costs one `plugins.manage list` per installed agent on every connect.
 - A group's folder removed from the store leaves its `members/` files on the machines that had them.

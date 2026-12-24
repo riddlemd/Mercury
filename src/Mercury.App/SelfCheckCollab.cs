@@ -11,29 +11,12 @@ namespace Mercury.App;
 
 /// <summary>
 /// The self-check's collaboration-settings steps, on an in-memory group store only: a group's settings page (General and Group
-/// options written into the group, Rules and the members' instructions against RECORDING souls that never reach a machine, the
+/// options written into the group, Rules and the members' rules files, the
 /// confirm's request read before anything is sent), the panel's row menu, New group, dragging the rows, and the Settings page's
 /// Collab Groups area. Nothing here touches a real machine or the real layout.
 /// </summary>
 internal static class SelfCheckCollab
 {
-    /// <summary>Souls held in memory: reads answer <see cref="Soul"/>, writes are recorded.</summary>
-    internal sealed class RecordingSouls : ISoulStore
-    {
-        public List<(string Host, string Profile, string Text)> Saved { get; } = [];
-
-        /// <summary>What every read answers (a step sets a group's block here to stage a SOUL.md left from before the plugin).</summary>
-        public string Soul { get; set; } = "I am a check agent.\n";
-
-        public Task<string> ReadAsync(string hostId, string profile, CancellationToken ct) => Task.FromResult(Soul);
-
-        public Task WriteAsync(string hostId, string profile, string text, CancellationToken ct)
-        {
-            Saved.Add((hostId, profile, text));
-            return Task.CompletedTask;
-        }
-    }
-
     private const string Pane = ".tabpane.active ";
 
     /// <summary>
@@ -275,7 +258,7 @@ internal static class SelfCheckCollab
         }
     }
 
-    public static async Task GroupPageAsync(BrowserWindow window, GroupsService groups, SelfCheckGroups world, Func<string> groupText, string localAgent, RecordingSouls souls, Func<string, Func<string, bool>?, int, Task<string>> js, Action<bool, string> check)
+    public static async Task GroupPageAsync(BrowserWindow window, GroupsService groups, SelfCheckGroups world, Func<string> groupText, string localAgent, Func<string, Func<string, bool>?, int, Task<string>> js, Action<bool, string> check)
     {
         var page = window.WebContents;
         Task Run(string script) => page.ExecuteJavaScriptAsync(script);
@@ -341,25 +324,12 @@ internal static class SelfCheckCollab
         var warning = await Q($"document.querySelector('{Pane}[data-rules-warning]')?.textContent ?? ''", v => v.Length > 0, 100).ConfigureAwait(false);
         check(warning.StartsWith($"Would be cut for laptop/{localAgent}", StringComparison.Ordinal), $"rules longer than the plugin serves warn in Group settings, naming the member ('{warning}')");
 
-        // Back on the group page: the same warning, and the members still carrying the group's block in SOUL.md (found on first
-        // contact) are listed in one confirm; nothing is written before Move.
-        souls.Soul = "I am a check agent.\n\n<!-- collab-group:studio -->\nOld rules.\n<!-- /collab-group:studio -->\n";
+        // Back on the group page: the same warning sits with the members, on the Members tab.
         await Q(Click($"{Pane}[data-action=settings-back]"), null, 1).ConfigureAwait(false);
-        // The rules warnings and the SOUL.md move sit with the members, on the Members tab.
         await Q(Click($"{Pane}[data-group-tab=members]"), null, 1).ConfigureAwait(false);
-        await groups.ScanLeftoversAsync("studio").ConfigureAwait(false);
-        var move = await Q($"[...document.querySelectorAll('{Pane}[data-rules-move] [data-move-agent]')].map(a => a.dataset.moveAgent).join(',') + '|' + (document.querySelector('{Pane}[data-group-rules-warning]') ? 'warn' : '')", v => v.Contains(localAgent, StringComparison.Ordinal), 100).ConfigureAwait(false);
-        check(move == $"{localAgent}|warn" && souls.Saved.Count == 0, $"the group view lists the agents whose SOUL.md still carries the group's block in one confirm, beside the rules warning, and writes nothing yet ('{move}')");
+        var warn = await Q($"document.querySelector('{Pane}[data-group-rules-warning]') ? 'warn' : ''", v => v.Length > 0, 100).ConfigureAwait(false);
+        check(warn == "warn", "the group view shows the rules warning on the Members tab");
         if (Environment.GetEnvironmentVariable("MERCURY_CHECK_SHOTS") is { } shots) await SelfCheckConnections.ShotAsync(window, shots, "group-rules-warning.png").ConfigureAwait(false);
-        await Q(Click($"{Pane}[data-action=confirm-rules-move]"), null, 1).ConfigureAwait(false);
-        var moved = await Q($"[...document.querySelectorAll('{Pane}[data-move-result]')].map(r => r.dataset.moveResult + '=' + r.dataset.outcome).join(',')", v => v.Contains('=', StringComparison.Ordinal), 100).ConfigureAwait(false);
-        var groupId = groups.Shared.Find("studio")?.Id ?? "";
-        var rulesFile = world.Local.Read(MemberRulesFiles.Rules(world.Local.Home, groupId, localAgent)) ?? "";
-        check(moved == $"{localAgent}=moved" && souls.Saved.Count == 1 && souls.Saved[0].Text == "I am a check agent.\n" && rulesFile.Contains("Keep every note short.", StringComparison.Ordinal),
-            $"Move writes the member's rules file, then removes only the group's block from its SOUL.md ('{moved}', {souls.Saved.Count} soul writes)");
-        souls.Soul = "I am a check agent.\n";
-        await groups.ScanLeftoversAsync("studio").ConfigureAwait(false);
-        await Q(Click($"{Pane}[data-action=dismiss-rules-move]"), null, 1).ConfigureAwait(false);
 
         // Rules edit and Reset to default.
         await Q(Click($"{Pane}[data-action=group-settings]"), null, 1).ConfigureAwait(false);

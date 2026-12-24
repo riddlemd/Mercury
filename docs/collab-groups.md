@@ -314,8 +314,7 @@ style:
 
 The group's rules reach every member through its **rules file** in the group store on its own machine, served by the Mercury
 plugin (`docs/mercury-plugin.md`): the rules are the body up to its `## Board` heading (the board is the members' own notes) plus
-the member's board lines. Mercury no longer writes `<!-- collab-group:<slug> -->` blocks into SOUL.md; it reads them only to move
-an old block to the rules file (the group view's one confirm, below).
+the member's board lines. Mercury never writes group blocks into SOUL.md.
 
 When the agent is ready (or at once for an existing one), the member is **written into the
 file**, then its rules file is written on its machine: `profile`, `machine`, `tags`, `reach` (`<machine lower-case>/<profile>`) and
@@ -385,10 +384,7 @@ laid out like Mercury's Settings: sections on the left, grouped rows on the righ
   there is no push and no Update members' instructions any more), warns **"Would be cut for <member>"** when a member's rendered
   rules exceed 3,800 characters and when one profile's groups together exceed what the plugin serves, and names members on a
   machine without the plugin ("no rules: plugin missing"). The same warnings show in the group view under the member strip.
-* **Group view: rules left in SOUL.md**: on first contact with a plugin-ready machine Mercury reads its members' SOUL.md; members
-  still carrying the group's `<!-- collab-group:<slug> -->` block are listed in one confirm in the group view (per machine).
-  **Move** writes each one's rules file, then removes only that block from its SOUL.md; nothing is written before Move
-  (`docs/mercury-plugin.md` § Migration). A member chip on a gated machine reads **no rules: plugin missing**.
+* A member chip on a gated machine reads **no rules: plugin missing**.
 * **Group options**: new front-matter keys, all optional, unknown keys are kept:
 
 | Key | Values | Meaning |
@@ -632,9 +628,8 @@ imported group keeps its file's key, so a tab, panel order or `collab-group:<key
 
 ## Where the code is
 
-New: `GroupOptions.cs` (options, rules block), `GroupTemplates.cs`, `CollabDefaults.cs`, `SoulMigration.cs` (reading and moving
-old SOUL blocks), `RulesBudget.cs` (rules length warnings), `GroupMenu.cs` (menu items, order); App: `GroupSettings.razor`, `GroupActionsMenu.razor`,
-`NewGroupDialog.razor`, `ApprovalPicker.razor`, `GroupRulesMove.razor`, `SelfCheckCollab.cs`.
+New: `GroupOptions.cs` (options, rules block), `GroupTemplates.cs`, `CollabDefaults.cs`, `RulesBudget.cs` (rules length warnings), `GroupMenu.cs` (menu items, order); App: `GroupSettings.razor`, `GroupActionsMenu.razor`,
+`NewGroupDialog.razor`, `ApprovalPicker.razor`, `SelfCheckCollab.cs`.
 
 `MemberTags.cs` (vocabulary, normalizer, completions, suggestions, `HostSystem`, `TagEditorState`), `HostInfoClient.cs` (the
 `GET /api/system/stats` read); App: `TagEditor.razor`, `TagPills.razor`.
@@ -642,7 +637,7 @@ old SOUL blocks), `RulesBudget.cs` (rules length warnings), `GroupMenu.cs` (menu
 `Mercury.Core/Groups/`: `GroupFile.cs` (parser), `GroupEntry.cs` (a group as the app reads it), `GroupFileImport.cs` (reads the picked files),
 `GroupResolver.cs` (member ↔ machine/agent, composer rule, unread watch), `GroupTimeline.cs` (merge + transcript read), `GroupThreads.cs` (threads: roots, children, status, defaults), `MessageKinds.cs` (kind chips) / `ChatterWatch.cs` (runs, loops, meter, `LoopAlerts`, `LoopStop`), `BroadcastCards.cs` / `GroupBroadcast.cs` (your sends: markers, per-member rows, rebuild from the chats),
 `GroupFileEditor.cs` (add/remove a member in the group's text), `GroupMembership.cs` (names, clone source,
-identity line, SOUL markers, `MemberAddition` = create, write the member, then its rules file).
+identity line, `MemberAddition` = create, write the member, then its rules file).
 `Mercury.App`: `GroupsService.cs` (state, reads, sends), `GroupsSection.razor` (panel), `GroupView.razor`,
 `GroupConversation.razor`, `GroupThreadCard.razor` (one thread), `GroupComposerView.razor`, `GroupAddMember.razor` (the Add member dialog; its progress card is
 the shared `CreationProgress.razor` the Agents page also uses) (the tab). The tab is a `ChatTab` with `Group` set and no session
@@ -668,5 +663,5 @@ Mercury plugin (`docs/mercury-plugin.md`): `plugins/mercury/` (the Hermes plugin
 (`MercuryPlugin.cs` embedded files + version, `MachinePlugin.cs` per-machine check, gate, install flow and wording),
 `Mercury.Core/Groups/Store/MemberRules.cs` (rules files, details file, keep-in-step), `ChatHub.Blocked`/`Reopen` (no sessions
 on a gated machine), `GroupResolver` (`MemberState.PluginMissing`); App: `MercuryPluginService.cs`, `PluginGateCard.razor`,
-`PluginFlow.razor`, `MachinePluginRow.razor`, `GroupsService.Store.cs` (`StoreRulesFiles`, `ScheduleRulesFiles`, `RulesWarnings`),
+`PluginFlow.razor`, `MachinePluginRow.razor`, `GroupsService.Store.cs` (`ScheduleRulesFiles`, `RulesWarnings`),
 `SelfCheckPlugin.cs`.

@@ -56,16 +56,9 @@ public static class GroupMembership
     public static string FillIdentity(string? template, string groupName, string machine) =>
         (string.IsNullOrWhiteSpace(template) ? CollabDefaults.DefaultIdentity : template).Replace("{group}", groupName, StringComparison.Ordinal).Replace("{machine}", machine, StringComparison.Ordinal);
 
-    public static string OpenMarker(string groupKey) => $"<!-- collab-group:{Slug(groupKey)} -->";
-
-    public static string CloseMarker(string groupKey) => $"<!-- /collab-group:{Slug(groupKey)} -->";
-
     /// <summary>A new member's instructions: the identity line only. The group's rules reach it through the Mercury plugin's rules file.</summary>
     public static string Soul(string groupName, string machine, string? identityTemplate = null) =>
         $"{FillIdentity(identityTemplate, groupName, machine)}\n";
-
-    /// <summary>Whether the instructions still carry the group's block from before the plugin (read for the move to rules files).</summary>
-    public static bool HasBlock(string soul, string groupKey) => soul.Contains(OpenMarker(groupKey), StringComparison.Ordinal);
 
     /// <summary>The <c>message_agent</c> target the other members use: the machine's name in lower case, a slash, the profile.</summary>
     public static string Reach(string machine, string profile) => $"{machine.Trim().ToLowerInvariant()}/{profile}";
