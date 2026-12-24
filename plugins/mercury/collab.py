@@ -50,7 +50,7 @@ SCHEMA = {
             "name": {"type": "string", "description": "add_member_new: the new agent's name (lower case, letters, digits, - and _). create_group: the group's name."},
             "clone_from": {"type": "string", "description": "add_member_new: an agent on that machine to copy settings and skills from."},
             "profile": {"type": "string", "description": "add_member_existing: the agent that already exists on that machine."},
-            "member": {"type": "string", "description": "remove_member: the member's name, profile or reach."},
+            "member": {"type": "string", "description": "remove_member: the member's reach (or profile)."},
             "tags": {"type": "array", "items": {"type": "string"}, "description": "What the member covers (operating system, architecture, hardware)."},
             "instructions": {"type": "string", "description": "add_member_new: the new agent's starting instructions, if it needs more than the default identity line."},
             "goal": {"type": "string", "description": "create_group: what the group is for."},
@@ -83,8 +83,9 @@ def _tags(value):
 
 
 def parse_group(text):
-    """The header and members of a group file: ``{name, id, goal, repo, home, board, members:[{name, profile, machine, reach,
-    tags}]}``; None when the text has no front matter."""
+    """The header and members of a group file: ``{name, id, goal, repo, home, board, members:[{profile, machine, reach, tags,
+    agent_id}]}``; None when the text has no front matter. Members have no display name: an older file's ``name:`` is ignored and
+    ``reach`` is filled from the machine and profile when the file has none (Mercury's ``GroupMember.Label``)."""
     lines = (text or "").replace("\r\n", "\n").split("\n")
     if not lines or lines[0].strip() != "---":
         return None
@@ -128,10 +129,19 @@ def parse_group(text):
             continue
         profile = str(m.get("profile") or str(m.get("reach")).partition("/")[2])
         machine = str(m.get("machine") or str(m.get("reach") or "").partition("/")[0])
-        members.append({"name": str(m.get("name") or profile), "profile": profile, "machine": machine,
-                        "reach": str(m.get("reach") or ""), "tags": list(m.get("tags") or [])})
+        member = {"profile": profile, "machine": machine, "reach": label(m.get("reach"), machine, profile), "tags": list(m.get("tags") or [])}
+        if m.get("agent_id"):
+            member["agent_id"] = str(m.get("agent_id"))
+        members.append(member)
     group["members"] = members
     return group
+
+
+def label(reach, machine, profile):
+    """How a member is shown and addressed: its ``reach``, else ``<machine in lower case>/<profile>`` (Mercury's
+    ``GroupMembership.Reach``)."""
+    reach = str(reach or "").strip()
+    return reach or "%s/%s" % (str(machine or "").strip().lower(), profile)
 
 
 def read_groups(root):
@@ -191,7 +201,7 @@ def copy_kind(group, root, hostname_fn=identity.hostname):
 
 
 def _group_line(group, room, note=""):
-    members = ["%s (%s)" % (m["name"], m["reach"] or "%s/%s" % (m["machine"], m["profile"])) for m in group["members"]]
+    members = [m["reach"] for m in group["members"]]
     goal = " ".join(group["goal"].split())
     head = "- %s%s%s: " % (group["name"], (" — " + goal[:60] + ("…" if len(goal) > 60 else "")) if goal else "", note)
     shown = []
@@ -315,7 +325,7 @@ class Tool:
         for g in read_groups(root):
             mine = identity.my_members(g, self._profile(), root, self._hostname)
             rows.append({"name": g["name"], "id": g["id"], "goal": g["goal"], "repo": g["repo"], "home": g["home"],
-                         "board": g["board"] or "none", "members": g["members"], "you": mine[0]["name"] if mine else None,
+                         "board": g["board"] or "none", "members": g["members"], "you": mine[0]["reach"] if mine else None,
                          "copy": copy_kind(g, root, self._hostname)})
         return json.dumps({"this_machine": {"name": name, "source": source}, "groups": rows})
 
@@ -392,19 +402,19 @@ class Tool:
     def _check_remove(self, args, group, name, group_id):
         member = _text(args, "member")
         if not member:
-            return "member is required: the member's name, profile or reach.", None, None, False, None
+            return "member is required: the member's reach (or profile).", None, None, False, None
         if group is None:
             return None, name, group_id, False, {"member": member}
         want = member.casefold().lstrip("@")
-        hits = [m for m in group["members"] if want in (m["name"].casefold(), m["profile"].casefold(), m["reach"].casefold())]
+        hits = [m for m in group["members"] if want in (m["profile"].casefold(), m["reach"].casefold())]
         if not hits:
-            return ("'%s' is not a member of %s. Members: %s." % (member, name, ", ".join(m["name"] for m in group["members"]) or "none")), None, None, False, None
+            return ("'%s' is not a member of %s. Members: %s." % (member, name, ", ".join(m["reach"] for m in group["members"]) or "none")), None, None, False, None
         if len(hits) > 1:
             return "'%s' names several members of %s; use their reach value." % (member, name), None, None, False, None
         if len(group["members"]) == 1:
-            return "%s is the last member of %s, and a group needs one." % (hits[0]["name"], name), None, None, False, None
+            return "%s is the last member of %s, and a group needs one." % (hits[0]["reach"], name), None, None, False, None
         m = hits[0]
-        return None, name, group_id, True, {"member": m["name"], "profile": m["profile"], "machine": m["machine"]}
+        return None, name, group_id, True, {"member": m["reach"], "profile": m["profile"], "machine": m["machine"]}
 
     def _check_create(self, args, groups):
         name = _text(args, "name")

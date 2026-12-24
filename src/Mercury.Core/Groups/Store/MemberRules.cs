@@ -24,7 +24,7 @@ public static partial class MemberRulesFiles
 
     /// <summary>The member's details file: the group, its id, the profile, the board (null without one) and the member's board
     /// username when the group names it.</summary>
-    public static string MetaJson(string groupName, string groupId, string profile, BoardConfig board, string? user, string? soulMarker = null)
+    public static string MetaJson(string groupName, string groupId, string profile, BoardConfig board, string? user, string? soulMarker = null, string? agentId = null)
     {
         var meta = new JsonObject
         {
@@ -47,6 +47,8 @@ public static partial class MemberRulesFiles
         if (user is { Length: > 0 }) meta["user"] = user;
         // The plugin skips this group while the profile's SOUL.md still holds this marker (a block not moved yet).
         if (soulMarker is { Length: > 0 }) meta["soul_marker"] = soulMarker;
+        // The member's permanent id: a renamed profile's plugin finds this file by it until Mercury rewrites it under the new name.
+        if (agentId is { Length: > 0 }) meta["agent_id"] = agentId;
         return meta.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }) + "\n";
     }
 

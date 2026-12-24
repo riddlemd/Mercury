@@ -98,7 +98,7 @@ class MatchTests(unittest.TestCase):
         group = collab.parse_group(_group(machine="Studio-Mac", profile="scribe"))
         host = lambda: "studio-mac"
         # When / Then
-        self.assertEqual([m["name"] for m in identity.my_members(group, "Scribe", self.store.root, host)], ["Scribe"])
+        self.assertEqual([m["reach"] for m in identity.my_members(group, "Scribe", self.store.root, host)], ["studio-mac/scribe"])
         self.assertEqual(identity.my_members(group, "other", self.store.root, host), [])
         self.assertEqual(identity.my_members(group, "scribe", self.store.root, lambda: "Tower"), [])
 
@@ -107,6 +107,57 @@ class MatchTests(unittest.TestCase):
         group = {"members": [{"name": "A", "profile": "scribe", "machine": "", "reach": "Studio-Mac/scribe", "tags": []}]}
         # When / Then
         self.assertEqual(len(identity.my_members(group, "scribe", self.store.root, lambda: "studio-mac")), 1)
+
+
+class AgentIdTests(unittest.TestCase):
+    """The permanent id Mercury writes in each agent's home (``mercury/agent-id.json``) moves with a renamed profile."""
+
+    ID = "0f8e4b2a-1111-4222-8333-944455556666"
+
+    def setUp(self):
+        self.store = Store()
+
+    def tearDown(self):
+        self.store.close()
+
+    def _give_id(self, profile, text):
+        folder = os.path.join(self.store.root, "profiles", profile, "mercury")
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "agent-id.json"), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def _group(self, member_id):
+        return collab.parse_group("---\ngroup: Studio\nmembers:\n  - profile: scribe\n    machine: Studio-Mac\n    reach: studio-mac/scribe\n    agent_id: %s\n---\n" % member_id)
+
+    def test_given_the_agents_id_file_when_read_then_its_id_comes_back(self):
+        # Given
+        self._give_id("scribe", json.dumps({"id": self.ID.upper()}))
+        # When / Then
+        self.assertEqual(identity.agent_id(self.store.root, "scribe"), self.ID)
+        self.assertEqual(identity.agent_id(self.store.root, "nobody"), "")
+
+    def test_given_an_id_file_that_holds_no_usable_id_when_read_then_there_is_none(self):
+        for text in ("not json", "[]", json.dumps({"id": "has spaces"}), json.dumps({"other": 1})):
+            self._give_id("scribe", text)
+            self.assertEqual(identity.agent_id(self.store.root, "scribe"), "", text)
+
+    def test_given_a_renamed_profile_carrying_the_members_id_when_matched_then_it_is_that_member_before_mercury_updates_the_group(self):
+        # Given: scribe was renamed scribe-mac; its home (and id file) moved with it, the group still names "scribe"
+        self._give_id("scribe-mac", json.dumps({"id": self.ID}))
+        # When
+        mine = identity.my_members(self._group(self.ID), "scribe-mac", self.store.root, lambda: "studio-mac")
+        # Then
+        self.assertEqual([m["reach"] for m in mine], ["studio-mac/scribe"])
+
+    def test_given_a_profile_of_the_members_name_holding_another_id_when_matched_then_it_is_not_that_member(self):
+        # Given: a new agent took the old name; its id is its own
+        self._give_id("scribe", json.dumps({"id": "aaaaaaaa-0000-4000-8000-000000000001"}))
+        # When / Then
+        self.assertEqual(identity.my_members(self._group(self.ID), "scribe", self.store.root, lambda: "studio-mac"), [])
+
+    def test_given_no_id_file_when_matched_then_profile_and_machine_decide_as_before(self):
+        # Given / When / Then
+        self.assertEqual(len(identity.my_members(self._group(self.ID), "scribe", self.store.root, lambda: "studio-mac")), 1)
 
 
 class ListTests(unittest.TestCase):
@@ -125,7 +176,7 @@ class ListTests(unittest.TestCase):
         # Given / When
         answer = self._list("scribe", lambda: "STUDIO-MAC")
         # Then
-        self.assertEqual(answer["groups"][0]["you"], "Scribe")
+        self.assertEqual(answer["groups"][0]["you"], "studio-mac/scribe")
         self.assertEqual(answer["this_machine"], {"name": "STUDIO-MAC", "source": "hostname"})
 
     def test_given_no_member_here_when_listed_then_the_group_says_you_are_not_in_it(self):

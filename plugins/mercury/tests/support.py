@@ -27,7 +27,7 @@ class Store:
     def group_dir(self, group_id):
         return os.path.join(self.root, "mercury", "groups", group_id)
 
-    def add(self, group_id, profile, rules=None, name=None, board=None, user=None, meta=True, marker=None):
+    def add(self, group_id, profile, rules=None, name=None, board=None, user=None, meta=True, marker=None, agent_id=None):
         members = os.path.join(self.group_dir(group_id), "members")
         os.makedirs(members, exist_ok=True)
         if rules is not None:
@@ -39,6 +39,8 @@ class Store:
                 data["user"] = user
             if marker:
                 data["soul_marker"] = marker
+            if agent_id:
+                data["agent_id"] = agent_id
             with open(os.path.join(members, profile + ".json"), "w", encoding="utf-8") as f:
                 json.dump(data, f)
 

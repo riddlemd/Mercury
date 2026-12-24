@@ -1,7 +1,7 @@
 name: mercury
 label: Mercury
 kind: standalone
-version: "0.5.1"
+version: "0.5.2"
 author: Mercury
 homepage: https://github.com/riddlemd/Mercury/blob/main/docs/mercury-plugin.md
 description: >
@@ -13,7 +13,8 @@ description: >
   what Mercury's collaboration groups are and gives it collab_groups, to list
   them and to ask Mercury for a change (Mercury asks the user to confirm).
   Knows which collab member each machine is (its hostname, or the
-  mercury.machine_name setting), shows machines with no member a read-only
+  mercury.machine_name setting) and which member each agent is (the permanent
+  id Mercury keeps in its home, so a renamed profile keeps its rules), shows machines with no member a read-only
   copy of the groups, and tells a long-running chat once when its rules
   changed. Records which chat is working on which board card, so the board
   check never hands that card to a second chat. Installed and updated from

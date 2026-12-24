@@ -52,7 +52,7 @@ class RoutingCase(unittest.TestCase):
 class LedgerTests(RoutingCase):
     def test_given_a_peer_member_when_sent_with_a_reply_expected_then_the_ledger_keeps_the_runner_and_its_ref(self):
         # Given / When
-        self.send(target="Painter: Win", message="check")
+        self.send(target="box/painter", message="check")
         # Then
         row = self.tool.ledger.read()[0]
         self.assertEqual((row["kind"], row["process_id"], row["delivery_id"], row["peer"], row["agent"], row["session_id"]),
@@ -61,7 +61,7 @@ class LedgerTests(RoutingCase):
 
     def test_given_a_local_member_when_sent_then_the_ledger_keeps_that_members_home(self):
         # Given / When
-        self.send(target="Helper", message="check")
+        self.send(target="tower/helper", message="check")
         # Then
         row = self.tool.ledger.read()[0]
         self.assertEqual(row["kind"], "local")
@@ -69,7 +69,7 @@ class LedgerTests(RoutingCase):
 
     def test_given_a_notify_only_message_when_sent_then_nothing_is_kept(self):
         # Given / When
-        self.send(target="Painter: Win", message="fyi", expects_reply=False)
+        self.send(target="box/painter", message="fyi", expects_reply=False)
         # Then
         self.assertEqual(self.tool.ledger.read(), [])
 
@@ -77,13 +77,13 @@ class LedgerTests(RoutingCase):
         # Given
         self.hermes.ack = {"error": "limit reached"}
         # When
-        self.send(target="Painter: Win", message="check")
+        self.send(target="box/painter", message="check")
         # Then
         self.assertEqual(self.tool.ledger.read(), [])
 
     def test_given_a_message_when_sent_then_the_ref_rides_in_the_text_but_not_in_the_guards_digest(self):
         # Given / When
-        self.send(target="Painter: Win", message="check")
+        self.send(target="box/painter", message="check")
         # Then
         call, ref = self.hermes.calls[0], self.tool.ledger.read()[0]["ref"]
         self.assertTrue(call["content"].endswith("\n\n(ref %s)" % ref))
@@ -93,7 +93,7 @@ class LedgerTests(RoutingCase):
         # Given
         self.tool.ledger.add({"process_id": "old", "sent_at": 1})
         # When
-        self.send(target="Painter: Win", message="check")
+        self.send(target="box/painter", message="check")
         # Then
         self.assertEqual([r["process_id"] for r in self.tool.ledger.read()], ["proc_abc"])
 
@@ -101,7 +101,7 @@ class LedgerTests(RoutingCase):
 class KeeperTests(RoutingCase):
     def test_given_a_peer_that_kept_the_message_when_its_notice_wakes_the_chat_then_the_keeper_starts_from_this_turn(self):
         # Given
-        self.send(target="Painter: Win", message="check")
+        self.send(target="box/painter", message="check")
         ref = self.tool.ledger.read()[0]["ref"]
         # When
         answer = self.keeper(session_id="sess-9", task_id="task-2", user_message=notice("proc_abc", PEER_LEFT))
@@ -126,7 +126,7 @@ class KeeperTests(RoutingCase):
 
     def test_given_a_peer_that_answered_on_the_call_when_its_notice_wakes_the_chat_then_nothing_starts(self):
         # Given
-        self.send(target="Painter: Win", message="check")
+        self.send(target="box/painter", message="check")
         # When
         answer = self.keeper(task_id="t", user_message=notice("proc_abc", "All green."))
         # Then
@@ -135,7 +135,7 @@ class KeeperTests(RoutingCase):
 
     def test_given_the_keeper_already_started_when_the_same_notice_is_read_again_then_no_second_keeper_starts(self):
         # Given
-        self.send(target="Painter: Win", message="check")
+        self.send(target="box/painter", message="check")
         self.keeper(task_id="t", user_message=notice("proc_abc", PEER_LEFT))
         # When
         answer = self.keeper(task_id="t", user_message=notice("proc_abc", PEER_LEFT))
@@ -145,7 +145,7 @@ class KeeperTests(RoutingCase):
 
     def test_given_a_batch_where_another_process_kept_its_message_when_read_then_ours_starts_nothing(self):
         # Given
-        self.send(target="Painter: Win", message="check")
+        self.send(target="box/painter", message="check")
         batch = notice("proc_abc", "All green.") + "\n\n" + notice("proc_zzz", PEER_LEFT)
         # When
         answer = self.keeper(task_id="t", user_message=batch)
@@ -155,7 +155,7 @@ class KeeperTests(RoutingCase):
 
     def test_given_an_earlier_block_that_only_mentions_our_process_when_read_then_our_own_block_decides(self):
         # Given
-        self.send(target="Painter: Win", message="check")
+        self.send(target="box/painter", message="check")
         batch = notice("proc_zzz", "about proc_abc: " + PEER_LEFT) + "\n\n" + notice("proc_abc", "All green.")
         # When
         answer = self.keeper(task_id="t", user_message=batch)
@@ -164,7 +164,7 @@ class KeeperTests(RoutingCase):
 
     def test_given_a_peer_reply_that_mentions_a_session_when_read_then_nothing_starts(self):
         # Given
-        self.send(target="Painter: Win", message="check")
+        self.send(target="box/painter", message="check")
         # When
         answer = self.keeper(task_id="t", user_message=notice("proc_abc", "Done (session 2026_x) and pushed."))
         # Then
@@ -172,7 +172,7 @@ class KeeperTests(RoutingCase):
 
     def test_given_a_pending_receipt_for_another_delivery_when_read_then_nothing_starts(self):
         # Given
-        self.send(target="Helper", message="check")
+        self.send(target="tower/helper", message="check")
         pending = json.dumps({"status": "claimed", "delivery_id": "other"})
         # When
         answer = self.keeper(task_id="t", user_message=notice("proc_abc", pending))
@@ -181,7 +181,7 @@ class KeeperTests(RoutingCase):
 
     def test_given_the_keeper_cannot_start_when_the_notice_is_read_then_the_model_is_told_the_answer_stays_there(self):
         # Given
-        self.send(target="Painter: Win", message="check")
+        self.send(target="box/painter", message="check")
         self.hermes.answer = RuntimeError("spawn refused")
         # When
         answer = self.keeper(task_id="t", user_message=notice("proc_abc", PEER_LEFT))
@@ -191,7 +191,7 @@ class KeeperTests(RoutingCase):
 
     def test_given_a_local_member_still_answering_past_the_runners_wait_when_read_then_a_local_keeper_starts(self):
         # Given
-        self.send(target="Helper", message="check")
+        self.send(target="tower/helper", message="check")
         pending = json.dumps({"outcome": "@helper has not answered yet.", "status": "claimed", "delivery_id": "d1",
                               "detail": "Delivery remains pending or its outcome is unknown. Do not resend; receipt is retained."})
         # When
@@ -205,7 +205,7 @@ class KeeperTests(RoutingCase):
 
     def test_given_a_local_member_that_answered_when_read_then_nothing_starts(self):
         # Given
-        self.send(target="Helper", message="check")
+        self.send(target="tower/helper", message="check")
         settled = json.dumps({"outcome": "@helper answered.", "reply": "done", "status": "settled", "delivery_id": "d1"})
         # When
         answer = self.keeper(task_id="t", user_message=notice("proc_abc", settled))
@@ -214,7 +214,7 @@ class KeeperTests(RoutingCase):
 
     def test_given_hermes_without_the_pieces_when_a_kept_notice_is_read_then_the_model_is_told_it_stays_there(self):
         # Given
-        self.send(target="Painter: Win", message="check")
+        self.send(target="box/painter", message="check")
         keeper = agent_message.Keeper(self.tool, lambda: None, script="/x/reply_keeper.py")
         # When
         answer = keeper(task_id="t", user_message=notice("proc_abc", PEER_LEFT))

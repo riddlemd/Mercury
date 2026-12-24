@@ -29,16 +29,16 @@ group: Studio
 goal: Ship the Studio app on every platform.
 repo: acme/studio
 members:
-  - name: Scribe (mac)
-    profile: scribe-mac
+  - profile: scribe-mac
     machine: Laptop
     tags: [macos, arm64, metal, docker]
     reach: laptop/scribe-mac
-  - name: Scribe Bot
-    profile: scribe-bot
+    agent_id: 6f1c2d3e-0000-4000-8000-00000000aa01
+  - profile: scribe-bot
     machine: Tower
     tags: [windows, x64, gpu, cuda]
     reach: tower/scribe-bot
+    agent_id: 6f1c2d3e-0000-4000-8000-00000000aa02
 ---
 
 # Collaboration group: Studio
@@ -46,11 +46,11 @@ members:
 Rules for the members…
 
 ## Board
-### Scribe (mac)
+### laptop/scribe-mac
 - Now: drafting the release notes
 - Blocked: —
 
-### Scribe Bot
+### tower/scribe-bot
 - Now: —
 
 ## Hand-offs
@@ -61,17 +61,51 @@ Rules for the members…
 |---|---|
 | `group` | The group's name. Missing: the file's name without `.md`. |
 | `goal`, `repo` | Shown in the group's header. `repo` as `owner/name` links to GitHub. |
-| `members[].name` | The member's name (required). |
-| `members[].profile` | The agent's profile name on its machine (required). Matched case-insensitively. |
+| `members[].profile` | The agent's profile name on its machine (required). Matched case-insensitively. Follows a profile rename (see Agent ids). |
 | `members[].machine` | The machine's label (see below). |
 | `members[].tags` | What the member covers, shown as pills under its name (see Member tags). `[a, b]` or a `- a` list. |
 | `members[].platforms` | The older free-text form of `tags`: still read (converted to tags) when a member has no `tags`; Mercury drops it from a member only when it edits that member's tags. |
-| `members[].reach` | The `message_agent` target other members use (`machine/profile`). Used to recognise exchanges. |
+| `members[].reach` | The `message_agent` target other members use (`machine/profile`). Used to recognise exchanges, and how Mercury shows the member everywhere (members have no display name). Missing: worked out as `<machine lower-case>/<profile>`. |
+| `members[].agent_id` | The agent's permanent id, the same as in its home's `mercury/agent-id.json` (see Agent ids). Written by Mercury. |
+| `members[].name` | Gone: an older file's display name is still read (ignored, except to carry an old `leader` or `### name` heading over to the reach) and is dropped on Mercury's first id write of the group. |
 
 Unknown keys are ignored, so the file can carry whatever the members need. Supported YAML is the small subset above:
 mappings, `- ` lists, `[a, b]` lists, `"…"`/`'…'` text, `>` and `|` blocks, `#` comments. A file Mercury can't read still
 lists in the panel (marked "can't read this file") and its tab says why, with the line number: no front matter, a front
-matter that is never closed, a member with no name or profile, no members, a bad indent.
+matter that is never closed, a member with no profile, no members, a bad indent.
+
+## Agent ids (members follow renames)
+
+A member has no display name: it is shown everywhere (member cards, threads, the composer's list, tooltips, Group settings, board
+rows, the rules' member lists, activity lines, request cards) by its **reach**, e.g. `tower/scribe-bot`, and its face shows the
+profile's first letter. Matching a sender or a `message_agent` target to a member uses the reach and the profile only.
+
+Each member agent carries a **permanent id** in its own Hermes home: `<profile home>/mercury/agent-id.json` = `{"id": "<guid>"}`, one
+id per agent whatever groups it is in. Mercury writes it through the machine's file API (`fs/read-text`, `files/mkdir`,
+`fs/write-text`) only when the file is absent, and never overwrites an existing file (one Mercury can't read is left alone, and the
+member keeps going by its profile). The group file member gets `agent_id:`.
+
+* **Add member** reads (or makes) the agent's id before the member is written, so a new member is written with its `agent_id`.
+* **Existing members** get theirs lazily: on each store sync Mercury asks each connected member machine for its agents
+  (`GET /api/profiles`: each profile with its home) and gives every member without an id its agent's id, in one write per group
+  through the home (the usual compare-and-swap, mirrors and conflict refusal). The group's Activity gets one line:
+  "Gave tower/scribe-bot its permanent agent id".
+* **Renames.** `hermes profile rename` moves the whole home (`profiles/<old>` → `profiles/<new>`), so the id moves with it. On each
+  sync, a member whose profile is missing, or whose profile holds another id, is looked for by its id among that machine's agents.
+  Found: the member is re-linked in one write: `profile`, `reach`, the board `users` key (`profile@machine`), a `leader` that named
+  it, and its file-mode `### reach` board heading; its rules file is written under the new name and the old one removed on the
+  same pass, so its Bot Chat, board check and claims (all in its home) follow. Activity: "tower/desk was renamed
+  tower/studio-desk; group updated". The rewritten group file reaches every member's rules, so the others message the new reach.
+* **Not found.** No agent on the machine carries the id (or, for a member without one, its profile is gone): the member card reads
+  "agent not found on <machine>" and offers **Re-link**: pick an agent on that machine; its id is read or made in its home and the
+  member follows it (same write as a rename; Activity "… re-linked to …").
+* An **offline** machine (or one that lists no agents) is never concluded about: absence of data is not a missing agent. A group
+  whose home is offline is checked but never written; the write waits for the home.
+
+**An existing group on its first Mercury write** (the id write above) changes, in that one revision: every member's `name:` line
+goes (the entry's dash moves to its next key), each member gets `agent_id:`, a `leader` written as a display name is written as
+that member's reach (and the generated options block with it, when the file has one), and a file-mode `### <old name>` board
+heading becomes `### <reach>`. Everything else stays byte for byte.
 
 ## Member tags
 
@@ -284,8 +318,8 @@ the member's board lines. Mercury no longer writes `<!-- collab-group:<slug> -->
 an old block to the rules file (the group view's one confirm, below).
 
 When the agent is ready (or at once for an existing one), the member is **written into the
-file**, then its rules file is written on its machine: `name` (the agent's display name; a new agent's profile name), `profile`, `machine`, `tags`, `reach`
-(`<machine lower-case>/<profile>`), at the end of `members:`, plus an empty `### <name>` at the end of the `## Board`
+file**, then its rules file is written on its machine: `profile`, `machine`, `tags`, `reach` (`<machine lower-case>/<profile>`) and
+`agent_id` (no display name), at the end of `members:`, plus an empty `### <reach>` at the end of the `## Board`
 section when the file has one. `machine` is the machine's label as the chats panel shows it, except for this Mac, which is
 written as its short host name: the label "This device" would mean a different machine to every other reader of the file
 (the resolver matches this Mac by host name). The write is atomic (a temp file beside it, then a rename); the rest of the
@@ -295,7 +329,7 @@ machine). The file is checked before an agent is created, so nothing is made for
 create succeeds but the write fails, the agent exists and the message says to add it with *Existing agent*.
 
 **Remove from group** is on each member chip. It asks inline (no modal): "Only the group's file changes: the agent is not
-deleted and keeps its chats." Confirming deletes that member's lines from `members:` and nothing else: its `### name` board
+deleted and keeps its chats." Confirming deletes that member's lines from `members:` and nothing else: its `### reach` board
 section stays for the people to tidy, and the agent, its SOUL (and any group block in it) are untouched. The last member
 can't be removed (a group needs one).
 
@@ -341,7 +375,7 @@ The gear in a group's header opens **Group settings** in the same tab (a view wi
 laid out like Mercury's Settings: sections on the left, grouped rows on the right.
 
 * **General**: name (`group`), `goal`, `repo`, saved into the front matter by `GroupFileEditor.SetHeader` (written through the group's home; every other byte stays; a value that already reads the same is left as written).
-* **Members**: machine, reach, state and linked state per member, and a tag box per member (edit in place; each change is
+* **Members**: reach, state and linked state per member, and a tag box per member (edit in place; each change is
   written at once to that member's `tags` line only); Add member and Remove from group (the same dialog and confirm as before).
 * **Connections**: the peer-link section (`GroupConnections`), moved here. The composer hint and the chips' **Not linked
   — Set up connections** button (new on every member chip whose machine isn't linked to all the others) open it.
@@ -359,7 +393,7 @@ laid out like Mercury's Settings: sections on the left, grouped rows on the righ
 
 | Key | Values | Meaning |
 |---|---|---|
-| `leader` | a member's name | the others ask them first about priorities |
+| `leader` | a member's reach (Group settings lists the members by reach; an older file's member name is read as that member's reach, written as the reach on the next save; a value naming no member shows as "<value> (not a member)") | the others ask them first about priorities |
 | `handoff` | `on`/`true`/`yes`/`1`, else off | work that needs another member's tags (another OS, architecture or hardware) goes to that member |
 | `max_exchanges` | positive whole number, blank = none | messages traded before checking with the user |
 | `needs_approval` | `[merge, push]`, a dash list or `merge, push` | waits for the user's say-so (merge, push, release, issue, delete, free text) |
@@ -620,7 +654,9 @@ test, `PeerConfigText.cs` raw config edit, `MemoryPeerMachine.cs` memory machine
 Group store: `Mercury.Core/Groups/Store/` (`MachineFiles.cs` `IMachineFiles` + `RestMachineFiles`, `MemoryMachineFiles.cs`,
 `StorePaths.cs`, `StoreMeta.cs` meta + instance identity, `BoardMerge.cs`, `ActivityLog.cs`, `SharedSettings.cs`,
 `StoreRules.cs` board line, `HermesGroupStore.cs` discovery/resolution/CAS writes/make-home/import),
-`GroupFileEditor.Store.cs` (`id:`/`home:`); App: `GroupStoreService.cs` (machines, sync loop, shared settings),
+`GroupFileEditor.Store.cs` (`id:`/`home:`), `AgentIds.cs` (`AgentIdFile` the agent's permanent id file, `MemberLinks` the member check:
+ids, renames, not found), `GroupFileEditor.Identity.cs` (`SetMemberIdentity` re-link / id write, `DropDisplayNames` the one-time
+migration); App: `GroupStoreService.cs` (machines, sync loop, member check, shared settings), `MemberRelink.razor` (the Re-link picker),
 `GroupsService.Store.cs` (the seam), `GroupStoreLine.razor`, `GroupStoreSettings.razor`, `GroupStoreStatus.razor`,
 `SelfCheckStore.cs`.
 Board watch: `Mercury.Core/Groups/Board/` (`BoardConfig.cs` board + names + rules line, `BoardScript.cs` + `board_watch.py`

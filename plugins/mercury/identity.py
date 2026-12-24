@@ -6,6 +6,7 @@ computer's hostname with it, ignoring case and any domain. A Hermes setting ``me
 group doesn't use). The setting is read on every call, so a change needs no restart. Standard library only.
 """
 
+import json
 import os
 import platform
 import re
@@ -86,11 +87,33 @@ def is_this_machine(machine, root, hostname_fn=hostname):
     return same_machine(machine, my_name(root, hostname_fn)[0])
 
 
+def agent_id(root, profile):
+    """This agent's permanent id: ``<profile home>/mercury/agent-id.json`` (``{"id": ...}``), which Mercury writes and which moves
+    with the home when the profile is renamed. Empty when the file is missing or holds no id."""
+    name = rules.safe_profile(profile)
+    if name is None:
+        return ""
+    text = rules._read(os.path.join(rules.profile_home(str(root), name), "mercury", "agent-id.json"))
+    try:
+        value = json.loads(text).get("id") if text else ""
+    except (ValueError, AttributeError):
+        return ""
+    value = str(value or "").strip().lower()
+    return value if value and all(c.isalnum() or c == "-" for c in value) and len(value) <= 64 else ""
+
+
 def my_members(group, profile, root, hostname_fn=hostname):
-    """The members of ``group`` (a parsed group) that are this profile on this computer. A member without a ``machine`` uses
-    the machine part of its ``reach``."""
+    """The members of ``group`` (a parsed group) that are this agent. A member carrying an ``agent_id`` is this agent when its id is
+    this profile's own (so a renamed profile is still found before Mercury updates the group); otherwise it is this profile on this
+    computer, a member without a ``machine`` using the machine part of its ``reach``."""
+    mine_id = agent_id(root, profile)
     mine = []
     for m in group.get("members") or []:
+        member_id = str(m.get("agent_id") or "").strip().lower()
+        if mine_id and member_id:
+            if member_id == mine_id:
+                mine.append(m)
+            continue
         machine = m.get("machine") or str(m.get("reach") or "").partition("/")[0]
         if str(m.get("profile") or "").casefold() == str(profile or "").casefold() and is_this_machine(machine, root, hostname_fn):
             mine.append(m)

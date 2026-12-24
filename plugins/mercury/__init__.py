@@ -13,7 +13,7 @@ import os
 
 from . import agent_message, board, claims, collab, rules, rules_notice
 
-VERSION = "0.5.1"
+VERSION = "0.5.2"
 
 logger = logging.getLogger(__name__)
 

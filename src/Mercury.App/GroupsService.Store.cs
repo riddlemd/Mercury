@@ -118,7 +118,8 @@ public sealed partial class GroupsService
     {
         var board = state.Entry.Group?.Board ?? Core.Groups.Board.BoardConfig.None;
         var user = board.Users.FirstOrDefault(kv => kv.Key.Equals(memberKey, StringComparison.OrdinalIgnoreCase)).Value;
-        return MemberRulesFiles.MetaJson(state.Entry.Group?.Name ?? state.Key, groupId, profile, board, user, GroupMembership.OpenMarker(state.Key));
+        var agentId = state.Members.FirstOrDefault(v => $"{v.Member.Profile}@{v.Member.Machine}".Equals(memberKey, StringComparison.OrdinalIgnoreCase))?.Member.AgentId;
+        return MemberRulesFiles.MetaJson(state.Entry.Group?.Name ?? state.Key, groupId, profile, board, user, GroupMembership.OpenMarker(state.Key), agentId);
     }
 
     private IRulesFiles? RulesFiles(GroupState state) =>

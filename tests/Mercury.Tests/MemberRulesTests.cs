@@ -196,4 +196,16 @@ public class MemberRulesTests
         Assert.Null(await MemberRulesSync.ReadAsync(files, Id, "scribe", CancellationToken.None));
         Assert.Null(files.Read(MemberRulesFiles.Meta("/h", Id, "scribe")));
     }
+
+    [Fact]
+    public void Given_a_member_with_a_permanent_id_When_its_details_file_is_written_Then_it_carries_the_agent_id_and_one_without_has_none()
+    {
+        // When
+        var with = JsonNode.Parse(MemberRulesFiles.MetaJson("Studio", Id, "scribe", BoardConfig.None, null, agentId: "0f8e4b2a-1111-4222-8333-944455556666"))!.AsObject();
+        var without = JsonNode.Parse(MemberRulesFiles.MetaJson("Studio", Id, "scribe", BoardConfig.None, null))!.AsObject();
+
+        // Then
+        Assert.Equal("0f8e4b2a-1111-4222-8333-944455556666", with["agent_id"]!.GetValue<string>());
+        Assert.False(without.ContainsKey("agent_id"));
+    }
 }

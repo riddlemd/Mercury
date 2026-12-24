@@ -77,7 +77,8 @@ class CollabTests(unittest.TestCase):
         self.assertIn("not Hermes group chats", text)
         self.assertIn("collab_groups", text)
         self.assertIn("Studio", text)
-        self.assertIn("Scribe (tower/scribe)", text)
+        self.assertIn(": tower/scribe, box/painter", text)
+        self.assertNotIn("Scribe", text)
         self.assertIn("never edit", text.lower())
 
     def test_given_no_groups_on_the_machine_when_the_awareness_section_renders_then_it_still_explains_the_feature(self):
@@ -127,8 +128,9 @@ class CollabTests(unittest.TestCase):
         group = answer["groups"][0]
         self.assertEqual((group["name"], group["goal"], group["board"]), ("Studio", "Ship the Studio app on every platform.", "vikunja"))
         scribe = group["members"][0]
-        self.assertEqual((scribe["name"], scribe["machine"], scribe["reach"], scribe["tags"]), ("Scribe", "Tower", "tower/scribe", ["macos", "arm64"]))
-        self.assertEqual(group["members"][1]["name"], "Painter: Win")
+        self.assertEqual((scribe["profile"], scribe["machine"], scribe["reach"], scribe["tags"]), ("scribe", "Tower", "tower/scribe", ["macos", "arm64"]))
+        self.assertNotIn("name", scribe)
+        self.assertEqual(group["members"][1]["reach"], "box/painter")
 
     def test_given_a_list_call_when_it_runs_then_nothing_is_written(self):
         # Given / When
@@ -182,13 +184,20 @@ class CollabTests(unittest.TestCase):
         # Then
         self.assertIn("request_id", answer)
 
-    def test_given_two_members_with_the_same_name_when_removal_is_requested_by_it_then_it_asks_for_the_reach(self):
+    def test_given_two_members_with_the_same_profile_when_removal_is_requested_by_it_then_it_asks_for_the_reach(self):
         # Given
-        self.store.group_md("twins-aaaaaa", "---\ngroup: Twins\nmembers:\n  - name: Twin\n    profile: a\n    machine: Tower\n    reach: tower/a\n  - name: Twin\n    profile: b\n    machine: Box\n    reach: box/b\n---\n")
+        self.store.group_md("twins-aaaaaa", "---\ngroup: Twins\nmembers:\n  - profile: twin\n    machine: Tower\n    reach: tower/twin\n  - profile: twin\n    machine: Box\n    reach: box/twin\n---\n")
         # When
-        answer = self.call({"action": "request", "kind": "remove_member", "group": "Twins", "member": "Twin"})
+        answer = self.call({"action": "request", "kind": "remove_member", "group": "Twins", "member": "twin"})
         # Then
         self.assertIn("reach", answer["error"])
+
+    def test_given_an_old_display_name_when_removal_is_requested_by_it_then_it_names_no_member(self):
+        # Given / When
+        answer = self.call({"action": "request", "kind": "remove_member", "group": "Studio", "member": "Painter: Win"})
+        # Then
+        self.assertIn("is not a member", answer["error"])
+        self.assertIn("box/painter", answer["error"])
 
     def test_given_an_empty_store_when_a_removal_is_requested_then_it_is_recorded_unverified_with_the_member_as_typed(self):
         # Given
@@ -258,7 +267,7 @@ class CollabTests(unittest.TestCase):
         answer = self.call({"action": "request", "kind": "remove_member", "group": "Studio", "member": "Ghost"})
         # Then
         self.assertIn("Ghost", answer["error"])
-        self.assertIn("Scribe", answer["error"])
+        self.assertIn("tower/scribe", answer["error"])
 
     def test_given_the_last_member_when_removal_is_requested_then_it_errors_that_a_group_needs_one(self):
         # Given
@@ -310,7 +319,7 @@ class CollabTests(unittest.TestCase):
         # Then
         with open(os.path.join(self.store.root, "mercury", "requests", answer["request_id"] + ".json"), encoding="utf-8") as f:
             saved = json.load(f)
-        self.assertEqual(saved["args"], {"member": "Scribe", "profile": "scribe", "machine": "Tower"})
+        self.assertEqual(saved["args"], {"member": "tower/scribe", "profile": "scribe", "machine": "Tower"})
 
     def test_given_a_valid_group_request_with_members_when_recorded_then_the_members_are_kept(self):
         # Given / When
@@ -342,14 +351,14 @@ class CollabTests(unittest.TestCase):
         started = []
         tool = make_tool(self.store, watcher=lambda request_id, path, task_id: started.append((request_id, task_id)) or True)
         # When
-        answer = self.call({"action": "request", "kind": "remove_member", "group": "Studio", "member": "Scribe"}, tool=tool)
+        answer = self.call({"action": "request", "kind": "remove_member", "group": "Studio", "member": "tower/scribe"}, tool=tool)
         # Then
         self.assertEqual(started, [(answer["request_id"], "t1")])
         self.assertIn("woken", answer["message"].lower())
 
     def test_given_no_watcher_when_a_request_is_recorded_then_the_answer_tells_the_agent_to_poll_status(self):
         # Given / When
-        answer = self.call({"action": "request", "kind": "remove_member", "group": "Studio", "member": "Scribe"})
+        answer = self.call({"action": "request", "kind": "remove_member", "group": "Studio", "member": "tower/scribe"})
         # Then
         self.assertIn("status", answer["message"])
 
@@ -365,7 +374,7 @@ class CollabTests(unittest.TestCase):
     # ---- status ----
 
     def request_id(self):
-        return self.call({"action": "request", "kind": "remove_member", "group": "Studio", "member": "Scribe"})["request_id"]
+        return self.call({"action": "request", "kind": "remove_member", "group": "Studio", "member": "tower/scribe"})["request_id"]
 
     def write_result(self, request_id, **fields):
         path = os.path.join(self.store.root, "mercury", "requests", request_id + ".result.json")

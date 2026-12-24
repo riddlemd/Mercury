@@ -77,12 +77,13 @@ machine, Mercury renders `GroupsService.RulesForMember` and writes it to the gro
 
 ```
 <root Hermes home>/mercury/groups/<group id>/members/<profile>.md     the rules, as the bot reads them
-<root Hermes home>/mercury/groups/<group id>/members/<profile>.json   {version, group, group_id, profile, board, user?, soul_marker}
+<root Hermes home>/mercury/groups/<group id>/members/<profile>.json   {version, group, group_id, profile, board, user?, soul_marker, agent_id?}
 ```
 
 `board` is null without a task board, else `{kind, url, project, token_env, url_env, user_env}` (the env names of `BoardNames`;
 never a token). `user` is the member's board username when the group names it. `soul_marker` is the group's exact SOUL.md open marker
-(`GroupMembership.OpenMarker`, `<!-- collab-group:<slug> -->`).
+(`GroupMembership.OpenMarker`, `<!-- collab-group:<slug> -->`). `agent_id` is the member's permanent id (`docs/collab-groups.md` § Agent
+ids), when the group file has one.
 
 **When:** every save and every store sync (a machine connecting, the 2-minute loop, any edit) writes each reachable member's file when
 it is missing or its text or details changed; only a change to what would be written (or to which machines answer) starts a pass.
@@ -97,7 +98,9 @@ session with a read-only session-info mapping whose `profile_name` names the ses
 across all groups (matched without regard to case; a name with path pieces reads nothing) and returns them as `### <group name>`
 blocks ordered by name. **Guard:** before serving a group, the plugin reads that profile's `SOUL.md` (the root home for `default`,
 `profiles/<name>/SOUL.md` otherwise) and skips the group while the file still contains its `soul_marker`, so a block not moved yet (or
-re-added by an older Mercury elsewhere) never doubles the rules.
+re-added by an older Mercury elsewhere) never doubles the rules. **Renamed profile:** a group with no file under the session's profile
+name serves the member file whose `.json` carries the profile's own permanent id (`<profile home>/mercury/agent-id.json`, which moved
+with the home), so a renamed agent keeps its rules until Mercury's next sync rewrites them under the new name.
 
 **Limits** (`hermes_cli/plugins_dispatch.py`): a section over its `max_chars` (at most 4000) is skipped whole, and all plugin sections
 together are capped at 8000 characters with their frames. Hermes renders sections in id order and drops the one that overflows, so the
@@ -117,9 +120,12 @@ see § Rules-changed note.
 A group file names each member's machine in Mercury's words (`machine:`); Hermes has no such name. The plugin compares the computer's
 **hostname** (`platform.node()`) with the member's `machine`, case and any domain ignored (`Studio-Mac.local` = `studio-mac`). A Hermes
 setting **`mercury.machine_name`** in the machine's root `config.yaml` replaces the hostname when it is not blank; it is read on every
-call (no restart). Both sides keep to one rule: `plugins/mercury/identity.py` and `CollabMachineName` (C#). A member is "me" when its
-profile matches this agent's (case-insensitive) and its machine matches; a member with no `machine:` uses the machine part of its `reach`.
-`collab_groups list` reports `this_machine` (`name`, `source` = `hostname` or `setting`) and, per group, `you` (the member's name or null).
+call (no restart). Both sides keep to one rule: `plugins/mercury/identity.py` and `CollabMachineName` (C#). When this agent's home holds
+its permanent id (`mercury/agent-id.json`, written by Mercury) and a member carries an `agent_id`, the member is "me" exactly when the ids
+match (so a renamed profile is found before Mercury updates the group, and a new agent that took an old name is not). Otherwise a member
+is "me" when its profile matches this agent's (case-insensitive) and its machine matches; a member with no `machine:` uses the machine part
+of its `reach`. `collab_groups list` reports `this_machine` (`name`, `source` = `hostname` or `setting`) and, per group, `you` (the
+member's reach or null).
 
 Mercury writes the setting from **Settings › Machines › Name in collab groups** (`PUT /api/config` on the machine's root profile, a sparse
 `{mercury:{machine_name}}`; a blank name writes an empty string, which the plugin reads as unset; no new per-machine file). It also reads the
@@ -214,8 +220,8 @@ same arguments (`target`, `message`, `expecting?`, `constraints?`, `expects_repl
 guard (keyed by the asking chat's session id), same transports and background runner, whose completion wakes the asking chat. Nothing
 in Hermes is patched or replaced; if any piece it imports is missing the tool refuses ("isn't supported by this Hermes version").
 
-- **Who.** Only members of the groups the profile is in (its member files in the store): `target` is a member's name or `reach`
-  (a unique profile name also works). `reach` `<machine>/<profile>` goes to the peer route when `<machine>` is a registered peer, to the
+- **Who.** Only members of the groups the profile is in (its member files in the store): `target` is a member's `reach`
+  (a unique profile name also works; members have no display name, and an older file's `name:` is ignored). `reach` `<machine>/<profile>` goes to the peer route when `<machine>` is a registered peer, to the
   local profile when that profile lives here; anything else is refused in plain words (not a member, no peer link, yourself, several
   targets).
 - **Answers that come later.** Every message carries `(ref am-<8 hex>)` at the end of its text (not in the guard's digest). The plugin
@@ -238,7 +244,7 @@ parts fix that, both for every agent, member or not (`plugins/mercury/collab.py`
 - **An always-on prompt section**, `mercury.collab-groups` (at most 1400 characters, ahead of the rules sections in id order): what Mercury
   collab groups are (Mercury's own feature, not Hermes group chats), that Mercury manages them, never to edit their files (the `mercury/`
   folder in the Hermes home) or Mercury's config by hand, to use `collab_groups`, and one line per group in this machine's store copy
-  (name, goal, members with their `reach`; a long list ends with `+N more`). It depends only on the store, so a session's prompt changes
+  (name, goal, members by their `reach`; a long list ends with `+N more`). It depends only on the store, so a session's prompt changes
   only when a group does. It shows even with no groups ("No groups are known on this machine"). A machine holds a copy of every group
   once its agents have the plugin (a read-only copy where no member runs, § Read-only copies), and a group line says `(read-only copy
   here)` there. The line depends on this machine's name (§ Which member this machine is), still only on the store and the machine.
@@ -246,8 +252,8 @@ parts fix that, both for every agent, member or not (`plugins/mercury/collab.py`
 
 | Action | Does |
 |---|---|
-| `list` | `this_machine` and every group in this machine's store with goal, repo, home, board kind, members (name, profile, machine, `reach`, tags), `you` (this agent's member name there, or null) and `copy` (`mirror` or `read-only`). Read-only. |
-| `request` | Records a change request; it never performs it. `kind`: `add_member_new` (`group`, `machine`, optional `name`, `clone_from`, `tags`, `instructions`), `add_member_existing` (`group`, `machine`, `profile`), `remove_member` (`group`, `member`), `create_group` (`name`, optional `goal`, `repo`, `members` as `{machine, name?, clone_from?, profile?, tags?}`). Answers "Requested; Mercury will ask the user to confirm." with a `request_id`. |
+| `list` | `this_machine` and every group in this machine's store with goal, repo, home, board kind, members (profile, machine, `reach`, tags, `agent_id` when set; no display name), `you` (this agent's reach there, or null) and `copy` (`mirror` or `read-only`). Read-only. |
+| `request` | Records a change request; it never performs it. `kind`: `add_member_new` (`group`, `machine`, optional `name`, `clone_from`, `tags`, `instructions`), `add_member_existing` (`group`, `machine`, `profile`), `remove_member` (`group`, `member`: its reach or profile; recorded as the member's reach), `create_group` (`name`, optional `goal`, `repo`, `members` as `{machine, name?, clone_from?, profile?, tags?}`). Answers "Requested; Mercury will ask the user to confirm." with a `request_id`. |
 | `status` | One request's state (`pending`, `approved`, `done`, `declined`, `failed` + reason), or this agent's recent requests. Only the asking agent's own requests are readable. |
 
 **Checks at request time** (plain-words errors, nothing written): known kind, the group exists in this machine's store copy (an empty store
@@ -294,6 +300,10 @@ chat (the same `terminal_tool(background, notify_on_complete)` wake `reply_keepe
 - Card claims (plugin 0.5.1) start only once the gateway runs 0.5.1 (a plugin update needs a gateway restart, or `plugins disable` then
   `enable` for one profile); until then the v5 board check finds no claims file and behaves as v4 (plus the footer line about other chats). Covered by unit tests and the board
   check's runs against a fake Vikunja; not run in a live gateway.
+
+- Agent ids (plugin 0.5.2): matching "me" and serving rules by the permanent id are unit-tested on temp homes; not run against a live
+  gateway or a real `hermes profile rename`. Until a machine's gateway runs 0.5.2, its plugin matches by profile and hostname only and
+  shows members by reach once Mercury has rewritten the group (older plugins still show a display name from a file not yet rewritten).
 
 - `collab_groups`: the watcher started from inside a tool call (Keeper starts its process from a hook), the always-on section in a real
   session, and a request from a remote machine to a second Mercury instance were not run against a live gateway. The card and the remove

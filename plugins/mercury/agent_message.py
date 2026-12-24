@@ -34,14 +34,14 @@ _BLOCK_START = re.compile(r"\[IMPORTANT: Background process (proc_\w+)")
 SCHEMA = {
     "name": TOOL,
     "description": (
-        "Send a message to another member of a collaboration group you belong to (their name or `reach` from the group "
-        "rules), from any chat. Same delivery as message_agent: it returns a dispatch ack at once (status queued + "
+        "Send a message to another member of a collaboration group you belong to (their `reach` from the group rules, "
+        "e.g. tower/desk-bot), from any chat. Same delivery as message_agent: it returns a dispatch ack at once (status queued + "
         "delivery_id), never the reply. Finish your turn; the reply wakes this chat when it arrives, or says why none "
         "came. Compose the message yourself: lead with the point and the concrete ask. Only group members can be reached."),
     "parameters": {
         "type": "object",
         "properties": {
-            "target": {"type": "string", "description": "One group member: their name or their `reach` value."},
+            "target": {"type": "string", "description": "One group member: their `reach` value (machine/profile)."},
             "message": {"type": "string", "description": "The message you composed for them (no 'Message from' prefix)."},
             "expecting": {"type": "string", "description": "What you need back from them; shown as the reply they owe you."},
             "constraints": {"type": "string", "description": "Limits their answer must respect (scope, length, format)."},
@@ -90,7 +90,13 @@ def parse_members(text):
         key, _, value = stripped.partition(":")
         if not value.strip().startswith("["):
             current[key.strip()] = _unquote(value)
-    return [m for m in members if m.get("profile") or m.get("reach")]
+    found = [m for m in members if m.get("profile") or m.get("reach")]
+    for m in found:
+        # Members have no display name (an older file's name: is ignored); a member without a reach is addressed as Mercury shows it.
+        m.pop("name", None)
+        if not m.get("reach"):
+            m["reach"] = "%s/%s" % (str(m.get("machine") or "").strip().lower(), m.get("profile"))
+    return found
 
 
 def group_members(root, profile):
@@ -105,18 +111,18 @@ def group_members(root, profile):
 
 
 def resolve(target, members, peers, local_profiles, me):
-    """``(route, member)`` for the group member ``target`` names (name, reach or profile): the route is what Hermes's
+    """``(route, member)`` for the group member ``target`` names (its reach, else its profile): the route is what Hermes's
     delivery takes, ``<peer>/<profile>`` on another machine and the bare profile on this one. ``(None, why)`` otherwise."""
     want = str(target or "").strip().lstrip("@").lower()
     if not want:
         return None, "target is required: one member of a group you belong to."
     if "," in want:
         return None, "agent_message reaches one member per call; send one message to each."
-    hits = [m for _g, m in members if want in (str(m.get("name", "")).lower(), str(m.get("reach", "")).lower())]
+    hits = [m for _g, m in members if want == str(m.get("reach", "")).lower()]
     if not hits:
         hits = [m for _g, m in members if str(m.get("profile", "")).lower() == want]
     if not hits:
-        names = sorted({str(m.get("name") or m.get("reach")) for _g, m in members if str(m.get("profile", "")) != me})
+        names = sorted({str(m.get("reach")) for _g, m in members if str(m.get("profile", "")) != me})
         return None, ("'%s' is not a member of a group you belong to, so agent_message can't reach it. Members: %s."
                       % (target, ", ".join(names) or "none"))
     if len({str(m.get("reach", "")).lower() for m in hits}) > 1:
@@ -131,7 +137,7 @@ def resolve(target, members, peers, local_profiles, me):
             return None, "That is you; pick another member."
         return profile, member
     return None, ("%s isn't reachable yet: this machine has no peer link to '%s'. Tell your user; don't route it through "
-                  "another bot." % (member.get("name") or member.get("reach"), machine))
+                  "another bot." % (member.get("reach"), machine))
 
 
 class Hermes:
