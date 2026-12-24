@@ -122,7 +122,7 @@ public sealed record BotChatOpen(SessionRef Ref, string RegistryId, bool Created
 /// create it only when absent, adopt the winner when another writer took the title first. Fails closed: a lookup
 /// that cannot be completed throws, it never reads as "no Bot Chat" (that is how a forever-chat gets forked).
 /// </summary>
-public sealed class BotChatClient(IGatewayRpc rpc, string gateway = GatewayRegistry.LocalId)
+public sealed class BotChatClient(IGatewayRpc rpc, string gateway = GatewayPool.LocalId)
 {
     private readonly ConcurrentDictionary<string, Task<BotChatOpen>> _creations = new();
 

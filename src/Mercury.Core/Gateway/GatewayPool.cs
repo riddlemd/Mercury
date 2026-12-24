@@ -7,7 +7,7 @@ namespace Mercury.Core.Gateway;
 /// <summary>One machine in the chats panel: this device or a remote, its connection and its chat list.</summary>
 public sealed record GatewayHost(string Id, string Label, GatewayService? Service, ChatsService? Chats, string? Problem)
 {
-    public bool IsLocal => Id == GatewayRegistry.LocalId;
+    public bool IsLocal => Id == GatewayPool.LocalId;
 }
 
 /// <summary>
@@ -17,15 +17,18 @@ public sealed record GatewayHost(string Id, string Label, GatewayService? Servic
 /// </summary>
 public sealed class GatewayPool : IAsyncDisposable
 {
+    /// <summary>The id the panel and tabs use for this device's own gateway; no remote may take it.</summary>
+    public const string LocalId = "local";
+
     private readonly List<GatewayHost> _hosts;
 
     public GatewayPool(GatewayService local, ChatsService localChats, ChatHub hub, TabStore tabs, IEnumerable<RemoteEndpoint> remotes)
     {
-        _hosts = [new GatewayHost(GatewayRegistry.LocalId, "This device", local, localChats, null)];
+        _hosts = [new GatewayHost(GatewayPool.LocalId, "This device", local, localChats, null)];
         // Open chats learn their row (source, origin, last model) from their own machine's listing.
         hub.MachineLabel = id => Find(id)?.Label;
         hub.Listing = session => ChatsFor(session.Gateway)?.Catalog?.FindRow(session.Profile, session.SessionId);
-        localChats.Changed += () => hub.ListingChanged(GatewayRegistry.LocalId);
+        localChats.Changed += () => hub.ListingChanged(GatewayPool.LocalId);
         foreach (var remote in remotes)
         {
             if (_hosts.Any(h => h.Id == remote.Id)) continue;

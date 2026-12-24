@@ -166,20 +166,6 @@ public class AppPathsTests
     }
 
     [Fact]
-    public void Given_DataFolder_When_ResolvingGatewaysPath_Then_ReturnJsonInFolder()
-    {
-        // Given: a data folder
-        var dataFolder = Path.Combine(_tempDir, "data");
-
-        // When
-        var gatewaysPath = AppPaths.GatewaysPath(dataFolder);
-
-        // Then: should end with /gateways.json and be in that folder
-        Assert.EndsWith("gateways.json", gatewaysPath);
-        Assert.StartsWith(Path.GetFullPath(dataFolder), gatewaysPath);
-    }
-
-    [Fact]
     public void Given_NullArgument_When_ResolvingTabsPath_Then_ReturnDefaultLocationPath()
     {
         // Given: null argument (use default)

@@ -164,23 +164,6 @@ public sealed record ShellLayout
     public IReadOnlyList<string> FooterShown =>
         Footer is null ? FooterItems.Default : [.. Footer.Where(FooterItems.Known).Distinct(StringComparer.Ordinal)];
 
-    /// <summary>The introduced items (<see cref="FooterItems.Introduced"/>) this layout has already been offered.</summary>
-    public System.Collections.Immutable.ImmutableHashSet<string> FooterSeen { get; init; } =
-        System.Collections.Immutable.ImmutableHashSet<string>.Empty;
-
-    /// <summary>
-    /// Offers a saved footer the items introduced since it was saved: each goes in at the front, once, and is marked
-    /// seen, so one the person turns off afterwards stays off. A footer still on the defaults already shows them.
-    /// </summary>
-    public ShellLayout WithIntroducedFooterItems()
-    {
-        var unseen = FooterItems.Introduced.Where(i => !FooterSeen.Contains(i)).ToList();
-        if (unseen.Count == 0) return this;
-        var seen = FooterSeen.Union(unseen);
-        return Footer is null ? this with { FooterSeen = seen }
-            : this with { Footer = [.. unseen.Where(i => !Footer.Contains(i)), .. Footer], FooterSeen = seen };
-    }
-
     /// <summary>Shows a hidden item (at the right end) or hides a shown one.</summary>
     public ShellLayout ToggleFooterItem(string id)
     {
@@ -209,7 +192,7 @@ public sealed record ShellLayout
 
     /// <summary>A chat's colour key: the same session id on two machines is two chats.</summary>
     public static string ColorKey(Tabs.SessionRef session) =>
-        session.Gateway == Gateway.GatewayRegistry.LocalId ? $"{session.Profile}/{session.SessionId}" : $"{session.Gateway}/{session.Profile}/{session.SessionId}";
+        session.Gateway == Gateway.GatewayPool.LocalId ? $"{session.Profile}/{session.SessionId}" : $"{session.Gateway}/{session.Profile}/{session.SessionId}";
 
     public string? ColorOf(Tabs.SessionRef? session) =>
         session is not null && SessionColors.TryGetValue(ColorKey(session), out var color) ? color : null;
@@ -227,7 +210,7 @@ public sealed class ShellLayoutStore(string? path = null, Action<string>? log = 
     public static string DefaultPath => AppPaths.LayoutPath(null);
 
     private readonly Lock _gate = new();
-    private ShellLayout _layout = Introduce(path, Load(path));
+    private ShellLayout _layout = Load(path);
 
     public event Action? Changed;
 
@@ -256,14 +239,6 @@ public sealed class ShellLayoutStore(string? path = null, Action<string>? log = 
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { }
         return new ShellLayout();
-    }
-
-    // Newly introduced footer items join a saved footer once; the offer is written straight away so it is never repeated.
-    private static ShellLayout Introduce(string? path, ShellLayout loaded)
-    {
-        var next = loaded.WithIntroducedFooterItems();
-        if (next != loaded && path is not null && File.Exists(path)) Write(path, next, null);
-        return next;
     }
 
     private void Save() => Write(path, _layout, log);

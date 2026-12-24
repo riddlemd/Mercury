@@ -21,7 +21,7 @@ public sealed class ChatsService : IAsyncDisposable
     private Task? _poller;
 
     public ChatsService(GatewayService gateway, TabStore tabs, TimeSpan? busyPoll = null, TimeSpan? idlePoll = null,
-        string gatewayId = GatewayRegistry.LocalId)
+        string gatewayId = GatewayPool.LocalId)
     {
         _gateway = gateway;
         GatewayId = gatewayId;

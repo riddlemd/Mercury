@@ -332,33 +332,10 @@ public class FooterMachineTests
     }
 
     [Fact]
-    public void Given_a_footer_saved_before_the_machine_item_existed_When_the_app_starts_Then_it_joins_at_the_front_once_and_that_is_saved()
+    public void Given_a_footer_with_the_machine_item_When_the_person_turns_it_off_and_restarts_Then_it_stays_off()
     {
         // Given
-        var path = TempLayout(new ShellLayout { Footer = ["context", "cache"] });
-
-        try
-        {
-            // When
-            var store = new ShellLayoutStore(path);
-            var onDisk = System.Text.Json.JsonSerializer.Deserialize<ShellLayout>(File.ReadAllText(path))!;
-
-            // Then
-            Assert.Equal(["machine", "context", "cache"], store.Layout.FooterShown);
-            Assert.Contains(FooterItems.Machine, onDisk.FooterSeen);
-            Assert.Equal(["machine", "context", "cache"], onDisk.FooterShown);
-        }
-        finally
-        {
-            File.Delete(path);
-        }
-    }
-
-    [Fact]
-    public void Given_the_machine_item_was_offered_When_the_person_turns_it_off_and_restarts_Then_it_stays_off()
-    {
-        // Given
-        var path = TempLayout(new ShellLayout { Footer = ["context", "cache"] });
+        var path = TempLayout(new ShellLayout { Footer = ["machine", "context", "cache"] });
 
         try
         {
@@ -377,34 +354,39 @@ public class FooterMachineTests
     }
 
     [Fact]
-    public void Given_a_saved_footer_that_already_shows_the_machine_When_offered_Then_it_is_not_added_twice()
-    {
-        // Given
-        var layout = new ShellLayout { Footer = ["context", "machine"] };
-
-        // When
-        var next = layout.WithIntroducedFooterItems();
-
-        // Then
-        Assert.Equal(["context", "machine"], next.Footer!);
-        Assert.Contains(FooterItems.Machine, next.FooterSeen);
-        Assert.Same(next, next.WithIntroducedFooterItems());
-    }
-
-    [Fact]
-    public void Given_a_footer_still_on_the_defaults_When_offered_Then_only_the_offer_is_remembered()
+    public void Given_a_footer_still_on_the_defaults_When_shown_Then_the_machine_item_leads()
     {
         // Given
         var layout = new ShellLayout();
 
         // When
-        var next = layout.WithIntroducedFooterItems();
+        var shown = layout.FooterShown;
 
         // Then
-        Assert.Null(next.Footer);
-        Assert.Contains(FooterItems.Machine, next.FooterSeen);
-        Assert.Equal(FooterItems.Machine, next.FooterShown[0]);
+        Assert.Null(layout.Footer);
+        Assert.Equal(FooterItems.Machine, shown[0]);
         Assert.Contains((FooterItems.Machine, "Machine"), FooterItems.All);
+    }
+
+    [Fact]
+    public void Given_a_layout_file_with_a_footer_seen_key_When_the_store_starts_Then_it_loads_and_the_footer_is_as_saved()
+    {
+        // Given
+        var path = Path.Combine(Path.GetTempPath(), $"mercury-layout-{Guid.NewGuid():N}.json");
+        File.WriteAllText(path, "{\"Footer\":[\"context\",\"cache\"],\"FooterSeen\":[\"machine\"]}");
+
+        try
+        {
+            // When
+            var store = new ShellLayoutStore(path);
+
+            // Then
+            Assert.Equal(["context", "cache"], store.Layout.FooterShown);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     [Fact]
@@ -418,7 +400,7 @@ public class FooterMachineTests
 
         // Then
         Assert.False(File.Exists(path));
-        Assert.Contains(FooterItems.Machine, store.Layout.FooterSeen);
+        Assert.Null(store.Layout.Footer);
     }
 
     [Fact]
@@ -435,7 +417,7 @@ public class FooterMachineTests
     public void Given_this_device_When_the_badge_is_built_Then_it_reads_this_device_and_names_the_agent_in_the_tooltip()
     {
         // Given
-        var host = new GatewayHost(GatewayRegistry.LocalId, "This device", null, null, null);
+        var host = new GatewayHost(GatewayPool.LocalId, "This device", null, null, null);
 
         // When
         var badge = MachineBadge.For(host, "coder");
@@ -448,7 +430,7 @@ public class FooterMachineTests
     public void Given_this_device_with_its_own_name_known_When_the_badge_is_built_Then_it_reads_that_name()
     {
         // Given
-        var host = new GatewayHost(GatewayRegistry.LocalId, "This device", null, null, null);
+        var host = new GatewayHost(GatewayPool.LocalId, "This device", null, null, null);
 
         // When
         var badge = MachineBadge.For(host, "coder", "Tower");

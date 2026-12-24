@@ -39,7 +39,7 @@
     private string? _problem;
     private (ChatMessage?, int) _built = (null, -1);
 
-    private bool OnThisMac => Tab is null || Tab.Gateway == GatewayRegistry.LocalId;
+    private bool OnThisMac => Tab is null || Tab.Gateway == GatewayPool.LocalId;
 
     protected override void OnParametersSet()
     {

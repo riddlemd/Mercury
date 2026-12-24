@@ -29,7 +29,7 @@ public sealed record SessionRow(
         : !string.IsNullOrWhiteSpace(Preview) ? Preview! : "New chat";
 
     /// <summary>The gateway the row's chat lives on; <c>local</c> is this device.</summary>
-    public string Gateway { get; init; } = Mercury.Core.Gateway.GatewayRegistry.LocalId;
+    public string Gateway { get; init; } = Mercury.Core.Gateway.GatewayPool.LocalId;
 
     public Mercury.Core.Tabs.SessionRef Ref => new(Profile, Id, Gateway);
 

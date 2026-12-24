@@ -135,7 +135,7 @@
 
     private string Title => _chat is { } id && Tabs.Find(id) is { } tab ? tab.Title : "";
 
-    private bool IsLocal => _chat is not { } id || Tabs.Find(id) is not { } tab || tab.Gateway == Mercury.Core.Gateway.GatewayRegistry.LocalId;
+    private bool IsLocal => _chat is not { } id || Tabs.Find(id) is not { } tab || tab.Gateway == Mercury.Core.Gateway.GatewayPool.LocalId;
 
     protected override void OnInitialized()
     {

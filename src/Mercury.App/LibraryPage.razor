@@ -15,7 +15,7 @@
   @if (_viewing is { } viewing)
   {
     <div class="library-viewer">
-      <ChatArtifactViewer Artifact="viewing.Artifact!" IsLocal="@(viewing.Chat.Machine == GatewayRegistry.LocalId)" BackLabel="Library" OnBack="() => _viewing = null" />
+      <ChatArtifactViewer Artifact="viewing.Artifact!" IsLocal="@(viewing.Chat.Machine == GatewayPool.LocalId)" BackLabel="Library" OnBack="() => _viewing = null" />
     </div>
   }
   else
@@ -84,7 +84,7 @@
           @foreach (var item in _rows.Take(_shown))
           {
             var row = item;
-            var why = row.Kind == LibraryKind.File && row.File is { } file ? ChatItemFiles.Problem(file, null, row.Chat.Machine == GatewayRegistry.LocalId ? null : row.Chat.Machine) : null;
+            var why = row.Kind == LibraryKind.File && row.File is { } file ? ChatItemFiles.Problem(file, null, row.Chat.Machine == GatewayPool.LocalId ? null : row.Chat.Machine) : null;
             <div @key="(row.Chat, row.Kind, row.Id)" class="lib-row" data-kind="@row.Kind.ToString().ToLowerInvariant()">
               <button type="button" class="ci-row lib-open @(why is null ? "" : "unavailable")" title="@(why ?? row.Value)" disabled="@(why is not null)" @onclick="() => OpenItem(row)">
                 <span class="ci-icon"><svg viewBox="0 0 24 24">@((MarkupString)IconOf(row))</svg></span>
@@ -255,7 +255,7 @@
     // As the chat items pane does: a page, image or PDF shows in the preview pane beside its chat, anything else opens in its app.
     private async Task OpenFile(LibraryItem item)
     {
-        var local = item.Chat.Machine == GatewayRegistry.LocalId;
+        var local = item.Chat.Machine == GatewayPool.LocalId;
         if (item.File is not { } file || file.Value.StartsWith("data:", StringComparison.Ordinal) || ChatItemFiles.LocalPath(file, null) is not { } path) return;
         if (Mercury.Core.Preview.PreviewTargets.OpensInPane(path))
         {

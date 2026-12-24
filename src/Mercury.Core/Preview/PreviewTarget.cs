@@ -7,15 +7,15 @@ namespace Mercury.Core.Preview;
 public enum PreviewKind { Html, Image, Pdf, Url }
 
 /// <summary>Where a previewed file lives: the chat it came from, on this Mac or a remote machine.</summary>
-/// <param name="Gateway">The machine's id (<see cref="Gateway.GatewayRegistry.LocalId"/> for this Mac).</param>
+/// <param name="Gateway">The machine's id (<see cref="Gateway.GatewayPool.LocalId"/> for this Mac).</param>
 /// <param name="Profile">The agent the chat belongs to (a remote read is scoped to it).</param>
 /// <param name="SessionId">The chat, when it has one: a remote read names it so the gateway resolves the chat's own folder.</param>
 /// <param name="Cwd">The chat's working folder, which a relative path in a reply is read against.</param>
 public sealed record PreviewOrigin(string Gateway, string Profile, string? SessionId, string? Cwd)
 {
-    public bool IsLocal => Gateway == Mercury.Core.Gateway.GatewayRegistry.LocalId;
+    public bool IsLocal => Gateway == Mercury.Core.Gateway.GatewayPool.LocalId;
 
-    public static PreviewOrigin Local { get; } = new(Mercury.Core.Gateway.GatewayRegistry.LocalId, "default", null, null);
+    public static PreviewOrigin Local { get; } = new(Mercury.Core.Gateway.GatewayPool.LocalId, "default", null, null);
 }
 
 /// <summary>One thing to show: a file's absolute path or a web address.</summary>

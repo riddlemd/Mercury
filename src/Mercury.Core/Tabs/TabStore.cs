@@ -1,14 +1,14 @@
 namespace Mercury.Core.Tabs;
 
 /// <summary>A stored session: the gateway holding it (<c>local</c> is this device), the profile that owns it, its id.</summary>
-public sealed record SessionRef(string Profile, string SessionId, string Gateway = Mercury.Core.Gateway.GatewayRegistry.LocalId);
+public sealed record SessionRef(string Profile, string SessionId, string Gateway = Mercury.Core.Gateway.GatewayPool.LocalId);
 
 /// <summary>
 /// One chat tab. <see cref="Id"/> is the tab's identity for its whole life; <see cref="Session"/> is null
 /// for a new chat until its first prompt mints a session, so a tab never changes identity when that happens.
 /// </summary>
 public sealed record ChatTab(Guid Id, string Profile, SessionRef? Session, string Title, string Draft,
-    string Gateway = Mercury.Core.Gateway.GatewayRegistry.LocalId)
+    string Gateway = Mercury.Core.Gateway.GatewayPool.LocalId)
 {
     /// <summary>The unsent message this new chat took over from a chat that was archived or deleted, while its
     /// "Restored your unsent message" notice shows; null once dismissed.</summary>
@@ -99,7 +99,7 @@ public sealed class TabStore
     });
 
     /// <summary>Opens a new, session-less chat for <paramref name="profile"/> on <paramref name="gateway"/>.</summary>
-    public ChatTab NewChat(string profile, string title = "New chat", string gateway = Mercury.Core.Gateway.GatewayRegistry.LocalId) =>
+    public ChatTab NewChat(string profile, string title = "New chat", string gateway = Mercury.Core.Gateway.GatewayPool.LocalId) =>
         Mutate(() => InsertAndActivate(new ChatTab(Guid.NewGuid(), profile, null, title, "", gateway)));
 
     /// <summary>

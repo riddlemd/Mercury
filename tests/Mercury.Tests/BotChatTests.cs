@@ -9,7 +9,7 @@ public class BotChatTests
 {
     private static JsonObject Obj(string json) => (JsonObject)JsonNode.Parse(json)!;
 
-    private static BotChatClient Client(FakeRpc rpc, string gateway = GatewayRegistry.LocalId) => new(rpc, gateway);
+    private static BotChatClient Client(FakeRpc rpc, string gateway = GatewayPool.LocalId) => new(rpc, gateway);
 
     private static JsonObject Listed(string id, string? tip = null, string title = "Bot Chat") =>
         Obj($$"""{"sessions":[{"id":"{{id}}",{{(tip is null ? "" : $"\"resolved_id\":\"{tip}\",")}}"title":"{{title}}","root_title":"{{title}}"}]}""");
