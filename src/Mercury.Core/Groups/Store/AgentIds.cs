@@ -58,7 +58,7 @@ public static class AgentIdFile
     }
 }
 
-/// <summary>What the member check found for one member: nothing to do, its id to write, a rename to follow, or its agent gone.</summary>
+/// <summary>What the member check found for one member: nothing to do, a rename to follow, or its agent gone.</summary>
 public enum MemberLinkKind
 {
     /// <summary>The member's profile is there and carries its id: nothing to do.</summary>
@@ -66,9 +66,6 @@ public enum MemberLinkKind
 
     /// <summary>The machine is offline or didn't list its agents: nothing is concluded (absence of data is not a missing agent).</summary>
     Unknown,
-
-    /// <summary>The member had no id: its agent now has one (<see cref="MemberLink.AgentId"/>) and the group file gets it.</summary>
-    SetId,
 
     /// <summary>The member's profile is gone (or holds another agent) and its id was found under <see cref="MemberLink.Profile"/>: renamed.</summary>
     Relink,
@@ -81,14 +78,14 @@ public enum MemberLinkKind
 public sealed record MemberLink(GroupMember Member, MemberLinkKind Kind, string? AgentId = null, string? Profile = null, bool Created = false);
 
 /// <summary>
-/// Follows each member to its agent by the permanent id: a member whose profile still holds its id is fine; one without an id gets
-/// its agent's (made if absent); one whose profile is missing or holds another id is looked for among the machine's agents by id
-/// and re-linked to the profile that has it (a Hermes profile rename). Machines that are offline or list no agents are never
+/// Follows each member to its agent by the permanent id: a member whose profile still holds its id is fine; one whose profile is
+/// missing or holds another id is looked for among the machine's agents by id and re-linked to the profile that has it (a Hermes
+/// profile rename). A member with no id is only checked for its profile. Machines that are offline or list no agents are never
 /// concluded about. Reads only; the caller writes the group file.
 /// </summary>
 public static class MemberLinks
 {
-    public static async Task<IReadOnlyList<MemberLink>> CheckAsync(GroupFile group, IReadOnlyList<StoreMachine> machines, Func<string>? newId = null, CancellationToken ct = default)
+    public static async Task<IReadOnlyList<MemberLink>> CheckAsync(GroupFile group, IReadOnlyList<StoreMachine> machines, CancellationToken ct = default)
     {
         var results = new List<MemberLink>();
         // One agent list and one set of id reads per machine per pass.
@@ -107,12 +104,7 @@ public static class MemberLinks
             if (!agentsOf.TryGetValue(machine.Id, out var agents)) agentsOf[machine.Id] = agents = await machine.Files.AgentsAsync(ct).ConfigureAwait(false);
             if (agents is not { Count: > 0 }) return new(member, MemberLinkKind.Unknown);
             var own = agents.FirstOrDefault(a => a.Profile.Equals(member.Profile, StringComparison.OrdinalIgnoreCase));
-            if (member.AgentId is not { Length: > 0 } wanted)
-            {
-                if (own is null) return new(member, MemberLinkKind.NotFound);
-                var (id, created) = await AgentIdFile.EnsureAsync(machine.Files, own.Home, newId, ct).ConfigureAwait(false);
-                return id is null ? new(member, MemberLinkKind.Ok, Profile: own.Profile) : new(member, MemberLinkKind.SetId, id, own.Profile, created);
-            }
+            if (member.AgentId is not { Length: > 0 } wanted) return own is null ? new(member, MemberLinkKind.NotFound) : new(member, MemberLinkKind.Ok, Profile: own.Profile);
             if (own is not null && await IdOf(machine, own).ConfigureAwait(false) == wanted) return new(member, MemberLinkKind.Ok, wanted, own.Profile);
             foreach (var other in agents.Where(a => !ReferenceEquals(a, own)))
                 if (await IdOf(machine, other).ConfigureAwait(false) == wanted) return new(member, MemberLinkKind.Relink, wanted, other.Profile);

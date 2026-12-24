@@ -139,18 +139,18 @@ public class AgentIdTests
     private static GroupFile Group(string members) => GroupFileParser.Parse("---\ngroup: G\nmembers:\n" + members + "---\n", "g.md").Group!;
 
     [Fact]
-    public async Task Given_a_member_without_an_id_whose_agent_is_there_When_checked_Then_its_agent_gets_an_id_to_write_into_the_group()
+    public async Task Given_a_member_without_an_id_whose_agent_is_there_When_checked_Then_it_is_left_alone_and_nothing_is_written()
     {
         // Given
         var m = new MemoryMachineFiles("/home/tower/.hermes");
         Agents(m, "desk");
 
         // When
-        var link = Assert.Single(await MemberLinks.CheckAsync(Group("  - profile: desk\n    machine: Tower\n"), [Machine(m)], () => Fixed));
+        var link = Assert.Single(await MemberLinks.CheckAsync(Group("  - profile: desk\n    machine: Tower\n"), [Machine(m)]));
 
         // Then
-        Assert.Equal((MemberLinkKind.SetId, Fixed, "desk", true), (link.Kind, link.AgentId, link.Profile, link.Created));
-        Assert.Equal(Fixed, AgentIdFile.Parse(m.Read(AgentIdFile.Path(Home(m, "desk")))));
+        Assert.Equal((MemberLinkKind.Ok, (string?)null, "desk"), (link.Kind, link.AgentId, link.Profile));
+        Assert.Empty(m.Writes);
     }
 
     [Fact]
@@ -213,7 +213,7 @@ public class AgentIdTests
         GiveId(m, "other", "dddddddd-0000-4000-8000-000000000004");
 
         // When
-        var link = Assert.Single(await MemberLinks.CheckAsync(Group("  - profile: desk\n    machine: Tower\n" + (hadId ? $"    agent_id: {Fixed}\n" : "")), [Machine(m)], () => Fixed));
+        var link = Assert.Single(await MemberLinks.CheckAsync(Group("  - profile: desk\n    machine: Tower\n" + (hadId ? $"    agent_id: {Fixed}\n" : "")), [Machine(m)]));
 
         // Then
         Assert.Equal(MemberLinkKind.NotFound, link.Kind);
@@ -228,7 +228,7 @@ public class AgentIdTests
         Agents(m, "desk");
 
         // When
-        var link = Assert.Single(await MemberLinks.CheckAsync(Group($"  - profile: desk\n    machine: Tower\n    agent_id: {Fixed}\n"), [Machine(m)], () => "never-used"));
+        var link = Assert.Single(await MemberLinks.CheckAsync(Group($"  - profile: desk\n    machine: Tower\n    agent_id: {Fixed}\n"), [Machine(m)]));
 
         // Then
         Assert.Equal(MemberLinkKind.Ok, link.Kind);
@@ -270,10 +270,10 @@ public class AgentIdTests
 
     // ---- the group file follows ----
 
-    private const string Crew = "---\ngroup: Crew\nleader: Desk bot\ntask_board:\n  kind: vikunja\n  url: https://board.example.test\n  project: 3\n  users:\n    desk@Tower: bot-desk\n    ops@Laptop: bot-ops\nmembers:\n  - name: Desk bot\n    profile: desk\n    machine: Tower\n    tags: [linux]\n    reach: tower/desk\n  - name: Ops\n    profile: ops\n    machine: Laptop\n    reach: laptop/ops\n---\n\nBe kind.\n\n<!-- collab-options -->\n## Group options\n- Leader: Desk bot. Ask them first about priorities, and tell them when you finish something the others depend on.\n<!-- /collab-options -->\n";
+    private const string Crew = "---\ngroup: Crew\nleader: tower/desk\ntask_board:\n  kind: vikunja\n  url: https://board.example.test\n  project: 3\n  users:\n    desk@Tower: bot-desk\n    ops@Laptop: bot-ops\nmembers:\n  - profile: desk\n    machine: Tower\n    tags: [linux]\n    reach: tower/desk\n  - profile: ops\n    machine: Laptop\n    reach: laptop/ops\n---\n\nBe kind.\n\n<!-- collab-options -->\n## Group options\n- Leader: tower/desk. Ask them first about priorities, and tell them when you finish something the others depend on.\n<!-- /collab-options -->\n";
 
     [Fact]
-    public void Given_a_renamed_member_When_its_identity_is_set_Then_profile_reach_id_board_account_and_leader_follow_and_its_name_line_goes()
+    public void Given_a_renamed_member_When_its_identity_is_set_Then_profile_reach_id_board_account_and_leader_follow()
     {
         // When
         var text = GroupFileEditor.SetMemberIdentity(Crew, "desk", "Tower", "studio-desk", Fixed);
@@ -281,7 +281,7 @@ public class AgentIdTests
         // Then
         var group = GroupFileParser.Parse(text, "crew.md").Group!;
         var m = group.Members[0];
-        Assert.Equal(("studio-desk", "tower/studio-desk", Fixed, (string?)null), (m.Profile, m.Reach, m.AgentId, m.LegacyName));
+        Assert.Equal(("studio-desk", "tower/studio-desk", Fixed), (m.Profile, m.Reach, m.AgentId));
         Assert.Equal(["linux"], m.Tags);
         Assert.Contains("  - profile: studio-desk\n    machine: Tower\n    tags: [linux]\n    reach: tower/studio-desk\n    agent_id: " + Fixed + "\n", text);
         Assert.Equal("bot-desk", group.Board.UserFor("studio-desk", "Tower"));
@@ -290,7 +290,7 @@ public class AgentIdTests
         Assert.Equal("tower/studio-desk", group.Options.Leader);
         Assert.Contains("leader: tower/studio-desk\n", text);
         Assert.Contains("- Leader: tower/studio-desk.", text);
-        Assert.Contains("  - name: Ops\n    profile: ops\n", text);
+        Assert.Contains("  - profile: ops\n    machine: Laptop\n", text);
     }
 
     [Fact]
@@ -308,30 +308,16 @@ public class AgentIdTests
     }
 
     [Fact]
-    public void Given_a_file_board_section_headed_by_the_old_name_When_the_member_is_renamed_Then_its_section_takes_the_new_reach()
+    public void Given_a_file_board_section_headed_by_the_reach_When_the_member_is_renamed_Then_its_section_takes_the_new_reach()
     {
         // Given
-        var text = "---\ngroup: G\nmembers:\n  - name: Desk bot\n    profile: desk\n    machine: Tower\n    reach: tower/desk\n---\n\n## Board\n### Desk bot\n- Now: porting\n";
+        var text = "---\ngroup: G\nmembers:\n  - profile: desk\n    machine: Tower\n    reach: tower/desk\n---\n\n## Board\n### tower/desk\n- Now: porting\n";
 
         // When
         var result = GroupFileEditor.SetMemberIdentity(text, "desk", "Tower", "studio-desk", Fixed);
 
         // Then
         Assert.EndsWith("## Board\n### tower/studio-desk\n- Now: porting\n", result);
-    }
-
-    [Fact]
-    public void Given_an_older_group_file_When_its_display_names_are_dropped_Then_names_go_and_the_leader_and_board_sections_name_reaches()
-    {
-        // Given
-        var text = "---\ngroup: G\nleader: Desk bot\nmembers:\n  - name: Desk bot\n    profile: desk\n    machine: Tower\n    reach: tower/desk\n  -   name: Ops\n      profile: ops\n      machine: Laptop\n---\n\nRules.\n\n## Board\n### Desk bot\n- Now: x\n\n### Ops\n- Now: y\n";
-
-        // When
-        var result = GroupFileEditor.DropDisplayNames(text);
-
-        // Then
-        Assert.Equal("---\ngroup: G\nleader: tower/desk\nmembers:\n  - profile: desk\n    machine: Tower\n    reach: tower/desk\n  -   profile: ops\n      machine: Laptop\n---\n\nRules.\n\n## Board\n### tower/desk\n- Now: x\n\n### laptop/ops\n- Now: y\n", result);
-        Assert.Equal(result, GroupFileEditor.DropDisplayNames(result));
     }
 
     // ---- the store writes what the check found, once ----
@@ -346,13 +332,13 @@ public class AgentIdTests
     }
 
     private static string Studio(string members) =>
-        "---\ngroup: Studio\nleader: Ann\ntask_board:\n  kind: vikunja\n  url: https://board.example.test\n  project: 3\n  users:\n    bo@win: bot-bo\nmembers:\n" + members + "---\n# Rules\n\nBe brief.\n";
+        "---\ngroup: Studio\nleader: mac/ann\ntask_board:\n  kind: vikunja\n  url: https://board.example.test\n  project: 3\n  users:\n    bo@win: bot-bo\nmembers:\n" + members + "---\n# Rules\n\nBe brief.\n";
 
     [Fact]
     public async Task Given_a_member_renamed_on_its_machine_When_the_store_checks_members_Then_the_group_follows_with_one_write_and_one_activity_line()
     {
         // Given: bo on win was renamed bo-win; its id file moved with it
-        var (w, store) = await CrewAsync(Studio($"  - name: Ann\n    profile: ann\n    machine: mac\n    agent_id: {Fixed}\n  - name: Bo\n    profile: bo\n    machine: win\n    reach: win/bo\n    agent_id: eeeeeeee-0000-4000-8000-000000000005\n"));
+        var (w, store) = await CrewAsync(Studio($"  - profile: ann\n    machine: mac\n    agent_id: {Fixed}\n  - profile: bo\n    machine: win\n    reach: win/bo\n    agent_id: eeeeeeee-0000-4000-8000-000000000005\n"));
         Agents(w.Mac, "ann");
         GiveId(w.Mac, "ann", Fixed);
         Agents(w.Win, "bo-win");
@@ -368,7 +354,6 @@ public class AgentIdTests
         Assert.Equal(("bo-win", "win/bo-win"), (bo.Profile, bo.Reach));
         Assert.Equal("bot-bo", g.Group.Board.UserFor("bo-win", "win"));
         Assert.Equal(rev + 1, g.Rev);
-        Assert.DoesNotContain("name: ", g.Text);
         var activity = await store.ActivityAsync(StoreWorld.Id);
         Assert.Equal("win/bo was renamed win/bo-win; group updated", activity[0].Detail);
         Assert.Equal("rename", activity[0].Action);
@@ -380,26 +365,23 @@ public class AgentIdTests
     }
 
     [Fact]
-    public async Task Given_members_without_ids_When_the_store_checks_members_Then_each_gets_one_and_the_activity_says_so_once()
+    public async Task Given_members_without_ids_When_the_store_checks_members_Then_the_group_and_their_homes_are_left_untouched()
     {
         // Given
-        var (w, store) = await CrewAsync(Studio("  - name: Ann\n    profile: ann\n    machine: mac\n  - name: Bo\n    profile: bo\n    machine: win\n"));
+        var (w, store) = await CrewAsync(Studio("  - profile: ann\n    machine: mac\n  - profile: bo\n    machine: win\n"));
         Agents(w.Mac, "ann");
         Agents(w.Win, "bo");
-        var ids = new Queue<string>(["aaaaaaaa-0000-4000-8000-00000000000a", "bbbbbbbb-0000-4000-8000-00000000000b"]);
+        var rev = store.Find(StoreWorld.Id)!.Rev;
 
         // When
-        await store.ReconcileMembersAsync(() => ids.Dequeue());
-        await store.ReconcileMembersAsync(() => "never-used");
+        await store.ReconcileMembersAsync();
 
         // Then
         var g = store.Find(StoreWorld.Id)!;
-        Assert.Equal(["aaaaaaaa-0000-4000-8000-00000000000a", "bbbbbbbb-0000-4000-8000-00000000000b"], g.Group!.Members.Select(m => m.AgentId));
-        Assert.Equal("aaaaaaaa-0000-4000-8000-00000000000a", AgentIdFile.Parse(w.Mac.Read(AgentIdFile.Path(Home(w.Mac, "ann")))));
-        Assert.Equal("mac/ann", g.Group.Options.Leader);
-        var activity = await store.ActivityAsync(StoreWorld.Id);
-        Assert.Single(activity, a => a.Action == "agent-id");
-        Assert.Equal("Gave mac/ann, win/bo their permanent agent id", activity[0].Detail);
+        Assert.Equal(rev, g.Rev);
+        Assert.All(g.Group!.Members, m => Assert.Null(m.AgentId));
+        Assert.Null(w.Mac.Read(AgentIdFile.Path(Home(w.Mac, "ann"))));
+        Assert.DoesNotContain(await store.ActivityAsync(StoreWorld.Id), a => a.Action == "agent-id");
     }
 
     [Fact]

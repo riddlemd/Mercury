@@ -105,8 +105,8 @@ public sealed record AddMemberRequest(
 /// rules file. The file is checked first so nothing is created for a member the file would refuse, and written before the rules
 /// file so the rules are rendered from the group that has it. Runs on without any dialog; the person may stop waiting.
 /// </summary>
-/// <param name="agentId">The new member's permanent agent id, read from or made in its agent's home (null when it can't be: the member
-/// check gives it one later).</param>
+/// <param name="agentId">The new member's permanent agent id, read from or made in its agent's home. When it gives none (or throws) the
+/// member is not added: a member is never written without its id.</param>
 public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents, Func<Task> refresh, IGroupText text, Func<CancellationToken, Task>? writeRules = null,
     Func<CancellationToken, Task<string?>>? agentId = null)
 {
@@ -189,9 +189,20 @@ public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents
 
         if (agentId is not null)
         {
-            // The id travels with the agent (a profile rename moves its home); without it the member check gives it one on the next sync.
-            try { member = member with { AgentId = await agentId(_stop.Token).ConfigureAwait(false) }; }
-            catch (Exception e) when (e is Store.MachineFilesException or GroupEditException) { }
+            // The id travels with the agent (a profile rename moves its home), so a member the id can't be had for is not written.
+            string? id;
+            try { id = await agentId(_stop.Token).ConfigureAwait(false); }
+            catch (Exception e) when (e is Store.MachineFilesException or GroupEditException)
+            {
+                Finish(CreationState.Failed, NoId(created, e.Message));
+                return;
+            }
+            if (id is null)
+            {
+                Finish(CreationState.Failed, NoId(created, "its machine didn't say where the agent lives, or its id file isn't one Mercury can read"));
+                return;
+            }
+            member = member with { AgentId = id };
         }
         Set("Adding to the group file…", $"Writing {member.Label} into {Request.GroupName}.");
         try
@@ -219,6 +230,10 @@ public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents
         }
         Finish(CreationState.Done, null);
     }
+
+    private string NoId(bool created, string why) => created
+        ? $"“{Request.Profile}” was created on {Request.HostLabel}, but it wasn't added to the group: it has no agent id ({why}). Add it again with “Existing agent”."
+        : $"Couldn't add {Request.Label}: it has no agent id ({why}).";
 
     private static string Why(Exception e) => e is OperationCanceledException ? "the machine didn't answer in time" : e.Message;
 

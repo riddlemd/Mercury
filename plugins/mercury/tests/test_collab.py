@@ -15,13 +15,11 @@ goal: Ship the Studio app on every platform.
 repo: acme/studio
 home: Tower
 members:
-  - name: Scribe
-    profile: scribe
+  - profile: scribe
     machine: Tower
     tags: [macos, arm64]
     reach: tower/scribe
-  - name: "Painter: Win"
-    profile: painter
+  - profile: painter
     machine: Box
     tags: [windows]
     reach: box/painter
@@ -38,8 +36,7 @@ SOLO = """---
 group: Solo
 id: solo-ffffff
 members:
-  - name: Only
-    profile: only
+  - profile: only
     machine: Tower
     reach: tower/only
 ---
@@ -102,7 +99,7 @@ class CollabTests(unittest.TestCase):
     def test_given_many_large_groups_when_the_section_renders_then_it_fits_its_budget_and_says_how_many_it_left_out(self):
         # Given
         for i in range(40):
-            self.store.group_md("g%02d-aaaaaa" % i, "---\ngroup: Group number %02d\ngoal: %s\nmembers:\n  - name: M\n    profile: m\n    machine: Tower\n    reach: tower/m\n---\n" % (i, "x" * 200))
+            self.store.group_md("g%02d-aaaaaa" % i, "---\ngroup: Group number %02d\ngoal: %s\nmembers:\n  - profile: m\n    machine: Tower\n    reach: tower/m\n---\n" % (i, "x" * 200))
         # When
         text = collab.awareness(self.store.root)
         # Then
@@ -214,8 +211,8 @@ class CollabTests(unittest.TestCase):
 
     def test_given_groups_stored_out_of_order_when_listed_then_they_come_back_by_name(self):
         # Given
-        self.store.group_md("alpha-000001", "---\ngroup: alpha\nmembers:\n  - name: A\n    profile: a\n    machine: Tower\n    reach: tower/a\n---\n")
-        self.store.group_md("zed-000002", "---\ngroup: Zed\nmembers:\n  - name: Z\n    profile: z\n    machine: Tower\n    reach: tower/z\n---\n")
+        self.store.group_md("alpha-000001", "---\ngroup: alpha\nmembers:\n  - profile: a\n    machine: Tower\n    reach: tower/a\n---\n")
+        self.store.group_md("zed-000002", "---\ngroup: Zed\nmembers:\n  - profile: z\n    machine: Tower\n    reach: tower/z\n---\n")
         # When
         names = [g["name"] for g in self.call({"action": "list"})["groups"]]
         # Then

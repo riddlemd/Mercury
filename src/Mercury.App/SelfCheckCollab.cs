@@ -373,7 +373,7 @@ internal static class SelfCheckCollab
         await Q($"document.querySelector('{Pane}[data-gs-msg=rules]')?.textContent ?? ''", v => v.StartsWith("Saved", StringComparison.Ordinal), 100).ConfigureAwait(false);
         var saved = groupText();
         var cleared = await Q($"document.querySelectorAll('{Pane}[data-rules-warning]').length + ''", v => v == "0", 100).ConfigureAwait(false);
-        check(saved.Contains("## How to work together", StringComparison.Ordinal) && saved.Contains("<!-- collab-options -->", StringComparison.Ordinal) && saved.Contains("### Local Member\n- Now: testing", StringComparison.Ordinal) && cleared == "0",
+        check(saved.Contains("## How to work together", StringComparison.Ordinal) && saved.Contains("<!-- collab-options -->", StringComparison.Ordinal) && saved.Contains("\n- Now: testing", StringComparison.Ordinal) && cleared == "0",
             "saving the rules replaces the text above the board, keeps the options block, leaves the board alone and clears the warning");
 
         // Back returns to the group's page.

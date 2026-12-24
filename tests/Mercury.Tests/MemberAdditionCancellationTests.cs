@@ -9,7 +9,7 @@ namespace Mercury.Tests;
 /// Stopped when the person stopped it and Failed (or Done with a note) when the machine timed out, never stay Running.</summary>
 public class MemberAdditionCancellationTests
 {
-    private const string Group = "---\ngroup: Studio\nmembers:\n  - name: Scribe\n    profile: scribe\n    machine: Laptop\n    platforms: [macOS]\n    reach: laptop/scribe\n---\n\n## Board\n### Scribe\n- Now: x\n";
+    private const string Group = "---\ngroup: Studio\nmembers:\n  - profile: scribe\n    machine: Laptop\n    tags: [macOS]\n    reach: laptop/scribe\n---\n\n## Board\n### laptop/scribe\n- Now: x\n";
 
     private sealed class ScriptedText(string text) : IGroupText
     {

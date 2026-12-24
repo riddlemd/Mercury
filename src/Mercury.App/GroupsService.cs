@@ -483,9 +483,7 @@ public sealed partial class GroupsService : IDisposable
     public static IReadOnlyList<SoulTarget> SoulTargets(GroupState state) =>
         [.. state.Members.Select(v => new SoulTarget($"{v.Member.Profile}@{v.Member.Machine}", v.Member.Label, v.ProfileName ?? v.Member.Profile, v.HostId ?? "", v.HostLabel ?? v.Member.Machine, v.Online && v.HostId is not null))];
 
-    // The options block is rewritten for the options as read, so an older file's block naming the leader by a display name reaches the bots as the reach.
-    public static string RulesOf(GroupState state) =>
-        GroupRules.Refresh(GroupMembership.Rules(state.Entry.Group?.Body ?? ""), state.Entry.Group?.Options ?? GroupOptions.None);
+    public static string RulesOf(GroupState state) => GroupMembership.Rules(state.Entry.Group?.Body ?? "");
 
     // ---- the one-time move of rules out of SOUL.md (docs/mercury-plugin.md § Migration) ----
 

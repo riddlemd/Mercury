@@ -64,7 +64,7 @@ public class GroupStorePiecesTests
     [Fact]
     public void Given_a_group_file_When_store_keys_are_set_Then_id_and_home_are_added_and_nothing_else_moves()
     {
-        var text = "---\r\ngroup: Studio\r\n# kept comment\r\nmembers:\r\n  - name: Ann\r\n    profile: ann\r\n    machine: mac\r\n---\r\n# Rules\r\n";
+        var text = "---\r\ngroup: Studio\r\n# kept comment\r\nmembers:\r\n  - profile: ann\r\n    machine: mac\r\n---\r\n# Rules\r\n";
         var stored = GroupFileEditor.SetStoreKeys(text, "studio-abc123", "mac");
         Assert.Equal(text.Replace("members:\r\n", "id: studio-abc123\r\nhome: mac\r\nmembers:\r\n", StringComparison.Ordinal), stored);
         var moved = GroupFileEditor.SetStoreKeys(stored, "studio-abc123", "win");

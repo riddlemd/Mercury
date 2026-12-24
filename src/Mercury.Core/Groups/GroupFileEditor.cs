@@ -76,9 +76,9 @@ public static partial class GroupFileEditor
         return result;
     }
 
-    /// <summary>The text with one member's tags set: its <c>tags</c> line is written (a <c>platforms</c> line, or both, becomes
-    /// that one line, in the place of the first) and nothing else changes, not even the other members' <c>platforms</c> lines.
-    /// Tags that already read the same leave the text as it was. The member is matched by profile and machine.</summary>
+    /// <summary>The text with one member's tags set: its <c>tags</c> line is written (in the place of the
+    /// first one, or after the entry's last line when it has none) and nothing else changes. Tags that already read the same leave
+    /// the text as it was. The member is matched by profile and machine.</summary>
     public static string SetMemberTags(string text, string profile, string machine, IEnumerable<string> tags)
     {
         var wanted = MemberTags.NormalizeAll(tags);
@@ -363,14 +363,14 @@ public static partial class GroupFileEditor
             return new MemberList(dashIndent, fieldIndent, lastContent, entries);
         }
 
-        // The "tags:"/"platforms:" keys of one member entry (lines from..to), each with the line it starts on, whether it is the
-        // tags key, and the last line of its own value (a block list under it); column is where the entry's keys start.
-        public List<(int Line, bool IsTags, int End)> TagKeys(int from, int to, out int column)
+        // The "tags:" keys of one member entry (lines from..to), each with the line it starts on and the last line of its own value
+        // (a block list under it); column is where the entry's keys start.
+        public List<(int Line, int End)> TagKeys(int from, int to, out int column)
         {
             var first = Content(Lines[from]);
             var after = first.TrimStart()[1..];
             column = Indent(Lines[from]) + 1 + (after.Length - after.TrimStart().Length);
-            var keys = new List<(int, bool, int)>();
+            var keys = new List<(int, int)>();
             for (var i = from; i <= to; i++)
             {
                 var m = TagKey().Match(Content(Lines[i]));
@@ -381,14 +381,14 @@ public static partial class GroupFileEditor
                     if (Blank(Lines[j]) || CommentOnly(Lines[j])) continue;
                     if (Indent(Lines[j]) > column || Dash(Lines[j])) end = j; else break;
                 }
-                keys.Add((i, m.Groups[2].Value.Equals("tags", StringComparison.OrdinalIgnoreCase), end));
+                keys.Add((i, end));
             }
             return keys;
         }
 
-        // Puts one "tags: [...]" line where the entry's first tags/platforms key was (after its last line when it had none)
-        // and drops the other key and any lines of a block list under either.
-        public void WriteTags(int from, int to, int column, List<(int Line, bool IsTags, int End)> keys, string value)
+        // Puts one "tags: [...]" line where the entry's first tags key was (after its last line when it had none) and drops any
+        // repeated key and the lines of a block list under either.
+        public void WriteTags(int from, int to, int column, List<(int Line, int End)> keys, string value)
         {
             if (keys.Count == 0)
             {
@@ -409,7 +409,7 @@ public static partial class GroupFileEditor
             }
         }
 
-        [GeneratedRegex(@"^(\s*(?:-\s+)?)(tags|platforms)\s*:", RegexOptions.IgnoreCase)]
+        [GeneratedRegex(@"^(\s*(?:-\s+)?)(tags)\s*:", RegexOptions.IgnoreCase)]
         private static partial Regex TagKey();
 
         // An empty "### name" at the end of the "## Board" section: after its last line with text, a blank line, then the heading.

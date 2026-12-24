@@ -221,7 +221,7 @@ guard (keyed by the asking chat's session id), same transports and background ru
 in Hermes is patched or replaced; if any piece it imports is missing the tool refuses ("isn't supported by this Hermes version").
 
 - **Who.** Only members of the groups the profile is in (its member files in the store): `target` is a member's `reach`
-  (a unique profile name also works; members have no display name, and an older file's `name:` is ignored). `reach` `<machine>/<profile>` goes to the peer route when `<machine>` is a registered peer, to the
+  (a unique profile name also works; members have no display name). `reach` `<machine>/<profile>` goes to the peer route when `<machine>` is a registered peer, to the
   local profile when that profile lives here; anything else is refused in plain words (not a member, no peer link, yourself, several
   targets).
 - **Answers that come later.** Every message carries `(ref am-<8 hex>)` at the end of its text (not in the guard's digest). The plugin
@@ -303,7 +303,7 @@ chat (the same `terminal_tool(background, notify_on_complete)` wake `reply_keepe
 
 - Agent ids (plugin 0.5.2): matching "me" and serving rules by the permanent id are unit-tested on temp homes; not run against a live
   gateway or a real `hermes profile rename`. Until a machine's gateway runs 0.5.2, its plugin matches by profile and hostname only and
-  shows members by reach once Mercury has rewritten the group (older plugins still show a display name from a file not yet rewritten).
+  shows members by reach.
 
 - `collab_groups`: the watcher started from inside a tool call (Keeper starts its process from a hook), the always-on section in a real
   session, and a request from a remote machine to a second Mercury instance were not run against a live gateway. The card and the remove

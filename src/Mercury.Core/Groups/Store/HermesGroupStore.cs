@@ -289,7 +289,7 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
         foreach (var member in g.Group?.Members ?? [])
         {
             if (Machine(member.Machine) is not { } m || m.Id == g.HomeMachineId) continue;
-            if (textOn(g.Id, m.Id) is { } text) yield return new MirrorBoard(MemberKey(member), BoardSections.NameIn(g.Text, member), text);
+            if (textOn(g.Id, m.Id) is { } text) yield return new MirrorBoard(MemberKey(member), member.Label, text);
         }
     }
 
@@ -357,7 +357,7 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
                 // Only what really landed on a machine is recorded: a failed copy keeps the old hash, so the stale text
                 // there is never mistaken for its bot's own edit.
                 foreach (var member in group?.Members ?? [])
-                    if (Machine(member.Machine)?.Id == m.Id) boards[MemberKey(member)] = BoardSections.Hash(BoardSections.Section(text, BoardSections.NameIn(text, member)));
+                    if (Machine(member.Machine)?.Id == m.Id) boards[MemberKey(member)] = BoardSections.Hash(BoardSections.Section(text, member.Label));
             }
             catch (MachineFilesException e) { failed.Add($"{m.Label} ({e.Message})"); }
         }
@@ -408,7 +408,7 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
                     var mHome = await m.Files.HomeAsync(ct).ConfigureAwait(false);
                     // Stat first: an edit landing after this read moves the stamp, and the copy below then skips this mirror.
                     if ((await m.Files.StatAsync(StorePaths.GroupFile(mHome, id), ct).ConfigureAwait(false))?.Stamp is { } stamp) readStamps[m.Id] = stamp;
-                    if (await m.Files.ReadTextAsync(StorePaths.GroupFile(mHome, id), ct).ConfigureAwait(false) is { } t) mirrors.Add(new MirrorBoard(MemberKey(member), BoardSections.NameIn(changed, member), t));
+                    if (await m.Files.ReadTextAsync(StorePaths.GroupFile(mHome, id), ct).ConfigureAwait(false) is { } t) mirrors.Add(new MirrorBoard(MemberKey(member), member.Label, t));
                 }
                 catch (MachineFilesException) { }
             }
@@ -485,7 +485,7 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
             var boards = new List<MirrorBoard>();
             foreach (var member in g.Group?.Members ?? [])
                 if (Machine(member.Machine) is { } m && m.Id != g.SourceMachineId && copies.FirstOrDefault(c => c.MachineId == m.Id) is { } c)
-                    boards.Add(new MirrorBoard(MemberKey(member), BoardSections.NameIn(source.Text, member), c.Text));
+                    boards.Add(new MirrorBoard(MemberKey(member), member.Label, c.Text));
             string text;
             try { text = GroupFileEditor.SetStoreKeys(BoardMerge.Merge(source.Text, boards, recorded).Text, id, target.FileName); }
             catch (GroupEditException e) { return new(e.Message); }
@@ -674,10 +674,10 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
             && l.Member.Machine.Trim().Equals(member.Machine.Trim(), StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Checks every group's members against their machines' agents (<see cref="MemberLinks"/>) and writes, through the home and
-    /// once per group, what it found: an id for each member that had none (its agent's, made if absent) and the new profile and reach of
-    /// each member whose agent was renamed. An older file's display names are dropped in the same write. A group that is read-only (home
-    /// offline) is checked but never written; machines that are offline are never concluded about. Activity gets one line per write.</summary>
-    public async Task ReconcileMembersAsync(Func<string>? newId = null, CancellationToken ct = default)
+    /// once per group, the new profile and reach of each member whose agent was renamed (and the id file's lost id, written back to its
+    /// agent's home). A group that is read-only (home offline) is checked but never written; machines that are offline are never
+    /// concluded about. Activity gets one line per write.</summary>
+    public async Task ReconcileMembersAsync(CancellationToken ct = default)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -686,19 +686,17 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
             {
                 IReadOnlyList<StoreMachine> list;
                 lock (_lock) list = _machines;
-                var links = await MemberLinks.CheckAsync(g.Group!, list, newId, ct).ConfigureAwait(false);
+                var links = await MemberLinks.CheckAsync(g.Group!, list, ct).ConfigureAwait(false);
                 lock (_lock) _links[g.Id] = links;
-                var writes = links.Where(l => l.Kind is MemberLinkKind.SetId or MemberLinkKind.Relink).ToList();
+                var writes = links.Where(l => l.Kind == MemberLinkKind.Relink).ToList();
                 if (writes.Count == 0 || !g.Editable) continue;
                 string Change(string text)
                 {
                     foreach (var w in writes) text = GroupFileEditor.SetMemberIdentity(text, w.Member.Profile, w.Member.Machine, w.Profile!, w.AgentId);
-                    return GroupFileEditor.DropDisplayNames(text);
+                    return text;
                 }
-                var renamed = writes.Where(w => w.Kind == MemberLinkKind.Relink).Select(w => $"{w.Member.Label} was renamed {GroupMembership.Reach(w.Member.Machine, w.Profile!)}; group updated").ToList();
-                var given = writes.Where(w => w.Kind == MemberLinkKind.SetId).Select(w => w.Member.Label).ToList();
-                var said = string.Join("; ", renamed.Concat(given.Count == 0 ? [] : [$"Gave {string.Join(", ", given)} {(given.Count == 1 ? "its" : "their")} permanent agent id"]));
-                await CommitCoreAsync(g.Id, Change, renamed.Count > 0 ? "rename" : "agent-id", said, ct).ConfigureAwait(false);
+                var said = string.Join("; ", writes.Select(w => $"{w.Member.Label} was renamed {GroupMembership.Reach(w.Member.Machine, w.Profile!)}; group updated"));
+                await CommitCoreAsync(g.Id, Change, "rename", said, ct).ConfigureAwait(false);
             }
         }
         finally { _gate.Release(); }

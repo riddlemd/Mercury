@@ -8,7 +8,7 @@ namespace Mercury.Core.Groups;
 /// <c>needs_approval</c>) and written into the rules as a short generated block so the bots read them. Rules:
 /// <c>docs/collab-groups.md</c>.
 /// </summary>
-/// <param name="Leader">A member's reach, or null for none (an older file's member name is read as that member's reach).</param>
+/// <param name="Leader">A member's reach, or null for none.</param>
 /// <param name="Handoff">Members must hand work that needs another member's tags (another OS, architecture or hardware) to that member.</param>
 /// <param name="MaxExchanges">Messages members may trade before checking with the user; null = no limit.</param>
 /// <param name="NeedsApproval">Things that wait for the user's say-so (merge, push, release, issue, delete, free text).</param>
@@ -60,8 +60,7 @@ public static class GroupRules
         return string.Join("\n", lines);
     }
 
-    /// <summary>The rules with an existing generated block rewritten in place for <paramref name="o"/> (an older file's block can still
-    /// name a leader by a member's old display name); rules without a block are returned as they are.</summary>
+    /// <summary>The rules with an existing generated block rewritten in place for <paramref name="o"/>; rules without a block are returned as they are.</summary>
     public static string Refresh(string rules, GroupOptions o)
     {
         var open = rules.IndexOf(OptionsOpen, StringComparison.Ordinal);

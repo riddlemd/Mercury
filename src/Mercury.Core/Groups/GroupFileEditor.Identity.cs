@@ -9,8 +9,7 @@ public static partial class GroupFileEditor
     /// The text with one member (matched by its current profile and machine) given its permanent agent id and, when
     /// <paramref name="newProfile"/> differs, followed to the profile its agent lives under now (a Hermes profile rename): its
     /// <c>profile</c> and <c>reach</c>, the board <c>users</c> key (<c>profile@machine</c>), a leader that named it, and a file-mode
-    /// board heading move to the new name. An older file's <c>name:</c> line of that member is dropped (members have no display
-    /// name). Every other byte stays; nothing changes when there is nothing to change.
+    /// board heading move to the new name. Every other byte stays; nothing changes when there is nothing to change.
     /// </summary>
     public static string SetMemberIdentity(string text, string profile, string machine, string newProfile, string? agentId)
     {
@@ -33,7 +32,6 @@ public static partial class GroupFileEditor
             result = SetEntryKey(result, index, "reach", Scalar(newReach), keep: true);
         }
         result = SetEntryKey(result, index, "agent_id", id is null ? null : Scalar(id), keep: true);
-        result = SetEntryKey(result, index, "name", null, keep: false);
 
         var after = ReadFile(result);
         if (renamed)
@@ -49,13 +47,12 @@ public static partial class GroupFileEditor
             }
             if (!after.Board.IsSet)
             {
-                var heading = Store.BoardSections.NameIn(text, old);
+                var heading = old.Label;
                 if (Store.BoardSections.Section(result, heading) is not null && Store.BoardSections.Section(result, newReach) is null)
                     result = RenameBoardHeading(result, heading, newReach);
             }
         }
-        // A leader that meant this member (read as its reach, whether the file named it by reach, profile or an old display name)
-        // is written as its reach, the new one after a rename.
+        // A leader that meant this member is written as its reach, the new one after a rename.
         if (GroupOptions.SameLeader(old.Label, before.Options.Leader))
         {
             var lead = ReadFile(result).Options with { Leader = renamed ? newReach : old.Label };
@@ -65,32 +62,7 @@ public static partial class GroupFileEditor
         var check = ReadFile(result);
         var now = check.Members.Count == before.Members.Count ? check.Members[index] : null;
         if (now is null || !now.Profile.Equals(target, StringComparison.Ordinal) || now.AgentId != id || now.Reach != SingleLine(newReach)
-            || now.LegacyName is not null || check.Members.Where((_, i) => i != index).Zip(before.Members.Where((_, i) => i != index)).Any(p => !Equal(p.First, p.Second)))
-            throw new GroupEditException("The group file couldn't be updated safely; edit it by hand.");
-        return result;
-    }
-
-    /// <summary>The text after the one-time migration of an older group file on Mercury's first write of it: each member's <c>name:</c>
-    /// line dropped and the leader (and the options block) written as the member's reach. Members' ids and renames are
-    /// <see cref="SetMemberIdentity"/>'s.</summary>
-    public static string DropDisplayNames(string text)
-    {
-        var result = text;
-        var group = ReadFile(text);
-        // A file-mode board section still headed by the old name takes the member's reach, so it stays the member's own.
-        if (!group.Board.IsSet)
-            foreach (var m in group.Members)
-                if (Store.BoardSections.NameIn(result, m) is var heading && heading != m.Label && Store.BoardSections.Section(result, heading) is not null)
-                    result = RenameBoardHeading(result, heading, m.Label);
-        for (var i = 0; i < group.Members.Count; i++)
-            if (group.Members[i].LegacyName is not null) result = SetEntryKey(result, i, "name", null, keep: false);
-        // The leader as read is already the member's reach (read while the names were there); the file's own leader line and options
-        // block may still say the old name.
-        var options = group.Options;
-        if (LeaderNeedsWrite(result, options)) result = WriteLeader(result, options);
-        var after = ReadFile(result);
-        if (after.Members.Count != group.Members.Count || after.Members.Any(m => m.LegacyName is not null)
-            || after.Members.Zip(group.Members).Any(p => !Equal(p.First, p.Second)) || !after.Options.Same(options))
+            || check.Members.Where((_, i) => i != index).Zip(before.Members.Where((_, i) => i != index)).Any(p => !Equal(p.First, p.Second)))
             throw new GroupEditException("The group file couldn't be updated safely; edit it by hand.");
         return result;
     }
@@ -104,7 +76,7 @@ public static partial class GroupFileEditor
         return doc.Text();
     }
 
-    // Does the file still write the leader other than as read (an old display name), or carry an options block that says otherwise?
+    // Does the file still write the leader other than as read (another spelling of the reach), or carry an options block that says otherwise?
     private static bool LeaderNeedsWrite(string text, GroupOptions options)
     {
         if (options.Leader is null) return false;

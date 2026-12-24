@@ -92,8 +92,7 @@ def parse_members(text):
             current[key.strip()] = _unquote(value)
     found = [m for m in members if m.get("profile") or m.get("reach")]
     for m in found:
-        # Members have no display name (an older file's name: is ignored); a member without a reach is addressed as Mercury shows it.
-        m.pop("name", None)
+        # A member without a reach is addressed as Mercury shows it.
         if not m.get("reach"):
             m["reach"] = "%s/%s" % (str(m.get("machine") or "").strip().lower(), m.get("profile"))
     return found

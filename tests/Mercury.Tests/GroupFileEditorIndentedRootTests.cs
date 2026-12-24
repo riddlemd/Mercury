@@ -8,7 +8,7 @@ public class GroupFileEditorIndentedRootTests
     private static readonly BoardConfig Board = new(BoardKind.Vikunja, "https://board.example", "12", 2, new Dictionary<string, string>());
 
     // Front matter whose keys are all indented: the parser reads it, but no key sits at column 0.
-    private const string Indented = "---\n  group: Studio\n  leader: Ann\n  members:\n    - name: Ann\n      profile: ann\n      machine: mac\n---\n# Rules\n\nBe brief.\n";
+    private const string Indented = "---\n  group: Studio\n  leader: mac/ann\n  members:\n    - profile: ann\n      machine: mac\n---\n# Rules\n\nBe brief.\n";
 
     [Fact]
     public void Given_front_matter_with_no_column_zero_members_line_When_a_board_is_set_Then_it_refuses_with_an_edit_it_by_hand_message()

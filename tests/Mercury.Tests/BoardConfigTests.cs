@@ -6,7 +6,7 @@ namespace Mercury.Tests;
 
 public class BoardConfigTests
 {
-    private const string Text = "---\nid: crew-abc123\ngroup: Crew\nleader: Ada\nmembers:\n  - name: Ada\n    profile: ada\n    machine: studio\n  - name: Bo\n    profile: bo\n    machine: tower\n---\n\n# Rules\n\nBe kind.\n\n## Board\n### Ada\n- Now: x\n";
+    private const string Text = "---\nid: crew-abc123\ngroup: Crew\nleader: studio/ada\nmembers:\n  - profile: ada\n    machine: studio\n  - profile: bo\n    machine: tower\n---\n\n# Rules\n\nBe kind.\n\n## Board\n### studio/ada\n- Now: x\n";
 
     private static GroupFile Parse(string text)
     {
@@ -184,7 +184,7 @@ public class BoardConfigTests
     [Fact]
     public void Given_a_file_without_a_board_When_one_is_set_Then_the_block_goes_just_above_members()
     {
-        Assert.Contains("leader: Ada\ntask_board:\n", GroupFileEditor.SetBoard(Text, Vikunja()), StringComparison.Ordinal);
+        Assert.Contains("leader: studio/ada\ntask_board:\n", GroupFileEditor.SetBoard(Text, Vikunja()), StringComparison.Ordinal);
     }
 
     [Fact]
