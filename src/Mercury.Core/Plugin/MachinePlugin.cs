@@ -158,12 +158,30 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
         Changed?.Invoke();
     }
 
-    /// <summary>A new connection (or none): what was read belongs to the old one, so the machine is read again before use.</summary>
+    /// <summary>A new connection (or none): what was read belongs to the old one, so the machine is read again. A machine that was
+    /// ready stays usable meanwhile (a laptop waking from sleep reconnects every machine, and a slow one would otherwise sit gated
+    /// for a minute); the read that follows gates it if anything changed. Any other answer is dropped and the machine waits for the read.</summary>
     public void Forget()
     {
+        if (_settled == PluginState.Current)
+        {
+            Set(() => Error = null);
+            return;
+        }
         lock (_lock) _copies = [];
         Set(() => (State, _settled, Error) = (PluginState.Unknown, PluginState.Unknown, null));
     }
+
+    /// <summary>At startup: the machine was ready last time (for this bundled version), so it opens at once and is read again in the
+    /// background. Never overrides an answer this session already read.</summary>
+    public void Remember(bool ready)
+    {
+        if (!ready || _settled != PluginState.Unknown) return;
+        Set(() => _settled = PluginState.Current);
+    }
+
+    /// <summary>The last answer a finished read gave (what <see cref="Gate"/> follows).</summary>
+    public PluginState Settled => _settled;
 
     /// <summary>Reads every profile's installed <c>plugin.yaml</c> and whether Hermes has it on (reads only).</summary>
     public async Task CheckAsync(CancellationToken ct = default)

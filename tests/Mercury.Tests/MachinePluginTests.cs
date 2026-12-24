@@ -655,19 +655,116 @@ public class MachinePluginTests
     }
 
     [Fact]
-    public async Task Given_a_checked_machine_When_forgotten_on_a_new_connection_Then_it_is_checking_again_until_read()
+    public async Task Given_a_machine_that_was_not_ready_When_forgotten_on_a_new_connection_Then_it_is_checking_again_until_read()
+    {
+        // Given
+        var machine = new FakeMachine();
+        machine.Install("/u/.hermes", "0.1.0");
+        var plugin = new MachinePlugin("h1", "Tower", () => machine, "0.2.0", Package, connected: () => true);
+        await plugin.CheckAsync();
+
+        // When
+        plugin.Forget();
+
+        // Then
+        Assert.Equal(PluginGate.Checking, plugin.Gate);
+        Assert.Equal(PluginState.Unknown, plugin.State);
+        Assert.Empty(plugin.Copies);
+    }
+
+    [Fact]
+    public async Task Given_a_ready_machine_When_its_connection_comes_back_after_a_sleep_Then_it_stays_open_while_it_is_read_again()
     {
         // Given
         var machine = new FakeMachine();
         foreach (var p in machine.Profiles) machine.Install(p.Home, "0.2.0");
         var plugin = new MachinePlugin("h1", "Tower", () => machine, "0.2.0", Package, connected: () => true);
         await plugin.CheckAsync();
+
         // When
         plugin.Forget();
+
+        // Then
+        Assert.Equal((PluginGate.Open, PluginState.Current), (plugin.Gate, plugin.State));
+        Assert.Equal(2, plugin.Copies.Count);
+    }
+
+    [Fact]
+    public async Task Given_a_ready_machine_whose_plugin_went_away_during_a_sleep_When_read_again_Then_it_is_gated()
+    {
+        // Given
+        var machine = new FakeMachine();
+        foreach (var p in machine.Profiles) machine.Install(p.Home, "0.2.0");
+        var plugin = new MachinePlugin("h1", "Tower", () => machine, "0.2.0", Package, connected: () => true);
+        await plugin.CheckAsync();
+        plugin.Forget();
+        machine.Install("/u/.hermes", "0.1.0");
+
+        // When
+        await plugin.CheckAsync();
+
+        // Then
+        Assert.Equal((PluginGate.Blocked, PluginState.Outdated), (plugin.Gate, plugin.State));
+    }
+
+    [Fact]
+    public void Given_a_machine_remembered_as_ready_When_Mercury_starts_Then_it_is_open_before_its_first_read()
+    {
+        // Given
+        var machine = new FakeMachine();
+        var plugin = new MachinePlugin("h1", "Tower", () => machine, "0.2.0", Package, connected: () => true);
+
+        // When
+        plugin.Remember(ready: true);
+
+        // Then
+        Assert.Equal(PluginGate.Open, plugin.Gate);
+    }
+
+    [Fact]
+    public void Given_a_machine_not_remembered_as_ready_When_Mercury_starts_Then_it_is_checking_until_read()
+    {
+        // Given
+        var machine = new FakeMachine();
+        var plugin = new MachinePlugin("h1", "Tower", () => machine, "0.2.0", Package, connected: () => true);
+
+        // When
+        plugin.Remember(ready: false);
+
         // Then
         Assert.Equal(PluginGate.Checking, plugin.Gate);
-        Assert.Equal(PluginState.Unknown, plugin.State);
-        Assert.Empty(plugin.Copies);
+    }
+
+    [Fact]
+    public async Task Given_a_machine_remembered_as_ready_When_its_first_read_finds_it_out_of_date_Then_it_is_gated()
+    {
+        // Given
+        var machine = new FakeMachine();
+        machine.Install("/u/.hermes", "0.1.0");
+        var plugin = new MachinePlugin("h1", "Tower", () => machine, "0.2.0", Package, connected: () => true);
+        plugin.Remember(ready: true);
+
+        // When
+        await plugin.CheckAsync();
+
+        // Then
+        Assert.Equal(PluginGate.Blocked, plugin.Gate);
+    }
+
+    [Fact]
+    public async Task Given_a_machine_already_read_When_told_it_was_ready_Then_the_read_answer_wins()
+    {
+        // Given
+        var machine = new FakeMachine();
+        machine.Install("/u/.hermes", "0.1.0");
+        var plugin = new MachinePlugin("h1", "Tower", () => machine, "0.2.0", Package, connected: () => true);
+        await plugin.CheckAsync();
+
+        // When
+        plugin.Remember(ready: true);
+
+        // Then
+        Assert.Equal(PluginGate.Blocked, plugin.Gate);
     }
 
     [Fact]

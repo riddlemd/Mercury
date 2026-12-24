@@ -25,13 +25,17 @@ public sealed class MercuryPluginService : IDisposable
     /// <summary>The self-check's machines (fakes); null reaches each connected machine.</summary>
     internal static Func<GatewayHost, IPluginMachine?>? CheckMachine { get; set; }
 
-    public MercuryPluginService(GatewayPool pool)
+    private readonly PluginReadyMemory _ready;
+
+    public MercuryPluginService(GatewayPool pool, PluginReadyMemory? ready = null)
     {
         _pool = pool;
+        _ready = ready ?? new PluginReadyMemory(null);
         foreach (var host in pool.Hosts)
         {
             var plugin = new MachinePlugin(host.Id, host.Label, () => MachineFor(host), connected: () => host.Service?.State == GatewayState.Connected);
             plugin.Note += line => PeerLog.Write(host.Label, "mercury-plugin " + line);
+            plugin.Remember(_ready.WasReady(host.Id, plugin.Bundled));
             plugin.Changed += () => OnPluginChanged(plugin);
             _plugins[host.Id] = plugin;
             // A remote's chat changes already reach pool.Changed; only this device's don't.
@@ -94,6 +98,9 @@ public sealed class MercuryPluginService : IDisposable
 
     private void OnPluginChanged(MachinePlugin plugin)
     {
+        // Remember ready machines for the next start; a read that found a gap forgets them (a timeout proves nothing either way).
+        if (plugin.Settled == PluginState.Current) _ready.Mark(plugin.Id, plugin.Bundled);
+        else if (plugin.Settled is PluginState.NotInstalled or PluginState.Outdated or PluginState.TurnedOff) _ready.Clear(plugin.Id);
         (PluginPhase Phase, PluginGate Gate) was;
         var now = (plugin.Phase, plugin.Gate);
         lock (_lock)
