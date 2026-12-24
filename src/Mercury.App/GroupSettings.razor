@@ -107,20 +107,15 @@
             </div>
           </div>
         </section>
-        <section class="settings-card" data-gs-panel="member-rules">
-          <header class="settings-card-head"><h3>Members' rules</h3></header>
-          <div class="settings-card-body">
-            <p class="setting-note gs-note" data-rules-follow>Every save writes each member's rules file on its own machine; bots get the new rules in their next sessions. Nothing to push.</p>
-            @foreach (var w in Groups.RulesWarnings(State))
-            {
-              <p class="conn-warn gs-rules-warn" data-rules-warning="@w.Member" role="alert">@w.Text</p>
-            }
-            @foreach (var v in State.Members.Where(v => v.State == MemberState.PluginMissing))
-            {
-              <p class="conn-warn" data-rules-missing="@v.Member.Profile">@v.Member.Label on @v.HostLabel: no rules: plugin missing. Install it from that machine's card in the chats panel.</p>
-            }
-          </div>
-        </section>
+        @* Only what needs the person acting stays: a member whose rules would be cut, or whose machine lacks the plugin. *@
+        @foreach (var w in Groups.RulesWarnings(State))
+        {
+          <p class="conn-warn gs-rules-warn" data-rules-warning="@w.Member" role="alert">@w.Text</p>
+        }
+        @foreach (var v in State.Members.Where(v => v.State == MemberState.PluginMissing))
+        {
+          <p class="conn-warn" data-rules-missing="@v.Member.Profile">@v.Member.Label on @v.HostLabel: no rules: plugin missing. Install it from that machine's card in the chats panel.</p>
+        }
       }
       else if (Section == "options")
       {
@@ -156,8 +151,6 @@
               <button class="btn primary" type="button" data-action="save-options" disabled="@(_opts.Same(group.Options) || _working)" @onclick="SaveOptions">Save options</button>
               @if (_optionsMsg is { } m) { <span class="gs-msg @(_optionsFailed ? "bad" : "ok")" role="status" data-gs-msg="options">@m</span> }
             </div>
-            <p class="setting-note gs-note">What the members will read:</p>
-            <pre class="gs-block" data-options-block>@(GroupRules.Block(_opts) is { Length: > 0 } block ? block : "(no options set: nothing is added to the rules)")</pre>
           </div>
         </section>
       }

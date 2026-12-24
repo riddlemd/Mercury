@@ -319,20 +319,20 @@ internal static class SelfCheckCollab
             })()
             """, null, 1).ConfigureAwait(false);
         await Task.Delay(300).ConfigureAwait(false);
-        var preview = await Q($"document.querySelector('{Pane}[data-options-block]')?.textContent ?? ''", v => v.Contains("Leader", StringComparison.Ordinal), 100).ConfigureAwait(false);
+        var previewGone = await Q($"document.querySelector('{Pane}[data-options-block]') || [...document.querySelectorAll('{Pane}[data-gs-panel=options] .gs-note')].some(n => n.textContent.includes('What the members will read')) ? 'shown' : 'gone'", null, 1).ConfigureAwait(false);
         await Q(Click($"{Pane}[data-action=save-options]"), null, 1).ConfigureAwait(false);
         await Q($"document.querySelector('{Pane}[data-gs-msg=options]')?.textContent ?? ''", v => v == "Saved.", 100).ConfigureAwait(false);
         var withOptions = groupText();
         check(withOptions.Contains($"leader: laptop/{localAgent}\n", StringComparison.Ordinal) && withOptions.Contains($"- Leader: laptop/{localAgent}.", StringComparison.Ordinal) && withOptions.Contains("handoff: on\n", StringComparison.Ordinal)
             && withOptions.Contains("max_exchanges: 6\n", StringComparison.Ordinal) && withOptions.Contains("needs_approval: [merge, send invoices]\n", StringComparison.Ordinal)
             && withOptions.Contains("<!-- collab-options -->", StringComparison.Ordinal) && withOptions.Contains("## Group options", StringComparison.Ordinal)
-            && preview.Contains("6 messages", StringComparison.Ordinal),
-            "Group options write leader, handoff, max_exchanges and needs_approval, and the generated block into the rules");
+            && withOptions.Contains("6 messages", StringComparison.Ordinal) && previewGone == "gone",
+            $"Group options write leader, handoff, max_exchanges and needs_approval, and the generated block into the rules; the page shows no preview of that block ('{previewGone}')");
 
         // Rules: no push any more; every save writes the members' rules files. Long rules warn, naming the member.
         await Section("rules").ConfigureAwait(false);
-        var follow = await Q($"(document.querySelector('{Pane}[data-rules-follow]') ? 'note' : '') + '|' + document.querySelectorAll('{Pane}[data-action=update-instructions], {Pane}[data-gs-soul]').length", v => v.StartsWith("note", StringComparison.Ordinal), 100).ConfigureAwait(false);
-        check(follow == "note|0", $"Rules says each save writes the members' rules files, with no Update members' instructions button or SOUL list ('{follow}')");
+        var follow = await Q($"(document.querySelector('{Pane}[data-field=rules]') ? 'rules' : '') + '|' + document.querySelectorAll('{Pane}[data-rules-follow], {Pane}[data-gs-panel=member-rules], {Pane}[data-action=update-instructions], {Pane}[data-gs-soul]').length", v => v.StartsWith("rules", StringComparison.Ordinal), 100).ConfigureAwait(false);
+        check(follow == "rules|0", $"Rules shows the rules editor with no Members' rules section, Update members' instructions button or SOUL list ('{follow}')");
         await Q($$"""
             (() => { const e = document.querySelector('{{Pane}}[data-field=rules]'); e.value = '# Long rules\n\n' + 'Keep every note short. '.repeat(180); e.dispatchEvent(new Event('input', { bubbles: true })); return 'ok'; })()
             """, null, 1).ConfigureAwait(false);

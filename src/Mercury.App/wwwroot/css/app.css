@@ -1564,7 +1564,6 @@ span.group-repo { color: var(--muted-foreground); }
 .gs-confirm { margin-top: 10px; }
 .gs-results { margin: 10px 0 0; padding-left: 18px; font-size: 12.5px; }
 .gs-results li[data-outcome=failed] { color: var(--destructive); }
-.gs-block { margin: 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); font-size: 12px; white-space: pre-wrap; }
 .approval-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
 .approval-picker label.inline { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
 .conn-restart { display: flex; align-items: center; gap: 6px; margin: 6px 0; font-size: 13px; }
