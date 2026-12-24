@@ -44,9 +44,6 @@ public sealed class BoardWatchClient(IRestClient http, bool local)
     public async Task<string> ScriptPathAsync(string profile, CancellationToken ct = default) =>
         StorePaths.Join(await ScriptsDirAsync(profile, ct).ConfigureAwait(false), BoardNames.AgentScriptFile);
 
-    public async Task<string> LegacyScriptPathAsync(string profile, string groupId, CancellationToken ct = default) =>
-        StorePaths.Join(await ScriptsDirAsync(profile, ct).ConfigureAwait(false), BoardNames.LegacyScriptFile(groupId));
-
     // ---- files ----
 
     public async Task<bool> FolderExistsAsync(string profile, string path, CancellationToken ct = default)

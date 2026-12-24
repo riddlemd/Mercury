@@ -33,8 +33,6 @@ public class BoardScriptTests
         Assert.Equal("MERCURY_BOARD_CREW_ABC123_TOKEN", group["token_env"]!.ToString());
         Assert.Equal("MERCURY_BOARD_CREW_ABC123_URL", group["url_env"]!.ToString());
         Assert.Equal("MERCURY_BOARD_CREW_ABC123_USER", group["user_env"]!.ToString());
-        Assert.Equal("mercury-board-crew-abc123", group["legacy_job"]!.ToString());
-        Assert.Equal("mercury-board-crew-abc123.py", group["legacy_script"]!.ToString());
         Assert.Contains("JOB_NAME = \"Mercury board check\"", text, StringComparison.Ordinal);
         Assert.Contains("STATE_NAME = \"mercury-agent-board-check\"", text, StringComparison.Ordinal);
         Assert.DoesNotContain("__MERCURY_", text, StringComparison.Ordinal);

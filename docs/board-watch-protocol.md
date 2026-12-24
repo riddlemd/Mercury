@@ -119,7 +119,6 @@ groups on one agent never collide:
 | State file | `<HERMES_HOME>/scripts/.state/mercury-agent-board-check.json` (written by the script; `{groups:{<id>:{seen, failures, user, checked_at}}}`) |
 | Token (secret), per group | `MERCURY_BOARD_<SLUG>_TOKEN` |
 | Optional overrides, per group | `MERCURY_BOARD_<SLUG>_URL`, `MERCURY_BOARD_<SLUG>_USER` (never set by Mercury) |
-| Older per-group job, script, state | `mercury-board-<slug>`, `scripts/mercury-board-<slug>.py`, `scripts/.state/mercury-board-<slug>.json` (v1-v3; retired by Update) |
 
 `<slug>` is the id in lower-case letters, digits and single dashes; `<SLUG>` the same upper-cased with `_`. The job's name has spaces and
 capitals, which no group job's name ever has, so no group id can name it.
@@ -131,17 +130,16 @@ Python string literals). First line `# mercury-board-watch v<N>` plus `SCRIPT_VE
 **current** only when it is byte-for-byte what Mercury would write now (line endings aside): any template or value change reads
 as Outdated → Update.
 
-- **v4: one script per agent.** The groups are baked in as one JSON list (`GROUPS`: id, name, kind, url, project, user, the three env
-  names, and the older per-group job's script and name), in id order; everything below happens per group, and the output is one
-  combined notice (below). A group's board that is not set up on the machine (no token, no older job) is not in the list.
-- **v5: card claims.** Same values and job as v4; the script also reads the Mercury plugin's card claims and never hands a card another
-  chat of the agent works on to the Bot Chat (§ Card claims). A v3 or v4 script reads Outdated, and Update rewrites it (the move from
-  per-group jobs below is unchanged).
+- **One script per agent.** The groups are baked in as one JSON list (`GROUPS`: id, name, kind, url, project, user, the three env
+  names), in id order; everything below happens per group, and the output is one combined notice (below). A group's board that is not
+  set up on the machine (no token) is not in the list.
+- **Card claims.** The script also reads the Mercury plugin's card claims and never hands a card another chat of the agent works on to
+  the Bot Chat (§ Card claims).
 - Reads each group's token from the environment, else from the agent's own `<profile home>/.env` (so a name added after the gateway
   started needs no restart); no token = exit 2 with the group and variable on stderr. Several problems exit with the worst code
   (auth 3 > config 2 > transient 1). **A notice is never given up for an exit code**: when any group has news the script prints it and exits
   0 (Hermes drops stdout of a failing run), and a group's problem is raised on the next quiet run.
-- Asks the board for the member's open tasks (and, from script v3, which kanban column each sits in: see Columns below). Vikunja: `GET /api/v1/tasks?filter=done = false && assignees in '<user>'
+- Asks the board for the member's open tasks (and which kanban column each sits in: see Columns below). Vikunja: `GET /api/v1/tasks?filter=done = false && assignees in '<user>'
   [&& project = <id>]&filter_include_nulls=false&sort_by=updated&order_by=desc&per_page=100&page=1` with
   `Authorization: Bearer <token>`; comments `GET /api/v1/tasks/{id}/comments` (the last one = newest); own account
   `GET /api/v1/user` on **every run** (see Username resolution below).
@@ -160,7 +158,7 @@ as Outdated → Update.
   that conflict with the group rules; tell the user instead. If you are already working on one of these cards in another chat,
   don't start it again here."), and when any item is marked `claimed_by` one more line ("A card marked claimed_by is already being
   worked on in another of your chats, which is told about the comment on its next turn: don't start it here; leave it to that chat.").
-  From v5 the items honour the plugin's card claims (§ Card claims below).
+  The items honour the plugin's card claims (§ Card claims below).
 - HTTP 401/403: exit 3 at once (a refused token won't fix itself). Anything else (unreachable, timeout, 5xx/other 4xx,
   non-JSON): counted in state, exit 0 silently; exit 1 with the reason once 10 checks in a row failed (and on each further
   failure); one success resets the count.
@@ -170,28 +168,17 @@ Proven against a fake Vikunja (stdlib `http.server` stub): silent when nothing i
 task, state updates, own comment filtered, 401 → non-zero, unreachable → silent for 9 then non-zero on the 10th, 500 counted,
 reset on success, non-ASCII titles, excerpt cap. Run under the system `python3` and Hermes's bundled Python 3.14.
 
-## One check per agent, and the move from per-group jobs
+## One check per agent
 
-Until v3 each member had one job and script **per group**. v4 replaces them with one per agent. Update (the Outdated badge on a member of
-any of the agent's groups) plans, in this order: make `scripts/` if needed, **write the agent's script** (all its active groups), the token
-and passthrough names for this group if a token was typed, **create (or update) the agent's job** and its local failure alert, and **only then**
-for each older per-group job of the agent: **delete the job, then its script** (the script is never deleted under a job that runs it). Other
-groups of the agent are included when their board is set up on the machine (a token is there, or an older job still runs).
+Each agent has one job and one script for all its groups. Update (the Outdated badge on a member of any of the agent's groups) plans, in
+this order: make `scripts/` if needed, **write the agent's script** (all its active groups), the token and passthrough names for this
+group if a token was typed, then **create (or update) the agent's job** and its local failure alert. Other groups of the agent are
+included when their board is set up on the machine (a token is there).
 
-How this avoids a gap and a duplicate:
-- **No gap.** The agent's own job exists, with the script that covers every group, before any older job is deleted; the next run after
-  the older ones go carries on from exactly what they had seen.
-- **No duplicate.** While an older per-group script still exists for a group, the new script makes **no board call for it, prints nothing
-  for it**, and mirrors the older check's state file into its own (`seen`, `user`, marked `shadow`), so whatever the older job delivers is
-  already "seen". Once Mercury deletes the older script the group is checked normally from that mirror (and, if the new script never ran
-  before the older state file was left behind, from that state file), so a card is delivered once, by whichever check owned it at the time,
-  and a card the older check never delivered is delivered by the new one.
-- A fresh set-up with no older state reports the open cards on its first run, as before (v3 did the same).
-
-Status: a member whose older per-group job still exists reads **Outdated** until Update retires it. Removing a group's board watch rewrites
+Status: a member reads **Outdated** when its script is not what Mercury would write now or its job differs (interval, script, delivery).
+A fresh set-up reports the open cards on its first run. Removing a group's board watch rewrites
 the agent's script without that group (and slows the job to the remaining groups' interval) while other groups remain; only the last
-group's removal deletes the job and script. The Schedules page shows the agent's job as "Board check" ("Covers every group this agent is in"),
-and an older job as "Board check (older, one group)".
+group's removal deletes the job and script. The Schedules page shows the agent's job as "Board check" ("Covers every group this agent is in").
 
 ## Updating by itself
 
@@ -202,10 +189,10 @@ its Update button. Each member is tried once while it stays Outdated (an update 
 again re-arms it. Activity says "Board watch updated automatically for …". Like the rules files, this only happens while Mercury is
 open, and never in a self-check run (it touches no real machine).
 
-## Card claims (script v5)
+## Card claims
 
 An agent that makes a card in an ordinary chat and assigns it to its own board account got that card reported as `assigned` into its Bot
-Chat at the next check, and the Bot Chat started the same work in parallel. v5 fixes it at the dispatch point: **a card another chat of the
+Chat at the next check, and the Bot Chat started the same work in parallel. The check fixes it at the dispatch point: **a card another chat of the
 same agent is working on is never handed to the Bot Chat as new work**, whatever made the check notice it.
 
 - **Claims.** The Mercury plugin (0.5.1, `plugins/mercury/claims.py`, `docs/mercury-plugin.md` § Card claims) records in
@@ -225,16 +212,16 @@ same agent is working on is never handed to the Bot Chat as new work**, whatever
   no way to start a turn in another, ordinary chat without a patch, so the note reaches the working chat on its next turn, not at once.
   That's why the Bot Chat's notice still carries the comment (marked): nothing is lost if the working chat never takes another turn.
 - **Unchanged:** done cards and Backlog (never reported), expired claims, claims on another board, and a missing or broken claims file
-  (not JSON, not an object, an entry without a session or a readable zoned time): the v4 behaviour.
+  (not JSON, not an object, an entry without a session or a readable zoned time): the behaviour without claims.
 
 Proven against the fake Vikunja (`ClaimTests` in `plugins/mercury/tests/test_board_agent_script.py`, using the plugin's own
 `claim_key`/`notes_dir` so both sides agree): claimed new and changed cards silent but remembered, comment marked and routed with no card
 text, a Bot Chat claim reported as before, own comment silent, expired and far-future claims ignored, another board's claim ignored, broken
 files ignored, stale notes pruned, notes owner-only.
 
-## Columns (script v3)
+## Columns
 
-From v3 the script knows which kanban column each open card is in, so it can stay silent for cards a bot must not work on:
+The script knows which kanban column each open card is in, so it can stay silent for cards a bot must not work on:
 a card in a column titled **Backlog** (case-insensitive, trimmed) or in the view's **done** bucket (`done_bucket_id`), or a task with
 `done: true`, is skipped, not remembered in `seen` either (so a card pulled out of Backlog reads as newly `assigned`). Every
 reported item carries `column` (the trimmed column title) when known. The read happens once per run, only when the member
@@ -250,7 +237,7 @@ Routes, confirmed against the Vikunja source (`pkg/routes/routes.go`, `pkg/model
 | `GET /api/v1/projects/{id}/views/{view}/buckets` | Exists (`kanbanBucketHandler.ReadAllWeb`, `[{id,title,…}]`) but is not needed: the bucket titles come with the tasks above. |
 | task `bucket_id` | In `models.Task` it is `xorm:"-"` (not stored): it is filled only for a task read through a view with buckets, so the plain `GET /api/v1/tasks` list can't say the column. That is why the view's task list is used. |
 
-The script falls back to v2 behaviour (every open assigned task, no `column`) when it can't read the columns: no numeric
+The script falls back to every open assigned task, with no `column`, when it can't read the columns: no numeric
 project set (a per-task project lookup would be costly, so "all projects" is not column-aware), no kanban view (404 or only
 list/table views), a refused or failing views read (403/404/5xx/unreachable: never an alert, never a counted failure), or an
 answer that is not a bucket list. Proven against the fake Vikunja: Backlog (any case, padded) skipped, done bucket and done
@@ -270,12 +257,11 @@ members are skipped and named; one failure stops only that member (its result sa
 | Save the token | `PUT /api/env?profile= {key, value, profile}` | a token was pasted (else the machine must already have one, or the member is skipped: "Paste this member's bot token") |
 | Add passthrough names | `GET` then `PUT /api/config?profile= {config:{terminal:{env_passthrough:[…existing, …new]}}}` | any of the three names missing (re-read just before the write) |
 | Create the agent's job | `POST /api/cron/jobs?profile= {name:"Mercury board check", schedule:"every Nm", prompt:"", script:"mercury-agent-board-check.py", no_agent:true, deliver:"bot-chat", wrap_response:false}` (N = the shortest of the agent's groups) | no job of that name |
-| Retire an older job | `DELETE /api/cron/jobs/{id}`, then `DELETE /api/files` for its script | an older per-group job of the agent exists (always after the agent's job is in place) |
 | Failure alerts local | `PUT /api/cron/jobs/{id}?profile= {updates:{failure_deliver:"local"}}` | right after the create |
 | Update the job | `PUT /api/cron/jobs/{id}?profile= {updates:{schedule, script, no_agent, deliver, wrap_response, failure_deliver}}` | the job exists but any of those differ |
 
-A member already current with no token typed has nothing to do (no writes). **Remove** (per group) deletes the group's older job and
-script if they exist, every one of the group's three env names that is set (`DELETE /api/env`), and takes only those names out of
+A member already current with no token typed has nothing to do (no writes). **Remove** (per group) deletes
+every one of the group's three env names that is set (`DELETE /api/env`), and takes only those names out of
 `terminal.env_passthrough` (other entries kept); the agent's job (`DELETE /api/cron/jobs/{id}`) and script (`DELETE /api/files
 {path, recursive:false}`) go only when no other group of the agent is watched there, else the script is rewritten without this group
 and the job's interval follows the remaining groups. Pausing a
@@ -303,7 +289,7 @@ Core `src/Mercury.Core/Groups/Board/`: `BoardConfig.cs` (board, `BoardNames`, `B
 the self-check); `Groups/GroupFileEditor.Board.cs` (`task_board:` block), `GroupFile.cs` (parse). App: `GroupsService.Board.cs`
 (targets, clients, status cache, logging to the group's activity and `peer-links.log`), `GroupBoardSettings.razor`,
 `SelfCheckBoard.cs` (memory machines only; `Program.cs` hands a self-check run no real machine). Tests: `BoardConfigTests`,
-`BoardScriptTests`, `BoardWatchTests`, `BoardAgentCheckTests` (one job per agent, the move from older jobs), `BoardProbeTests`; the script
+`BoardScriptTests`, `BoardWatchTests`, `BoardAgentCheckTests` (one job per agent), `BoardProbeTests`; the script
 itself runs in `plugins/mercury/tests/test_board_agent_script.py` against a fake Vikunja.
 
 ## Not verified live (open questions)

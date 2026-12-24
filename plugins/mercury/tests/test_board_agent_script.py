@@ -21,8 +21,7 @@ STATE_NAME = "mercury-agent-board-check"
 def group(fake, gid="studio-1a2b3c", name="Studio", user="bot-scribe", project="7"):
     slug = gid.upper().replace("-", "_")
     return {"id": gid, "name": name, "kind": "vikunja", "url": fake.url, "project": project, "user": user,
-            "token_env": "MERCURY_BOARD_%s_TOKEN" % slug, "url_env": "MERCURY_BOARD_%s_URL" % slug, "user_env": "MERCURY_BOARD_%s_USER" % slug,
-            "legacy_job": "mercury-board-" + gid, "legacy_script": "mercury-board-%s.py" % gid}
+            "token_env": "MERCURY_BOARD_%s_TOKEN" % slug, "url_env": "MERCURY_BOARD_%s_URL" % slug, "user_env": "MERCURY_BOARD_%s_USER" % slug}
 
 
 class Home:
@@ -59,16 +58,6 @@ class Home:
     def state(self):
         with open(os.path.join(self.scripts, ".state", STATE_NAME + ".json"), encoding="utf-8") as f:
             return json.load(f)
-
-    def legacy_script(self, gid="studio-1a2b3c"):
-        with open(os.path.join(self.scripts, "mercury-board-%s.py" % gid), "w", encoding="utf-8") as f:
-            f.write("# old\n")
-
-    def legacy_state(self, gid="studio-1a2b3c", seen=None, user="bot-scribe"):
-        folder = os.path.join(self.scripts, ".state")
-        os.makedirs(folder, exist_ok=True)
-        with open(os.path.join(folder, "mercury-board-%s.json" % gid), "w", encoding="utf-8") as f:
-            json.dump({"seen": seen or {}, "failures": 0, "user": user}, f)
 
     def env_file(self, text):
         with open(os.path.join(self.home, ".env"), "w", encoding="utf-8") as f:
@@ -320,9 +309,7 @@ class TwoGroupsTests(unittest.TestCase):
         self.assertEqual(list(self.home.state()["groups"]), ["studio-1a2b3c"])
 
 
-class MigrationTests(unittest.TestCase):
-    """The older per-group job stays until Mercury removes it; the two must never both deliver, and nothing may fall in the gap."""
-
+class FirstRunTests(unittest.TestCase):
     def setUp(self):
         self.fake = FakeVikunja()
         self.home = Home([group(self.fake)])
@@ -331,102 +318,11 @@ class MigrationTests(unittest.TestCase):
         self.home.close()
         self.fake.close()
 
-    def test_given_the_older_check_still_set_up_when_it_runs_then_it_says_nothing_and_does_not_ask_the_board(self):
-        # Given
-        self.home.legacy_script()
-        self.home.legacy_state(seen={"2": "2026-01-01T11:00:00Z"})
-        # When
-        run = self.home.run()
-        # Then
-        self.assertEqual((run.returncode, run.stdout, run.stderr), (0, "", ""))
-        self.assertEqual(self.fake.requests, [])
-
-    def test_given_the_older_check_still_set_up_when_it_runs_then_it_mirrors_what_that_check_has_seen(self):
-        # Given
-        self.home.legacy_script()
-        self.home.legacy_state(seen={"2": "stamp-a"}, user="bot-legacy")
-        # When
-        self.home.run()
-        # Then
-        mine = self.home.state()["groups"]["studio-1a2b3c"]
-        self.assertEqual((mine["seen"], mine["user"], mine["shadow"]), ({"2": "stamp-a"}, "bot-legacy", True))
-
-    def test_given_the_older_check_keeps_delivering_when_it_runs_again_then_the_mirror_follows_it(self):
-        # Given
-        self.home.legacy_script()
-        self.home.legacy_state(seen={"2": "stamp-a"})
-        self.home.run()
-        # When: the older check reports another card and records it
-        self.home.legacy_state(seen={"2": "stamp-a", "5": "stamp-b"})
-        self.home.run()
-        # Then
-        self.assertEqual(self.home.state()["groups"]["studio-1a2b3c"]["seen"], {"2": "stamp-a", "5": "stamp-b"})
-
-    def test_given_the_older_check_removed_when_it_runs_then_it_carries_on_from_the_mirror_reporting_only_what_is_new(self):
-        # Given: the older check had seen card 2 (as the board has it now) and nothing else
-        self.home.legacy_script()
-        self.home.legacy_state(seen={"2": "2026-01-01T11:00:00Z"})
-        self.home.run()
-        os.remove(os.path.join(self.home.scripts, "mercury-board-studio-1a2b3c.py"))
-        self.fake.add_cards(1)
-        # When
-        run = self.home.run()
-        # Then: card 2 is not sent again; the card added since is
-        self.assertEqual([i["id"] for i in notice(run)["boards"][0]["items"]], [10])
-        self.assertNotIn("shadow", self.home.state()["groups"]["studio-1a2b3c"])
-
-    def test_given_the_older_check_removed_before_this_one_ever_ran_when_it_runs_then_it_imports_the_older_state_and_does_not_repeat_cards(self):
-        # Given: the older script and job were deleted in one go, its state file stays
-        self.home.legacy_state(seen={"2": "2026-01-01T11:00:00Z"})
-        # When
-        run = self.home.run()
-        # Then
-        self.assertEqual(run.stdout, "")
-        self.assertEqual(self.home.state()["groups"]["studio-1a2b3c"]["seen"], {"2": "2026-01-01T11:00:00Z"})
-
-    def test_given_a_card_the_older_check_never_delivered_when_it_is_removed_then_this_check_delivers_it(self):
-        # Given: the older check had seen nothing of card 2
-        self.home.legacy_script()
-        self.home.legacy_state(seen={})
-        self.home.run()
-        os.remove(os.path.join(self.home.scripts, "mercury-board-studio-1a2b3c.py"))
-        # When
-        run = self.home.run()
-        # Then: no gap: the card is sent once, by this check
-        self.assertEqual([i["id"] for i in notice(run)["boards"][0]["items"]], [2])
-        self.assertEqual(self.home.run().stdout, "")
-
-    def test_given_no_older_check_and_no_state_when_it_runs_first_then_it_reports_the_open_cards(self):
+    def test_given_no_state_when_it_runs_first_then_it_reports_the_open_cards(self):
         # Given / When
         run = self.home.run()
         # Then
         self.assertEqual([i["id"] for i in notice(run)["boards"][0]["items"]], [2])
-
-    def test_given_a_broken_older_state_file_when_it_runs_then_it_is_treated_as_empty(self):
-        # Given
-        os.makedirs(os.path.join(self.home.scripts, ".state"))
-        with open(os.path.join(self.home.scripts, ".state", "mercury-board-studio-1a2b3c.json"), "w", encoding="utf-8") as f:
-            f.write("{nope")
-        # When
-        run = self.home.run()
-        # Then
-        self.assertEqual(run.returncode, 0, run.stderr)
-
-    def test_given_two_groups_with_only_one_still_on_the_older_check_when_it_runs_then_only_the_other_is_reported(self):
-        # Given
-        other = FakeVikunja()
-        try:
-            home = Home([group(self.fake), group(other, gid="garden-9f8e7d", name="Garden", project="7")])
-            home.legacy_script()
-            home.legacy_state(seen={"2": "2026-01-01T11:00:00Z"})
-            # When
-            run = home.run()
-            # Then
-            self.assertEqual([b["group"] for b in notice(run)["boards"]], ["Garden"])
-            self.assertEqual(self.fake.requests, [])
-            home.close()
-        finally:
-            other.close()
 
 
 def claims_module():

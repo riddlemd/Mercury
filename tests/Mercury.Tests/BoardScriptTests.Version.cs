@@ -11,28 +11,17 @@ public class BoardScriptVersionTests
         .Replace($"SCRIPT_VERSION = {BoardScript.Version}", $"SCRIPT_VERSION = {version}", StringComparison.Ordinal);
 
     [Fact]
-    public void Given_the_card_claims_script_When_rendered_Then_its_version_is_5_so_older_scripts_read_outdated()
+    public void Given_a_script_with_an_older_version_marker_When_compared_with_the_current_one_Then_it_reads_outdated()
     {
-        // Given a script written by the first version
-        var old = AsVersion(1);
+        // Given
+        var older = AsVersion(BoardScript.Version - 1);
+
+        // When
+        var current = BoardScript.IsCurrent(older, Values);
 
         // Then
-        Assert.Equal(5, BoardScript.Version);
-        Assert.Equal(1, BoardScript.VersionOf(old));
-        Assert.False(BoardScript.IsCurrent(old, Values));
-    }
-
-    [Theory]
-    [InlineData(3)]
-    [InlineData(4)]
-    public void Given_a_v3_or_v4_script_on_a_machine_When_compared_with_the_current_one_Then_it_reads_outdated(int version)
-    {
-        // Given: the per-group script (v3) and the one-per-agent script before card claims (v4)
-        var older = AsVersion(version);
-
-        // Then
-        Assert.Equal(version, BoardScript.VersionOf(older));
-        Assert.False(BoardScript.IsCurrent(older, Values));
+        Assert.Equal(BoardScript.Version - 1, BoardScript.VersionOf(older));
+        Assert.False(current);
         Assert.True(BoardScript.IsCurrent(BoardScript.Render(Values), Values));
     }
 
@@ -43,16 +32,6 @@ public class BoardScriptVersionTests
         Assert.Contains("bot-ada", text, StringComparison.Ordinal);
         Assert.Contains("def resolve_user(", text, StringComparison.Ordinal);
         Assert.Contains("/api/v1/user", text, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void Given_a_v2_script_on_a_machine_When_compared_with_the_current_one_Then_it_reads_outdated()
-    {
-        var v2 = AsVersion(2);
-
-        Assert.Equal(2, BoardScript.VersionOf(v2));
-        Assert.False(BoardScript.IsCurrent(v2, Values));
-        Assert.True(BoardScript.IsCurrent(BoardScript.Render(Values), Values));
     }
 
     [Fact]

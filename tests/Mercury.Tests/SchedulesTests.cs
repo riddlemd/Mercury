@@ -464,17 +464,17 @@ public class BoardCheckRowTests
     }
 
     [Theory]
-    [InlineData("mercury-board-studio-1a2b3c", "Board check (older, one group)")]
+    [InlineData("mercury-board-studio-1a2b3c", "mercury-board-studio-1a2b3c")]
     [InlineData("Morning summary", "Morning summary")]
     [InlineData("mercury-board", "mercury-board")]
     [InlineData("mercury-board-", "mercury-board-")]
-    public void Given_other_jobs_When_named_Then_an_older_per_group_check_is_labelled_and_every_other_name_is_kept(string name, string shown)
+    public void Given_other_jobs_When_named_Then_every_name_but_the_agents_board_check_is_kept(string name, string shown)
     {
         Assert.Equal(shown, ScheduleWording.DisplayName(Job(name)));
     }
 
     [Fact]
-    public void Given_a_prompt_job_that_merely_starts_like_an_older_check_When_named_Then_it_keeps_its_own_name()
+    public void Given_a_prompt_job_that_merely_starts_like_a_board_job_When_named_Then_it_keeps_its_own_name()
     {
         var job = Job("mercury-board-notes") with { NoAgent = false };
         Assert.Equal("mercury-board-notes", ScheduleWording.DisplayName(job));
