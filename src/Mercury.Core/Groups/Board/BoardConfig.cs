@@ -105,11 +105,6 @@ public static class BoardNames
 
     public const string AgentStateName = "mercury-agent-board-check";
 
-    /// <summary>The job an older Mercury made per group and member; the agent's job retires it.</summary>
-    public static string LegacyJobName(string groupId) => $"mercury-board-{Slug(groupId)}";
-
-    public static string LegacyScriptFile(string groupId) => LegacyJobName(groupId) + ".py";
-
     private static string EnvPrefix(string groupId) => "MERCURY_BOARD_" + Slug(groupId).Replace('-', '_').ToUpperInvariant();
 
     /// <summary>The board token's env name (the only secret).</summary>

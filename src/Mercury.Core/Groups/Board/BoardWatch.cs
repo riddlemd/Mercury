@@ -150,9 +150,8 @@ public static class BoardWatch
     private static string Why(Exception e) => e is GatewayRpcException rpc ? rpc.Reason : e.Message;
 
     /// <summary>What an agent's machine holds for board checks: the boards its script covers (this group's, and every other of its groups
-    /// that is watched there: a token is set, or an older job still runs), the env names set, the older per-group jobs, and the agent's own
-    /// script and job.</summary>
-    private sealed record AgentView(IReadOnlyList<BoardScriptValues> Boards, IReadOnlySet<string> EnvSet, IReadOnlyList<(string GroupId, JsonObject Job)> Legacy,
+    /// that is watched there: a token is set), the env names set, and the agent's own script and job.</summary>
+    private sealed record AgentView(IReadOnlyList<BoardScriptValues> Boards, IReadOnlySet<string> EnvSet,
         string? Script, JsonObject? Job, string Home, string ScriptPath);
 
     private static async Task<AgentView> ReadAgentAsync(BoardWatchClient client, BoardGroup group, BoardTarget t, bool includeThis, CancellationToken ct)
@@ -160,26 +159,11 @@ public static class BoardWatch
         var home = await client.HomeAsync(t.Profile, ct).ConfigureAwait(false);
         var others = t.Boards.Where(b => b.GroupId != group.Id).ToList();
         var set = await client.EnvSetAsync(t.Profile, [.. BoardNames.EnvNames(group.Id), .. others.Select(b => BoardNames.TokenEnv(b.GroupId))], ct).ConfigureAwait(false);
-        var legacy = new List<(string, JsonObject)>();
-        foreach (var id in others.Select(b => b.GroupId).Prepend(group.Id))
-            if (await client.FindJobAsync(t.Profile, BoardNames.LegacyJobName(id), ct).ConfigureAwait(false) is { } old) legacy.Add((id, old));
-        var active = others.Where(b => set.Contains(BoardNames.TokenEnv(b.GroupId)) || legacy.Any(l => l.Item1 == b.GroupId));
+        var active = others.Where(b => set.Contains(BoardNames.TokenEnv(b.GroupId)));
         var boards = (includeThis ? active.Append(BoardScript.ValuesFor(group, t)) : active).OrderBy(b => b.GroupId, StringComparer.Ordinal).ToList();
         var path = await client.ScriptPathAsync(t.Profile, ct).ConfigureAwait(false);
-        return new AgentView(boards, set, legacy, await client.ReadTextAsync(t.Profile, path, ct).ConfigureAwait(false),
+        return new AgentView(boards, set, await client.ReadTextAsync(t.Profile, path, ct).ConfigureAwait(false),
             await client.FindJobAsync(t.Profile, BoardNames.AgentJobName, ct).ConfigureAwait(false), home, path);
-    }
-
-    // The writes that take an older per-group job and its script away: the job first, so the script is never deleted under a job that runs it.
-    private static async Task RetireLegacyAsync(BoardWatchClient client, BoardTarget t, IEnumerable<(string GroupId, JsonObject Job)> legacy, List<BoardStep> steps, CancellationToken ct)
-    {
-        foreach (var (id, job) in legacy)
-        {
-            steps.Add(new(BoardStepKind.DeleteJob, $"retire the older check {BoardNames.LegacyJobName(id)} (the agent's one board check covers it)", JobId: job["id"]?.ToString()));
-            var path = await client.LegacyScriptPathAsync(t.Profile, id, ct).ConfigureAwait(false);
-            if (await client.ReadTextAsync(t.Profile, path, ct).ConfigureAwait(false) is not null)
-                steps.Add(new(BoardStepKind.DeleteScript, $"delete the older check script {path}", path));
-        }
     }
 
     /// <summary>The writes a set-up would make on each member's machine (reads only). <paramref name="tokens"/> are the bot tokens the
@@ -251,8 +235,6 @@ public static class BoardWatch
                 }
                 else if (!JobCurrent(view.Job, view.Boards))
                     steps.Add(new(BoardStepKind.UpdateJob, $"update the scheduled job {BoardNames.AgentJobName} (every {every}m)", JobId: view.Job["id"]?.ToString()));
-                // Last: the older jobs go only once the agent's own is in place, so there is never a moment with no check for the agent.
-                await RetireLegacyAsync(client, t, view.Legacy, steps, ct).ConfigureAwait(false);
                 members.Add(new(t, steps, null, home, account, warnings) { Boards = view.Boards });
             }
             catch (Exception e) when (e is not OperationCanceledException)
@@ -317,7 +299,6 @@ public static class BoardWatch
                     if (view.Job is not null && !JobCurrent(view.Job, view.Boards))
                         steps.Add(new(BoardStepKind.UpdateJob, $"update the scheduled job {BoardNames.AgentJobName} (every {BoardScript.EveryMinutes(view.Boards)}m)", JobId: view.Job["id"]?.ToString()));
                 }
-                await RetireLegacyAsync(client!, t, view.Legacy.Where(l => l.GroupId == group.Id), steps, ct).ConfigureAwait(false);
                 var set = view.EnvSet;
                 if (names.Any(set.Contains))
                     steps.Add(new(BoardStepKind.RemoveToken, $"remove {string.Join(", ", names.Where(set.Contains))} from the agent's .env", Names: [.. names.Where(set.Contains)]));
@@ -430,13 +411,12 @@ public static class BoardWatch
                 var script = view.Script;
                 var tokenSet = view.EnvSet.Contains(BoardNames.TokenEnv(group.Id));
                 var version = BoardScript.VersionOf(script);
-                if (job is null && script is null && view.Legacy.Count == 0) { statuses.Add(new(t, BoardWatchState.NotSetUp, TokenSet: tokenSet)); continue; }
+                if (job is null && script is null) { statuses.Add(new(t, BoardWatchState.NotSetUp, TokenSet: tokenSet)); continue; }
                 var every = (int?)JsonNumber.Long(job?["schedule"]?["minutes"]);
                 var lastRun = DateTimeOffset.TryParse(job?["last_run_at"]?.ToString(), System.Globalization.CultureInfo.InvariantCulture,
                     System.Globalization.DateTimeStyles.AssumeUniversal, out var at) ? at : (DateTimeOffset?)null;
                 var streak = (int)(JsonNumber.Long(job?["failure_streak"]) ?? 0);
-                // An older per-group job that still exists is outdated by definition: the agent's one job replaces it.
-                var state = job is null || !JobCurrent(job, view.Boards) || !BoardScript.IsCurrent(script, view.Boards) || view.Legacy.Count > 0 ? BoardWatchState.Outdated
+                var state = job is null || !JobCurrent(job, view.Boards) || !BoardScript.IsCurrent(script, view.Boards) ? BoardWatchState.Outdated
                     : job["state"]?.ToString() == "paused" || job["enabled"] is JsonValue e && e.GetValueKind() == System.Text.Json.JsonValueKind.False ? BoardWatchState.Paused
                     : streak > 0 || job["last_status"]?.ToString() == "error" ? BoardWatchState.Failing
                     : BoardWatchState.Watching;

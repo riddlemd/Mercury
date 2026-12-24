@@ -188,7 +188,7 @@ never a traceback.
 A real run: an agent made a card in an ordinary chat, assigned it to its own board account and worked on it there; 11 minutes later its
 board check reported the card as `assigned` into its Bot Chat, which started the same work in parallel. The rule since: **no chat is ever
 handed a card that another chat of the same agent is working on**, whatever made the board check report it. The plugin records the
-claims (`plugins/mercury/claims.py`); the board check honours them (`docs/board-watch-protocol.md` § Card claims, script v5).
+claims (`plugins/mercury/claims.py`); the board check honours them (`docs/board-watch-protocol.md` § Card claims).
 
 - **What claims a card.** A `post_tool_call` hook (Hermes passes `tool_name`, `args`, `result`, `session_id`, …: `tools/calls.py`,
   `agent/tool_executor.py`) runs in every session of the profile and notices a tool call that touches a card of one of the profile's
@@ -298,7 +298,7 @@ chat (the same `terminal_tool(background, notify_on_complete)` wake `reply_keepe
   `platform.node()` against the name a person gave a machine in the group file.
 - The note reaches only chats that run the 0.5.0 plugin; an older gateway module keeps serving rules without it until its gateway restarts.
 - Card claims (plugin 0.5.1) start only once the gateway runs 0.5.1 (a plugin update needs a gateway restart, or `plugins disable` then
-  `enable` for one profile); until then the v5 board check finds no claims file and behaves as v4 (plus the footer line about other chats). Covered by unit tests and the board
+  `enable` for one profile); until then the board check finds no claims file and behaves as without claims (plus the footer line about other chats). Covered by unit tests and the board
   check's runs against a fake Vikunja; not run in a live gateway.
 
 - Agent ids (plugin 0.5.2): matching "me" and serving rules by the permanent id are unit-tested on temp homes; not run against a live

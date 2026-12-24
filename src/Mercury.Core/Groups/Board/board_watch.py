@@ -1,4 +1,4 @@
-# mercury-board-watch v5
+# mercury-board-watch v6
 # Written by Mercury for one agent; Mercury rewrites it on "Set up board watch" / "Update" in any of the agent's groups, so edits
 # made here are lost. Run by ONE Hermes scheduled job per agent (script only, no agent) that covers every collaboration group the
 # agent is in: it prints NOTHING when no board has new work for this agent, so a quiet check costs no model tokens. When there is
@@ -19,14 +19,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-SCRIPT_VERSION = 5
+SCRIPT_VERSION = 6
 
 # ---- set by Mercury ----
 JOB_NAME = "__MERCURY_JOB_NAME__"
 STATE_NAME = "__MERCURY_STATE_NAME__"
 # One entry per group: id, name, kind, url, project, user (fallback only: the board's own answer for the token wins), token_env,
-# url_env, user_env, and the old per-group job's script file and name (read only while that older check still runs, then once to
-# carry on from where it stopped).
+# url_env, user_env.
 GROUPS = json.loads("__MERCURY_GROUPS__")
 # ------------------------
 
@@ -100,13 +99,6 @@ def save_state(state):
     with open(temp, "w", encoding="utf-8") as f:
         json.dump(state, f, ensure_ascii=False, indent=1, sort_keys=True)
     os.replace(temp, path)
-
-
-def legacy_state(group):
-    """What the older per-group check had seen: the cards it reported and the account it learned."""
-    data = read_json(os.path.join(scripts_dir(), ".state", group["legacy_job"] + ".json"))
-    seen = data.get("seen")
-    return {"seen": seen if isinstance(seen, dict) else {}, "user": str(data.get("user") or "")}
 
 
 def profile_home():
@@ -464,15 +456,8 @@ def main():
     notices, problems = [], []
     for group in GROUPS:
         mine = known.get(group["id"])
-        if os.path.exists(os.path.join(scripts_dir(), group["legacy_script"])):
-            # The older per-group check is still set up for this agent and still delivers: keep what it has seen, report nothing, so
-            # the two never send the same card; once Mercury removes it this check carries on from exactly there.
-            old = legacy_state(group)
-            known[group["id"]] = {"seen": old["seen"], "failures": 0, "user": old["user"], "shadow": True}
-            continue
-        if mine is None or mine.get("shadow"):
-            old = legacy_state(group) if mine is None else {"seen": mine.get("seen") or {}, "user": mine.get("user") or ""}
-            mine = {"seen": old["seen"], "failures": 0, "user": old["user"]}
+        if mine is None:
+            mine = {"seen": {}, "failures": 0, "user": ""}
         known[group["id"]] = mine
         notice, problem = check_group(group, mine, claims)
         if notice:

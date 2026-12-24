@@ -18,9 +18,8 @@ public sealed record BoardScriptValues(string GroupId, string GroupName, BoardKi
 /// </summary>
 public static partial class BoardScript
 {
-    /// <summary>The template's version (its <c>SCRIPT_VERSION</c> and first-line marker). 4: one script per agent, all its groups.
-    /// 5: honours the Mercury plugin's card claims (a card another chat of the agent works on is not handed to the Bot Chat).</summary>
-    public const int Version = 5;
+    /// <summary>The template's version (its <c>SCRIPT_VERSION</c> and first-line marker).</summary>
+    public const int Version = 6;
 
     private static readonly Lazy<string> Template = new(() =>
     {
@@ -50,8 +49,6 @@ public static partial class BoardScript
             ["token_env"] = BoardNames.TokenEnv(v.GroupId),
             ["url_env"] = BoardNames.UrlEnv(v.GroupId),
             ["user_env"] = BoardNames.UserEnv(v.GroupId),
-            ["legacy_job"] = BoardNames.LegacyJobName(v.GroupId),
-            ["legacy_script"] = BoardNames.LegacyScriptFile(v.GroupId),
         })]);
         var values = new Dictionary<string, string>
         {
