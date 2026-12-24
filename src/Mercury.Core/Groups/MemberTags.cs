@@ -242,8 +242,16 @@ public sealed class TagEditorState(IEnumerable<string> tags)
         return AddText(typed);
     }
 
-    /// <summary>A clicked completion or suggestion (or any text). True when the tags changed.</summary>
+    /// <summary>Any text added as tags. True when the tags changed.</summary>
     public bool Add(string text) => AddText(text);
+
+    /// <summary>A clicked completion or suggestion: added, and whatever was typed is cleared (it was a search for this tag).
+    /// True when the tags changed.</summary>
+    public bool Pick(string tag)
+    {
+        Text = "";
+        return AddText(tag);
+    }
 
     public bool Remove(string tag)
     {

@@ -1,0 +1,38 @@
+@using Mercury.Core.Groups
+@inject GroupsService Groups
+
+@* A group member's tags, edited in place and saved on each change: the tag box (TagEditor), the tags the member's machine
+   suggests (read once per machine and shared by every box), and the save's error under it. Used by the Members tab and
+   Group settings › Members. *@
+<div class="member-tag-box" data-member-tag-box="@View.Member.Profile">
+  <TagEditor @key="@($"{View.Member.Profile}@{View.Member.Machine}#{_nonce}")" Name="@View.Member.Profile" Tags="View.Member.Tags" Suggested="Suggested()" TagsChanged="SaveAsync" />
+  @if (_problem is { } why) { <span class="gs-msg bad" role="alert" data-gs-msg="tags">@why</span> }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string GroupKey { get; set; } = "";
+    [Parameter, EditorRequired] public MemberView View { get; set; } = default!;
+
+    // Per machine for the whole app: a machine's suggestions come from its system stats, which don't change while Mercury runs.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Task<IReadOnlyList<string>>> SuggestedByHost = new();
+
+    private string? _problem;
+    private int _nonce;
+
+    private IReadOnlyList<string> Suggested()
+    {
+        if (View.HostId is not { } host) return [];
+        var read = SuggestedByHost.GetOrAdd(host, h => Groups.SuggestTagsAsync(h));
+        if (read.IsCompletedSuccessfully) return read.Result;
+        if (!read.IsCompleted) _ = read.ContinueWith(_ => InvokeAsync(StateHasChanged), TaskScheduler.Default);
+        else SuggestedByHost.TryRemove(new(host, read));
+        return [];
+    }
+
+    // A failed write resets the box to the file's tags (a new key), so it never shows tags that weren't saved.
+    private async Task SaveAsync(IReadOnlyList<string> tags)
+    {
+        _problem = await Groups.SetMemberTagsAsync(GroupKey, View, tags);
+        if (_problem is not null) _nonce++;
+    }
+}

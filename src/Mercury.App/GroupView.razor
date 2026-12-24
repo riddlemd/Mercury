@@ -64,8 +64,7 @@ else
             @if (_tagsFor == MemberKey(view))
             {
               <div class="member-row-extra member-row-tags" data-member-tags="@view.Member.Profile">
-                <TagEditor @key="@($"{MemberKey(view)}#{_tagNonce}")" Name="@view.Member.Profile" Tags="view.Member.Tags" Suggested="SuggestedFor(view)" TagsChanged="t => SaveTags(view, t)" />
-                @if (_tagProblem is { } tagWhy) { <span class="gs-msg bad" role="alert" data-gs-msg="tags">@tagWhy</span> }
+                <MemberTagBox GroupKey="@state.Key" View="view" />
               </div>
             }
             @if (view.State == MemberState.AgentMissing && view.HostId is not null) { <div class="member-row-extra"><MemberRelink State="state" View="view" /></div> }
@@ -297,39 +296,15 @@ else
         if (s.Plan.Steps.Count > 0 && !s.Confirming) Connections.AskConfirm(key);
     }
 
-    // The Members tab's tag box: one member's at a time, saved on each change (the same write as Group settings › Members).
-    private string? _tagsFor, _tagProblem;
-    private int _tagNonce;
-    private readonly Dictionary<string, IReadOnlyList<string>> _suggestedByHost = [];
-    private readonly HashSet<string> _suggesting = [];
+    // The Members tab's tag box: one member's at a time.
+    private string? _tagsFor;
 
     private static string MemberKey(MemberView view) => $"{view.Member.Profile}@{view.Member.Machine}";
 
     private void ToggleTags(MemberView view)
     {
         var key = MemberKey(view);
-        (_tagsFor, _tagProblem) = (_tagsFor == key ? null : key, null);
-    }
-
-    private async Task SaveTags(MemberView view, IReadOnlyList<string> tags)
-    {
-        if (State is not { } state) return;
-        _tagProblem = await Groups.SetMemberTagsAsync(state.Key, view, tags);
-        if (_tagProblem is not null) _tagNonce++;
-    }
-
-    // Tags the member's machine suggests, read once per machine (a GET of its system stats).
-    private IReadOnlyList<string> SuggestedFor(MemberView view)
-    {
-        if (view.HostId is not { } host) return [];
-        if (_suggestedByHost.TryGetValue(host, out var known)) return known;
-        if (_suggesting.Add(host))
-            _ = Task.Run(async () =>
-            {
-                _suggestedByHost[host] = await Groups.SuggestTagsAsync(host);
-                await InvokeAsync(StateHasChanged);
-            });
-        return [];
+        _tagsFor = _tagsFor == key ? null : key;
     }
 
     // A card's link: that member's Bot Chat comes forward, scrolled to the message when it is among those loaded.

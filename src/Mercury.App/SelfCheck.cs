@@ -1083,7 +1083,7 @@ internal static class SelfCheck
                       return chips + '|' + open + '|' + (row.querySelector('[data-member-tags]') ? 'still' : 'closed');
                     })()
                     """, v => v.Length > 0, 100).ConfigureAwait(false);
-                Check(tagEdit == "macos|true|closed", $"a member row's pencil opens its tag box with its tags, and closes it again ('{tagEdit}')");
+                Check(tagEdit == "macos|true|closed", $"a member row's pencil opens its tag box (the shared member tag box) with its tags, and closes it again ('{tagEdit}')");
                 var tabCount = tabs.Tabs.Count(t => t.Group == "studio");
                 await page.ExecuteJavaScriptAsync("document.querySelector('.group-row[data-group=studio]').click()").ConfigureAwait(false);
                 Check(tabCount == 1 && tabs.Tabs.Count(t => t.Group == "studio") == 1, "opening the group twice keeps one tab");
@@ -1168,7 +1168,9 @@ internal static class SelfCheck
                 Check(menu == "cuda", $"typing 'cu' offers the matching known tag ('{menu}')");
                 await page.ExecuteJavaScriptAsync("document.querySelector('[data-group-add] [data-tag-option=cuda]').click()").ConfigureAwait(false);
                 var withCuda = await Js(Chips, v => v.Contains("cuda", StringComparison.Ordinal), 50).ConfigureAwait(false);
-                Check(withCuda.Split(',').Contains("gpu") && withCuda.Split(',').Contains("cuda"), $"picking cuda adds it with gpu ('{withCuda}')");
+                var typedAfter = await Js("document.querySelector('[data-group-add] .tag-input')?.value ?? '?'", v => v.Length == 0, 50).ConfigureAwait(false);
+                Check(withCuda.Split(',').Contains("gpu") && withCuda.Split(',').Contains("cuda") && typedAfter.Length == 0,
+                    $"picking cuda adds it with gpu and clears what was typed ('{withCuda}', typed '{typedAfter}')");
                 await page.ExecuteJavaScriptAsync("""
                     (() => {
                       const i = document.querySelector('[data-group-add] .tag-input');
