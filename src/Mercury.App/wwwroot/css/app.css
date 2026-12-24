@@ -2025,3 +2025,8 @@ span.group-repo { color: var(--muted-foreground); }
 .bt-card-head { display: flex; align-items: baseline; gap: 6px; }
 .bt-card-head .bt-card-title { flex: 1; min-width: 0; }
 .bt-card-id { flex: none; font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--muted-foreground); }
+
+/* ── Member re-link (agent not found) ───────────────────────────────────── */
+.member-relink { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px; }
+.member-relink select { max-width: 100%; font-size: 12px; }
+.member-relink .agents-error { flex-basis: 100%; margin: 0; }

@@ -1,0 +1,62 @@
+@using Mercury.Core.Groups
+@inject GroupsService Groups
+
+@* A member whose agent wasn't found on its machine (its profile gone and its permanent id nowhere, or another agent under its name):
+   Re-link lets the person pick the agent on that machine it is now. The pick reads (or makes) that agent's id and the member follows it
+   in one write of the group file. *@
+<span class="member-relink" data-relink="@View.Member.Profile">
+  @if (_choices is null)
+  {
+    <button class="link" type="button" data-action="relink" disabled="@_loading" title="Pick the agent on @(View.HostLabel) this member is now" @onclick="OpenAsync">Re-link</button>
+  }
+  else if (_choices.Count == 0)
+  {
+    <span class="muted" data-relink-none>No agent on @View.HostLabel to re-link to.</span>
+    <button class="link" type="button" data-action="relink-cancel" @onclick="Close">Cancel</button>
+  }
+  else
+  {
+    <select data-field="relink-agent" aria-label="Agent on @View.HostLabel" value="@_pick" @onchange="e => _pick = e.Value?.ToString() ?? string.Empty">
+      @foreach (var profile in _choices) { <option value="@profile" selected="@(profile == _pick)">@GroupMembership.Reach(View.Member.Machine, profile)</option> }
+    </select>
+    <button class="btn" type="button" data-action="relink-confirm" disabled="@(_saving || _pick.Length == 0)" @onclick="SaveAsync">Re-link</button>
+    <button class="link" type="button" data-action="relink-cancel" disabled="@_saving" @onclick="Close">Cancel</button>
+  }
+  @if (_error is { } error) { <span class="agents-error" role="alert" data-relink-error>@error</span> }
+</span>
+
+@code {
+    [Parameter, EditorRequired] public GroupState State { get; set; } = default!;
+    [Parameter, EditorRequired] public MemberView View { get; set; } = default!;
+
+    private IReadOnlyList<string>? _choices;
+    private string _pick = "";
+    private bool _loading, _saving;
+    private string? _error;
+
+    private async Task OpenAsync()
+    {
+        _loading = true;
+        _error = null;
+        try
+        {
+            _choices = await Groups.RelinkChoicesAsync(State, View);
+            if (_choices is null) _error = $"Couldn't read the agents on {View.HostLabel}.";
+            _pick = _choices?.FirstOrDefault() ?? "";
+        }
+        finally { _loading = false; }
+    }
+
+    private void Close() => (_choices, _error) = (null, null);
+
+    private async Task SaveAsync()
+    {
+        _saving = true;
+        try
+        {
+            _error = await Groups.RelinkAsync(State.Key, View, _pick);
+            if (_error is null) _choices = null;
+        }
+        finally { _saving = false; }
+    }
+}

@@ -57,6 +57,7 @@ else
               <span class="group-member-name">@view.Member.Label</span>
               <TagPills Tags="view.Member.Tags" />
               <span class="group-member-state @view.Dot">@view.StateText</span>
+              @if (view.State == MemberState.AgentMissing && view.HostId is not null) { <MemberRelink State="state" View="view" /> }
               @if (view.HostId is not null && !Connections.MemberLinked(state.Key, view))
               {
                 <button class="link group-member-unlinked" type="button" data-action="chip-show-connections" data-chip-not-linked

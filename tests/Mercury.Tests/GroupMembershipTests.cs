@@ -377,6 +377,38 @@ public class MemberAdditionTests
     }
 
     [Fact]
+    public async Task Given_the_agents_id_When_an_existing_agent_is_added_Then_the_member_is_written_with_its_agent_id()
+    {
+        // Given
+        var (client, _) = Make();
+        var addition = new MemberAddition(Existing(), client, () => Task.CompletedTask, _text, agentId: _ => Task.FromResult<string?>("0f8e4b2a-1111-4222-8333-944455556666"));
+
+        // When
+        await addition.RunAsync();
+
+        // Then
+        Assert.Equal(CreationState.Done, addition.State);
+        Assert.Equal("0f8e4b2a-1111-4222-8333-944455556666", Members()[1].AgentId);
+        Assert.Contains("    reach: desk/helper\n    agent_id: 0f8e4b2a-1111-4222-8333-944455556666\n", _text.Text);
+    }
+
+    [Fact]
+    public async Task Given_the_agents_machine_cant_give_an_id_When_added_Then_the_member_is_still_written_without_one()
+    {
+        // Given
+        var (client, _) = Make();
+        var addition = new MemberAddition(Existing(), client, () => Task.CompletedTask, _text, agentId: _ => throw new Mercury.Core.Groups.Store.MachineFilesException("refused"));
+
+        // When
+        await addition.RunAsync();
+
+        // Then
+        Assert.Equal(CreationState.Done, addition.State);
+        Assert.Null(Members()[1].AgentId);
+        Assert.DoesNotContain("agent_id", _text.Text);
+    }
+
+    [Fact]
     public async Task Given_a_rules_writer_When_run_Then_the_rules_file_is_written_after_the_member_is_in_the_group_file()
     {
         // Given

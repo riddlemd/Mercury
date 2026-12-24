@@ -105,7 +105,10 @@ public sealed record AddMemberRequest(
 /// rules file. The file is checked first so nothing is created for a member the file would refuse, and written before the rules
 /// file so the rules are rendered from the group that has it. Runs on without any dialog; the person may stop waiting.
 /// </summary>
-public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents, Func<Task> refresh, IGroupText text, Func<CancellationToken, Task>? writeRules = null)
+/// <param name="agentId">The new member's permanent agent id, read from or made in its agent's home (null when it can't be: the member
+/// check gives it one later).</param>
+public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents, Func<Task> refresh, IGroupText text, Func<CancellationToken, Task>? writeRules = null,
+    Func<CancellationToken, Task<string?>>? agentId = null)
 {
     private readonly CancellationTokenSource _stop = new();
     private AgentCreation? _creation;
@@ -184,6 +187,12 @@ public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents
             created = true;
         }
 
+        if (agentId is not null)
+        {
+            // The id travels with the agent (a profile rename moves its home); without it the member check gives it one on the next sync.
+            try { member = member with { AgentId = await agentId(_stop.Token).ConfigureAwait(false) }; }
+            catch (Exception e) when (e is Store.MachineFilesException or GroupEditException) { }
+        }
         Set("Adding to the group file…", $"Writing {member.Label} into {Request.GroupName}.");
         try
         {

@@ -10,7 +10,8 @@ public enum MemberState
     /// <summary>The machine is known but not connected right now.</summary>
     Offline,
 
-    /// <summary>The machine answers but has no agent with the member's profile name.</summary>
+    /// <summary>The machine answers but has no agent with the member's profile name, or (the member check found) its profile holds
+    /// another agent and its id is nowhere on the machine: shown as "agent not found", with a Re-link action.</summary>
     AgentMissing,
 
     /// <summary>The machine is connected but gated: the Mercury plugin is missing, old or off there, so the member gets no rules
@@ -42,7 +43,7 @@ public sealed record MemberView(GroupMember Member, string? HostId, string? Host
     {
         MemberState.NotConnected => "not connected in Mercury",
         MemberState.Offline => $"{HostLabel} is offline",
-        MemberState.AgentMissing => $"no agent '{Member.Profile}' on {HostLabel}",
+        MemberState.AgentMissing => $"agent not found on {HostLabel}",
         MemberState.PluginMissing => "no rules: plugin missing",
         MemberState.Working => "working",
         _ => "online",
@@ -82,6 +83,13 @@ public static class GroupResolver
         return new MemberView(member, host.Id, host.Label, agent.Name, agent.Label, agent.Color,
             agent.Working ? MemberState.Working : MemberState.Idle, agent.BotChat);
     }
+
+    /// <summary>The view of a member the member check found missing (its profile holds another agent, its id nowhere): agent not found,
+    /// so nothing reads or sends to the profile's chats. A member whose machine is offline, unknown or gated stays as it is.</summary>
+    public static MemberView NotFound(MemberView view) =>
+        view.HostId is null || view.State is MemberState.Offline or MemberState.NotConnected or MemberState.PluginMissing or MemberState.AgentMissing
+            ? view
+            : view with { State = MemberState.AgentMissing, ProfileName = null, AgentLabel = null, Color = null, BotChat = null };
 
     // "Laptop.local" and "laptop" are the same machine.
     private static string Short(string name)

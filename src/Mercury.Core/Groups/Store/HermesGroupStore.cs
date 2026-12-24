@@ -89,6 +89,7 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
     private readonly Dictionary<string, string> _homes = [];
     private readonly Dictionary<(string Id, string Machine), StoreCopy> _copies = [];
     private readonly Dictionary<string, StoreConflict> _conflicts = [];
+    private readonly Dictionary<string, IReadOnlyList<MemberLink>> _links = [];
     private IReadOnlyList<StoreMachine> _machines = [];
     private IReadOnlyList<StoreGroup> _groups = [];
     private IReadOnlyList<MachineStoreStatus> _statuses = [];
@@ -251,7 +252,8 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
         lock (_lock)
             signature = string.Join('\n', _groups.Select(g => $"{g.Id}|{g.Rev}|{g.SourceMachineId}|{g.ReadOnly}|{g.SplitBrain}|{g.StaleMachines.Count}|{g.Text.GetHashCode()}|{g.UpdatedAt}"))
                 + "#" + string.Join('\n', _statuses.Select(s => $"{s.MachineId}|{s.State}|{s.Groups}|{s.Detail}"))
-                + "#" + string.Join('\n', _conflicts.Select(c => $"{c.Key}|{c.Value.Message}"));
+                + "#" + string.Join('\n', _conflicts.Select(c => $"{c.Key}|{c.Value.Message}"))
+                + "#" + string.Join('\n', _links.Select(l => $"{l.Key}|{string.Join(',', l.Value.Where(x => x.Kind == MemberLinkKind.NotFound).Select(x => x.Member.Label))}"));
         if (signature == _signature) return;
         _signature = signature;
         Changed?.Invoke();
@@ -659,6 +661,48 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
             return null;
         }
         catch (MachineFilesException e) { return $"Couldn't write to {home.Label}: {e.Message}"; }
+    }
+
+    // ---- members followed by their permanent agent id ----
+
+    /// <summary>What the last member check found for each member of the group (empty before the first check).</summary>
+    public IReadOnlyList<MemberLink> Links(string id) { lock (_lock) return _links.GetValueOrDefault(id) ?? []; }
+
+    /// <summary>Is the member's agent missing from its machine, as the last member check found (its profile gone and its id nowhere)?</summary>
+    public bool NotFound(string id, GroupMember member) =>
+        Links(id).Any(l => l.Kind == MemberLinkKind.NotFound && l.Member.Profile.Equals(member.Profile, StringComparison.OrdinalIgnoreCase)
+            && l.Member.Machine.Trim().Equals(member.Machine.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Checks every group's members against their machines' agents (<see cref="MemberLinks"/>) and writes, through the home and
+    /// once per group, what it found: an id for each member that had none (its agent's, made if absent) and the new profile and reach of
+    /// each member whose agent was renamed. An older file's display names are dropped in the same write. A group that is read-only (home
+    /// offline) is checked but never written; machines that are offline are never concluded about. Activity gets one line per write.</summary>
+    public async Task ReconcileMembersAsync(Func<string>? newId = null, CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            foreach (var g in Groups.Where(g => g.Group is not null))
+            {
+                IReadOnlyList<StoreMachine> list;
+                lock (_lock) list = _machines;
+                var links = await MemberLinks.CheckAsync(g.Group!, list, newId, ct).ConfigureAwait(false);
+                lock (_lock) _links[g.Id] = links;
+                var writes = links.Where(l => l.Kind is MemberLinkKind.SetId or MemberLinkKind.Relink).ToList();
+                if (writes.Count == 0 || !g.Editable) continue;
+                string Change(string text)
+                {
+                    foreach (var w in writes) text = GroupFileEditor.SetMemberIdentity(text, w.Member.Profile, w.Member.Machine, w.Profile!, w.AgentId);
+                    return GroupFileEditor.DropDisplayNames(text);
+                }
+                var renamed = writes.Where(w => w.Kind == MemberLinkKind.Relink).Select(w => $"{w.Member.Label} was renamed {GroupMembership.Reach(w.Member.Machine, w.Profile!)}; group updated").ToList();
+                var given = writes.Where(w => w.Kind == MemberLinkKind.SetId).Select(w => w.Member.Label).ToList();
+                var said = string.Join("; ", renamed.Concat(given.Count == 0 ? [] : [$"Gave {string.Join(", ", given)} {(given.Count == 1 ? "its" : "their")} permanent agent id"]));
+                await CommitCoreAsync(g.Id, Change, renamed.Count > 0 ? "rename" : "agent-id", said, ct).ConfigureAwait(false);
+            }
+        }
+        finally { _gate.Release(); }
+        Announce();
     }
 
     // ---- the activity log ----

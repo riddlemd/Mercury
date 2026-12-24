@@ -12,6 +12,10 @@ public sealed record GroupMember(string Profile, string Machine, IReadOnlyList<s
     /// board heading over to the reach; never shown and never written.</summary>
     public string? LegacyName { get; init; }
 
+    /// <summary>The agent's permanent id (<c>agent_id:</c>), the one in its home's <c>mercury/agent-id.json</c>; it follows the agent
+    /// through a profile rename. Null until Mercury has given the agent one.</summary>
+    public string? AgentId { get; init; }
+
     /// <summary>How the member is shown: its reach (<c>machine/profile</c>), worked out from the machine and profile when the
     /// file has none.</summary>
     public string Label => Reach.Trim() is { Length: > 0 } r ? r : GroupMembership.Reach(Machine, Profile);
@@ -57,7 +61,7 @@ public sealed record GroupFile(string Key, string Path, string Name, string? Goa
         && Id == other.Id && Home == other.Home && Options.Same(other.Options) && Board.Same(other.Board)
         && Members.Count == other.Members.Count
         && Members.Zip(other.Members).All(p => p.First.Profile == p.Second.Profile
-            && p.First.Machine == p.Second.Machine && p.First.Reach == p.Second.Reach && p.First.Tags.SequenceEqual(p.Second.Tags));
+            && p.First.Machine == p.Second.Machine && p.First.Reach == p.Second.Reach && p.First.AgentId == p.Second.AgentId && p.First.Tags.SequenceEqual(p.Second.Tags));
 }
 
 /// <summary>A parse's outcome: the group, or the one-line reason the file can't be read.</summary>
@@ -163,7 +167,7 @@ public static class GroupFileParser
         if (profile is null) throw new GroupFormatException(name is null ? $"Member {number} has no profile." : $"Member '{name}' has no profile.");
         // "tags" wins when the member has it (even empty); an older file's "platforms" is read as free text and converted.
         var tags = MemberTags.NormalizeAll(TextItems(map.GetValueOrDefault(map.ContainsKey("tags") ? "tags" : "platforms")));
-        return new GroupMember(profile, Scalar(map, "machine") ?? "", tags, Scalar(map, "reach") ?? "") { LegacyName = name };
+        return new GroupMember(profile, Scalar(map, "machine") ?? "", tags, Scalar(map, "reach") ?? "") { LegacyName = name, AgentId = Scalar(map, "agent_id") };
     }
 
     private static IEnumerable<string> TextItems(object? node) => node switch

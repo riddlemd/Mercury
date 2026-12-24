@@ -128,7 +128,8 @@ public sealed partial class GroupsService : IDisposable
             var next = new List<GroupState>();
             foreach (var entry in AllEntries())
             {
-                var views = entry.Group is null ? [] : entry.Group.Members.Select(m => GroupResolver.Resolve(m, hosts, LocalNames)).ToList();
+                var views = entry.Group is null ? [] : entry.Group.Members.Select(m => GroupResolver.Resolve(m, hosts, LocalNames))
+                    .Select(v => MemberMissing(entry.Key, v.Member) ? GroupResolver.NotFound(v) : v).ToList();
                 var signature = string.Join('|', views.Select(v => $"{v.HostId}/{v.ProfileName}/{v.BotChat?.OpenId}/{v.BotChat?.LastActive.ToUnixTimeMilliseconds()}/{v.BotChat?.MessageCount}"));
                 if (entry.Group is not null && (!_signatures.TryGetValue(entry.Key, out var old) || old != signature)) reload.Add(entry.Key);
                 _signatures[entry.Key] = signature;
@@ -418,7 +419,7 @@ public sealed partial class GroupsService : IDisposable
         {
             _ = host.Chats?.ReloadAgentsAsync();
             return Task.CompletedTask;
-        }, text, ct => WriteRulesAfterAddAsync(request, ct));
+        }, text, ct => WriteRulesAfterAddAsync(request, ct), ct => AgentIdOfAsync(request.HostId, request.Profile, ct));
         lock (_lock)
         {
             if (_additions.Any(a => a.State == CreationState.Running && a.Request.GroupKey == request.GroupKey && a.Request.HostId == request.HostId

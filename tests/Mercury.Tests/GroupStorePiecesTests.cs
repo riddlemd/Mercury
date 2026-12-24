@@ -291,4 +291,25 @@ public class GroupStorePiecesTests
         await files.HomeAsync();
         Assert.Single(rest.Calls, c => c.Path == "/api/profiles");
     }
+
+    [Fact]
+    public async Task Given_a_machine_When_its_agents_are_asked_Then_each_profile_comes_with_its_home_and_every_ask_reads_fresh()
+    {
+        // Given
+        var rest = new ScriptedRest
+        {
+            Answer = (_, path, _) => path == "/api/profiles"
+                ? JsonNode.Parse("""{"profiles":[{"name":"bot","path":"C:\\h\\hermes\\profiles\\bot\\"},{"name":"default","path":"C:\\h\\hermes"}]}""")
+                : JsonNode.Parse("""{"ok":true}"""),
+        };
+        var files = new RestMachineFiles(rest);
+
+        // When
+        var agents = await ((IMachineFiles)files).AgentsAsync();
+        await ((IMachineFiles)files).AgentsAsync();
+
+        // Then
+        Assert.Equal([new MachineAgent("bot", @"C:\h\hermes\profiles\bot"), new MachineAgent("default", @"C:\h\hermes")], agents);
+        Assert.Equal(2, rest.Calls.Count(c => c.Path == "/api/profiles"));
+    }
 }

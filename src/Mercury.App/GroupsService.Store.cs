@@ -204,4 +204,57 @@ public sealed partial class GroupsService
         var first = text.Trim().Split('\n')[0];
         Log(key, "send", $"To {to}: {(first.Length > 80 ? first[..80] + "…" : first)}");
     }
+
+    // ---- members followed by their permanent agent id (docs/collab-groups.md § Agent ids) ----
+
+    // The member check found the member's agent nowhere on its machine (profile gone or another agent's, id nowhere).
+    private bool MemberMissing(string key, GroupMember member) => _shared?.Find(key) is { } g && _shared.Engine.NotFound(g.Id, member);
+
+    private StoreMachine? OnlineMachine(string? hostId) => hostId is null ? null : Shared.Machines().FirstOrDefault(m => m.Id == hostId && m.Online);
+
+    /// <summary>A new member's agent id: the one in its home, else one made there. Null when its machine can't say where the agent lives.</summary>
+    private async Task<string?> AgentIdOfAsync(string hostId, string profile, CancellationToken ct)
+    {
+        if (OnlineMachine(hostId) is not { } machine) return null;
+        var agents = await machine.Files.AgentsAsync(ct).ConfigureAwait(false);
+        if (agents?.FirstOrDefault(a => a.Profile.Equals(profile, StringComparison.OrdinalIgnoreCase)) is not { } agent) return null;
+        var (id, created) = await AgentIdFile.EnsureAsync(machine.Files, agent.Home, ct: ct).ConfigureAwait(false);
+        if (created) PeerLog.Write(machine.Label, $"agent-id {profile} created");
+        return id;
+    }
+
+    /// <summary>The agents on the member's machine it could be re-linked to: every agent there that isn't another member of the group on
+    /// that machine. Null when the machine isn't connected or can't say.</summary>
+    public async Task<IReadOnlyList<string>?> RelinkChoicesAsync(GroupState state, MemberView view)
+    {
+        if (OnlineMachine(view.HostId) is not { } machine) return null;
+        try
+        {
+            var agents = await machine.Files.AgentsAsync().ConfigureAwait(false);
+            if (agents is null) return null;
+            var taken = state.Members.Where(v => !ReferenceEquals(v, view) && v.HostId == view.HostId).Select(v => v.Member.Profile).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return [.. agents.Select(a => a.Profile).Where(p => !taken.Contains(p)).Order(StringComparer.OrdinalIgnoreCase)];
+        }
+        catch (MachineFilesException) { return null; }
+    }
+
+    /// <summary>Re-links a member whose agent wasn't found to <paramref name="profile"/> on its machine: that agent's id is read (or made) in
+    /// its home and the member follows it (profile, reach, id, board account, leader) in one write through the home. Returns why not, or null.</summary>
+    public async Task<string?> RelinkAsync(string key, MemberView view, string profile)
+    {
+        if (OnlineMachine(view.HostId) is not { } machine) return $"{view.HostLabel ?? view.Member.Machine} isn't connected.";
+        try
+        {
+            var agents = await machine.Files.AgentsAsync().ConfigureAwait(false);
+            if (agents?.FirstOrDefault(a => a.Profile.Equals(profile, StringComparison.OrdinalIgnoreCase)) is not { } agent) return $"There is no agent “{profile}” on {machine.Label}.";
+            var (id, _) = await AgentIdFile.EnsureAsync(machine.Files, agent.Home).ConfigureAwait(false);
+            if (id is null) return $"{AgentIdFile.Path(agent.Home)} on {machine.Label} isn't an id file Mercury can read; fix or remove it, then try again.";
+            var to = GroupMembership.Reach(view.Member.Machine, agent.Profile);
+            var refused = await EditAsync(key, t => GroupFileEditor.DropDisplayNames(GroupFileEditor.SetMemberIdentity(t, view.Member.Profile, view.Member.Machine, agent.Profile, id)),
+                "relink", $"{view.Member.Label} re-linked to {to}").ConfigureAwait(false);
+            if (refused is null) await Shared.RefreshAsync().ConfigureAwait(false);
+            return refused;
+        }
+        catch (MachineFilesException e) { return $"Couldn't reach {machine.Label}: {e.Message}"; }
+    }
 }

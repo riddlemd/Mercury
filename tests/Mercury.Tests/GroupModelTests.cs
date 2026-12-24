@@ -88,6 +88,22 @@ public class GroupResolverTests
     }
 
     [Fact]
+    public void Given_a_member_the_member_check_found_missing_When_marked_Then_it_reads_agent_not_found_and_offline_or_gated_members_stay_as_they_are()
+    {
+        // Given: the profile is there, but holds another agent
+        var view = GroupResolver.Resolve(Member("Tower", "scribe"), [Host("g1", "Tower", true, Agent("scribe"))], ThisMac);
+        var offline = GroupResolver.Resolve(Member("Tower", "scribe"), [Host("g1", "Tower", false)], ThisMac);
+
+        // When
+        var missing = GroupResolver.NotFound(view);
+
+        // Then
+        Assert.Equal((MemberState.AgentMissing, (string?)null, (BotChatInfo?)null), (missing.State, missing.ProfileName, missing.BotChat));
+        Assert.Equal("agent not found on Tower", missing.StateText);
+        Assert.Same(offline, GroupResolver.NotFound(offline));
+    }
+
+    [Fact]
     public void Given_a_machine_without_that_profile_When_resolved_Then_the_agent_is_missing()
     {
         // When
@@ -95,7 +111,7 @@ public class GroupResolverTests
 
         // Then
         Assert.Equal(("g1", MemberState.AgentMissing), (view.HostId, view.State));
-        Assert.Contains("ghost", view.StateText);
+        Assert.Equal("agent not found on Tower", view.StateText);
     }
 
     [Fact]
@@ -474,7 +490,7 @@ public class GroupComposerTests
     [InlineData(MemberState.Idle, "   ", "Write a message first")]
     [InlineData(MemberState.NotConnected, "hello", "not connected in Mercury")]
     [InlineData(MemberState.Offline, "hello", "offline")]
-    [InlineData(MemberState.AgentMissing, "hello", "no agent")]
+    [InlineData(MemberState.AgentMissing, "hello", "agent not found on Tower")]
     public void Given_a_member_and_text_When_checked_Then_the_reason_it_cannot_be_sent_is_named(MemberState state, string text, string? reason)
     {
         // When

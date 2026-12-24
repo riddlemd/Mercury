@@ -40,6 +40,10 @@ public interface IMachineFiles
 
     /// <summary>The folder's entries, or null when there is no such folder.</summary>
     Task<IReadOnlyList<FileEntry>?> ListAsync(string path, CancellationToken ct = default);
+
+    /// <summary>Every agent on the machine with its own home, asked fresh each time (a rename moves a home); null when the machine
+    /// can't say. Nothing is concluded about a member from a null or empty list.</summary>
+    Task<IReadOnlyList<MachineAgent>?> AgentsAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<MachineAgent>?>(null);
 }
 
 /// <summary>
@@ -61,6 +65,12 @@ public sealed class RestMachineFiles(IRestClient http) : IMachineFiles
         var body = (await Call(() => http.GetAsync("/api/profiles", null, ct: ct), ct).ConfigureAwait(false)).Body;
         var home = RootHome(AgentParse.Directory(body).Agents.Select(a => a.Path));
         return _home = home ?? throw new MachineFilesException("the machine didn't report its Hermes home");
+    }
+
+    public async Task<IReadOnlyList<MachineAgent>?> AgentsAsync(CancellationToken ct = default)
+    {
+        var body = (await Call(() => http.GetAsync("/api/profiles", null, ct: ct), ct).ConfigureAwait(false)).Body;
+        return [.. AgentParse.Directory(body).Agents.Where(a => !string.IsNullOrWhiteSpace(a.Name) && !string.IsNullOrWhiteSpace(a.Path)).Select(a => new MachineAgent(a.Name, a.Path!.TrimEnd('/', '\\')))];
     }
 
     /// <summary>The root home among the profiles' paths: the shortest (every profile lives under it).</summary>

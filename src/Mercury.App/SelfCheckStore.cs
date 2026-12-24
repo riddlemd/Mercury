@@ -88,6 +88,30 @@ internal static class SelfCheckStore
             check(acts == "board,settings,settings,create", $"Group settings › Activity lists the group's activity newest first ('{acts}')");
             if (shots is not null) await SelfCheckConnections.ShotAsync(window, shots, "group-store-activity.png").ConfigureAwait(false);
 
+            // A member whose agent isn't on its machine (no agent "near", and no id to look for) reads "agent not found" on its card; Re-link
+            // follows it to the agent picked there: that agent's permanent id is made in its own home and the member gets its profile, reach and id.
+            var renamedHome = StorePaths.Join(mac.Home, "profiles", "near-renamed");
+            mac.Agents = [new MachineAgent("default", mac.Home), new MachineAgent("near-renamed", renamedHome)];
+            await store.RefreshAsync().ConfigureAwait(false);
+            await Click($"{Pane}[data-action=settings-back]").ConfigureAwait(false);
+            await Click($"{Pane}[data-group-tab=members]").ConfigureAwait(false);
+            var notFound = await Q($"document.querySelector('{Pane}[data-group-view={Key}] .group-member[data-member=near] .group-member-state')?.textContent ?? ''",
+                v => v.StartsWith("agent not found", StringComparison.Ordinal)).ConfigureAwait(false);
+            await Click($"{Pane}[data-relink=near] [data-action=relink]:not(:disabled)").ConfigureAwait(false);
+            var choices = await Q($"[...document.querySelectorAll('{Pane}[data-relink=near] [data-field=relink-agent] option')].map(o => o.value + '=' + o.textContent).join(',')",
+                v => v.Contains("near-renamed", StringComparison.Ordinal)).ConfigureAwait(false);
+            await Q($"(() => {{ const s = document.querySelector('{Pane}[data-relink=near] [data-field=relink-agent]'); s.value = 'near-renamed'; s.dispatchEvent(new Event('change', {{ bubbles: true }})); return 'ok'; }})()", v => v == "ok").ConfigureAwait(false);
+            await Click($"{Pane}[data-relink=near] [data-action=relink-confirm]:not(:disabled)").ConfigureAwait(false);
+            var relinked = await Q($"document.querySelector('{Pane}[data-group-view={Key}] .group-member[data-member=near-renamed]') ? 'relinked' : ''", v => v == "relinked").ConfigureAwait(false);
+            var relinkedText = mac.Read(StorePaths.GroupFile(mac.Home, Key)) ?? "";
+            var madeId = AgentIdFile.Parse(mac.Read(AgentIdFile.Path(renamedHome)));
+            check(notFound.StartsWith("agent not found on ", StringComparison.Ordinal) && choices.Contains($"near-renamed={GroupMembership.Reach(host, "near-renamed")}", StringComparison.Ordinal) && relinked == "relinked"
+                && madeId is not null && relinkedText.Contains("- profile: near-renamed\n", StringComparison.Ordinal) && relinkedText.Contains($"reach: {GroupMembership.Reach(host, "near-renamed")}\n", StringComparison.Ordinal)
+                && relinkedText.Contains($"agent_id: {madeId}\n", StringComparison.Ordinal) && !relinkedText.Contains("name: ", StringComparison.Ordinal),
+                $"a member whose agent isn't found says so on its card and Re-link follows it to the agent picked, giving that agent an id ('{notFound}', '{choices}', '{relinked}', id {madeId is not null})" + (relinked == "relinked" ? "" : " " + relinkedText.Replace("\n", "⏎")));
+            if (shots is not null) await SelfCheckConnections.ShotAsync(window, shots, "group-member-relinked.png").ConfigureAwait(false);
+            await Click($"{Pane}[data-action=group-settings]").ConfigureAwait(false);
+
             // The home goes offline: the freshest mirror shows, read-only, with the banner.
             localOnline = false;
             await store.RefreshAsync().ConfigureAwait(false);
@@ -103,8 +127,8 @@ internal static class SelfCheckStore
             var moved = await Q($"document.querySelector('{Pane}[data-store-line=store]')?.dataset.storeHome ?? ''", v => v == "far").ConfigureAwait(false);
             var farMeta = GroupMeta.Parse(far.Read(StorePaths.Meta(far.Home, Key)));
             var stillReadOnly = await Q($"document.querySelector('{Pane}[data-store-readonly]') ? 'shown' : 'gone'", v => v == "gone").ConfigureAwait(false);
-            check(confirm == "far" && moved == "far" && farMeta?.Rev == 5 && farMeta.HomeSinceRev == 5 && stillReadOnly == "gone",
-                $"Make home (after its confirm) moves the group to the far machine as rev 5 and it is editable again ('{moved}', rev {farMeta?.Rev})");
+            check(confirm == "far" && moved == "far" && farMeta?.Rev == 6 && farMeta.HomeSinceRev == 6 && stillReadOnly == "gone",
+                $"Make home (after its confirm) moves the group to the far machine as rev 6 and it is editable again ('{moved}', rev {farMeta?.Rev})");
             localOnline = true;
             await store.RefreshAsync().ConfigureAwait(false);
             await Click($"{Pane}[data-action=settings-back]").ConfigureAwait(false);
