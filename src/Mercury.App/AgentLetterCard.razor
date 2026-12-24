@@ -96,7 +96,7 @@ else
     private Teammate Who(string handle)
     {
         // A teammate is addressed by profile name or by display name ("hermes" is the default agent's).
-        var catalog = Pool.ChatsFor(Tab?.Gateway ?? GatewayRegistry.LocalId)?.Catalog;
+        var catalog = Pool.ChatsFor(Tab?.Gateway ?? GatewayPool.LocalId)?.Catalog;
         var info = catalog?.Find(handle)?.Profile
             ?? catalog?.Profiles.Select(p => p.Profile).FirstOrDefault(p => string.Equals(p.Label, handle, StringComparison.OrdinalIgnoreCase));
         var label = info?.Label is { Length: > 0 } l ? l : handle;

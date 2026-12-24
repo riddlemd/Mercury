@@ -405,7 +405,7 @@ public class ReconnectChatTests
         await service.ConnectAsync();
         await using var chats = new ChatsService(service, new TabStore());
         var catalog = chats.Catalog;
-        var host = new GatewayHost(GatewayRegistry.LocalId, "This device", service, chats, null);
+        var host = new GatewayHost(GatewayPool.LocalId, "This device", service, chats, null);
         var online = MachineBadge.For(host, "default")!.State;
         gateway.PausesBlock = true;
 
@@ -414,7 +414,7 @@ public class ReconnectChatTests
         service.KeepConnected();
         Assert.True(await ScriptedGateway.UntilAsync(() => service.State == GatewayState.Connected && gateway.Peers.Count == 2));
         var after = MachineBadge.For(host, "default")!.State;
-        var reconnecting = new GatewayHost(GatewayRegistry.LocalId, "This device", FailedService(), chats, null);
+        var reconnecting = new GatewayHost(GatewayPool.LocalId, "This device", FailedService(), chats, null);
 
         // Then
         Assert.NotNull(catalog);

@@ -84,7 +84,7 @@ internal static class SelfCheckPlugin
         var back = tabs.ActiveId;
         try
         {
-            await plugins.ResetAsync(GatewayRegistry.LocalId).ConfigureAwait(false);
+            await plugins.ResetAsync(GatewayPool.LocalId).ConfigureAwait(false);
 
             // The panel: This device shows the setup card with each agent's gap, not its agents.
             var card = await js($$"""
@@ -158,7 +158,7 @@ internal static class SelfCheckPlugin
                 """, null, 1).ConfigureAwait(false);
             var expected = MercuryPluginPackage.Files.Count * 2;
             var landed = MercuryPluginPackage.Files.All(f => fake.Memory.Read(PluginPaths.File("/home/check/.hermes/profiles/scribe", f.Name)) == f.Text);
-            check(done == "true|true" && fake.Memory.Writes.Count == expected && landed && string.Join(",", fake.Enabled) == "default,scribe" && fake.Restarts == 0 && !plugins.Blocks(GatewayRegistry.LocalId),
+            check(done == "true|true" && fake.Memory.Writes.Count == expected && landed && string.Join(",", fake.Enabled) == "default,scribe" && fake.Restarts == 0 && !plugins.Blocks(GatewayPool.LocalId),
                 $"confirming writes the plugin into each agent's folder, turns it on for each, and opens the gate: agents and the chat come back, no restart asked ('{done}', {fake.Memory.Writes.Count}/{expected} writes, enabled {string.Join(",", fake.Enabled)})");
 
             var after = await js($$"""
@@ -182,7 +182,7 @@ internal static class SelfCheckPlugin
             MercuryPluginService.CheckMachine = before;
             if (probe is { } id) tabs.Close(id);
             if (back is { } b) tabs.Activate(b);
-            await plugins.ResetAsync(GatewayRegistry.LocalId).ConfigureAwait(false);
+            await plugins.ResetAsync(GatewayPool.LocalId).ConfigureAwait(false);
         }
     }
 }

@@ -1,7 +1,7 @@
 namespace Mercury.Core;
 
 /// <summary>
-/// Resolves the data folder for Mercury: tabs.json, layout.json, gateway-endpoints.json, gateways.json.
+/// Resolves the data folder for Mercury: tabs.json, layout.json, gateway-endpoints.json.
 /// Resolution order: --data-dir argument, MERCURY_DATA_DIR environment variable, then
 /// ~/Library/Application Support/Mercury (the default).
 /// </summary>
@@ -37,10 +37,6 @@ public static class AppPaths
     /// <summary>Resolves the absolute path to gateway-endpoints.json in the data folder.</summary>
     public static string EndpointCachePath(string? dataArgument) =>
         Path.Combine(ResolveDataFolder(dataArgument), "gateway-endpoints.json");
-
-    /// <summary>Resolves the absolute path to gateways.json in the data folder.</summary>
-    public static string GatewaysPath(string? dataArgument) =>
-        Path.Combine(ResolveDataFolder(dataArgument), "gateways.json");
 
     /// <summary>
     /// Gives a throwaway data folder the one thing a headless run would otherwise rebuild slowly: the cached gateway

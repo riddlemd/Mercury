@@ -832,7 +832,7 @@ public class ChatListingTests
         // When
         listings[new SessionRef("default", "a")] = Listed("matrix") with { Id = "a" };
         listings[new SessionRef("default", "a", "studio")] = Listed("telegram") with { Id = "a", Gateway = "studio" };
-        hub.ListingChanged(GatewayRegistry.LocalId);
+        hub.ListingChanged(GatewayPool.LocalId);
 
         // Then
         Assert.Equal("matrix", localChat.MessagingPlatform);

@@ -450,47 +450,6 @@ public class BoardModeTests
     }
 
     [Fact]
-    public void Given_a_task_board_group_left_with_file_mode_parts_When_its_board_is_saved_again_Then_the_confirm_lists_the_cleanup()
-    {
-        // Given: already on a board, but with a hand-reworded bullet, its own Board text and the empty sections and log of the file mode
-        var leftover = SetBoardOnly(FileModeGroup().Replace("- Now: porting the parser\n", "", StringComparison.Ordinal)
-            .Replace("\n2026-12-01, Ada → Bo, run the suite, done", "", StringComparison.Ordinal)
-            .Replace(BoardModeText.FileTrackRule, "- Track your work on the task board (see Board below): move your cards.", StringComparison.Ordinal));
-
-        // When
-        var changes = GroupFileEditor.BoardModeChanges(leftover, Board with { EveryMinutes = 5 });
-
-        // Then
-        Assert.Equal(new[]
-        {
-            "Rules: track-your-work line → task board",
-            "Board section text → column workflow",
-            "Empty member sections and Hand-offs log → removed",
-        }, changes);
-    }
-
-    [Fact]
-    public void Given_a_task_board_group_left_with_file_mode_parts_When_its_board_is_saved_again_Then_the_file_is_cleaned_up()
-    {
-        // Given
-        var leftover = SetBoardOnly(FileModeGroup().Replace("- Now: porting the parser\n", "", StringComparison.Ordinal)
-            .Replace("\n2026-12-01, Ada → Bo, run the suite, done", "", StringComparison.Ordinal));
-
-        // When
-        var result = GroupFileEditor.SetBoardMode(leftover, Board with { EveryMinutes = 5 });
-
-        // Then
-        Assert.DoesNotContain("###", result, StringComparison.Ordinal);
-        Assert.DoesNotContain("Hand-offs", result, StringComparison.Ordinal);
-        Assert.Contains(BoardModeText.TaskTrackRule, result, StringComparison.Ordinal);
-        Assert.Equal(BoardModeText.TaskBoardBody, BoardBodyOf(result));
-        Assert.Equal(5, Parse(result).Board.EveryMinutes);
-    }
-
-    // A file put on a board by the old Mercury: the board block set, nothing else rewritten.
-    private static string SetBoardOnly(string text) => GroupFileEditor.SetBoard(text, Board);
-
-    [Fact]
     public void Given_a_board_group_with_its_own_board_text_When_rules_are_pushed_Then_that_text_travels_instead_of_the_shipped_workflow()
     {
         // Given
@@ -543,20 +502,6 @@ public class BoardModeTests
     }
 
     [Fact]
-    public void Given_a_board_group_with_only_leftover_member_sections_When_its_board_is_saved_again_Then_they_are_removed()
-    {
-        // Given
-        var leftover = SetBoardOnly(FileModeGroup().Replace("- Now: porting the parser\n", "", StringComparison.Ordinal))
-            .Replace("## Hand-offs", "## Later", StringComparison.Ordinal);
-
-        // When
-        var result = GroupFileEditor.SetBoardMode(leftover, Board);
-
-        // Then
-        Assert.DoesNotContain("### studio/ada", result, StringComparison.Ordinal);
-    }
-
-    [Fact]
     public void Given_a_board_group_without_a_board_section_When_its_board_is_saved_again_Then_its_hand_edited_bullet_is_kept()
     {
         // Given
@@ -581,21 +526,6 @@ public class BoardModeTests
         // Then
         Assert.Contains("### studio/ada", converted, StringComparison.Ordinal);
         Assert.Empty(changes);
-    }
-
-    [Fact]
-    public void Given_a_board_group_with_only_a_leftover_hand_offs_log_When_its_board_is_saved_again_Then_the_log_is_cleaned_up()
-    {
-        // Given
-        var leftover = SetBoardOnly(FileModeGroup().Replace("- Now: porting the parser\n", "", StringComparison.Ordinal)
-            .Replace("\n2026-12-01, Ada → Bo, run the suite, done", "", StringComparison.Ordinal)
-            .Replace("### studio/ada\n", "", StringComparison.Ordinal).Replace("### tower/bo\n", "", StringComparison.Ordinal));
-
-        // When
-        var result = GroupFileEditor.SetBoardMode(leftover, Board);
-
-        // Then
-        Assert.DoesNotContain("Hand-offs", result, StringComparison.Ordinal);
     }
 
     [Fact]

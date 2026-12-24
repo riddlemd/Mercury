@@ -9,14 +9,14 @@ public class GroupFileEditorBoardHeadingTests
 
     private const string Front = "---\ngroup: Studio\nleader: Ann\nmembers:\n  - name: Ann\n    profile: ann\n    machine: mac\n---\n# Rules\n\nBe brief.\n\n";
 
-    // A file already on a task board (the front matter says so) whose Board text is the given body.
+    // A file already on a task board (the front matter says so) whose Board text is the given body; the other tests start in file mode.
     private static string OnBoard(string boardPart) => GroupFileEditor.SetBoard(Front + boardPart, Board);
 
     [Fact]
     public void Given_a_lower_case_board_heading_with_a_member_section_When_the_mode_is_saved_Then_the_old_section_is_moved_to_the_notes()
     {
         // Given
-        var text = OnBoard("## board\n### Ann\n- Now: a\n");
+        var text = Front + "## board\n### Ann\n- Now: a\n";
 
         // When
         var result = GroupFileEditor.SetBoardMode(text, Board);
@@ -42,7 +42,7 @@ public class GroupFileEditorBoardHeadingTests
     public void Given_a_Board_heading_inside_a_fence_and_a_real_one_after_it_When_the_mode_is_saved_Then_only_the_real_one_counts()
     {
         // Given
-        var text = OnBoard("```\n## Board\n```\n\n## Board\n### Ann\n- Now: a\n");
+        var text = Front + "```\n## Board\n```\n\n## Board\n### Ann\n- Now: a\n";
 
         // When
         var result = GroupFileEditor.SetBoardMode(text, Board);

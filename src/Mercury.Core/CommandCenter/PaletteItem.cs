@@ -21,7 +21,7 @@ public sealed record PaletteItem(string Id, PaletteKind Kind, string Title)
     /// <summary>Second line or trailing text: the agent and machine of a chat, an action's shortcut.</summary>
     public string? Detail { get; init; }
 
-    public string Gateway { get; init; } = Mercury.Core.Gateway.GatewayRegistry.LocalId;
+    public string Gateway { get; init; } = Mercury.Core.Gateway.GatewayPool.LocalId;
     public string MachineLabel { get; init; } = "";
     public string? Agent { get; init; }
     public string? AgentLabel { get; init; }

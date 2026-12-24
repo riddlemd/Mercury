@@ -150,7 +150,7 @@
     private ChatSession? _session;
     private SessionMeter? _meter;
     private string _profile = "";
-    private string _gateway = GatewayRegistry.LocalId;
+    private string _gateway = GatewayPool.LocalId;
     private bool _ownerBusy;
     private string? _ownerNote;
     private bool _menu;
@@ -219,7 +219,7 @@
     private bool Bind()
     {
         var tab = Tabs.Active;
-        _gateway = tab?.Gateway ?? GatewayRegistry.LocalId;
+        _gateway = tab?.Gateway ?? GatewayPool.LocalId;
         _ = Usage.RefreshAsync(_gateway);
         var next = tab is not null ? Hub.Get(tab.Id) : null;
         if (ReferenceEquals(next, _session)) return false;

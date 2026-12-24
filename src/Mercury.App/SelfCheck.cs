@@ -321,7 +321,7 @@ internal static class SelfCheck
         Check(title == "Session A", $"the session's tab is active with its title ('{title}')");
 
         // An ordinary chat of a non-default local agent shows that agent's orb on its tab and names it in the tooltip.
-        var owned = pool?.Find(GatewayRegistry.LocalId)?.Chats?.Catalog?.Profiles.Select(p => p.Profile).FirstOrDefault(p => !p.IsDefault);
+        var owned = pool?.Find(GatewayPool.LocalId)?.Chats?.Catalog?.Profiles.Select(p => p.Profile).FirstOrDefault(p => !p.IsDefault);
         if (owned is not null)
         {
             var ownedRef = new SessionRef(owned.Name, "self-check-owner");

@@ -617,7 +617,7 @@ public class PreviewContentTests
 public class PreviewGatewayEventsTests
 {
     private static readonly Guid Chat = Guid.NewGuid();
-    private static readonly PreviewOrigin Origin = new(Mercury.Core.Gateway.GatewayRegistry.LocalId, "default", "s1", "/work/app");
+    private static readonly PreviewOrigin Origin = new(Mercury.Core.Gateway.GatewayPool.LocalId, "default", "s1", "/work/app");
 
     private static GatewayEvent Event(string type, string payload) => new(type, "rt1", JsonNode.Parse(payload));
 

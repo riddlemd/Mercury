@@ -166,7 +166,7 @@ public sealed class GroupConnectionsService
                 unplaced.Add($"{label}: give its members a reach like '<machine>/{members[0].Profile}' to name its peer link");
                 continue;
             }
-            machines.Add(new PeerMachine(host.Key, label, peer, [.. members.Select(m => m.Profile).Distinct(StringComparer.OrdinalIgnoreCase)], host.Key == GatewayRegistry.LocalId));
+            machines.Add(new PeerMachine(host.Key, label, peer, [.. members.Select(m => m.Profile).Distinct(StringComparer.OrdinalIgnoreCase)], host.Key == GatewayPool.LocalId));
         }
         return (machines, unplaced);
     }
