@@ -150,12 +150,6 @@ public class GroupMembershipTests
     }
 
     [Fact]
-    public void Given_a_group_When_its_markers_are_made_Then_they_name_the_groups_slug()
-    {
-        Assert.Equal(("<!-- collab-group:riftway -->", "<!-- /collab-group:riftway -->"), (GroupMembership.OpenMarker("Riftway"), GroupMembership.CloseMarker("Riftway")));
-    }
-
-    [Fact]
     public void Given_a_group_When_the_new_agents_instructions_are_made_Then_they_are_the_identity_line_without_a_rules_block()
     {
         // When
@@ -163,17 +157,6 @@ public class GroupMembershipTests
 
         // Then
         Assert.Equal("You are a member of the “Riftway Crew” collaboration group, working on Desk.\n", soul);
-    }
-
-    [Fact]
-    public void Given_instructions_with_the_marker_When_checked_Then_the_block_is_there_only_for_that_group()
-    {
-        // Given
-        var soul = "Hi.\n<!-- collab-group:riftway -->\nx\n<!-- /collab-group:riftway -->";
-
-        // Then
-        Assert.True(GroupMembership.HasBlock(soul, "riftway"));
-        Assert.False(GroupMembership.HasBlock(soul, "studio"));
     }
 
     [Fact]

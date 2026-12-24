@@ -40,7 +40,7 @@ class Notice:
     def _groups(self, profile):
         """``{group id: (name, rules text)}`` for the groups whose rules this profile is served: what the sections render."""
         root = self._root()
-        return {e["id"]: (e["name"], e["rules"]) for e in rules.entries(root, profile) if e["rules"] and not rules.soul_holds(root, profile, e)}
+        return {e["id"]: (e["name"], e["rules"]) for e in rules.entries(root, profile) if e["rules"]}
 
     def _load(self, path):
         try:

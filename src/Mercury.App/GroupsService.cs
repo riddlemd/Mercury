@@ -471,66 +471,12 @@ public sealed partial class GroupsService : IDisposable
 
     // ---- the group's page: header, rules, options, instructions; new groups (rules in docs/collab-groups.md) ----
 
-    /// <summary>The self-check's recording souls (it never writes a real agent); null uses each machine's own soul route.</summary>
-    internal static ISoulStore? CheckSouls { get; set; }
-
     /// <summary>The person's defaults (Settings › Collab Groups).</summary>
     public CollabDefaults Defaults => _layout.Layout.Collab;
-
-    private ISoulStore Souls => CheckSouls ?? new PoolSouls(_pool);
-
-    /// <summary>The agents the move out of SOUL.md would reach: members on machines that are connected and plugin-ready.</summary>
-    public static IReadOnlyList<SoulTarget> SoulTargets(GroupState state) =>
-        [.. state.Members.Select(v => new SoulTarget($"{v.Member.Profile}@{v.Member.Machine}", v.Member.Label, v.ProfileName ?? v.Member.Profile, v.HostId ?? "", v.HostLabel ?? v.Member.Machine, v.Online && v.HostId is not null))];
 
     // The options block is rewritten for the options as read, so an older file's block naming the leader by a display name reaches the bots as the reach.
     public static string RulesOf(GroupState state) =>
         GroupRules.Refresh(GroupMembership.Rules(state.Entry.Group?.Body ?? ""), state.Entry.Group?.Options ?? GroupOptions.None);
-
-    // ---- the one-time move of rules out of SOUL.md (docs/mercury-plugin.md § Migration) ----
-
-    private readonly Dictionary<string, IReadOnlyList<SoulTarget>> _leftovers = [];
-
-    /// <summary>Members whose SOUL.md still carries this group's block (found on first contact with their plugin-ready machine).</summary>
-    public IReadOnlyList<SoulTarget> SoulLeftovers(string key) { lock (_lock) return _leftovers.GetValueOrDefault(key) ?? []; }
-
-    /// <summary>Reads the members' instructions (read only) and lists those still carrying the group's block.</summary>
-    public async Task ScanLeftoversAsync(string key, CancellationToken ct = default)
-    {
-        if (Find(key) is not { } state) return;
-        var found = await SoulMigration.FindAsync(SoulTargets(state), Souls, key, ct).ConfigureAwait(false);
-        bool moved;
-        lock (_lock)
-        {
-            moved = !(_leftovers.GetValueOrDefault(key) ?? []).SequenceEqual(found);
-            _leftovers[key] = found;
-        }
-        if (moved) Changed?.Invoke();
-    }
-
-    /// <summary>The confirm's Move: each listed member's rules file first, then its SOUL.md block out; the list is read again after.</summary>
-    public async Task<IReadOnlyList<MoveResult>> MoveLeftoversAsync(string key, CancellationToken ct = default)
-    {
-        if (Find(key) is not { } state || RulesFiles(state) is not { } files) return [];
-        var results = await SoulMigration.MoveAsync(SoulLeftovers(key), Souls, key, t => RulesFor(state, t), files,
-            r => PeerLog.Write(r.Target.HostLabel, $"rules-move {key} {r.Target.Profile} {r.Outcome}{(r.Note is { } n ? ": " + n : "")}"), ct).ConfigureAwait(false);
-        var moved = results.Where(r => r.Outcome == MoveOutcome.Moved).Select(r => r.Target.MemberName).ToList();
-        var missed = results.Where(r => r.Outcome != MoveOutcome.Moved).Select(r => r.Target.MemberName).ToList();
-        Log(key, "rules-move", (moved.Count == 0 ? "Rules moved to the plugin: nobody" : $"Rules moved from SOUL.md to the plugin for {string.Join(", ", moved)}")
-            + (missed.Count > 0 ? $"; not moved: {string.Join(", ", missed)}" : ""));
-        await ScanLeftoversAsync(key, ct).ConfigureAwait(false);
-        return results;
-    }
-
-    private sealed class PoolSouls(GatewayPool pool) : ISoulStore
-    {
-        private AgentsClient Agents(string hostId) =>
-            pool.Find(hostId)?.Chats?.Agents ?? throw new InvalidOperationException("that machine isn't connected");
-
-        public async Task<string> ReadAsync(string hostId, string profile, CancellationToken ct) => (await Agents(hostId).GetSoulAsync(profile, ct).ConfigureAwait(false)).Content;
-
-        public Task WriteAsync(string hostId, string profile, string text, CancellationToken ct) => Agents(hostId).SaveSoulAsync(profile, text, ct);
-    }
 
     // ---- going to a part of a group's page from outside it (the panel's menu, the composer's hint) ----
 

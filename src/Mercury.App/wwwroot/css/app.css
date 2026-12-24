@@ -1763,7 +1763,7 @@ span.group-repo { color: var(--muted-foreground); }
 .plugin-gate-actions { display: flex; gap: 6px; }
 .plugin-gate-pane { max-width: 520px; margin: 48px auto; }
 .plugin-gate-pane .plugin-gate { margin: 0; }
-.group-rules-move, .group-rules-warn { margin: 8px 0; }
+.group-rules-warn { margin: 8px 0; }
 .group-member[data-plugin-missing] .group-member-state { color: var(--warning); }
 /* Model picker: each vendor header folds its models (kept in layout.json). */
 .route-menu button.route-group { justify-content: flex-start; align-items: center; gap: 6px; padding: 8px 8px 3px; border-radius: 6px; color: var(--muted-foreground); font-size: 11px; }

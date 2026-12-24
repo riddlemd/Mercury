@@ -102,7 +102,7 @@ public class MemberRulesTests
     [Fact]
     public async Task Given_a_member_without_a_rules_file_When_refreshed_Then_its_folder_and_files_are_written()
     {
-        // Given: rules always go to rules files; the plugin's marker guard covers a SOUL block not moved yet
+        // Given: rules always go to rules files
         var files = new MemoryMachineFiles("/h");
         // When
         var results = await MemberRulesSync.RefreshAsync(Id, [Item("m1", "scribe", "Rules.")], [M("m1", files)], [], CancellationToken.None);
@@ -110,16 +110,6 @@ public class MemberRulesTests
         Assert.Equal(RulesFileOutcome.Written, Assert.Single(results).Outcome);
         Assert.Equal("Rules.", files.Read(MemberRulesFiles.Rules("/h", Id, "scribe")));
         Assert.NotNull(files.Read(MemberRulesFiles.Meta("/h", Id, "scribe")));
-    }
-
-    [Fact]
-    public void Given_a_soul_marker_When_the_meta_is_written_Then_it_is_carried_for_the_plugins_guard()
-    {
-        // Given / When
-        var meta = JsonNode.Parse(MemberRulesFiles.MetaJson("Studio", Id, "scribe", BoardConfig.None, null, "<!-- collab-group:studio -->"))!.AsObject();
-        // Then
-        Assert.Equal("<!-- collab-group:studio -->", meta["soul_marker"]!.ToString());
-        Assert.False(JsonNode.Parse(MemberRulesFiles.MetaJson("Studio", Id, "scribe", BoardConfig.None, null))!.AsObject().ContainsKey("soul_marker"));
     }
 
     [Fact]

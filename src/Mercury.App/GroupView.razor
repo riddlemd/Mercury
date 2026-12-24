@@ -82,7 +82,6 @@ else
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Add member
         </button>
       </section>
-      <GroupRulesMove Key="@Key" />
       @foreach (var warning in Groups.RulesWarnings(state))
       {
         <p class="conn-warn group-rules-warn" data-group-rules-warning="@warning.Member">@warning.Text <button class="link" type="button" data-action="rules-warning-settings" @onclick='() => OpenSettings("rules")'>Edit rules</button></p>
