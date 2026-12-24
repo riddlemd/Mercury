@@ -2054,3 +2054,7 @@ span.group-repo { color: var(--muted-foreground); }
 /* ── Member tag box: Save / Cancel for buffered edits ───────────────────── */
 .member-tag-actions { display: flex; gap: 6px; margin-top: 6px; }
 .member-tag-actions .btn { font-size: 12px; padding: 3px 10px; }
+
+/* ── Board token chips: one line; an inherited token reads as in use ───── */
+.board-token-chip { white-space: nowrap; flex-shrink: 0; }
+.board-token-chip.inherited { font-style: italic; }
