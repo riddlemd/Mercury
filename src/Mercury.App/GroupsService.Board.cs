@@ -120,14 +120,14 @@ public sealed partial class GroupsService
     public Task<BoardPlan> PlanBoardRemovalAsync(GroupState state) => BoardWatch.PlanRemovalAsync(BoardGroupOf(state), BoardTargets(state), BoardClients());
 
     /// <summary>Makes a confirmed plan's writes, logs each member's outcome, then re-reads the statuses.</summary>
-    public async Task<IReadOnlyList<BoardResult>> ApplyBoardAsync(GroupState state, BoardPlan plan, IReadOnlyDictionary<string, string> tokens)
+    public async Task<IReadOnlyList<BoardResult>> ApplyBoardAsync(GroupState state, BoardPlan plan, IReadOnlyDictionary<string, string> tokens, string? done = null)
     {
         var group = BoardGroupOf(state);
         var results = await BoardWatch.ApplyAsync(plan, group, tokens, BoardClients(), r =>
             PeerLog.Write(r.Target.HostLabel, $"board-{(plan.Removal ? "remove" : "setup")} {state.Key} {r.Target.Profile} {r.Outcome}")).ConfigureAwait(false);
         var reached = results.Where(r => r.Outcome == BoardOutcome.Done).Select(r => r.Target.MemberName).ToList();
         var missed = results.Where(r => r.Outcome is BoardOutcome.Failed or BoardOutcome.Skipped).Select(r => r.Target.MemberName).ToList();
-        Log(state.Key, plan.Removal ? "board-remove" : "board-setup", (plan.Removal ? "Board watch removed" : "Board watch set up")
+        Log(state.Key, plan.Removal ? "board-remove" : "board-setup", (plan.Removal ? "Board watch removed" : done ?? "Board watch set up")
             + (reached.Count > 0 ? $" for {string.Join(", ", reached)}" : ": nothing changed") + (missed.Count > 0 ? $"; not reached: {string.Join(", ", missed)}" : ""));
         // The usernames found from the tokens are saved in the group (never a token), so rules and statuses can name them.
         if (!plan.Removal && BoardWatch.UsersAfter(group.Config, plan, results) is { } withUsers)
@@ -185,7 +185,46 @@ public sealed partial class GroupsService
         {
             lock (_lock) { _boardReading.Remove(key); _boardAgain.Remove(key); }
         }
-        if (stored) Changed?.Invoke();
+        if (stored)
+        {
+            Changed?.Invoke();
+            _ = Task.Run(() => AutoUpgradeBoardAsync(key));
+        }
+    }
+
+    /// <summary>Off in the self-check (except its own step), so its Outdated checks and the person's real agents are left alone.</summary>
+    internal static bool AutoUpgradeBoards { get; set; } = true;
+
+    // Per group, the members already updated by Mercury itself while they read Outdated (BoardAutoUpgrade.Due).
+    private readonly Dictionary<string, HashSet<string>> _boardAutoTried = [];
+
+    // An Outdated watch is updated without asking when its update needs nothing from the person (the token is already on the
+    // machine, no account warning); anything else keeps its Update button. Mercury only writes while it is open.
+    private async Task AutoUpgradeBoardAsync(string key)
+    {
+        if (!AutoUpgradeBoards || Find(key) is not { Entry.Group.Board.IsSet: true } state) return;
+        IReadOnlyList<string> due;
+        lock (_lock)
+        {
+            if (!_boardAutoTried.TryGetValue(key, out var tried)) _boardAutoTried[key] = tried = new(StringComparer.OrdinalIgnoreCase);
+            due = BoardAutoUpgrade.Due(BoardStatuses(key), tried);
+        }
+        if (due.Count == 0) return;
+        try
+        {
+            var none = new Dictionary<string, string>();
+            var plan = await PlanBoardSetupAsync(state, none, due).ConfigureAwait(false);
+            if (BoardAutoUpgrade.Usable(plan) is not { } usable)
+            {
+                PeerLog.Write("board", $"auto-update {key} left for the person: {plan.Error ?? "needs a token or an account confirmed"}");
+                return;
+            }
+            await ApplyBoardAsync(state, usable, none, "Board watch updated automatically").ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            PeerLog.Write("board", $"auto-update {key} failed: {e.GetType().Name}: {e.Message}");
+        }
     }
 
     /// <summary>Self-check only: forget the statuses read, so the next view reads again.</summary>
