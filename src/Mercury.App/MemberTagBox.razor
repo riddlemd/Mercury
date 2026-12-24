@@ -23,6 +23,8 @@
     [Parameter] public IReadOnlyList<string> Tags { get; set; } = [];
     [Parameter, EditorRequired] public Func<IReadOnlyList<string>, Task<string?>> Save { get; set; } = _ => Task.FromResult<string?>(null);
     [Parameter] public bool Buffered { get; set; } = true;
+    /// <summary>Called after a save went through (the Members tab closes its box then).</summary>
+    [Parameter] public EventCallback Saved { get; set; }
 
     private IReadOnlyList<string> _suggested = [];
     private IReadOnlyList<string> _current = [], _given = [];
@@ -76,6 +78,8 @@
         var tags = _current;
         try { _problem = await Save(tags); }
         finally { _saving = false; }
-        if (_problem is null) (_replaced, _given) = (_given, tags);
+        if (_problem is not null) return;
+        (_replaced, _given) = (_given, tags);
+        await Saved.InvokeAsync();
     }
 }

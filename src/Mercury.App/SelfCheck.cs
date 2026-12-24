@@ -1260,6 +1260,38 @@ internal static class SelfCheck
                 original = untagged;
                 await page.ExecuteJavaScriptAsync("document.querySelector('.tabpane.active [data-action=settings-back]').click()").ConfigureAwait(false);
                 await Js("document.querySelector('.tabpane.active [data-action=group-settings]') ? 'ok' : ''", v => v == "ok", 100).ConfigureAwait(false);
+                // Saving closes the row's box. Runs after Group settings has turned the old platforms line into tags; linux is saved and removed again, so the file ends as it began.
+                var saveCloses = await Js("""
+                    (async () => {
+                      const v = document.querySelector('.tabpane.active [data-group-view=studio]');
+                      v.querySelector('[data-group-tab=members]')?.click();
+                      const until = async (f) => { const t = performance.now(); while (!f() && performance.now() - t < 5000) await new Promise(r => setTimeout(r, 50)); return f(); };
+                      await until(() => v.querySelector('[data-group-page=members] .group-member'));
+                      const row = v.querySelector('[data-group-page=members] .group-member');
+                      const pills = () => [...row.querySelectorAll(':scope > .tag-pills .tag-pill')].map(p => p.textContent).join(',');
+                      row.querySelector('[data-action=edit-member-tags]').click();
+                      await until(() => row.querySelector('[data-member-tags] [data-field=tag-input]'));
+                      const input = row.querySelector('[data-member-tags] [data-field=tag-input]');
+                      input.focus(); input.value = 'lin'; input.dispatchEvent(new Event('input', { bubbles: true }));
+                      await until(() => row.querySelector('[data-tag-option=linux]'));
+                      row.querySelector('[data-tag-option=linux]')?.click();
+                      await until(() => row.querySelector('[data-member-tags] [data-action=save-tags]'));
+                      row.querySelector('[data-member-tags] [data-action=save-tags]')?.click();
+                      const closed1 = await until(() => !row.querySelector('[data-member-tags]')) ? 'closed' : 'open';
+                      await until(() => pills() === 'macos,linux');
+                      const saved = pills();
+                      row.querySelector('[data-action=edit-member-tags]').click();
+                      await until(() => row.querySelector('[data-member-tags] [data-tag=linux] .tag-x'));
+                      row.querySelector('[data-member-tags] [data-tag=linux] .tag-x')?.click();
+                      await until(() => row.querySelector('[data-member-tags] [data-action=save-tags]'));
+                      row.querySelector('[data-member-tags] [data-action=save-tags]')?.click();
+                      const closed2 = await until(() => !row.querySelector('[data-member-tags]')) ? 'closed' : 'open';
+                      await until(() => pills() === 'macos');
+                      return closed1 + ':' + saved + '|' + closed2 + ':' + pills();
+                    })()
+                    """, v => v.Length > 0, 100).ConfigureAwait(false);
+                Check(saveCloses == "closed:macos,linux|closed:macos", $"Save in a member row's tag box writes the tags and closes the box, for adding and for removing ('{saveCloses}')");
+                Check(world.Text("studio") == original, "saving and then undoing a tag in the Members tab leaves the group file as it was");
 
                 // Remove from group lives in Group settings › Members now.
                 await Js(SelfCheckConnections.Wait(".tabpane.active [data-action=group-settings]"), v => v == "ok", 5).ConfigureAwait(false);
