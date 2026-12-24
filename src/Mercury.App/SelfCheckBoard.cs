@@ -250,6 +250,30 @@ internal static class SelfCheckBoard
             check(retire.Contains("[\"DeleteJob\",\"DeleteScript\"]", StringComparison.Ordinal) && near.Jobs("near").Select(j => j["name"]?.ToString()).SequenceEqual([BoardNames.AgentJobName]) && !near.Files.ContainsKey(oldScript),
                 $"an older per-group job reads Outdated; Update retires it (job, then script) and the agent keeps its one board check ('{retire}')");
 
+            // With automatic updates on, an older per-group job is retired by Mercury itself: no confirm, the agent keeps its one check.
+            near.Files[oldScript] = "# mercury-board-watch v3\n";
+            await near.SendAsync(HttpMethod.Post, "/api/cron/jobs?profile=near", new System.Text.Json.Nodes.JsonObject
+            {
+                ["name"] = BoardNames.LegacyJobName(Key), ["schedule"] = "every 5m", ["script"] = BoardNames.LegacyScriptFile(Key), ["no_agent"] = true, ["deliver"] = "bot-chat",
+            }, null).ConfigureAwait(false);
+            GroupsService.AutoUpgradeBoards = true;
+            try
+            {
+                await Click($"{Pane}[data-action=board-refresh]:not(:disabled)").ConfigureAwait(false);
+                string AutoJobs() => string.Join(",", near.Jobs("near").Select(j => j["name"]?.ToString()));
+                var autoLogged = false;
+                for (var i = 0; i < 150 && !(AutoJobs() == BoardNames.AgentJobName && autoLogged); i++)
+                {
+                    await Task.Delay(100).ConfigureAwait(false);
+                    autoLogged = (await store.ActivityAsync(Key).ConfigureAwait(false)).Any(e => e.Detail.StartsWith("Board watch updated automatically", StringComparison.Ordinal));
+                }
+                var autoJobs = AutoJobs();
+                var autoStatus = await Q(Text($"{Pane}[data-board-member=\"{nearKey}\"] [data-board-status]"), v => v.StartsWith("Watching", StringComparison.Ordinal)).ConfigureAwait(false);
+                check(autoStatus.StartsWith("Watching", StringComparison.Ordinal) && autoJobs == BoardNames.AgentJobName && !near.Files.ContainsKey(oldScript) && autoLogged,
+                    $"an Outdated watch whose update needs nothing from the person is updated by Mercury itself, and Activity says so ('{autoStatus}', '{autoJobs}', logged={autoLogged})");
+            }
+            finally { GroupsService.AutoUpgradeBoards = false; }
+
             // Remove board watch: its confirm, then job, script, token and passthrough names are gone; other names stay.
             await Click($"{Pane}[data-action=board-remove]:not(:disabled)").ConfigureAwait(false);
             var removal = await Q($"document.querySelector('{Pane}[data-board-confirm=remove]')?.dataset.request ?? ''", v => v.Length > 0).ConfigureAwait(false);

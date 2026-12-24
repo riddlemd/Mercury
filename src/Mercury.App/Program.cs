@@ -90,6 +90,7 @@ services.AddSingleton(sp => new BoardTabService(sp.GetRequiredService<GroupsServ
 if (options.SelfCheck) GroupStoreService.CheckMachines = () => [];
 // Nor does a self-check's board watch (docs/board-watch-protocol.md): no real machine is read or written; its steps use memory machines.
 if (options.SelfCheck) GroupsService.CheckBoardClients = _ => null;
+if (options.SelfCheck) GroupsService.AutoUpgradeBoards = false;
 // Nor does it ask a real gateway for agents' instructions or keep rules files on any machine (docs/mercury-plugin.md); its steps use fakes.
 if (options.SelfCheck) GroupsService.RulesFilesOff = true;
 // Peer links between a group's machines (docs/peer-links-protocol.md): read when a group's Connections section shows.

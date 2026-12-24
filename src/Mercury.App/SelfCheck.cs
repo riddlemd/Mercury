@@ -17,6 +17,8 @@ internal static class SelfCheck
     public static async Task<int> RunAsync(BrowserWindow window, GatewayService gateway, TabStore tabs, ShellLayoutStore layout, ChatHub hub, bool expectGateway, bool liveTurn = false, bool liveApproval = false, ChatWindows? windows = null,
         GatewayPool? pool = null, Mercury.Core.Preview.PreviewPaneState? preview = null, GroupsService? groups = null, MercuryPluginService? plugins = null, BoardTabService? boards = null, CollabRequestService? requests = null, GatewayHealthService? health = null)
     {
+        // Never update the person's real board watches from a check run; the board step turns it on for its own fake agent only.
+        GroupsService.AutoUpgradeBoards = false;
         var page = window.WebContents;
         var failures = 0;
         void Check(bool ok, string name)

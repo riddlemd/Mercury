@@ -193,6 +193,15 @@ the agent's script without that group (and slows the job to the remaining groups
 group's removal deletes the job and script. The Schedules page shows the agent's job as "Board check" ("Covers every group this agent is in"),
 and an older job as "Board check (older, one group)".
 
+## Updating by itself
+
+An Outdated watch counts as broken, so Mercury updates it without asking after each status read (`BoardAutoUpgrade`,
+`GroupsService.AutoUpgradeBoardAsync`): it plans the same Update the button would and applies the members whose update needs nothing
+from the person: writes to make, the token already on the machine, no account warning. A member that needs a token or a confirm keeps
+its Update button. Each member is tried once while it stays Outdated (an update that doesn't take never loops); reading up to date
+again re-arms it. Activity says "Board watch updated automatically for …". Like the rules files, this only happens while Mercury is
+open, and never in a self-check run (it touches no real machine).
+
 ## Card claims (script v5)
 
 An agent that makes a card in an ordinary chat and assigns it to its own board account got that card reported as `assigned` into its Bot
