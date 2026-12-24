@@ -394,7 +394,9 @@ internal static class SelfCheckBoard
                     await Click($"{Pane}[data-action=board-open-settings]").ConfigureAwait(false);
                     var using_ = await Q(Text($"{Pane}[data-board-default-token]"), v => v.Length > 0).ConfigureAwait(false);
                     var ownChip = await Q($"document.querySelector('{Pane}[data-board-my-token-state]')?.dataset.boardMyTokenState ?? ''", v => v.Length > 0, 20).ConfigureAwait(false);
-                    check(using_.StartsWith("Using your default token from Settings › Boards", StringComparison.Ordinal) && ownChip == "not set", $"the group's token card says it uses the default token and shows no token of its own ('{using_}')");
+                    var chipWrap = await Q($"(() => {{ const c = document.querySelector('{Pane}[data-board-my-token-state]'); return getComputedStyle(c).whiteSpace + ':' + c.getClientRects().length; }})()", v => v.Length > 0, 20).ConfigureAwait(false);
+                    check(using_.StartsWith("Inherited: using your default token from Settings › Boards", StringComparison.Ordinal) && ownChip == "inherited" && chipWrap == "nowrap:1",
+                        $"the group's token card says the default token is inherited, its chip reads 'inherited' on one line ('{using_}', '{ownChip}', '{chipWrap}')");
                     await Click($"{Pane}[data-action=settings-back]").ConfigureAwait(false);
                     await Click("#rail-settings").ConfigureAwait(false);
                     await Click("[data-action=remove-default-token]").ConfigureAwait(false);

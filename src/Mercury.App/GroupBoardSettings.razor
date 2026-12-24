@@ -72,13 +72,13 @@
         <div class="setting-text">
           <span class="setting-label">Token</span>
           <span class="setting-note">Create it in Vikunja under Settings › API tokens, for your own account: read access to the project's tasks and your user.</span>
-          @if (!Tab.HasOwnToken(State.Key) && Tab.UsesDefaultToken(State.Key)) { <span class="setting-note board-account" data-board-default-token>Using your default token from Settings › Boards. A token set here replaces it for this group.</span> }
+          @if (!Tab.HasOwnToken(State.Key) && Tab.UsesDefaultToken(State.Key)) { <span class="setting-note board-account" data-board-default-token>Inherited: using your default token from Settings › Boards. A token set here replaces it for this group.</span> }
           @if (_myMsg is { } myMsg) { <span class="setting-note board-account @(_myFailed ? "warn" : "")" role="status" data-board-my-msg>@myMsg</span> }
         </div>
         <div class="setting-control board-member-controls">
           <input class="setting-text-input" type="password" autocomplete="off" data-field="board-my-token" aria-label="Your Vikunja token"
-                 placeholder="@(Tab.HasOwnToken(State.Key) ? "Paste to replace" : "Paste your token")" value="@_myToken" @oninput="e => SetMyToken(e.Value?.ToString())" />
-          <span class="board-token-chip @(Tab.HasOwnToken(State.Key) ? "set" : "")" data-board-my-token-state="@(Tab.HasOwnToken(State.Key) ? "set" : "not set")">@(Tab.HasOwnToken(State.Key) ? "set" : "not set")</span>
+                 placeholder="@(Tab.HasOwnToken(State.Key) ? "Paste to replace" : Tab.UsesDefaultToken(State.Key) ? "Using your default token · paste to replace" : "Paste your token")" value="@_myToken" @oninput="e => SetMyToken(e.Value?.ToString())" />
+          <span class="board-token-chip @MyTokenClass" data-board-my-token-state="@MyTokenState" title="@(MyTokenState == "inherited" ? "Inherited: your default token from Settings › Boards" : null)">@MyTokenState</span>
           <button class="btn primary" type="button" data-action="save-my-token" disabled="@(_myBusy || _myToken.Trim().Length == 0)" @onclick="SaveMyTokenAsync">Check and save</button>
           @if (Tab.HasOwnToken(State.Key)) { <button class="btn" type="button" data-action="remove-my-token" disabled="@_myBusy" @onclick="RemoveMyToken">Remove</button> }
         </div>
@@ -361,4 +361,8 @@
     };
 
     public void Dispose() => Groups.Changed -= OnChanged;
+
+    // The group's own token wins; without one, a default token at the default address is inherited (Settings › Boards).
+    private string MyTokenState => Tab.HasOwnToken(State.Key) ? "set" : Tab.UsesDefaultToken(State.Key) ? "inherited" : "not set";
+    private string MyTokenClass => MyTokenState switch { "set" => "set", "inherited" => "set inherited", _ => "" };
 }
