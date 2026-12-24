@@ -1,38 +1,49 @@
-@using Mercury.Core.Groups
 @inject GroupsService Groups
 
-@* A group member's tags, edited in place and saved on each change: the tag box (TagEditor), the tags the member's machine
-   suggests (read once per machine and shared by every box), and the save's error under it. Used by the Members tab and
-   Group settings › Members. *@
-<div class="member-tag-box" data-member-tag-box="@View.Member.Profile">
-  <TagEditor @key="@($"{View.Member.Profile}@{View.Member.Machine}#{_nonce}")" Name="@View.Member.Profile" Tags="View.Member.Tags" Suggested="Suggested()" TagsChanged="SaveAsync" />
+@* A member's tag box, the one used everywhere tags are edited (Members tab, Group settings › Members, Add member): the
+   chips and text box (TagEditor), the tags the chosen machine suggests, and the error when a save fails. Save decides where
+   the tags go: the group file for a member, the dialog's request for a new one. It returns the reason a save failed, or null. *@
+<div class="member-tag-box" data-member-tag-box="@Name">
+  <TagEditor @key="@($"{Name}#{_nonce}")" Name="@Name" Tags="_current" Suggested="_suggested" TagsChanged="SaveAsync" />
   @if (_problem is { } why) { <span class="gs-msg bad" role="alert" data-gs-msg="tags">@why</span> }
 </div>
 
 @code {
-    [Parameter, EditorRequired] public string GroupKey { get; set; } = "";
-    [Parameter, EditorRequired] public MemberView View { get; set; } = default!;
+    [Parameter, EditorRequired] public string Name { get; set; } = "";
+    [Parameter] public string? HostId { get; set; }
+    [Parameter] public IReadOnlyList<string> Tags { get; set; } = [];
+    [Parameter, EditorRequired] public Func<IReadOnlyList<string>, Task<string?>> Save { get; set; } = _ => Task.FromResult<string?>(null);
 
-    // Per machine for the whole app: a machine's suggestions come from its system stats, which don't change while Mercury runs.
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Task<IReadOnlyList<string>>> SuggestedByHost = new();
-
-    private string? _problem;
+    private IReadOnlyList<string> _suggested = [];
+    private IReadOnlyList<string> _current = [], _given = [];
+    private string? _suggestedFor, _problem;
     private int _nonce;
 
-    private IReadOnlyList<string> Suggested()
+    // The box shows what was last saved until the caller hands in a different list (the file re-read), so it doesn't depend on
+    // the caller drawing again after a save. A different machine (the dialog's picker) swaps the suggestions; an answer for a
+    // machine no longer chosen is dropped.
+    protected override void OnParametersSet()
     {
-        if (View.HostId is not { } host) return [];
-        var read = SuggestedByHost.GetOrAdd(host, h => Groups.SuggestTagsAsync(h));
-        if (read.IsCompletedSuccessfully) return read.Result;
-        if (!read.IsCompleted) _ = read.ContinueWith(_ => InvokeAsync(StateHasChanged), TaskScheduler.Default);
-        else SuggestedByHost.TryRemove(new(host, read));
-        return [];
+        if (!Tags.SequenceEqual(_given)) (_given, _current) = (Tags, Tags);
+        if (HostId == _suggestedFor) return;
+        (_suggestedFor, _suggested) = (HostId, []);
+        if (HostId is { } host) _ = SuggestAsync(host);
     }
 
-    // A failed write resets the box to the file's tags (a new key), so it never shows tags that weren't saved.
+    // GroupsService keeps each machine's answer once it gave one, so every box asks it rather than caching here.
+    private async Task SuggestAsync(string host)
+    {
+        var tags = await Groups.SuggestTagsAsync(host);
+        if (host != _suggestedFor || tags.SequenceEqual(_suggested)) return;
+        _suggested = tags;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    // A failed save resets the box to the tags it was given (a new key), so it never shows tags that weren't saved.
     private async Task SaveAsync(IReadOnlyList<string> tags)
     {
-        _problem = await Groups.SetMemberTagsAsync(GroupKey, View, tags);
-        if (_problem is not null) _nonce++;
+        _problem = await Save(tags);
+        if (_problem is null) _current = tags;
+        else { _current = _given; _nonce++; }
     }
 }

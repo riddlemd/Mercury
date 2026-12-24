@@ -64,7 +64,7 @@ else
             @if (_tagsFor == MemberKey(view))
             {
               <div class="member-row-extra member-row-tags" data-member-tags="@view.Member.Profile">
-                <MemberTagBox GroupKey="@state.Key" View="view" />
+                <MemberTagBox Name="@view.Member.Profile" HostId="@view.HostId" Tags="view.Member.Tags" Save="t => Groups.SetMemberTagsAsync(state.Key, view, t)" />
               </div>
             }
             @if (view.State == MemberState.AgentMissing && view.HostId is not null) { <div class="member-row-extra"><MemberRelink State="state" View="view" /></div> }

@@ -111,7 +111,6 @@
     private string _clone = "";
     private string _soul = "";
     private IReadOnlyList<string> _tags = [];
-    private IReadOnlyList<string> _suggested = [];
     private bool _nameTouched, _cloneTouched, _soulTouched, _submitted;
     private string? _error, _loadError;
     private MemberAddition? _run;
@@ -150,7 +149,6 @@
         _error = null;
         // The clone source names an agent on the old machine; the new machine's default replaces it.
         (_clone, _cloneTouched) = ("", false);
-        _suggested = [];
         _ = LoadAsync();
     }
 
@@ -186,22 +184,20 @@
         if (!_newAgent && Available.Count == 0 && !_nameTouched) _newAgent = true;
         if (!_nameTouched) _name = Groups.Defaults.AgentName(State.Key, machine);
         if (!_cloneTouched) _clone = GroupMembership.CloneSource(State.Members.Select(v => (v.HostId, v.ProfileName)), host.Id, names, Groups.Defaults.CloneFrom);
-        _ = SuggestAsync(host.Id);
         if (!_soulTouched) _soul = GroupMembership.Soul(State.Entry.Name, machine, Groups.Defaults.Identity);
     }
 
-    // The tags the machine's own report supports (this Mac from the runtime, a remote from its gateway's system stats), offered as chips.
-    private async Task SuggestAsync(string hostId)
+    // The new member's tags only go into the request the dialog sends, so keeping them can't fail.
+    private Task<string?> KeepTags(IReadOnlyList<string> tags)
     {
-        var tags = await Groups.SuggestTagsAsync(hostId);
-        if (hostId != _hostId || tags.SequenceEqual(_suggested)) return;
-        _suggested = tags;
-        await InvokeAsync(StateHasChanged);
+        _tags = tags;
+        StateHasChanged();
+        return Task.FromResult<string?>(null);
     }
 
     private RenderFragment TagsField => @<div class="group-add-tags" data-field="tags">
         <span class="field-label">Tags</span>
-        <TagEditor Name="new-member" Tags="_tags" TagsChanged="e => _tags = e" Suggested="_suggested" />
+        <MemberTagBox Name="new-member" HostId="@_hostId" Tags="_tags" Save="KeepTags" />
         <p class="muted hint">What this member covers: operating system, architecture, hardware, environment, or your own words. The other members use them to know who to ask.</p>
     </div>;
 

@@ -1075,7 +1075,7 @@ internal static class SelfCheck
                       row.querySelector('[data-action=edit-member-tags]').click();
                       const t = performance.now();
                       while (!row.querySelector('[data-member-tags] [data-tag-editor]') && performance.now() - t < 3000) await new Promise(r => setTimeout(r, 50));
-                      const chips = [...row.querySelectorAll('[data-member-tags] .tag-chip')].map(c => c.dataset.tag).join(',');
+                      const chips = [...row.querySelectorAll('[data-member-tags] [data-member-tag-box] .tag-chip')].map(c => c.dataset.tag).join(',');
                       const open = row.querySelector('[data-action=edit-member-tags]').getAttribute('aria-expanded');
                       row.querySelector('[data-action=edit-member-tags]').click();
                       const t2 = performance.now();
@@ -1149,8 +1149,8 @@ internal static class SelfCheck
                 // Tags in the dialog: this machine's suggestions are chips, one click adds, typing offers the vocabulary, Enter adds
                 // what is typed (and never submits the form), a chip's x removes. Only the request it WOULD send changes.
                 var wantSuggested = string.Join(',', Mercury.Core.Groups.MemberTags.Suggest(Mercury.Core.Groups.HostSystem.Local()));
-                var suggested = await Js("[...document.querySelectorAll('[data-group-add] [data-suggested]')].map(c => c.dataset.suggested).join(',')", v => v.Length > 0, 100).ConfigureAwait(false);
-                Check(suggested == wantSuggested && wantSuggested.Length > 0, $"the dialog suggests this machine's tags as chips ('{suggested}' vs '{wantSuggested}')");
+                var suggested = await Js("[...document.querySelectorAll('[data-group-add] [data-member-tag-box] [data-suggested]')].map(c => c.dataset.suggested).join(',')", v => v.Length > 0, 100).ConfigureAwait(false);
+                Check(suggested == wantSuggested && wantSuggested.Length > 0, $"the dialog's tag box (the shared member tag box) suggests this machine's tags as chips ('{suggested}' vs '{wantSuggested}')");
                 const string RequestTags = "(() => { try { return JSON.parse(document.querySelector('[data-group-add]').dataset.request).member.tags.join(','); } catch { return 'none'; } })()";
                 const string Chips = "[...document.querySelectorAll('[data-group-add] .tag-chip')].map(c => c.dataset.tag).join(',')";
                 var firstTag = suggested.Split(',')[0];
@@ -1225,8 +1225,8 @@ internal static class SelfCheck
                 var memberBox = "document.querySelector('.tabpane.active [data-gs-member=' + CSS.escape('" + localAgent + "') + ']')";
                 await Js(SelfCheckConnections.Wait(".tabpane.active [data-action=group-settings]"), v => v == "ok", 5).ConfigureAwait(false);
                 await Js(SelfCheckConnections.Wait(".tabpane.active [data-gs-section=members]"), v => v == "ok", 5).ConfigureAwait(false);
-                var editors = await Js("[...document.querySelectorAll('.tabpane.active [data-gs-member]')].map(m => m.dataset.gsMember + ':' + [...m.querySelectorAll('.tag-chip')].map(c => c.dataset.tag).join('+')).join(',')", v => v.Contains(':', StringComparison.Ordinal) && !v.EndsWith(':'), 100).ConfigureAwait(false);
-                Check(editors == $"{localAgent}:macos,scribe:windows", $"Group settings › Members shows each member's tags in an editor ('{editors}')");
+                var editors = await Js("[...document.querySelectorAll('.tabpane.active [data-gs-member]')].map(m => m.dataset.gsMember + ':' + [...m.querySelectorAll('[data-member-tag-box] .tag-chip')].map(c => c.dataset.tag).join('+')).join(',')", v => v.Contains(':', StringComparison.Ordinal) && !v.EndsWith(':'), 100).ConfigureAwait(false);
+                Check(editors == $"{localAgent}:macos,scribe:windows", $"Group settings › Members shows each member's tags in the shared member tag box ('{editors}')");
                 await page.ExecuteJavaScriptAsync("(() => { const i = " + memberBox + ".querySelector('.tag-input'); i.focus(); i.value = 'docker'; i.dispatchEvent(new Event('input', { bubbles: true })); })()").ConfigureAwait(false);
                 await Task.Delay(200).ConfigureAwait(false);
                 await page.ExecuteJavaScriptAsync("(() => " + memberBox + ".querySelector('.tag-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))()").ConfigureAwait(false);

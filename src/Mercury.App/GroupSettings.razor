@@ -62,7 +62,7 @@
                     <span class="setting-note">@view.Member.Machine · reach <code>@view.Member.Reach</code></span>
                     <span class="setting-note gs-linked" data-linked="@LinkedText(view)">@LinkedText(view)</span>
                     <span class="gs-tags">
-                      <MemberTagBox GroupKey="@State.Key" View="view" />
+                      <MemberTagBox Name="@view.Member.Profile" HostId="@view.HostId" Tags="view.Member.Tags" Save="t => Groups.SetMemberTagsAsync(State.Key, view, t)" />
                     </span>
                   </div>
                   <div class="setting-control">
