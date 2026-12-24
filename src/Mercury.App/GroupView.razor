@@ -51,22 +51,20 @@ else
       <section class="group-members" aria-label="Members">
         @foreach (var view in state.Members)
         {
-          <div class="group-member" data-member="@view.Member.Profile" data-state="@view.Dot" data-plugin-missing="@(view.State == MemberState.PluginMissing ? "" : null)">
-            <span class="avatar group-face" style="--avatar: @(view.Color ?? "var(--muted-foreground)")">@view.Initial<i class="member-dot @view.Dot"></i></span>
-            <span class="group-member-text">
-              <span class="group-member-name">@view.Member.Label</span>
-              <TagPills Tags="view.Member.Tags" />
-              <span class="group-member-state @view.Dot">@view.StateText</span>
-              @if (view.State == MemberState.AgentMissing && view.HostId is not null) { <MemberRelink State="state" View="view" /> }
-              @if (view.HostId is not null && !Connections.MemberLinked(state.Key, view))
-              {
+          <div class="group-member member-row" data-member="@view.Member.Profile" data-state="@view.Dot" data-plugin-missing="@(view.State == MemberState.PluginMissing ? "" : null)">
+            <i class="member-dot @view.Dot" aria-hidden="true"></i>
+            <span class="group-member-name" title="@view.Member.Label">@view.Member.Label</span>
+            <TagPills Tags="view.Member.Tags" />
+            <span class="group-member-state @view.Dot">@view.StateText</span>
+            @if (view.State == MemberState.AgentMissing && view.HostId is not null) { <div class="member-row-extra"><MemberRelink State="state" View="view" /></div> }
+            @if (view.HostId is not null && !Connections.MemberLinked(state.Key, view))
+            {
+              <div class="member-row-extra">
                 <button class="link group-member-unlinked" type="button" data-action="chip-show-connections" data-chip-not-linked
                         title="@($"{view.Member.Machine} isn't linked to every other machine of the group: members there can't all message each other")"
                         @onclick='() => OpenSettings("connections")'>Not linked — Set up connections</button>
-              }
-            </span>
-            <button class="btn group-open-chat" data-action="open-bot-chat" disabled="@(!view.Online || _opening.Contains(view.Member.Profile))"
-                    title="@(view.Online ? $"Open {view.Member.Label}'s Bot Chat" : view.StateText)" @onclick="() => OpenChat(view)">Open Bot Chat</button>
+              </div>
+            }
           </div>
         }
         <button class="group-add-chip" type="button" data-action="add-member" @onclick="() => _adding = true">
@@ -124,7 +122,6 @@ else
 @code {
     [Parameter, EditorRequired] public Guid TabId { get; set; }
 
-    private readonly HashSet<string> _opening = [];
     private string? _chatProblem;
     private bool _settings;
     private string _section = "general";
@@ -286,18 +283,6 @@ else
         if (!s.Read) return;
         _linkWhenRead = false;
         if (s.Plan.Steps.Count > 0 && !s.Confirming) Connections.AskConfirm(key);
-    }
-
-    private async Task OpenChat(MemberView view)
-    {
-        _chatProblem = null;
-        if (!_opening.Add(view.Member.Profile)) return;
-        try { await Groups.OpenBotChatAsync(view); }
-        catch (Exception e) when (e is Mercury.Core.Sessions.BotChatException or Mercury.Core.Gateway.GatewayRpcException or Mercury.Core.Gateway.GatewayDisconnectedException)
-        {
-            _chatProblem = e.Message;
-        }
-        finally { _opening.Remove(view.Member.Profile); }
     }
 
     // A card's link: that member's Bot Chat comes forward, scrolled to the message when it is among those loaded.

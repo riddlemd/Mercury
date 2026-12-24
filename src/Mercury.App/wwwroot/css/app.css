@@ -2030,3 +2030,15 @@ span.group-repo { color: var(--muted-foreground); }
 .member-relink { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px; }
 .member-relink select { max-width: 100%; font-size: 12px; }
 .member-relink .agents-error { flex-basis: 100%; margin: 0; }
+
+/* ── Members tab: compact rows ──────────────────────────────────────────── */
+.group-members:has(.member-row) { flex-direction: column; flex-wrap: nowrap; gap: 0; border: 1px solid var(--border); border-radius: 9px; background: var(--card); padding: 0 12px; }
+.group-member.member-row { flex: none; flex-wrap: wrap; flex-direction: row; gap: 4px 10px; padding: 8px 0; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: none; }
+.group-member.member-row:last-of-type { border-bottom: 0; }
+.member-row .member-dot { position: static; flex: none; box-shadow: none; }
+.member-row .group-member-name { flex: 0 1 auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; font-weight: 600; }
+.member-row .tag-pills { margin: 0; flex: 0 1 auto; }
+.member-row .group-member-state { margin-left: auto; flex: none; white-space: nowrap; }
+.member-row-extra { flex-basis: 100%; padding-left: 18px; }
+.member-row-extra .member-relink { margin-top: 0; }
+.group-members:has(.member-row) .group-add-chip { flex: none; align-self: stretch; justify-content: flex-start; min-height: 0; margin: 0 -12px; padding: 8px 12px; border: 0; border-top: 1px solid var(--border); border-radius: 0 0 9px 9px; font-size: 12.5px; }
