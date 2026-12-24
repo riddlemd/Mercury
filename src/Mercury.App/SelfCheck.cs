@@ -1077,13 +1077,26 @@ internal static class SelfCheck
                       while (!row.querySelector('[data-member-tags] [data-tag-editor]') && performance.now() - t < 3000) await new Promise(r => setTimeout(r, 50));
                       const chips = [...row.querySelectorAll('[data-member-tags] [data-member-tag-box] .tag-chip')].map(c => c.dataset.tag).join(',');
                       const open = row.querySelector('[data-action=edit-member-tags]').getAttribute('aria-expanded');
+                      const input = row.querySelector('[data-member-tags] [data-field=tag-input]');
+                      input.focus(); input.value = 'lin'; input.dispatchEvent(new Event('input', { bubbles: true }));
+                      const t1 = performance.now();
+                      while (!row.querySelector('[data-tag-option=linux]') && performance.now() - t1 < 3000) await new Promise(r => setTimeout(r, 50));
+                      row.querySelector('[data-tag-option=linux]')?.click();
+                      const t3 = performance.now();
+                      while (!row.querySelector('[data-member-tags] [data-action=cancel-tags]') && performance.now() - t3 < 3000) await new Promise(r => setTimeout(r, 50));
+                      const pills = [...row.querySelectorAll(':scope > .tag-pills .tag-pill')].map(p => p.textContent).join(',');
+                      const held = [...row.querySelectorAll('[data-member-tags] .tag-chip')].map(c => c.dataset.tag).join(',') + '/' + pills;
+                      row.querySelector('[data-member-tags] [data-action=cancel-tags]')?.click();
+                      const t4 = performance.now();
+                      while (row.querySelector('[data-member-tags] .tag-chip[data-tag=linux]') && performance.now() - t4 < 3000) await new Promise(r => setTimeout(r, 50));
+                      const back = [...row.querySelectorAll('[data-member-tags] .tag-chip')].map(c => c.dataset.tag).join(',') + (row.querySelector('[data-member-tags] [data-action=save-tags]') ? '+save' : '');
                       row.querySelector('[data-action=edit-member-tags]').click();
                       const t2 = performance.now();
                       while (row.querySelector('[data-member-tags]') && performance.now() - t2 < 3000) await new Promise(r => setTimeout(r, 50));
-                      return chips + '|' + open + '|' + (row.querySelector('[data-member-tags]') ? 'still' : 'closed');
+                      return chips + '|' + open + '|' + held + '|' + back + '|' + (row.querySelector('[data-member-tags]') ? 'still' : 'closed');
                     })()
                     """, v => v.Length > 0, 100).ConfigureAwait(false);
-                Check(tagEdit == "macos|true|closed", $"a member row's pencil opens its tag box (the shared member tag box) with its tags, and closes it again ('{tagEdit}')");
+                Check(tagEdit == "macos|true|macos,linux/macos|macos|closed", $"a member row's pencil opens its tag box with its tags; a picked tag is held in the box (the row still shows the saved tags) until Save, Cancel puts it back, and the pencil closes it ('{tagEdit}')");
                 var tabCount = tabs.Tabs.Count(t => t.Group == "studio");
                 await page.ExecuteJavaScriptAsync("document.querySelector('.group-row[data-group=studio]').click()").ConfigureAwait(false);
                 Check(tabCount == 1 && tabs.Tabs.Count(t => t.Group == "studio") == 1, "opening the group twice keeps one tab");
@@ -1164,7 +1177,7 @@ internal static class SelfCheck
                       i.focus(); i.value = 'cu'; i.dispatchEvent(new Event('input', { bubbles: true }));
                     })()
                     """).ConfigureAwait(false);
-                var menu = await Js("[...document.querySelectorAll('[data-group-add] [data-tag-option]')].map(o => o.dataset.tagOption).join(',')", v => v.Length > 0, 50).ConfigureAwait(false);
+                var menu = await Js("[...document.querySelectorAll('[data-group-add] [data-tag-option]')].map(o => o.dataset.tagOption).join(',')", v => v == "cuda", 50).ConfigureAwait(false);
                 Check(menu == "cuda", $"typing 'cu' offers the matching known tag ('{menu}')");
                 await page.ExecuteJavaScriptAsync("document.querySelector('[data-group-add] [data-tag-option=cuda]').click()").ConfigureAwait(false);
                 var withCuda = await Js(Chips, v => v.Contains("cuda", StringComparison.Ordinal), 50).ConfigureAwait(false);
@@ -1230,11 +1243,18 @@ internal static class SelfCheck
                 await page.ExecuteJavaScriptAsync("(() => { const i = " + memberBox + ".querySelector('.tag-input'); i.focus(); i.value = 'docker'; i.dispatchEvent(new Event('input', { bubbles: true })); })()").ConfigureAwait(false);
                 await Task.Delay(200).ConfigureAwait(false);
                 await page.ExecuteJavaScriptAsync("(() => " + memberBox + ".querySelector('.tag-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))()").ConfigureAwait(false);
+                await Task.Delay(300).ConfigureAwait(false);
+                var held = await Js("(() => { const b = " + memberBox + "; return (b.querySelector('[data-tag=docker]') ? 'chip' : 'none') + ':' + (b.querySelector('[data-action=save-tags]') ? 'save' : 'nosave'); })()", v => v.Length > 0, 50).ConfigureAwait(false);
+                var unsaved = await FileUntil(_ => true).ConfigureAwait(false);
+                Check(held == "chip:save" && unsaved == original, $"a tag edit is held in the box with Save shown, and nothing is written until Save ('{held}')");
+                await page.ExecuteJavaScriptAsync(memberBox + ".querySelector('[data-action=save-tags]').click()").ConfigureAwait(false);
                 var tagged = await FileUntil(t => t.Contains("tags: [macos, docker]", StringComparison.Ordinal)).ConfigureAwait(false);
                 Check(tagged == original.Replace("    platforms: [macOS]\n", "    tags: [macos, docker]\n") && tagged.Contains("    platforms: [Windows]\n", StringComparison.Ordinal),
                     "adding a tag in Group settings writes `tags` for that member only: the other member's platforms line is untouched");
                 await Js(memberBox + ".querySelector('[data-tag=docker]') ? 'ok' : ''", v => v == "ok", 100).ConfigureAwait(false);
                 await page.ExecuteJavaScriptAsync(memberBox + ".querySelector('[data-tag=docker] .tag-x').click()").ConfigureAwait(false);
+                await Js(memberBox + ".querySelector('[data-action=save-tags]') ? 'ok' : ''", v => v == "ok", 100).ConfigureAwait(false);
+                await page.ExecuteJavaScriptAsync(memberBox + ".querySelector('[data-action=save-tags]').click()").ConfigureAwait(false);
                 var untagged = await FileUntil(t => !t.Contains("docker", StringComparison.Ordinal)).ConfigureAwait(false);
                 Check(untagged == original.Replace("    platforms: [macOS]\n", "    tags: [macos]\n"), "removing the tag writes the shorter list back to that member's line");
                 original = untagged;

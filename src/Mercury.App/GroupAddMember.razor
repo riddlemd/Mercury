@@ -197,7 +197,7 @@
 
     private RenderFragment TagsField => @<div class="group-add-tags" data-field="tags">
         <span class="field-label">Tags</span>
-        <MemberTagBox Name="new-member" HostId="@_hostId" Tags="_tags" Save="KeepTags" />
+        <MemberTagBox Name="new-member" HostId="@_hostId" Tags="_tags" Save="KeepTags" Buffered="false" />
         <p class="muted hint">What this member covers: operating system, architecture, hardware, environment, or your own words. The other members use them to know who to ask.</p>
     </div>;
 
