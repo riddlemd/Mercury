@@ -1034,7 +1034,7 @@ internal static class SelfCheck
             GroupConnectionsService.CheckWorld = connections;
             var world = new SelfCheckGroups(groups);
             var putStudio = await world.PutAsync("studio",
-                $"---\ngroup: Studio\ngoal: Ship the app.\nrepo: acme/studio\nmembers:\n  - name: Local Member\n    profile: {localAgent}\n    machine: This device\n    platforms: [macOS]\n    reach: laptop/{localAgent}\n  - name: Far Member\n    profile: scribe\n    machine: Nowhere\n    platforms: [Windows]\n---\n# Studio\n\n## Board\n### Local Member\n- Now: testing\n").ConfigureAwait(false);
+                $"---\ngroup: Studio\ngoal: Ship the app.\nrepo: acme/studio\nmembers:\n  - profile: {localAgent}\n    machine: This device\n    tags: [macOS]\n    reach: laptop/{localAgent}\n    agent_id: 0f8e4b2a-1111-4222-8333-000000000001\n  - profile: scribe\n    machine: Nowhere\n    tags: [Windows]\n    reach: nowhere/scribe\n    agent_id: 0f8e4b2a-1111-4222-8333-000000000002\n---\n# Studio\n\n## Board\n### laptop/{localAgent}\n- Now: testing\n").ConfigureAwait(false);
             try
             {
                 Check(putStudio is null, $"the check group is in the in-memory group store ({putStudio})");
@@ -1067,7 +1067,7 @@ internal static class SelfCheck
                 Check(parts.Length == 7 && parts[0] == "Studio" && parts[1] == "true" && parts[2].EndsWith(";not connected in Mercury/true/row", StringComparison.Ordinal) && parts[3] == "true" && parts[4] == "ooo" && parts[5] == "true" && parts[6] == "0",
                     $"the group tab shows its title with no repo or store line, a selectable All members option and an idle Send on Conversation, and the members (one row each with no Bot Chat button, one not connected) and notes on their own Members tab ('{view}')");
                 var pills = await Js("[...document.querySelectorAll('.tabpane.active [data-group-view=studio] .group-member')].map(m => [...m.querySelectorAll('.tag-pills .tag-pill')].map(p => p.textContent + '/' + p.dataset.cat).join('+')).join('|')", v => v.Length > 0, 100).ConfigureAwait(false);
-                Check(pills == "macos/os|windows/os", $"the members strip shows each member's tags as pills (old platforms lines read as tags) ('{pills}')");
+                Check(pills == "macos/os|windows/os", $"the members strip shows each member's tags as pills ('{pills}')");
                 if (Environment.GetEnvironmentVariable("MERCURY_CHECK_SHOTS") is { } stripShots) await SelfCheckConnections.ShotAsync(window, stripShots, "tags-members-strip.png").ConfigureAwait(false);
                 var tagEdit = await Js("""
                     (async () => {
@@ -1249,18 +1249,18 @@ internal static class SelfCheck
                 Check(held == "chip:save" && unsaved == original, $"a tag edit is held in the box with Save shown, and nothing is written until Save ('{held}')");
                 await page.ExecuteJavaScriptAsync(memberBox + ".querySelector('[data-action=save-tags]').click()").ConfigureAwait(false);
                 var tagged = await FileUntil(t => t.Contains("tags: [macos, docker]", StringComparison.Ordinal)).ConfigureAwait(false);
-                Check(tagged == original.Replace("    platforms: [macOS]\n", "    tags: [macos, docker]\n") && tagged.Contains("    platforms: [Windows]\n", StringComparison.Ordinal),
-                    "adding a tag in Group settings writes `tags` for that member only: the other member's platforms line is untouched");
+                Check(tagged == original.Replace("    tags: [macOS]\n", "    tags: [macos, docker]\n") && tagged.Contains("    tags: [Windows]\n", StringComparison.Ordinal),
+                    "adding a tag in Group settings writes `tags` for that member only: the other member's line is untouched");
                 await Js(memberBox + ".querySelector('[data-tag=docker]') ? 'ok' : ''", v => v == "ok", 100).ConfigureAwait(false);
                 await page.ExecuteJavaScriptAsync(memberBox + ".querySelector('[data-tag=docker] .tag-x').click()").ConfigureAwait(false);
                 await Js(memberBox + ".querySelector('[data-action=save-tags]') ? 'ok' : ''", v => v == "ok", 100).ConfigureAwait(false);
                 await page.ExecuteJavaScriptAsync(memberBox + ".querySelector('[data-action=save-tags]').click()").ConfigureAwait(false);
                 var untagged = await FileUntil(t => !t.Contains("docker", StringComparison.Ordinal)).ConfigureAwait(false);
-                Check(untagged == original.Replace("    platforms: [macOS]\n", "    tags: [macos]\n"), "removing the tag writes the shorter list back to that member's line");
+                Check(untagged == original.Replace("    tags: [macOS]\n", "    tags: [macos]\n"), "removing the tag writes the shorter list back to that member's line");
                 original = untagged;
                 await page.ExecuteJavaScriptAsync("document.querySelector('.tabpane.active [data-action=settings-back]').click()").ConfigureAwait(false);
                 await Js("document.querySelector('.tabpane.active [data-action=group-settings]') ? 'ok' : ''", v => v == "ok", 100).ConfigureAwait(false);
-                // Saving closes the row's box. Runs after Group settings has turned the old platforms line into tags; linux is saved and removed again, so the file ends as it began.
+                // Saving closes the row's box. linux is saved and removed again, so the file ends as it began.
                 var saveCloses = await Js("""
                     (async () => {
                       const v = document.querySelector('.tabpane.active [data-group-view=studio]');
@@ -1304,7 +1304,7 @@ internal static class SelfCheck
                 await page.ExecuteJavaScriptAsync("document.querySelector('.tabpane.active [data-gs-member=scribe] [data-action=confirm-remove]').click()").ConfigureAwait(false);
                 var left = await Js("[...document.querySelectorAll('.tabpane.active [data-gs-member]')].map(m => m.dataset.gsMember).join(',')", v => v == localAgent, 100).ConfigureAwait(false);
                 var after = world.Text("studio");
-                Check(left == localAgent && !after.Contains("Far Member", StringComparison.Ordinal) && after.Contains("### Local Member", StringComparison.Ordinal),
+                Check(left == localAgent && !after.Contains("profile: scribe", StringComparison.Ordinal) && after.Contains($"### laptop/{localAgent}", StringComparison.Ordinal),
                     $"confirming removes the member from the file and the strip, keeps its board section ('{left}')");
                 var lastOne = await Js("document.querySelector('.tabpane.active [data-gs-member=' + CSS.escape('" + localAgent + "') + '] [data-action=remove-member]')?.disabled + ''", v => v is "true" or "false", 50).ConfigureAwait(false);
                 Check(lastOne == "true", "the last member can't be removed");

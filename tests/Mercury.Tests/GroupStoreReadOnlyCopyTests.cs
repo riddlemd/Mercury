@@ -7,7 +7,7 @@ namespace Mercury.Tests;
 /// mirror writes the member machines get; the copy is marked in its meta and is never merged back or treated as a home.</summary>
 public class GroupStoreReadOnlyCopyTests
 {
-    private const string TwoMembers = "---\ngroup: Studio\ngoal: Ship it.\nleader: Ann\nmembers:\n  - name: Ann\n    profile: ann\n    machine: mac\n  - name: Bo\n    profile: bo\n    machine: win\n---\n# Rules\n\nBe brief.\n\n## Board\n### Ann\n- Now: a\n\n### Bo\n- Now: b\n";
+    private const string TwoMembers = "---\ngroup: Studio\ngoal: Ship it.\nleader: mac/ann\nmembers:\n  - profile: ann\n    machine: mac\n  - profile: bo\n    machine: win\n---\n# Rules\n\nBe brief.\n\n## Board\n### mac/ann\n- Now: a\n\n### win/bo\n- Now: b\n";
 
     private sealed class World
     {
@@ -190,7 +190,7 @@ public class GroupStoreReadOnlyCopyTests
         var store = await w.SeededAsync();
 
         // When
-        var result = await store.EditAsync(StoreWorld.Id, t => t.Replace("  - name: Bo\n    profile: bo\n    machine: win\n", "  - name: Bo\n    profile: bo\n    machine: win\n  - name: Cy\n    profile: cy\n    machine: lin\n", StringComparison.Ordinal), "add-member");
+        var result = await store.EditAsync(StoreWorld.Id, t => t.Replace("  - profile: bo\n    machine: win\n", "  - profile: bo\n    machine: win\n  - profile: cy\n    machine: lin\n", StringComparison.Ordinal), "add-member");
 
         // Then
         Assert.True(result.Ok, result.Refusal);

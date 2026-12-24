@@ -9,15 +9,13 @@ public class GroupFileEditorTests
         group: Studio
         goal: Ship it.
         members:
-          - name: Scribe (mac)
-            profile: scribe-mac
+          - profile: scribe-mac
             machine: Laptop
-            platforms: [macOS]
+            tags: [macOS]
             reach: laptop/scribe-mac
-          - name: Scribe Bot
-            profile: scribe-bot
+          - profile: scribe-bot
             machine: Tower
-            platforms: [Windows, linux-x64]
+            tags: [Windows, linux-x64]
             reach: tower/scribe-bot
         owner: someone
         ---
@@ -77,7 +75,7 @@ public class GroupFileEditorTests
     public void Given_a_file_with_four_space_indents_When_a_member_is_added_Then_the_entry_uses_the_same_indents()
     {
         // Given
-        var text = "---\ngroup: G\nmembers:\n    -   name: A\n        profile: a\n        machine: M\n---\nbody\n";
+        var text = "---\ngroup: G\nmembers:\n    -   profile: a\n        machine: M\n---\nbody\n";
 
         // When
         var result = GroupFileEditor.AddMember(text, Desk());
@@ -91,7 +89,7 @@ public class GroupFileEditorTests
     public void Given_a_list_written_at_the_keys_own_indent_When_a_member_is_added_Then_the_entry_joins_the_list()
     {
         // Given
-        var text = "---\ngroup: G\nmembers:\n- name: A\n  profile: a\n  machine: M\nrepo: x/y\n---\nbody\n";
+        var text = "---\ngroup: G\nmembers:\n- profile: a\n  machine: M\nrepo: x/y\n---\nbody\n";
 
         // When
         var result = GroupFileEditor.AddMember(text, Desk());
@@ -130,7 +128,7 @@ public class GroupFileEditorTests
     public void Given_a_comment_after_the_last_member_When_a_member_is_added_Then_the_entry_goes_before_the_comment()
     {
         // Given
-        var text = "---\ngroup: G\nmembers:\n  - name: A\n    profile: a\n    machine: M\n  # more members below\n---\nbody\n";
+        var text = "---\ngroup: G\nmembers:\n  - profile: a\n    machine: M\n  # more members below\n---\nbody\n";
 
         // When
         var result = GroupFileEditor.AddMember(text, Desk());
@@ -144,7 +142,7 @@ public class GroupFileEditorTests
     public void Given_no_board_When_a_member_is_added_Then_the_body_is_untouched()
     {
         // Given
-        var text = "---\ngroup: G\nmembers:\n  - name: A\n    profile: a\n    machine: M\n---\n# Rules\n\nBe kind.\n";
+        var text = "---\ngroup: G\nmembers:\n  - profile: a\n    machine: M\n---\n# Rules\n\nBe kind.\n";
 
         // When
         var result = GroupFileEditor.AddMember(text, Desk());
@@ -171,7 +169,7 @@ public class GroupFileEditorTests
     public void Given_a_board_at_the_end_of_a_file_with_no_final_newline_When_a_member_is_added_Then_it_still_has_no_final_newline()
     {
         // Given
-        var text = "---\ngroup: G\nmembers:\n  - name: A\n    profile: a\n    machine: M\n---\n## Board\n### A\n- Now: x";
+        var text = "---\ngroup: G\nmembers:\n  - profile: a\n    machine: M\n---\n## Board\n### A\n- Now: x";
 
         // When
         var result = GroupFileEditor.AddMember(text, Desk());
@@ -184,7 +182,7 @@ public class GroupFileEditorTests
     public void Given_a_board_heading_inside_a_code_fence_When_a_member_is_added_Then_the_real_board_gets_the_heading()
     {
         // Given
-        var text = "---\ngroup: G\nmembers:\n  - name: A\n    profile: a\n    machine: M\n---\n```\n## Board\n```\n\n## Board\n### A\n- Now: x\n";
+        var text = "---\ngroup: G\nmembers:\n  - profile: a\n    machine: M\n---\n```\n## Board\n```\n\n## Board\n### A\n- Now: x\n";
 
         // When
         var result = GroupFileEditor.AddMember(text, Desk());
@@ -199,7 +197,7 @@ public class GroupFileEditorTests
     public void Given_a_board_without_its_own_content_When_a_member_is_added_Then_the_heading_follows_the_board_heading()
     {
         // Given
-        var text = "---\ngroup: G\nmembers:\n  - name: A\n    profile: a\n    machine: M\n---\n## Board\n\n## Hand-offs\n";
+        var text = "---\ngroup: G\nmembers:\n  - profile: a\n    machine: M\n---\n## Board\n\n## Hand-offs\n";
 
         // When
         var result = GroupFileEditor.AddMember(text, Desk());
@@ -299,7 +297,6 @@ public class GroupFileEditorTests
         // Then
         Assert.Contains("  - profile: studio-desk\n    machine: Desk\n", result);
         Assert.DoesNotContain("name: Desk", result);
-        Assert.Null(Read(result).Members[2].LegacyName);
         Assert.Equal("desk/studio-desk", Read(result).Members[2].Label);
     }
 
@@ -314,7 +311,7 @@ public class GroupFileEditorTests
 
         // Then
         Assert.Contains($"    tags: [{written}]\n", result);
-        Assert.DoesNotContain("    platforms: []", result);
+        Assert.DoesNotContain("    tags: []", result);
         Assert.Equal(written.Split(", "), Read(result).Members[2].Tags);
     }
 
@@ -349,7 +346,7 @@ public class GroupFileEditorTests
         var result = GroupFileEditor.RemoveMember(three, "scribe-bot", "tower");
 
         // Then
-        Assert.Equal(three.Replace("  - name: Scribe Bot\n    profile: scribe-bot\n    machine: Tower\n    platforms: [Windows, linux-x64]\n    reach: tower/scribe-bot\n", ""), result);
+        Assert.Equal(three.Replace("  - profile: scribe-bot\n    machine: Tower\n    tags: [Windows, linux-x64]\n    reach: tower/scribe-bot\n", ""), result);
         Assert.Equal(["scribe-mac", "studio-desk"], Read(result).Members.Select(m => m.Profile));
     }
 
@@ -377,13 +374,13 @@ public class GroupFileEditorTests
     public void Given_a_comment_above_the_next_member_When_a_member_is_removed_Then_the_comment_stays()
     {
         // Given
-        var text = Studio.Replace("  - name: Scribe Bot", "  # the Windows one\n  - name: Scribe Bot");
+        var text = Studio.Replace("  - profile: scribe-bot", "  # the Windows one\n  - profile: scribe-bot");
 
         // When
         var result = GroupFileEditor.RemoveMember(text, "scribe-mac", "Laptop");
 
         // Then
-        Assert.Contains("members:\n  # the Windows one\n  - name: Scribe Bot", result);
+        Assert.Contains("members:\n  # the Windows one\n  - profile: scribe-bot", result);
     }
 
     [Fact]
@@ -403,7 +400,7 @@ public class GroupFileEditorTests
     public void Given_the_only_member_When_removed_Then_it_is_refused_because_a_group_needs_one()
     {
         // Given
-        var text = "---\ngroup: G\nmembers:\n  - name: A\n    profile: a\n    machine: M\n---\nbody\n";
+        var text = "---\ngroup: G\nmembers:\n  - profile: a\n    machine: M\n---\nbody\n";
 
         // When
         var error = Assert.Throws<GroupEditException>(() => GroupFileEditor.RemoveMember(text, "a", "M"));

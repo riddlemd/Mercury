@@ -87,8 +87,6 @@ public sealed partial class GroupsService
             GroupFileEditor.BoardText(state.Entry.Group?.Body ?? ""));
     }
 
-    // The heading of the member's own board section (file mode): its reach, or an older file's display-name heading still there.
-    private static string SectionName(GroupState state, GroupMember member) => BoardSections.NameIn(state.Entry.Group?.Body ?? "", member);
 
     // ---- the Mercury plugin's rules files (docs/mercury-plugin.md): the only way group rules reach the bots ----
 
@@ -127,7 +125,7 @@ public sealed partial class GroupsService
             var profile = v.ProfileName ?? v.Member.Profile;
             // Until the machine's home and the agent are known the text would be the generic wording under a guessed file name.
             var ready = v.ProfileName is not null && Shared.BoardPath(state.Key, v.HostId) is not null;
-            return new MemberRulesItem(v.HostId!, profile, RulesForMember(state, v.HostId, SectionName(state, v.Member), key), MetaFor(state, groupId, profile, key), ready);
+            return new MemberRulesItem(v.HostId!, profile, RulesForMember(state, v.HostId, v.Member.Label, key), MetaFor(state, groupId, profile, key), ready);
         }),
     ];
 
@@ -139,7 +137,7 @@ public sealed partial class GroupsService
     {
         IEnumerable<RulesEntry> EntriesOf(GroupState s) => s.Entry.Group is not { } g ? [] :
             s.Members.Where(v => v.HostId is not null).Select(v => new RulesEntry(g.Name, v.Member.Label, v.HostId!, v.ProfileName ?? v.Member.Profile,
-                RulesForMember(s, v.HostId, SectionName(s, v.Member), $"{v.Member.Profile}@{v.Member.Machine}")));
+                RulesForMember(s, v.HostId, v.Member.Label, $"{v.Member.Profile}@{v.Member.Machine}")));
         return RulesBudget.Check([.. EntriesOf(state)], [.. Groups.SelectMany(EntriesOf)]);
     }
 
@@ -234,7 +232,7 @@ public sealed partial class GroupsService
             var (id, _) = await AgentIdFile.EnsureAsync(machine.Files, agent.Home).ConfigureAwait(false);
             if (id is null) return $"{AgentIdFile.Path(agent.Home)} on {machine.Label} isn't an id file Mercury can read; fix or remove it, then try again.";
             var to = GroupMembership.Reach(view.Member.Machine, agent.Profile);
-            var refused = await EditAsync(key, t => GroupFileEditor.DropDisplayNames(GroupFileEditor.SetMemberIdentity(t, view.Member.Profile, view.Member.Machine, agent.Profile, id)),
+            var refused = await EditAsync(key, t => GroupFileEditor.SetMemberIdentity(t, view.Member.Profile, view.Member.Machine, agent.Profile, id),
                 "relink", $"{view.Member.Label} re-linked to {to}").ConfigureAwait(false);
             if (refused is null) await Shared.RefreshAsync().ConfigureAwait(false);
             return refused;

@@ -13,22 +13,18 @@ GROUP = """---
 group: Studio
 id: studio-1a2b3c
 members:
-  - name: Scribe
-    profile: scribe
+  - profile: scribe
     machine: Tower
     tags: [macos]
     reach: tower/scribe
-  - name: "Painter: Win"
-    profile: painter
+  - profile: painter
     machine: Box
     tags: [windows, x64]
     reach: box/painter
-  - name: Helper
-    profile: helper
+  - profile: helper
     machine: Tower
     reach: tower/helper
-  - name: Far
-    profile: far
+  - profile: far
     machine: Moon
     reach: moon/far
 ---
@@ -85,13 +81,12 @@ class MemberFileTests(unittest.TestCase):
     def tearDown(self):
         self.store.close()
 
-    def test_given_an_older_group_file_with_names_when_parsed_then_each_member_keeps_profile_and_reach_and_no_name(self):
+    def test_given_a_group_file_when_parsed_then_each_member_keeps_profile_and_reach(self):
         # Given / When
         members = agent_message.parse_members(GROUP)
         # Then
         self.assertEqual([(m["profile"], m["reach"]) for m in members],
                          [("scribe", "tower/scribe"), ("painter", "box/painter"), ("helper", "tower/helper"), ("far", "moon/far")])
-        self.assertTrue(all("name" not in m for m in members))
 
     def test_given_a_member_without_a_reach_when_parsed_then_it_is_addressed_as_machine_slash_profile(self):
         # Given / When
@@ -101,7 +96,7 @@ class MemberFileTests(unittest.TestCase):
 
     def test_given_list_fields_and_text_after_the_front_matter_when_parsed_then_neither_becomes_a_field_or_member(self):
         # Given
-        text = GROUP.replace("---\n\n# Collaboration", "---\n  - name: Ghost\n    profile: ghost\n\n# Collaboration")
+        text = GROUP.replace("---\n\n# Collaboration", "---\n  - profile: ghost\n\n# Collaboration")
         # When
         members = agent_message.parse_members(text)
         # Then
@@ -110,7 +105,7 @@ class MemberFileTests(unittest.TestCase):
 
     def test_given_no_front_matter_when_parsed_then_there_are_no_members(self):
         # Given / When / Then
-        self.assertEqual(agent_message.parse_members("# just text\nmembers:\n  - name: X\n    profile: x\n"), [])
+        self.assertEqual(agent_message.parse_members("# just text\nmembers:\n  - profile: x\n"), [])
 
     def test_given_two_groups_when_listing_then_only_the_group_holding_the_profiles_member_file_counts(self):
         # Given
@@ -138,13 +133,6 @@ class ResolveTests(unittest.TestCase):
         # Then
         self.assertEqual(route, "box/painter")
         self.assertEqual(member["profile"], "painter")
-
-    def test_given_an_old_display_name_when_used_as_target_then_it_names_no_member(self):
-        # Given / When
-        route, why = self.resolve("Painter: Win")
-        # Then
-        self.assertIsNone(route)
-        self.assertIn("not a member", why)
 
     def test_given_a_member_on_this_machine_when_named_by_reach_then_the_route_is_the_bare_profile(self):
         # Given / When

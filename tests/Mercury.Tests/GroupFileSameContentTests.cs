@@ -9,15 +9,14 @@ public class GroupFileSameContentTests
         group: Studio
         goal: Ship it.
         members:
-          - name: Ann
-            profile: ann
+          - profile: ann
             machine: Laptop
         ---
 
         # Rules
 
         ## Board
-        ### Ann
+        ### laptop/ann
         - Now: drafting
         """;
 

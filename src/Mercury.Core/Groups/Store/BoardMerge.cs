@@ -58,15 +58,6 @@ public static partial class BoardSections
         return lines.Length;
     }
 
-    /// <summary>The heading name a member's section goes by in <paramref name="text"/>: its reach, or the <c>name:</c> an older file
-    /// gave it when only that heading is there (a section written before members lost their display names).</summary>
-    public static string NameIn(string text, GroupMember member)
-    {
-        if (member.LegacyName is not { Length: > 0 } old || old.Trim().Equals(member.Label, StringComparison.OrdinalIgnoreCase)) return member.Label;
-        var lines = Lines(text);
-        return Find(lines, member.Label, out _) is null && Find(lines, old, out _) is not null ? old : member.Label;
-    }
-
     /// <summary>The member's section (heading included, trailing blank lines dropped), or null when the board has none.</summary>
     public static string? Section(string text, string member)
     {

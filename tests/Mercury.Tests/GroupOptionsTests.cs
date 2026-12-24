@@ -4,7 +4,7 @@ namespace Mercury.Tests;
 
 public class GroupOptionsTests
 {
-    private const string Front = "---\ngroup: S\n{0}members:\n  - name: Scribe (mac)\n    profile: a\n    machine: M\n---\n\n# Rules\n";
+    private const string Front = "---\ngroup: S\n{0}members:\n  - profile: a\n    machine: M\n---\n\n# Rules\n";
 
     private static GroupFile Parse(string extra)
     {
@@ -23,12 +23,6 @@ public class GroupOptionsTests
         Assert.False(o.Handoff);
         Assert.Null(o.MaxExchanges);
         Assert.Empty(o.NeedsApproval);
-    }
-
-    [Fact]
-    public void Given_a_leader_key_naming_a_member_by_its_old_display_name_When_parsed_Then_the_leader_is_that_members_reach()
-    {
-        Assert.Equal("m/a", Parse("leader: Scribe (mac)\n").Options.Leader);
     }
 
     [Theory]

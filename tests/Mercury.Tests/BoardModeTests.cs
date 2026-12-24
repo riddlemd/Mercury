@@ -356,7 +356,7 @@ public class BoardModeTests
     [Fact]
     public void Given_a_file_without_a_board_section_When_a_board_is_set_Then_only_the_bullet_changes_and_no_section_is_added()
     {
-        var text = "---\ngroup: Crew\nmembers:\n  - name: Ada\n    profile: ada\n    machine: studio\n    tags: []\n    reach: studio/ada\n---\n\n# Rules\n\n" + BoardModeText.FileTrackRule + "\n";
+        var text = "---\ngroup: Crew\nmembers:\n  - profile: ada\n    machine: studio\n    tags: []\n    reach: studio/ada\n---\n\n# Rules\n\n" + BoardModeText.FileTrackRule + "\n";
 
         var result = GroupFileEditor.SetBoardMode(text, Board);
 
@@ -619,7 +619,7 @@ public class BoardModeTests
 
     // ---- edges of the rewrite ----
 
-    private const string NoSection = "---\ngroup: Crew\nmembers:\n  - name: Ada\n    profile: ada\n    machine: studio\n    tags: []\n    reach: studio/ada\n---\n\n";
+    private const string NoSection = "---\ngroup: Crew\nmembers:\n  - profile: ada\n    machine: studio\n    tags: []\n    reach: studio/ada\n---\n\n";
 
     [Fact]
     public void Given_the_old_notes_note_When_the_task_board_text_is_made_Then_a_blank_line_separates_it_from_the_workflow()
@@ -876,23 +876,5 @@ public class BoardModeTests
         var result = GroupFileEditor.SetBoardMode(text, BoardConfig.None);
 
         Assert.Contains(BoardModeText.FileBoardBody + "\n\n### studio/ada\n\n## Hand-offs\n", result, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void Given_an_older_file_whose_board_section_is_headed_by_the_old_display_name_When_its_section_is_looked_up_Then_that_heading_is_used_until_a_reach_heading_exists()
-    {
-        // Given
-        var old = NoSection + "## Board\n### Ada\nnote\n";
-        var member = Parse(old).Members[0];
-
-        // When
-        var name = BoardSections.NameIn(old, member);
-        var both = BoardSections.NameIn(old + "\n### studio/ada\nnew\n", member);
-
-        // Then
-        Assert.Equal("Ada", name);
-        Assert.Equal("### Ada\nnote", BoardSections.Section(old, name));
-        Assert.Equal("studio/ada", both);
-        Assert.Equal("studio/ada", BoardSections.NameIn(NoSection + "## Board\n", member));
     }
 }

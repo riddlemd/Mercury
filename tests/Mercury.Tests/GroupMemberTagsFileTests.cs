@@ -10,15 +10,13 @@ public class GroupMemberTagsFileTests
         group: Studio
         goal: Ship it.
         members:
-          - name: Scribe (mac)
-            profile: scribe-mac
+          - profile: scribe-mac
             machine: Laptop
-            platforms: [macOS, linux-arm64 (Docker)]
+            tags: [macOS, linux-arm64 (Docker)]
             reach: laptop/scribe-mac
-          - name: Scribe Bot
-            profile: scribe-bot
+          - profile: scribe-bot
             machine: Tower
-            platforms: [Windows, linux-x64]
+            tags: [Windows, linux-x64]
             reach: tower/scribe-bot
         owner: someone
         ---
@@ -26,7 +24,7 @@ public class GroupMemberTagsFileTests
         # Studio rules
 
         ## Board
-        ### Scribe (mac)
+        ### laptop/scribe-mac
         - Now: drafting
         """;
 
@@ -34,14 +32,14 @@ public class GroupMemberTagsFileTests
         GroupFileParser.Parse(text, "studio.md").Group ?? throw new Xunit.Sdk.XunitException("did not parse");
 
     private static string Entry(string profile, string extra = "", string tags = "") =>
-        $"  - name: {profile}\n    profile: {profile}\n    machine: M\n{tags}{extra}    reach: m/{profile}\n";
+        $"  - profile: {profile}\n    machine: M\n{tags}{extra}    reach: m/{profile}\n";
 
     private static string File2(string first, string second) => $"---\ngroup: G\nmembers:\n{first}{second}---\nbody\n";
 
     // ---- reading ----
 
     [Fact]
-    public void Given_a_file_with_only_platforms_When_parsed_Then_each_member_reads_them_as_tags()
+    public void Given_a_file_with_free_text_tags_When_parsed_Then_each_member_reads_them_as_normalized_tags()
     {
         // When
         var group = Read(Studio);
@@ -52,10 +50,10 @@ public class GroupMemberTagsFileTests
     }
 
     [Fact]
-    public void Given_a_member_with_tags_and_platforms_When_parsed_Then_tags_win()
+    public void Given_a_member_without_tags_When_parsed_Then_it_has_none()
     {
         // Given
-        var text = File2(Entry("a", tags: "    tags: [linux, gpu]\n", extra: "    platforms: [Windows]\n"), Entry("b"));
+        var text = File2(Entry("a", tags: "    tags: [linux, gpu]\n"), Entry("b"));
 
         // When
         var group = Read(text);
@@ -63,14 +61,6 @@ public class GroupMemberTagsFileTests
         // Then
         Assert.Equal(["linux", "gpu"], group.Members[0].Tags);
         Assert.Empty(group.Members[1].Tags);
-    }
-
-    [Fact]
-    public void Given_an_empty_tags_list_beside_platforms_When_parsed_Then_the_empty_list_wins()
-    {
-        var group = Read(File2(Entry("a", tags: "    tags: []\n", extra: "    platforms: [Windows]\n"), Entry("b")));
-
-        Assert.Empty(group.Members[0].Tags);
     }
 
     [Fact]
@@ -90,17 +80,17 @@ public class GroupMemberTagsFileTests
     // ---- writing one member's tags ----
 
     [Fact]
-    public void Given_a_member_with_platforms_When_its_tags_are_set_Then_only_its_platforms_line_becomes_a_tags_line()
+    public void Given_a_member_with_tags_When_its_tags_are_set_Then_only_its_tags_line_changes()
     {
         // When
         var result = GroupFileEditor.SetMemberTags(Studio, "scribe-mac", "Laptop", ["macos", "arm64", "metal"]);
 
         // Then
-        Assert.Equal(Studio.Replace("    platforms: [macOS, linux-arm64 (Docker)]\n", "    tags: [macos, arm64, gpu, metal]\n"), result);
+        Assert.Equal(Studio.Replace("    tags: [macOS, linux-arm64 (Docker)]\n", "    tags: [macos, arm64, gpu, metal]\n"), result);
         var group = Read(result);
         Assert.Equal(["macos", "arm64", "gpu", "metal"], group.Members[0].Tags);
         Assert.Equal(["windows", "linux", "x64"], group.Members[1].Tags);
-        Assert.Contains("    platforms: [Windows, linux-x64]\n", result);
+        Assert.Contains("    tags: [Windows, linux-x64]\n", result);
     }
 
     [Fact]
@@ -110,7 +100,7 @@ public class GroupMemberTagsFileTests
         var result = GroupFileEditor.SetMemberTags(Studio, "scribe-bot", "tower", ["windows", "x64", "wsl"]);
 
         // Then
-        Assert.Equal(Studio.Replace("    platforms: [Windows, linux-x64]\n", "    tags: [windows, x64, wsl]\n"), result);
+        Assert.Equal(Studio.Replace("    tags: [Windows, linux-x64]\n", "    tags: [windows, x64, wsl]\n"), result);
     }
 
     [Fact]
@@ -123,38 +113,25 @@ public class GroupMemberTagsFileTests
         var result = GroupFileEditor.SetMemberTags(text, "scribe-mac", "Laptop", ["docker"]);
 
         // Then
-        Assert.Equal(text.Replace("    platforms: [macOS, linux-arm64 (Docker)]\r\n", "    tags: [docker]\r\n"), result);
+        Assert.Equal(text.Replace("    tags: [macOS, linux-arm64 (Docker)]\r\n", "    tags: [docker]\r\n"), result);
         Assert.StartsWith("\uFEFF---", result);
     }
 
     [Fact]
-    public void Given_platforms_written_as_a_block_list_When_the_member_is_edited_Then_the_block_becomes_one_tags_line()
+    public void Given_tags_written_as_a_block_list_When_the_member_is_edited_Then_the_block_becomes_one_tags_line()
     {
         // Given
-        var text = File2(Entry("a", tags: "    platforms:\n      - macOS\n      - web\n"), Entry("b", tags: "    platforms:\n      - linux\n"));
+        var text = File2(Entry("a", tags: "    tags:\n      - macOS\n      - web\n"), Entry("b", tags: "    tags:\n      - linux\n"));
 
         // When
         var result = GroupFileEditor.SetMemberTags(text, "a", "M", ["macos", "web", "docker"]);
 
         // Then
-        Assert.Equal(File2(Entry("a", tags: "    tags: [macos, docker, web]\n"), Entry("b", tags: "    platforms:\n      - linux\n")), result);
+        Assert.Equal(File2(Entry("a", tags: "    tags: [macos, docker, web]\n"), Entry("b", tags: "    tags:\n      - linux\n")), result);
     }
 
     [Fact]
-    public void Given_a_member_with_both_keys_When_edited_Then_one_tags_line_stays_and_platforms_goes()
-    {
-        // Given
-        var text = File2(Entry("a", tags: "    tags: [linux]\n", extra: "    platforms: [Windows]\n"), Entry("b", tags: "    platforms: [mac]\n"));
-
-        // When
-        var result = GroupFileEditor.SetMemberTags(text, "a", "M", ["linux", "gpu"]);
-
-        // Then
-        Assert.Equal(File2(Entry("a", tags: "    tags: [linux, gpu]\n"), Entry("b", tags: "    platforms: [mac]\n")), result);
-    }
-
-    [Fact]
-    public void Given_a_member_with_neither_key_When_edited_Then_a_tags_line_is_added_after_its_last_line()
+    public void Given_a_member_without_a_tags_key_When_edited_Then_a_tags_line_is_added_after_its_last_line()
     {
         // Given
         var text = File2(Entry("a", extra: "    note: keep me\n    # a comment\n"), Entry("b"));
@@ -171,13 +148,13 @@ public class GroupMemberTagsFileTests
     public void Given_the_key_on_the_dash_line_When_edited_Then_the_dash_stays()
     {
         // Given
-        var text = "---\ngroup: G\nmembers:\n  - platforms: [x]\n    name: a\n    profile: a\n    machine: M\n---\n";
+        var text = "---\ngroup: G\nmembers:\n  - tags: [x]\n    profile: a\n    machine: M\n---\n";
 
         // When
         var result = GroupFileEditor.SetMemberTags(text, "a", "M", ["docker"]);
 
         // Then
-        Assert.Equal("---\ngroup: G\nmembers:\n  - tags: [docker]\n    name: a\n    profile: a\n    machine: M\n---\n", result);
+        Assert.Equal("---\ngroup: G\nmembers:\n  - tags: [docker]\n    profile: a\n    machine: M\n---\n", result);
     }
 
     [Fact]
@@ -197,7 +174,7 @@ public class GroupMemberTagsFileTests
 
         // When / Then: already tags, same list
         Assert.Same(once, GroupFileEditor.SetMemberTags(once, "scribe-mac", "Laptop", ["Linux"]));
-        // platforms alone that already read as these tags: nothing to edit, the old key is left alone
+        // free text that already reads as these tags: nothing to edit
         Assert.Same(Studio, GroupFileEditor.SetMemberTags(Studio, "scribe-bot", "Tower", ["windows", "linux", "x64"]));
     }
 
@@ -233,7 +210,7 @@ public class GroupMemberTagsFileTests
     public void Given_a_list_whose_dashes_line_up_with_the_key_When_the_member_is_edited_Then_the_whole_list_is_replaced()
     {
         // Given
-        var text = File2(Entry("a", tags: "    platforms:\n    - macOS\n    - web\n"), Entry("b"));
+        var text = File2(Entry("a", tags: "    tags:\n    - macOS\n    - web\n"), Entry("b"));
 
         // When
         var result = GroupFileEditor.SetMemberTags(text, "a", "M", ["linux"]);
@@ -246,7 +223,7 @@ public class GroupMemberTagsFileTests
     public void Given_a_comment_inside_a_block_list_When_the_member_is_edited_Then_the_whole_list_goes_and_the_next_key_stays()
     {
         // Given
-        var text = File2(Entry("a", tags: "    platforms:\n    - macOS\n    # the web one\n    - web\n"), Entry("b"));
+        var text = File2(Entry("a", tags: "    tags:\n    - macOS\n    # the web one\n    - web\n"), Entry("b"));
 
         // When
         var result = GroupFileEditor.SetMemberTags(text, "a", "M", ["linux"]);
@@ -272,13 +249,13 @@ public class GroupMemberTagsFileTests
     public void Given_entries_written_with_a_wide_gap_after_the_dash_When_a_member_without_the_key_is_edited_Then_the_new_line_lines_up_with_its_keys()
     {
         // Given
-        var text = "---\ngroup: G\nmembers:\n  -   name: a\n      profile: a\n      machine: M\n---\n";
+        var text = "---\ngroup: G\nmembers:\n  -   profile: a\n      machine: M\n---\n";
 
         // When
         var result = GroupFileEditor.SetMemberTags(text, "a", "M", ["linux"]);
 
         // Then
-        Assert.Equal("---\ngroup: G\nmembers:\n  -   name: a\n      profile: a\n      machine: M\n      tags: [linux]\n---\n", result);
+        Assert.Equal("---\ngroup: G\nmembers:\n  -   profile: a\n      machine: M\n      tags: [linux]\n---\n", result);
     }
 
     [Fact]

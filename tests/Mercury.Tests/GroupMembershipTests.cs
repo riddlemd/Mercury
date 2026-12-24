@@ -174,7 +174,7 @@ public class GroupMembershipTests
 
 public class MemberAdditionTests
 {
-    private const string Group = "---\ngroup: Studio\nmembers:\n  - name: Scribe\n    profile: scribe\n    machine: Laptop\n    platforms: [macOS]\n    reach: laptop/scribe\n---\n\n## Board\n### Scribe\n- Now: x\n";
+    private const string Group = "---\ngroup: Studio\nmembers:\n  - profile: scribe\n    machine: Laptop\n    tags: [macOS]\n    reach: laptop/scribe\n---\n\n## Board\n### laptop/scribe\n- Now: x\n";
 
     /// <summary>A group's text held in memory, as the store hands it to an addition (nothing on disk).</summary>
     private sealed class MemoryText(string text) : IGroupText
@@ -375,20 +375,49 @@ public class MemberAdditionTests
         Assert.Contains("    reach: desk/helper\n    agent_id: 0f8e4b2a-1111-4222-8333-944455556666\n", _text.Text);
     }
 
-    [Fact]
-    public async Task Given_the_agents_machine_cant_give_an_id_When_added_Then_the_member_is_still_written_without_one()
+    [Theory]
+    [InlineData("machine")]
+    [InlineData("file")]
+    [InlineData("unreadable")]
+    public async Task Given_the_agents_id_cannot_be_read_or_made_When_an_existing_agent_is_added_Then_it_fails_with_that_reason_and_the_group_file_is_not_changed(string how)
     {
         // Given
         var (client, _) = Make();
-        var addition = new MemberAddition(Existing(), client, () => Task.CompletedTask, _text, agentId: _ => throw new Mercury.Core.Groups.Store.MachineFilesException("refused"));
+        Func<CancellationToken, Task<string?>> agentId = how switch
+        {
+            "machine" => _ => throw new MachineFilesException("refused"),
+            "file" => _ => throw new GroupEditException("odd id file"),
+            _ => _ => Task.FromResult<string?>(null),
+        };
+        var wrote = false;
+        var addition = new MemberAddition(Existing(), client, () => Task.CompletedTask, _text, _ => { wrote = true; return Task.CompletedTask; }, agentId);
 
         // When
         await addition.RunAsync();
 
         // Then
-        Assert.Equal(CreationState.Done, addition.State);
-        Assert.Null(Members()[1].AgentId);
-        Assert.DoesNotContain("agent_id", _text.Text);
+        Assert.Equal(CreationState.Failed, addition.State);
+        Assert.StartsWith("Couldn't add desk/helper: it has no agent id (", addition.Error);
+        Assert.Contains(how switch { "machine" => "refused", "file" => "odd id file", _ => "isn't one Mercury can read" }, addition.Error);
+        Assert.Equal(Group, _text.Text);
+        Assert.False(wrote);
+    }
+
+    [Fact]
+    public async Task Given_a_new_agent_whose_id_cannot_be_had_When_added_Then_it_says_the_agent_was_created_but_not_added_and_the_group_file_is_not_changed()
+    {
+        // Given
+        var (client, _) = Make();
+        var addition = new MemberAddition(NewAgent(), client, () => Task.CompletedTask, _text, agentId: _ => Task.FromResult<string?>(null));
+
+        // When
+        await addition.RunAsync();
+
+        // Then
+        Assert.Equal(CreationState.Failed, addition.State);
+        Assert.Contains("“studio-desk” was created on Tower, but it wasn't added to the group: it has no agent id", addition.Error);
+        Assert.Contains("Add it again with “Existing agent”.", addition.Error);
+        Assert.Equal(Group, _text.Text);
     }
 
     [Fact]

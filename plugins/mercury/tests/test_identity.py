@@ -15,7 +15,7 @@ def _config(store, text):
 
 
 def _group(machine="Studio-Mac", profile="scribe"):
-    return ("---\ngroup: Studio\nid: studio-1a2b3c\nmembers:\n  - name: Scribe\n    profile: %s\n    machine: %s\n    reach: %s/%s\n---\n"
+    return ("---\ngroup: Studio\nid: studio-1a2b3c\nmembers:\n  - profile: %s\n    machine: %s\n    reach: %s/%s\n---\n"
             % (profile, machine, machine.lower(), profile))
 
 

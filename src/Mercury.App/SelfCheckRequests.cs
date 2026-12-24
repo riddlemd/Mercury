@@ -22,7 +22,7 @@ internal static class SelfCheckRequests
         using var world = new SelfCheckGroups(groups);
         try
         {
-            var text = $"---\ngroup: Request Check\ngoal: Check the confirm card.\nmembers:\n  - name: Near One\n    profile: nearone\n    machine: {host}\n    reach: {host.ToLowerInvariant()}/nearone\n  - name: Near Two\n    profile: neartwo\n    machine: {host}\n    reach: {host.ToLowerInvariant()}/neartwo\n---\n# Request Check\n";
+            var text = $"---\ngroup: Request Check\ngoal: Check the confirm card.\nmembers:\n  - profile: nearone\n    machine: {host}\n    reach: {host.ToLowerInvariant()}/nearone\n    agent_id: 0f8e4b2a-1111-4222-8333-000000000001\n  - profile: neartwo\n    machine: {host}\n    reach: {host.ToLowerInvariant()}/neartwo\n    agent_id: 0f8e4b2a-1111-4222-8333-000000000002\n---\n# Request Check\n";
             var problem = await world.PutAsync(Key, text).ConfigureAwait(false);
             var home = world.Local.Home;
             var made = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ");

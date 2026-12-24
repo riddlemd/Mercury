@@ -4,7 +4,7 @@ namespace Mercury.Tests;
 
 public class GroupFileSettingsEditTests
 {
-    private const string Studio = "---\ngroup: Studio\ngoal: Ship it.\nmembers:\n  - name: Scribe (mac)\n    profile: scribe-mac\n    machine: Laptop\n    platforms: [macOS]\n    reach: laptop/scribe-mac\nowner: someone\n---\n\n# Studio rules\n\nBe kind.\n\n## Board\n### Scribe (mac)\n- Now: drafting\n\n## Hand-offs\n<!-- Newest first. -->\n";
+    private const string Studio = "---\ngroup: Studio\ngoal: Ship it.\nmembers:\n  - profile: scribe-mac\n    machine: Laptop\n    tags: [macOS]\n    reach: laptop/scribe-mac\nowner: someone\n---\n\n# Studio rules\n\nBe kind.\n\n## Board\n### laptop/scribe-mac\n- Now: drafting\n\n## Hand-offs\n<!-- Newest first. -->\n";
 
     private static GroupFile Read(string text) => GroupFileParser.Parse(text, "studio.md").Group ?? throw new Xunit.Sdk.XunitException("did not parse");
 
@@ -84,7 +84,7 @@ public class GroupFileSettingsEditTests
         // Then
         var group = Read(text);
         Assert.Contains("<!-- collab-options -->", GroupMembership.Rules(group.Body));
-        Assert.EndsWith("## Board\n### Scribe (mac)\n- Now: drafting\n\n## Hand-offs\n<!-- Newest first. -->\n", text);
+        Assert.EndsWith("## Board\n### laptop/scribe-mac\n- Now: drafting\n\n## Hand-offs\n<!-- Newest first. -->\n", text);
         Assert.Contains("Be kind.", GroupMembership.Rules(group.Body));
     }
 
@@ -141,13 +141,13 @@ public class GroupFileSettingsEditTests
     public void Given_a_file_without_a_board_When_rules_are_saved_Then_the_whole_body_is_the_rules()
     {
         // Given
-        var text = "---\ngroup: G\nmembers:\n  - name: A\n    profile: a\n    machine: M\n---\n\nold\n";
+        var text = "---\ngroup: G\nmembers:\n  - profile: a\n    machine: M\n---\n\nold\n";
 
         // When
         var next = GroupFileEditor.SetRules(text, "new");
 
         // Then
-        Assert.Equal("---\ngroup: G\nmembers:\n  - name: A\n    profile: a\n    machine: M\n---\n\nnew\n", next);
+        Assert.Equal("---\ngroup: G\nmembers:\n  - profile: a\n    machine: M\n---\n\nnew\n", next);
     }
 
     [Fact]
@@ -196,26 +196,10 @@ public class GroupFileSettingsEditTests
     }
 
     [Fact]
-    public void Given_an_older_file_whose_leader_and_options_block_name_a_member_When_its_options_are_saved_Then_the_leader_is_written_as_the_reach_in_both()
+    public void Given_rules_with_an_options_block_When_refreshed_Then_the_block_is_rewritten_in_place_and_the_rest_stays()
     {
         // Given
-        var old = "---\ngroup: G\nleader: Desk bot\nmembers:\n  - name: Desk bot\n    profile: desk\n    machine: Laptop\n    reach: laptop/desk\n---\n\nrules\n\n"
-            + "<!-- collab-options -->\n## Group options\n- Leader: Desk bot. Ask them first about priorities, and tell them when you finish something the others depend on.\n<!-- /collab-options -->\n";
-
-        // When
-        var text = GroupFileEditor.SetOptions(old, Read(old).Options);
-
-        // Then
-        Assert.Contains("leader: laptop/desk\n", text);
-        Assert.Contains("- Leader: laptop/desk.", text);
-        Assert.DoesNotContain("Desk bot.", text);
-    }
-
-    [Fact]
-    public void Given_rules_whose_options_block_names_an_old_leader_When_refreshed_with_the_read_options_Then_the_block_names_the_reach_in_place_and_the_rest_stays()
-    {
-        // Given
-        var rules = "Be kind.\n\n<!-- collab-options -->\n## Group options\n- Leader: Desk bot. Ask them first.\n<!-- /collab-options -->\n\nAfter.";
+        var rules = "Be kind.\n\n<!-- collab-options -->\n## Group options\n- Leader: laptop/other. Ask them first.\n<!-- /collab-options -->\n\nAfter.";
         var options = GroupOptions.None with { Leader = "laptop/desk" };
 
         // When

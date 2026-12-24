@@ -39,7 +39,7 @@ public static partial class GroupFileEditor
         // already converted is left as it is, so hand edits to its Board text survive.
         if (before.Board.IsSet == target.IsSet && !(target.IsSet && HasFileModeParts(result))) return result;
         var doc = new Doc(result);
-        var rewrite = doc.ApplyBoardMode(target.IsSet, [.. ReadFile(result).Members.Select(m => SingleLine(Store.BoardSections.NameIn(result, m)))]);
+        var rewrite = doc.ApplyBoardMode(target.IsSet, [.. ReadFile(result).Members.Select(m => SingleLine(m.Label))]);
         return rewrite.Any ? doc.Text() : result;
     }
 
@@ -52,7 +52,7 @@ public static partial class GroupFileEditor
             var target = board.Normalized();
             var file = ReadFile(text);
             if (file.Board.IsSet == target.IsSet && !(target.IsSet && HasFileModeParts(text))) return [];
-            var r = new Doc(text).ApplyBoardMode(target.IsSet, [.. file.Members.Select(m => SingleLine(Store.BoardSections.NameIn(text, m)))]);
+            var r = new Doc(text).ApplyBoardMode(target.IsSet, [.. file.Members.Select(m => SingleLine(m.Label))]);
             var changes = new List<string>();
             if (r.Track) changes.Add(target.IsSet ? "Rules: track-your-work line → task board" : "Rules: track-your-work line → group file");
             if (r.Text) changes.Add(target.IsSet ? "Board section text → column workflow" : "Board section text → per-member sections");

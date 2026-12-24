@@ -38,7 +38,7 @@ internal static class SelfCheckStore
         var store = groups.Shared;
         try
         {
-            var text = $"---\ngroup: Store Check\ngoal: Check the store.\nmembers:\n  - name: Near Member\n    profile: near\n    machine: {host}\n  - name: Far Member\n    profile: farbot\n    machine: far\n---\n# Store Check\n\n## Board\n### Near Member\n- Now: near\n\n### Far Member\n- Now: far\n";
+            var text = $"---\ngroup: Store Check\ngoal: Check the store.\nmembers:\n  - profile: near\n    machine: {host}\n    reach: {host.ToLowerInvariant()}/near\n    agent_id: 0f8e4b2a-1111-4222-8333-000000000001\n  - profile: farbot\n    machine: far\n    reach: far/farbot\n    agent_id: 0f8e4b2a-1111-4222-8333-000000000002\n---\n# Store Check\n\n## Board\n### {host.ToLowerInvariant()}/near\n- Now: near\n\n### far/farbot\n- Now: far\n";
             var made = await store.Engine.CreateAsync(text, "local", () => "c0ffee").ConfigureAwait(false);
             await store.RefreshAsync().ConfigureAwait(false);
             const string Key = "store-check-c0ffee";
@@ -107,7 +107,7 @@ internal static class SelfCheckStore
             var madeId = AgentIdFile.Parse(mac.Read(AgentIdFile.Path(renamedHome)));
             check(notFound.StartsWith("agent not found on ", StringComparison.Ordinal) && choices.Contains($"near-renamed={GroupMembership.Reach(host, "near-renamed")}", StringComparison.Ordinal) && relinked == "relinked"
                 && madeId is not null && relinkedText.Contains("- profile: near-renamed\n", StringComparison.Ordinal) && relinkedText.Contains($"reach: {GroupMembership.Reach(host, "near-renamed")}\n", StringComparison.Ordinal)
-                && relinkedText.Contains($"agent_id: {madeId}\n", StringComparison.Ordinal) && !relinkedText.Contains("name: ", StringComparison.Ordinal),
+                && relinkedText.Contains($"agent_id: {madeId}\n", StringComparison.Ordinal),
                 $"a member whose agent isn't found says so on its card and Re-link follows it to the agent picked, giving that agent an id ('{notFound}', '{choices}', '{relinked}', id {madeId is not null})" + (relinked == "relinked" ? "" : " " + relinkedText.Replace("\n", "⏎")));
             if (shots is not null) await SelfCheckConnections.ShotAsync(window, shots, "group-member-relinked.png").ConfigureAwait(false);
             await Click($"{Pane}[data-action=group-settings]").ConfigureAwait(false);
@@ -136,7 +136,7 @@ internal static class SelfCheckStore
             // Import group file…: the picker is stood in by one temp file; the confirm lists the writes; the group then shows once, from the store.
             Directory.CreateDirectory(pickDir);
             var pickedFile = Path.Combine(pickDir, "imported-check.md");
-            var pickedText = $"---\ngroup: Imported Check\nmembers:\n  - name: Near Member\n    profile: near\n    machine: {host}\n  - name: Far Member\n    profile: farbot\n    machine: far\n---\n# Imported Check\n\n## Board\n### Near Member\n";
+            var pickedText = $"---\ngroup: Imported Check\nmembers:\n  - profile: near\n    machine: {host}\n    reach: {host.ToLowerInvariant()}/near\n    agent_id: 0f8e4b2a-1111-4222-8333-000000000001\n  - profile: farbot\n    machine: far\n    reach: far/farbot\n    agent_id: 0f8e4b2a-1111-4222-8333-000000000002\n---\n# Imported Check\n\n## Board\n### {host.ToLowerInvariant()}/near\n";
             await File.WriteAllTextAsync(pickedFile, pickedText).ConfigureAwait(false);
             GroupStoreStatus.CheckPicker = () => Task.FromResult<IReadOnlyList<string>>([pickedFile]);
             layout.Update(l => l with { Section = ShellSection.Settings });

@@ -84,8 +84,8 @@ def _tags(value):
 
 def parse_group(text):
     """The header and members of a group file: ``{name, id, goal, repo, home, board, members:[{profile, machine, reach, tags,
-    agent_id}]}``; None when the text has no front matter. Members have no display name: an older file's ``name:`` is ignored and
-    ``reach`` is filled from the machine and profile when the file has none (Mercury's ``GroupMember.Label``)."""
+    agent_id}]}``; None when the text has no front matter. Members have no display name; ``reach`` is filled from the
+    machine and profile when the file has none (Mercury's ``GroupMember.Label``)."""
     lines = (text or "").replace("\r\n", "\n").split("\n")
     if not lines or lines[0].strip() != "---":
         return None

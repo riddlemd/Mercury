@@ -8,12 +8,8 @@ namespace Mercury.Core.Groups;
 /// has no display name: it is shown everywhere by its <see cref="Label"/> (its reach).</summary>
 public sealed record GroupMember(string Profile, string Machine, IReadOnlyList<string> Tags, string Reach)
 {
-    /// <summary>The <c>name:</c> an older group file gave the member. Read only to carry an old <c>leader:</c> or <c>### name</c>
-    /// board heading over to the reach; never shown and never written.</summary>
-    public string? LegacyName { get; init; }
-
     /// <summary>The agent's permanent id (<c>agent_id:</c>), the one in its home's <c>mercury/agent-id.json</c>; it follows the agent
-    /// through a profile rename. Null until Mercury has given the agent one.</summary>
+    /// through a profile rename. Null for a file that never got one.</summary>
     public string? AgentId { get; init; }
 
     /// <summary>How the member is shown: its reach (<c>machine/profile</c>), worked out from the machine and profile when the
@@ -27,12 +23,10 @@ public sealed record GroupMember(string Profile, string Machine, IReadOnlyList<s
         AgentDelivery.Handle(handle ?? "") is { Length: > 0 } wanted
         && (Same(wanted, Profile) || Same(wanted, Reach));
 
-    /// <summary>Is <paramref name="text"/> this member's reach, profile or (only for an older file's value) its old name?
-    /// Used to carry an old <c>leader:</c> over to the member's reach.</summary>
+    /// <summary>Is <paramref name="text"/> this member's reach or profile? Used to find the member a <c>leader:</c> names.</summary>
     public bool Means(string? text) =>
         text?.Trim() is { Length: > 0 } t
-        && (t.Equals(Label, StringComparison.OrdinalIgnoreCase) || t.Equals(Profile, StringComparison.OrdinalIgnoreCase)
-            || (LegacyName is { Length: > 0 } old && t.Equals(old, StringComparison.OrdinalIgnoreCase)));
+        && (t.Equals(Label, StringComparison.OrdinalIgnoreCase) || t.Equals(Profile, StringComparison.OrdinalIgnoreCase));
 
     private static bool Same(string wanted, string other) => other.Length > 0 && AgentDelivery.Handle(other) == wanted;
 }
@@ -109,7 +103,7 @@ public static class GroupFileParser
         var members = new List<GroupMember>();
         if (root.TryGetValue("members", out var raws) && raws is not null)
         {
-            if (raws is not List<object?> list) throw new GroupFormatException("'members' must be a list (one - name: … entry per member).");
+            if (raws is not List<object?> list) throw new GroupFormatException("'members' must be a list (one - profile: … entry per member).");
             for (var i = 0; i < list.Count; i++) members.Add(ReadMember(list[i], i + 1));
         }
         // An empty list (members: []) is a group still waiting for its first member; a missing or blank key is a mistake.
@@ -137,12 +131,12 @@ public static class GroupFileParser
             Board.BoardConfig.ParseEvery(Scalar(map, "every")) ?? Board.BoardConfig.DefaultEvery, users);
     }
 
-    // The leader is a member's reach. An older file named it by the member's display name (or a profile): that member's reach is read
-    // instead; a value that means no member is kept as written (Group settings shows it as not a member).
+    // The leader is a member's reach, read in the member's own spelling; a value that means no member is kept as written (Group
+    // settings shows it as not a member).
     internal static GroupOptions LeaderAsReach(GroupOptions options, IReadOnlyList<GroupMember> members)
     {
         if (options.Leader is not { } leader) return options;
-        var lead = members.FirstOrDefault(m => GroupOptions.SameLeader(m.Label, leader)) ?? members.FirstOrDefault(m => m.Means(leader));
+        var lead = members.FirstOrDefault(m => GroupOptions.SameLeader(m.Label, leader));
         return lead is null ? options : options with { Leader = lead.Label };
     }
 
@@ -161,13 +155,9 @@ public static class GroupFileParser
     private static GroupMember ReadMember(object? node, int number)
     {
         if (node is not Dictionary<string, object?> map) throw new GroupFormatException($"Member {number} is not a set of profile:/machine: lines.");
-        // An older file's display name is kept aside only to carry an old leader or board heading over; a member is its profile and reach.
-        var name = Scalar(map, "name");
-        var profile = Scalar(map, "profile");
-        if (profile is null) throw new GroupFormatException(name is null ? $"Member {number} has no profile." : $"Member '{name}' has no profile.");
-        // "tags" wins when the member has it (even empty); an older file's "platforms" is read as free text and converted.
-        var tags = MemberTags.NormalizeAll(TextItems(map.GetValueOrDefault(map.ContainsKey("tags") ? "tags" : "platforms")));
-        return new GroupMember(profile, Scalar(map, "machine") ?? "", tags, Scalar(map, "reach") ?? "") { LegacyName = name, AgentId = Scalar(map, "agent_id") };
+        var profile = Scalar(map, "profile") ?? throw new GroupFormatException($"Member {number} has no profile.");
+        var tags = MemberTags.NormalizeAll(TextItems(map.GetValueOrDefault("tags")));
+        return new GroupMember(profile, Scalar(map, "machine") ?? "", tags, Scalar(map, "reach") ?? "") { AgentId = Scalar(map, "agent_id") };
     }
 
     private static IEnumerable<string> TextItems(object? node) => node switch
@@ -238,7 +228,7 @@ public static class GroupFileParser
             }
             else if (!content.StartsWith('[') && !content.StartsWith('"') && !content.StartsWith('\'') && KeyColon(content) >= 0)
             {
-                // "- name: X": the entry's map starts on the dash's line; its other keys line up under "name".
+                // "- profile: X": the entry's map starts on the dash's line; its other keys line up under "profile".
                 var column = indent + 1 + (after.Length - content.Length);
                 lines[i] = new Line(line.No, column, content);
                 items.Add(Map(lines, ref i, column));

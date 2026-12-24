@@ -36,7 +36,7 @@ public sealed record HostSystem(string? Os, string? Arch, string? Platform, stri
 
 /// <summary>
 /// A member's tags: what it covers (operating system, architecture, hardware, environment, anything else). Tags are
-/// lower-case tokens; free text (an old <c>platforms</c> line, something typed) is turned into them here. Rules:
+/// lower-case tokens; free text (something typed or hand-written) is turned into them here. Rules:
 /// <c>docs/collab-groups.md</c> § Member tags.
 /// </summary>
 public static partial class MemberTags

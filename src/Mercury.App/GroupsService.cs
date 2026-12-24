@@ -474,9 +474,7 @@ public sealed partial class GroupsService : IDisposable
     /// <summary>The person's defaults (Settings › Collab Groups).</summary>
     public CollabDefaults Defaults => _layout.Layout.Collab;
 
-    // The options block is rewritten for the options as read, so an older file's block naming the leader by a display name reaches the bots as the reach.
-    public static string RulesOf(GroupState state) =>
-        GroupRules.Refresh(GroupMembership.Rules(state.Entry.Group?.Body ?? ""), state.Entry.Group?.Options ?? GroupOptions.None);
+    public static string RulesOf(GroupState state) => GroupMembership.Rules(state.Entry.Group?.Body ?? "");
 
     // ---- going to a part of a group's page from outside it (the panel's menu, the composer's hint) ----
 
