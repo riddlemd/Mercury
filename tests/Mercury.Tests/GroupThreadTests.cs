@@ -8,9 +8,9 @@ namespace Mercury.Tests;
 
 internal static class ThreadFixtures
 {
-    public static readonly GroupMember AnnM = new("Ann", "ann", "Tower", [], "tower/ann");
-    public static readonly GroupMember BoM = new("Bo", "bo", "Tower", [], "tower/bo");
-    public static readonly GroupMember CyM = new("Cy", "cy", "Tower", [], "tower/cy");
+    public static readonly GroupMember AnnM = new("ann", "Tower", [], "tower/ann");
+    public static readonly GroupMember BoM = new("bo", "Tower", [], "tower/bo");
+    public static readonly GroupMember CyM = new("cy", "Tower", [], "tower/cy");
     public static readonly GroupMember[] Members = [AnnM, BoM, CyM];
 
     public static DateTimeOffset At(int seconds) => DateTimeOffset.FromUnixTimeSeconds(1_000_000 + seconds);
@@ -63,7 +63,7 @@ public class GroupSingleSendTests
     {
         // Given
         var texts = new List<string>();
-        Task<string?> Send(MemberView m, string t) { texts.Add(m.Member.Name + "|" + t); return Task.FromResult<string?>(null); }
+        Task<string?> Send(MemberView m, string t) { texts.Add(m.Member.Label + "|" + t); return Task.FromResult<string?>(null); }
 
         // When
         var on = await GroupBroadcast.SendOneAsync("Studio", [Ann, Bo], 1, "  Check it  ", true, Send, BroadcastFixtures.T0);

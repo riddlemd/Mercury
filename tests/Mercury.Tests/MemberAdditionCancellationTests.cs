@@ -46,7 +46,7 @@ public class MemberAdditionCancellationTests
     private static AgentsClient Client() => new(new NoRest(), new NoRpc(), local: false);
 
     private static AddMemberRequest Existing() =>
-        new("studio", "Studio", "tower", "Tower", "Desk", "helper", "Helper", ["Windows"], CreateNew: false, null, null, null);
+        new("studio", "Studio", "tower", "Tower", "Desk", "helper", ["Windows"], CreateNew: false, null, null, null);
 
     private static TaskCanceledException HttpTimeout() => new("The request was canceled due to the configured HttpClient.Timeout of 300 seconds elapsing.");
 

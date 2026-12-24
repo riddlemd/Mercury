@@ -13,7 +13,7 @@ internal static class BroadcastFixtures
     public static readonly DateTimeOffset T0 = DateTimeOffset.FromUnixTimeSeconds(1_000_000);
 
     public static MemberView View(string name, MemberState state = MemberState.Idle, string host = "Tower") =>
-        new(new GroupMember(name, name.ToLowerInvariant(), host, [], ""), state == MemberState.NotConnected ? null : "g1", host,
+        new(new GroupMember(name.ToLowerInvariant(), host, [], name), state == MemberState.NotConnected ? null : "g1", host,
             state is MemberState.NotConnected or MemberState.Offline ? null : name.ToLowerInvariant(), name, "red", state, null);
 
     public static JsonObject User(string text, double at, long row) => new() { ["role"] = "user", ["row_id"] = row, ["timestamp"] = at, ["text"] = text };
@@ -37,7 +37,7 @@ public class GroupBroadcastSendTests
     {
         // Given
         var sentTo = new List<string>();
-        Task<string?> Send(MemberView m, string text) { lock (sentTo) sentTo.Add(m.Member.Name + ":" + text); return Task.FromResult<string?>(null); }
+        Task<string?> Send(MemberView m, string text) { lock (sentTo) sentTo.Add(m.Member.Label + ":" + text); return Task.FromResult<string?>(null); }
 
         // When
         var record = await GroupBroadcast.SendAsync("Studio", [Ann, Cy, Bo, Di], "Run the build.", mark: false, Send, BroadcastFixtures.T0);
@@ -55,7 +55,7 @@ public class GroupBroadcastSendTests
     {
         // Given
         var failing = BroadcastFixtures.View("Ed");
-        var record = await GroupBroadcast.SendAsync("Studio", [Ann, Cy, failing], "x", false, (m, t) => Task.FromResult<string?>(m.Member.Name == "Ed" ? "no chat" : null), BroadcastFixtures.T0);
+        var record = await GroupBroadcast.SendAsync("Studio", [Ann, Cy, failing], "x", false, (m, t) => Task.FromResult<string?>(m.Member.Profile == "ed" ? "no chat" : null), BroadcastFixtures.T0);
 
         // When
         var note = record.Note([Ann, Cy, failing]);
@@ -124,8 +124,8 @@ public class GroupBroadcastSendTests
         {
             if (Interlocked.Increment(ref started) == 3) gate.SetResult();
             await gate.Task;
-            if (m.Member.Name == "Bo") return "Bo's chat is open in its own window";
-            if (m.Member.Name == "Cy") throw new TimeoutException("gateway timed out");
+            if (m.Member.Profile == "bo") return "Bo's chat is open in its own window";
+            if (m.Member.Profile == "cy") throw new TimeoutException("gateway timed out");
             return null;
         }
 
@@ -496,7 +496,7 @@ public class GroupBroadcastCardEdgeTests
     {
         // Given
         var record = new BroadcastRecord("r1", BroadcastFixtures.T0, "hi", [new MemberOutcome(OutcomeKind.Failed, "timed out"), new MemberOutcome(OutcomeKind.Skipped, "Tower is offline")]);
-        var members = new[] { new GroupMember("Ann", "ann", "Laptop", [], ""), new GroupMember("Bo", "bo", "Tower", [], "") };
+        var members = new[] { new GroupMember("ann", "Laptop", [], ""), new GroupMember("bo", "Tower", [], "") };
 
         // When
         var item = Assert.Single(GroupTimeline.Build(members, [null, null], groupName: "Studio", broadcasts: [record]));
@@ -523,8 +523,8 @@ public class GroupBroadcastCardEdgeTests
 
 public class GroupBroadcastTimelineTests
 {
-    private static readonly GroupMember Ann = new("Ann", "ann", "Laptop", [], "laptop/ann");
-    private static readonly GroupMember Bo = new("Bo", "bo", "Tower", [], "tower/bo");
+    private static readonly GroupMember Ann = new("ann", "Laptop", [], "laptop/ann");
+    private static readonly GroupMember Bo = new("bo", "Tower", [], "tower/bo");
 
     [Fact]
     public void Given_a_single_members_own_message_When_the_timeline_is_built_Then_it_is_still_left_out()

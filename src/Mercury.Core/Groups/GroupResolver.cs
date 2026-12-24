@@ -48,7 +48,9 @@ public sealed record MemberView(GroupMember Member, string? HostId, string? Host
         _ => "online",
     };
 
-    public string Initial => (AgentLabel ?? Member.Name) is { Length: > 0 } label ? char.ToUpperInvariant(label[0]).ToString() : "?";
+    /// <summary>The face's letter: the profile's first letter or digit (a member has no display name; its agent's own label may
+    /// belong to another agent of the same name on another machine).</summary>
+    public string Initial => Member.Profile.FirstOrDefault(char.IsLetterOrDigit) is var c && c != default ? char.ToUpperInvariant(c).ToString() : "?";
 
     /// <summary>The dot's CSS state.</summary>
     public string Dot => State switch { MemberState.Working => "working", MemberState.Idle => "online", _ => "offline" };
@@ -98,7 +100,7 @@ public static class GroupComposer
     {
         if (member is null) return "Pick who to message.";
         if (string.IsNullOrWhiteSpace(text)) return "Write a message first.";
-        return member.Online ? null : $"{member.Member.Name}: {member.StateText}.";
+        return member.Online ? null : $"{member.Member.Label}: {member.StateText}.";
     }
 
     /// <summary>The key a member goes by in the composer's list (a profile can be a member on two machines).</summary>
@@ -107,7 +109,7 @@ public static class GroupComposer
     /// <summary>The composer's list: each member, then All members (always selectable; sending still refuses when nobody is online).</summary>
     public static IReadOnlyList<ComposerChoice> Choices(IReadOnlyList<MemberView> members) =>
     [
-        .. members.Select(m => new ComposerChoice(KeyOf(m), m.Member.Name + (m.Online ? "" : $" ({m.StateText})"), true)),
+        .. members.Select(m => new ComposerChoice(KeyOf(m), m.Member.Label + (m.Online ? "" : $" ({m.StateText})"), true)),
         new ComposerChoice(GroupBroadcast.AllKey, "All members", true),
     ];
 
@@ -119,7 +121,7 @@ public static class GroupComposer
 
     public static string Placeholder(string choice, IReadOnlyList<MemberView> members) =>
         choice == GroupBroadcast.AllKey ? "Message all members"
-        : members.FirstOrDefault(m => KeyOf(m) == choice) is { } m ? $"Message {m.Member.Name}" : "Message";
+        : members.FirstOrDefault(m => KeyOf(m) == choice) is { } m ? $"Message {m.Member.Label}" : "Message";
 }
 
 /// <summary>

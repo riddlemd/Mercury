@@ -62,7 +62,7 @@ public static class GroupTimeline
             {
                 if (string.IsNullOrWhiteSpace(name)) continue;
                 for (var j = 0; j < members.Count; j++)
-                    if (j != except && (members[j].Answers(name) || (aliases is not null && j < aliases.Count && aliases[j].Any(a => new GroupMember(a, "", "", [], "").Answers(name)))))
+                    if (j != except && (members[j].Answers(name) || (aliases is not null && j < aliases.Count && aliases[j].Any(a => new GroupMember(a, "", [], "").Answers(name)))))
                         return j;
             }
             return -1;

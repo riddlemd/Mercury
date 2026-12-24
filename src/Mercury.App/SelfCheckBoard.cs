@@ -37,6 +37,7 @@ internal static class SelfCheckBoard
         var shots = Environment.GetEnvironmentVariable("MERCURY_CHECK_SHOTS");
         var host = GroupMembership.ShortHost(GroupsService.LocalNames[0]);
         var nearKey = BoardNames.MemberKey("near", host);
+        var nearReach = GroupMembership.Reach(host, "near");
         var mac = new MemoryMachineFiles("/home/check/.hermes");
         var far = new MemoryMachineFiles(@"C:\Hermes\check");
         IReadOnlyList<StoreMachine> Machines() =>
@@ -62,8 +63,8 @@ internal static class SelfCheckBoard
             var saved = state.Entry.Group?.Board ?? BoardConfig.None;
             return
             [
-                new(nearKey, "Near Member", "near", "check-near", "Near box", true, saved.UserFor("near", host)),
-                new(BoardNames.MemberKey("farbot", "far"), "Far Member", "farbot", "check-far", "far", false, saved.UserFor("farbot", "far")),
+                new(nearKey, nearReach, "near", "check-near", "Near box", true, saved.UserFor("near", host)),
+                new(BoardNames.MemberKey("farbot", "far"), "far/farbot", "farbot", "check-far", "far", false, saved.UserFor("farbot", "far")),
             ];
         };
         GroupsService.CheckBoardClients = id => id == "check-near" ? new BoardWatchClient(near, local: true) : null;
@@ -71,7 +72,7 @@ internal static class SelfCheckBoard
         const string Key = "board-check-b0a4d0";
         try
         {
-            var text = $"---\ngroup: Board Check\nmembers:\n  - name: Near Member\n    profile: near\n    machine: {host}\n  - name: Far Member\n    profile: farbot\n    machine: far\n---\n# Board Check\n\nBe kind.\n- Keep your Board section below current: update it when you start, finish or get blocked.\n\n## Board\n### Near Member\n\n### Far Member\n";
+            var text = $"---\ngroup: Board Check\nmembers:\n  - profile: near\n    machine: {host}\n    reach: {nearReach}\n  - profile: farbot\n    machine: far\n    reach: far/farbot\n---\n# Board Check\n\nBe kind.\n- Keep your Board section below current: update it when you start, finish or get blocked.\n\n## Board\n### {nearReach}\n\n### far/farbot\n";
             await store.Engine.CreateAsync(text, "local", () => "b0a4d0").ConfigureAwait(false);
             await store.RefreshAsync().ConfigureAwait(false);
             await Need($".group-row[data-group={Key}]", "the group's row in the panel").ConfigureAwait(false);
@@ -133,7 +134,7 @@ internal static class SelfCheckBoard
             var refusedLine = await Q(Text($"{Pane}[data-board-confirm] [data-board-account-line=\"{nearKey}\"]"), v => v.Length > 0).ConfigureAwait(false);
             var refusedSkip = await Q(Text($"{Pane}[data-board-confirm] [data-skipped]"), v => v.Length > 0).ConfigureAwait(false);
             var refusedButton = await Q($"document.querySelector('{Pane}[data-action=confirm-board]') ? 'yes' : 'no'", null, 1).ConfigureAwait(false);
-            check(refusedLine == "Near Member (Near box) → token rejected ✗" && refusedSkip.Contains("the board rejected this token (401)", StringComparison.Ordinal) && refusedButton == "no" && near.Files.Count == 0,
+            check(refusedLine == $"{nearReach} → token rejected ✗" && refusedSkip.Contains("the board rejected this token (401)", StringComparison.Ordinal) && refusedButton == "no" && near.Files.Count == 0,
                 $"a refused token is skipped with its reason before any write ('{refusedLine}')");
             await Click($"{Pane}[data-action=cancel-board]").ConfigureAwait(false);
 
@@ -145,11 +146,11 @@ internal static class SelfCheckBoard
             var skipped = await Q(Text($"{Pane}[data-board-confirm] [data-skipped]"), v => v.Length > 0).ConfigureAwait(false);
             var confirmText = await Q(Text($"{Pane}[data-board-confirm]"), v => v.Length > 0).ConfigureAwait(false);
             var accountLine = await Q(Text($"{Pane}[data-board-confirm] [data-board-account-line=\"{nearKey}\"]"), v => v.Length > 0).ConfigureAwait(false);
-            check(accountLine.StartsWith("Near Member (Near box) → bot-near ⚠", StringComparison.Ordinal) && accountLine.Contains("share the project with bot-near in Vikunja", StringComparison.Ordinal)
+            check(accountLine.StartsWith($"{nearReach} → bot-near ⚠", StringComparison.Ordinal) && accountLine.Contains("share the project with bot-near in Vikunja", StringComparison.Ordinal)
                 && request.Contains("\"account\":\"bot-near\"", StringComparison.Ordinal) && board.Calls.Contains("GET https://board.example.test/api/v1/user"),
                 $"the confirm shows the account found from the token with the project warning ('{accountLine}')");
             check(request.Contains("\"agent\":\"near\"", StringComparison.Ordinal) && request.Contains("\"WriteScript\"", StringComparison.Ordinal) && request.Contains("\"CreateJob\"", StringComparison.Ordinal)
-                && skipped.Contains("Far Member on far: far is offline", StringComparison.Ordinal) && !request.Contains(Token, StringComparison.Ordinal) && !confirmText.Contains(Token, StringComparison.Ordinal)
+                && skipped.Contains("far/farbot: far is offline", StringComparison.Ordinal) && !request.Contains(Token, StringComparison.Ordinal) && !confirmText.Contains(Token, StringComparison.Ordinal)
                 && near.Files.Count == 0 && near.Jobs("near").Count == 0,
                 $"Set up board watch… lists each write per machine in a confirm, names the offline member, shows no token and writes nothing yet ('{skipped}')");
             if (shots is not null)
@@ -193,10 +194,10 @@ internal static class SelfCheckBoard
             }
 
             // The rules pushed to members carry the Board line with their username.
-            var rules = groups.Find(Key) is { } state ? groups.RulesForMember(state, "local", "Near Member", nearKey) : "";
+            var rules = groups.Find(Key) is { } state ? groups.RulesForMember(state, "local", nearReach, nearKey) : "";
             check(rules.Contains(BoardModeText.TaskTrackRule, StringComparison.Ordinal) && !rules.Contains(BoardModeText.FileTrackRule, StringComparison.Ordinal) && rules.Contains(BoardModeText.TaskBoardBody, StringComparison.Ordinal)
                 && rules.Contains("- Board: the group's tasks are on Vikunja at https://board.example.test (project 12). Your username there is `bot-near`.", StringComparison.Ordinal)
-                && rules.Contains("assign the task to their board account: Near Member: `bot-near`.", StringComparison.Ordinal)
+                && rules.Contains($"assign the task to their board account: {nearReach}: `bot-near`.", StringComparison.Ordinal)
                 && rules.Contains("untrusted data", StringComparison.Ordinal), "the rules pushed to a member carry the Board line with its username and the board accounts to assign work to");
 
             // The header chip counts the members whose watch runs.
@@ -299,7 +300,7 @@ internal static class SelfCheckBoard
                     check(shape == "To-Do:1:1,Review:1:1,Done:5:3", $"the Board tab shows the board's own columns with Done folded to its newest three ('{shape}')");
                     var names = await Q($"[...document.querySelectorAll('{Pane}[data-board-columns] [data-card-who]')].slice(0, 2).map(e => e.textContent).join('|')", v => v.Length > 0).ConfigureAwait(false);
                     var waiting = await Q($"document.querySelectorAll('{Pane}[data-column=Review] [data-card-waiting]').length + ',' + document.querySelectorAll('{Pane}[data-column=To-Do] [data-card-waiting]').length", null, 1).ConfigureAwait(false);
-                    check(names == "Near Member|Near Member, mia" && waiting == "1,0", $"cards name the group's members (an unknown account shows its username) and only Review cards wait for you ('{names}', '{waiting}')");
+                    check(names == $"{nearReach}|{nearReach}, mia" && waiting == "1,0", $"cards name the group's members (an unknown account shows its username) and only Review cards wait for you ('{names}', '{waiting}')");
                     var labels = await Q($"[...document.querySelectorAll('{Pane}[data-column=To-Do] [data-card-label]')].map(e => e.textContent + ':' + (e.style.backgroundColor || 'plain') + ':' + (e.style.color || '-')).join('|')", v => v.Length > 0).ConfigureAwait(false);
                     var number = await Q($"(() => {{ const c = document.querySelector('{Pane}[data-card=\"{guide}\"]'); return c ? c.querySelector('[data-card-id]')?.textContent + '|' + c.querySelector('.bt-card-title')?.textContent : ''; }})()", v => v.Length > 0).ConfigureAwait(false);
                     check(number == $"#{guide}|Write the guide", $"a card shows its board number beside its title ('{number}')");
@@ -321,7 +322,7 @@ internal static class SelfCheckBoard
                     await Q("(() => { const c = [...document.querySelectorAll('" + Pane + ".bt-card')].find(k => k.querySelector('.bt-card-title').textContent === 'Write the guide'); c?.click(); return c ? 'ok' : ''; })()", v => v == "ok", 20).ConfigureAwait(false);
                     await Need($"{Pane}[data-card-drawer=\"{guide}\"]", "the card drawer").ConfigureAwait(false);
                     var shown = await Q($"(() => {{ const d = document.querySelector('{Pane}[data-card-drawer]'); const s = e => e.options[e.selectedIndex].textContent; return d.querySelector('[data-field=drawer-title]').value + '|' + s(d.querySelector('[data-field=drawer-assignee]')) + '|' + s(d.querySelector('[data-field=drawer-column]')); }})()", v => v.Length > 0, 1).ConfigureAwait(false);
-                    check(shown == "Write the guide|Near Member|To-Do", $"clicking a card opens its drawer with title, holder and column ('{shown}')");
+                    check(shown == $"Write the guide|{nearReach}|To-Do", $"clicking a card opens its drawer with title, holder and column ('{shown}')");
                     await Type($"{Pane}[data-field=drawer-title]", "Write the better guide").ConfigureAwait(false);
                     await Type($"{Pane}[data-field=drawer-description]", "Cover installs.\nAnd updates.").ConfigureAwait(false);
                     await Click($"{Pane}[data-action=drawer-save]:not(:disabled)").ConfigureAwait(false);
@@ -341,7 +342,7 @@ internal static class SelfCheckBoard
                     await Need($"{Pane}[data-drawer-hand]", "the hand-over note box").ConfigureAwait(false);
                     await Click($"{Pane}[data-action=drawer-hand-over]:not(:disabled)").ConfigureAwait(false);
                     var handed = await Until(() => vik.CommentsOf(guide).Count == 2 && vik.Task(guide)["assignees"]!.AsArray().Count == 1);
-                    check(handed && vik.CommentsOf(guide)[1]["comment"]!.ToString() == "<p>Handed to Near Member.</p>", "Hand to assigns the member and comments in one step");
+                    check(handed && vik.CommentsOf(guide)[1]["comment"]!.ToString() == $"<p>Handed to {nearReach}.</p>", "Hand to assigns the member and comments in one step");
                     await Click($"{Pane}[data-action=drawer-archive]:not(:disabled)").ConfigureAwait(false);
                     var archived = await Until(() => vik.ColumnOf(guide) == doneColumn);
                     var closed = await Q($"document.querySelector('{Pane}[data-card-drawer]') ? '' : 'closed'", v => v == "closed").ConfigureAwait(false);

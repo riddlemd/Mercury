@@ -71,16 +71,20 @@ public static class GroupMembership
     public static string Reach(string machine, string profile) => $"{machine.Trim().ToLowerInvariant()}/{profile}";
 }
 
-/// <summary>One member to add: where (group file, machine), who (profile, name, tags) and how (a new agent or an existing one).
-/// The group's rules reach it through its rules file for the Mercury plugin, never its instructions.</summary>
+/// <summary>One member to add: where (group file, machine), who (profile, tags) and how (a new agent or an existing one). A member
+/// has no display name: it is shown by its reach. The group's rules reach it through its rules file for the Mercury plugin, never
+/// its instructions.</summary>
 /// <param name="FileMachine">The machine as the group file writes it (the machine's label; this Mac's short host name).</param>
 public sealed record AddMemberRequest(
     string GroupKey, string GroupName, string HostId, string HostLabel, string FileMachine,
-    string Profile, string DisplayName, IReadOnlyList<string> Tags,
+    string Profile, IReadOnlyList<string> Tags,
     bool CreateNew, string? CloneFrom, string? CloneLabel, string? Soul, bool LeaderIfFirst = false)
 {
     /// <summary>The entry the group file gets.</summary>
-    public GroupMember Member => new(DisplayName, Profile, FileMachine, MemberTags.NormalizeAll(Tags), GroupMembership.Reach(FileMachine, Profile));
+    public GroupMember Member => new(Profile, FileMachine, MemberTags.NormalizeAll(Tags), GroupMembership.Reach(FileMachine, Profile));
+
+    /// <summary>How the member is shown while it is added: its reach.</summary>
+    public string Label => Member.Label;
 
     /// <summary>What running this would send and write, without sending or writing anything.</summary>
     public JsonObject Preview() => new()
@@ -90,7 +94,7 @@ public sealed record AddMemberRequest(
         ["rulesFile"] = true,
         ["member"] = new JsonObject
         {
-            ["name"] = Member.Name, ["profile"] = Member.Profile, ["machine"] = Member.Machine,
+            ["profile"] = Member.Profile, ["machine"] = Member.Machine,
             ["tags"] = new JsonArray([.. Member.Tags.Select(p => (JsonNode?)JsonValue.Create(p))]), ["reach"] = Member.Reach,
         },
     };
@@ -139,13 +143,13 @@ public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents
         catch (OperationCanceledException) when (State == CreationState.Running && _stop.IsCancellationRequested)
         {
             Finish(CreationState.Stopped, _added
-                ? $"Stopped waiting. {Request.DisplayName} is already in the group; Mercury writes its rules file on the next save or sync."
+                ? $"Stopped waiting. {Request.Label} is already in the group; Mercury writes its rules file on the next save or sync."
                 : "Stopped waiting. The group file was not changed.");
         }
         catch (Exception e) when (State == CreationState.Running)
         {
             // Never leave the person watching a spinner that will not end.
-            Finish(CreationState.Failed, $"Couldn't add {Request.DisplayName}: {Why(e)}");
+            Finish(CreationState.Failed, $"Couldn't add {Request.Label}: {Why(e)}");
         }
     }
 
@@ -180,10 +184,10 @@ public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents
             created = true;
         }
 
-        Set("Adding to the group file…", $"Writing {member.Name} into {Request.GroupName}.");
+        Set("Adding to the group file…", $"Writing {member.Label} into {Request.GroupName}.");
         try
         {
-            if (await Text.EditAsync(text => GroupFileEditor.AddMember(text, member, leaderIfFirst: Request.LeaderIfFirst), "add-member", $"Added {member.Name} ({member.Profile} on {member.Machine})").ConfigureAwait(false) is { } refused)
+            if (await Text.EditAsync(text => GroupFileEditor.AddMember(text, member, leaderIfFirst: Request.LeaderIfFirst), "add-member", $"Added {member.Label}").ConfigureAwait(false) is { } refused)
                 throw new GroupEditException(refused);
         }
         catch (GroupEditException e)
@@ -196,7 +200,7 @@ public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents
         _added = true;
         if (writeRules is not null)
         {
-            Set("Writing its rules file…", $"Writing {member.Name}'s rules for the Mercury plugin on {Request.HostLabel}.");
+            Set("Writing its rules file…", $"Writing {member.Label}'s rules for the Mercury plugin on {Request.HostLabel}.");
             try { await writeRules(_stop.Token).ConfigureAwait(false); }
             catch (Exception e) when (!_stop.IsCancellationRequested)
             {

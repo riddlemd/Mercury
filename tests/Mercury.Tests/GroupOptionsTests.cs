@@ -26,9 +26,9 @@ public class GroupOptionsTests
     }
 
     [Fact]
-    public void Given_a_leader_key_When_parsed_Then_the_leader_is_that_name()
+    public void Given_a_leader_key_naming_a_member_by_its_old_display_name_When_parsed_Then_the_leader_is_that_members_reach()
     {
-        Assert.Equal("Scribe (mac)", Parse("leader: Scribe (mac)\n").Options.Leader);
+        Assert.Equal("m/a", Parse("leader: Scribe (mac)\n").Options.Leader);
     }
 
     [Theory]
@@ -137,5 +137,16 @@ public class GroupOptionsTests
 
         // When / Then
         Assert.Equal("# R\n\nBe nice.", GroupRules.Editable(body));
+    }
+
+    [Theory]
+    [InlineData("tower/scribe", " TOWER/Scribe ", true)]
+    [InlineData("tower/scribe", "tower/scribe", true)]
+    [InlineData("tower/scribe", "tower/scribe-bot", false)]
+    [InlineData("tower/scribe", null, false)]
+    [InlineData("tower/scribe", "  ", false)]
+    public void Given_a_members_reach_and_a_leader_When_compared_Then_case_and_outer_spaces_dont_count(string label, string? leader, bool same)
+    {
+        Assert.Equal(same, GroupOptions.SameLeader(label, leader));
     }
 }

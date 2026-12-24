@@ -58,7 +58,7 @@
               <div class="setting-row gs-member" data-gs-member="@view.Member.Profile" data-state="@view.Dot">
                 <div class="setting-main">
                   <div class="setting-text">
-                    <span class="setting-label">@view.Member.Name <span class="gs-state @view.Dot">@view.StateText</span><AgentProblemMark HostId="@view.HostId" Profile="@view.ProfileName" AgentLabel="@view.Member.Name" /></span>
+                    <span class="setting-label">@view.Member.Label <span class="gs-state @view.Dot">@view.StateText</span><AgentProblemMark HostId="@view.HostId" Profile="@view.ProfileName" AgentLabel="@view.Member.Label" /></span>
                     <span class="setting-note">@view.Member.Machine · reach <code>@view.Member.Reach</code></span>
                     <span class="setting-note gs-linked" data-linked="@LinkedText(view)">@LinkedText(view)</span>
                     <span class="gs-tags">
@@ -69,7 +69,7 @@
                   <div class="setting-control">
                     @if (_removing == MemberKey(view))
                     {
-                      <span class="group-remove-confirm" role="group" aria-label="Remove @view.Member.Name from the group" data-role="remove-confirm">
+                      <span class="group-remove-confirm" role="group" aria-label="Remove @view.Member.Label from the group" data-role="remove-confirm">
                         <span>Remove from this group? Only the group's file changes: the agent is not deleted and keeps its chats.</span>
                         <span class="group-remove-actions">
                           <button class="btn danger" type="button" data-action="confirm-remove" disabled="@_working" @onclick="() => Remove(view)">Remove</button>
@@ -118,7 +118,7 @@
             }
             @foreach (var v in State.Members.Where(v => v.State == MemberState.PluginMissing))
             {
-              <p class="conn-warn" data-rules-missing="@v.Member.Profile">@v.Member.Name on @v.HostLabel: no rules: plugin missing. Install it from that machine's card in the chats panel.</p>
+              <p class="conn-warn" data-rules-missing="@v.Member.Profile">@v.Member.Label on @v.HostLabel: no rules: plugin missing. Install it from that machine's card in the chats panel.</p>
             }
           </div>
         </section>
@@ -135,8 +135,8 @@
               <div class="setting-control">
                 <select data-field="leader" aria-label="Leader" @onchange="e => SetOpts(_opts with { Leader = string.IsNullOrEmpty(e.Value?.ToString()) ? null : e.Value!.ToString() })">
                   <option value="" selected="@string.IsNullOrEmpty(_opts.Leader)">None</option>
-                  @foreach (var mem in group.Members) { <option value="@mem.Name" selected="@(mem.Name == _opts.Leader)">@mem.Name</option> }
-                  @if (!string.IsNullOrEmpty(_opts.Leader) && group.Members.All(mem => mem.Name != _opts.Leader)) { <option value="@_opts.Leader" selected>@_opts.Leader (not a member)</option> }
+                  @foreach (var mem in group.Members) { <option value="@mem.Label" data-leader-option="@mem.Label" selected="@(GroupOptions.SameLeader(mem.Label, _opts.Leader))">@mem.Label</option> }
+                  @if (!string.IsNullOrEmpty(_opts.Leader) && !group.Members.Any(mem => GroupOptions.SameLeader(mem.Label, _opts.Leader))) { <option value="@_opts.Leader" data-leader-unknown selected>@_opts.Leader (not a member)</option> }
                 </select>
               </div></div></div>
             <div class="setting-row"><div class="setting-main">
@@ -310,7 +310,7 @@
 
     private void ResetRules(GroupFile g)
     {
-        _rules = GroupTemplates.Render(Groups.Defaults.Template, g.Name, g.Goal, g.Repo, [.. g.Members.Select(m => m.Name)]);
+        _rules = GroupTemplates.Render(Groups.Defaults.Template, g.Name, g.Goal, g.Repo, [.. g.Members.Select(m => m.Label)]);
         _rulesMsg = "Reset to the default rules; Save keeps them.";
         _rulesFailed = false;
     }

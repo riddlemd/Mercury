@@ -287,7 +287,7 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
         foreach (var member in g.Group?.Members ?? [])
         {
             if (Machine(member.Machine) is not { } m || m.Id == g.HomeMachineId) continue;
-            if (textOn(g.Id, m.Id) is { } text) yield return new MirrorBoard(MemberKey(member), member.Name, text);
+            if (textOn(g.Id, m.Id) is { } text) yield return new MirrorBoard(MemberKey(member), BoardSections.NameIn(g.Text, member), text);
         }
     }
 
@@ -355,7 +355,7 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
                 // Only what really landed on a machine is recorded: a failed copy keeps the old hash, so the stale text
                 // there is never mistaken for its bot's own edit.
                 foreach (var member in group?.Members ?? [])
-                    if (Machine(member.Machine)?.Id == m.Id) boards[MemberKey(member)] = BoardSections.Hash(BoardSections.Section(text, member.Name));
+                    if (Machine(member.Machine)?.Id == m.Id) boards[MemberKey(member)] = BoardSections.Hash(BoardSections.Section(text, BoardSections.NameIn(text, member)));
             }
             catch (MachineFilesException e) { failed.Add($"{m.Label} ({e.Message})"); }
         }
@@ -406,7 +406,7 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
                     var mHome = await m.Files.HomeAsync(ct).ConfigureAwait(false);
                     // Stat first: an edit landing after this read moves the stamp, and the copy below then skips this mirror.
                     if ((await m.Files.StatAsync(StorePaths.GroupFile(mHome, id), ct).ConfigureAwait(false))?.Stamp is { } stamp) readStamps[m.Id] = stamp;
-                    if (await m.Files.ReadTextAsync(StorePaths.GroupFile(mHome, id), ct).ConfigureAwait(false) is { } t) mirrors.Add(new MirrorBoard(MemberKey(member), member.Name, t));
+                    if (await m.Files.ReadTextAsync(StorePaths.GroupFile(mHome, id), ct).ConfigureAwait(false) is { } t) mirrors.Add(new MirrorBoard(MemberKey(member), BoardSections.NameIn(changed, member), t));
                 }
                 catch (MachineFilesException) { }
             }
@@ -483,7 +483,7 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
             var boards = new List<MirrorBoard>();
             foreach (var member in g.Group?.Members ?? [])
                 if (Machine(member.Machine) is { } m && m.Id != g.SourceMachineId && copies.FirstOrDefault(c => c.MachineId == m.Id) is { } c)
-                    boards.Add(new MirrorBoard(MemberKey(member), member.Name, c.Text));
+                    boards.Add(new MirrorBoard(MemberKey(member), BoardSections.NameIn(source.Text, member), c.Text));
             string text;
             try { text = GroupFileEditor.SetStoreKeys(BoardMerge.Merge(source.Text, boards, recorded).Text, id, target.FileName); }
             catch (GroupEditException e) { return new(e.Message); }
@@ -523,7 +523,7 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
     /// <summary>The home a group gets: its leader's machine, else its first member's, else this Mac.</summary>
     public StoreMachine? DefaultHome(GroupFile group)
     {
-        var lead = group.Options.Leader is { } leader ? group.Members.FirstOrDefault(m => m.Name.Equals(leader, StringComparison.OrdinalIgnoreCase)) : null;
+        var lead = group.Options.Leader is { } leader ? group.Members.FirstOrDefault(m => m.Means(leader)) : null;
         var member = lead ?? group.Members.FirstOrDefault();
         var list = machines();
         return (member is null ? null : list.FirstOrDefault(m => m.Is(member.Machine))) ?? (member is null ? list.FirstOrDefault(m => m.IsLocal) : null);

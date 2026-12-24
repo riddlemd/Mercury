@@ -85,7 +85,7 @@ public class PluginGateTests
         var hosts = new[] { new HostFacts("tower", "Tower", false, true, [new AgentFacts("scribe", "Scribe", "#fff", false, null)]) { PluginMissing = true } };
 
         // When
-        var view = GroupResolver.Resolve(new GroupMember("Scribe", "scribe", "Tower", [], "tower/scribe"), hosts, []);
+        var view = GroupResolver.Resolve(new GroupMember("scribe", "Tower", [], "tower/scribe"), hosts, []);
 
         // Then
         Assert.Equal(MemberState.PluginMissing, view.State);
@@ -93,7 +93,7 @@ public class PluginGateTests
         Assert.Null(view.ProfileName);
         Assert.Equal(("tower", "Tower", "Scribe"), (view.HostId, view.HostLabel, view.AgentLabel));
         Assert.False(view.Online);
-        Assert.Equal("Scribe: no rules: plugin missing.", GroupComposer.CannotSend(view, "hi"));
+        Assert.Equal("tower/scribe: no rules: plugin missing.", GroupComposer.CannotSend(view, "hi"));
     }
 
     [Fact]
@@ -103,7 +103,7 @@ public class PluginGateTests
         var hosts = new[] { new HostFacts("tower", "Tower", false, false, []) { PluginMissing = true } };
 
         // When
-        var view = GroupResolver.Resolve(new GroupMember("Scribe", "scribe", "Tower", [], "tower/scribe"), hosts, []);
+        var view = GroupResolver.Resolve(new GroupMember("scribe", "Tower", [], "tower/scribe"), hosts, []);
 
         // Then
         Assert.Equal(MemberState.Offline, view.State);

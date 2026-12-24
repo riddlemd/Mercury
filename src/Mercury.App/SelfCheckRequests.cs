@@ -54,7 +54,7 @@ internal static class SelfCheckRequests
             var finished = await js("document.querySelector('[data-collab-finished=cr-0000bbbb]')?.textContent.trim().replace(/\\s+/g, ' ') ?? ''", v => v.Length > 0, 100).ConfigureAwait(false);
             var done = CollabRequestFiles.ParseResult(world.Local.Read(CollabRequestFiles.Result(home, "cr-0000bbbb")));
             var after = world.Text(Key);
-            check(done?.State == CollabRequestState.Done && finished.Contains("Removed Near Two from Request Check.", StringComparison.Ordinal)
+            check(done?.State == CollabRequestState.Done && finished.Contains($"Removed {host.ToLowerInvariant()}/neartwo from Request Check.", StringComparison.Ordinal)
                 && !after.Contains("neartwo", StringComparison.Ordinal) && after.Contains("nearone", StringComparison.Ordinal),
                 $"Approve runs the existing Remove from group, writes “done” and says so on the card ('{finished}', {done?.State})");
             await js(SelfCheckConnections.Wait("[data-collab-finished=cr-0000bbbb] [data-choice=dismiss]"), v => v == "ok", 1).ConfigureAwait(false);

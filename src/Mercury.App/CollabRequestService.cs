@@ -59,7 +59,7 @@ public sealed class CollabRequestRunner(GroupsService groups, GatewayPool pool, 
         {
             if (directory.Agents.FirstOrDefault(a => a.Name.Equals(profile, StringComparison.OrdinalIgnoreCase)) is not { } agent) return Fail($"There is no agent “{profile}” on {host.Label}.");
             if (state.Members.Any(v => v.HostId == host.Id && v.Member.Profile.Equals(agent.Name, StringComparison.OrdinalIgnoreCase))) return Fail($"{agent.Label} is already in {group.Name}.");
-            add = new AddMemberRequest(state.Key, group.Name, host.Id, host.Label, machine, agent.Name, agent.Label, spec.Tags, CreateNew: false, null, null, null, groups.Defaults.LeaderIfFirst);
+            add = new AddMemberRequest(state.Key, group.Name, host.Id, host.Label, machine, agent.Name, spec.Tags, CreateNew: false, null, null, null, groups.Defaults.LeaderIfFirst);
         }
         else
         {
@@ -71,7 +71,7 @@ public sealed class CollabRequestRunner(GroupsService groups, GatewayPool pool, 
                 : GroupMembership.CloneSource(state.Members.Select(v => (v.HostId, v.ProfileName)), host.Id, names, groups.Defaults.CloneFrom);
             if (spec.CloneFrom is not null && clone.Length == 0) return Fail($"There is no agent “{spec.CloneFrom}” on {host.Label} to copy.");
             var label = directory.Agents.FirstOrDefault(a => a.Name == clone)?.Label;
-            add = new AddMemberRequest(state.Key, group.Name, host.Id, host.Label, machine, name, name, spec.Tags, CreateNew: true, clone.Length == 0 ? null : clone, label,
+            add = new AddMemberRequest(state.Key, group.Name, host.Id, host.Label, machine, name, spec.Tags, CreateNew: true, clone.Length == 0 ? null : clone, label,
                 instructions ?? GroupMembership.Soul(group.Name, machine, groups.Defaults.Identity), groups.Defaults.LeaderIfFirst);
         }
         if (groups.StartAdd(add) is not { } run) return Fail($"“{add.Profile}” is already being added on {host.Label}.");
@@ -103,7 +103,7 @@ public sealed class CollabRequestRunner(GroupsService groups, GatewayPool pool, 
             ?? state.Members.FirstOrDefault(v => v.Member.Answers(request.RemoveName));
         if (view is null) return Fail($"“{request.RemoveName}” isn't a member of {state.Entry.Name}.");
         var refused = await groups.RemoveMemberAsync(state.Key, view).ConfigureAwait(false);
-        return refused is null ? new CollabRunResult(true, $"Removed {view.Member.Name} from {state.Entry.Name}.") : Fail(refused);
+        return refused is null ? new CollabRunResult(true, $"Removed {view.Member.Label} from {state.Entry.Name}.") : Fail(refused);
     }
 
     private async Task<CollabRunResult> CreateGroupAsync(CollabRequest request, CancellationToken ct)

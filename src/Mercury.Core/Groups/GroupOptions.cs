@@ -8,7 +8,7 @@ namespace Mercury.Core.Groups;
 /// <c>needs_approval</c>) and written into the rules as a short generated block so the bots read them. Rules:
 /// <c>docs/collab-groups.md</c>.
 /// </summary>
-/// <param name="Leader">A member's name, or null for none.</param>
+/// <param name="Leader">A member's reach, or null for none (an older file's member name is read as that member's reach).</param>
 /// <param name="Handoff">Members must hand work that needs another member's tags (another OS, architecture or hardware) to that member.</param>
 /// <param name="MaxExchanges">Messages members may trade before checking with the user; null = no limit.</param>
 /// <param name="NeedsApproval">Things that wait for the user's say-so (merge, push, release, issue, delete, free text).</param>
@@ -24,6 +24,10 @@ public sealed record GroupOptions(string? Leader, bool Handoff, int? MaxExchange
     /// <summary>The same options (a record holding a list compares the list by reference).</summary>
     public bool Same(GroupOptions other) =>
         (Leader ?? "") == (other.Leader ?? "") && Handoff == other.Handoff && MaxExchanges == other.MaxExchanges && NeedsApproval.SequenceEqual(other.NeedsApproval);
+
+    /// <summary>Is <paramref name="leader"/> the member shown as <paramref name="label"/> (its reach)? Case and spaces around don't count.</summary>
+    public static bool SameLeader(string label, string? leader) =>
+        leader?.Trim() is { Length: > 0 } l && l.Equals(label.Trim(), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Typed items (<c>merge, push ,, release</c>) as a clean list: split at commas, trimmed, blanks and repeats dropped.</summary>
     public static IReadOnlyList<string> ParseList(string? text) =>
@@ -54,6 +58,20 @@ public static class GroupRules
             lines.Add($"- Needs the user's approval first: {string.Join(", ", o.NeedsApproval)}. Wait for their say-so, whoever asks.");
         lines.Add(OptionsClose);
         return string.Join("\n", lines);
+    }
+
+    /// <summary>The rules with an existing generated block rewritten in place for <paramref name="o"/> (an older file's block can still
+    /// name a leader by a member's old display name); rules without a block are returned as they are.</summary>
+    public static string Refresh(string rules, GroupOptions o)
+    {
+        var open = rules.IndexOf(OptionsOpen, StringComparison.Ordinal);
+        if (open < 0) return rules;
+        var close = rules.IndexOf(OptionsClose, open, StringComparison.Ordinal);
+        if (close < 0) return rules;
+        var block = Block(o);
+        // No option left: the block goes with the blank lines around it.
+        if (block.Length == 0) return Strip(rules);
+        return rules[..open] + block + rules[(close + OptionsClose.Length)..];
     }
 
     /// <summary>The rules without the generated block and the blank lines around it.</summary>

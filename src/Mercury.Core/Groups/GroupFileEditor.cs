@@ -19,8 +19,7 @@ public static partial class GroupFileEditor
     public static string AddMember(string text, GroupMember member, bool addBoardSection = true, bool leaderIfFirst = false)
     {
         // What the file can hold: one line per value, no padding.
-        member = new GroupMember(SingleLine(member.Name), SingleLine(member.Profile), SingleLine(member.Machine),
-            MemberTags.NormalizeAll(member.Tags), SingleLine(member.Reach));
+        member = new GroupMember(SingleLine(member.Profile), SingleLine(member.Machine), MemberTags.NormalizeAll(member.Tags), SingleLine(member.Reach));
         var before = Parse(text);
         if (before.Members.Any(m => Same(m, member.Profile, member.Machine)))
             throw new GroupEditException($"“{member.Profile}” on {member.Machine} is already in the group.");
@@ -31,15 +30,15 @@ public static partial class GroupFileEditor
         var entry = new List<string>();
         var dash = new string(' ', list.DashIndent);
         var field = new string(' ', list.FieldIndent);
-        // The first entry's own spacing is reused ("-   name:"): its dash column and its gap give the field column.
-        entry.Add($"{dash}- {new string(' ', list.FieldIndent - list.DashIndent - 2)}name: {Scalar(member.Name)}{eol}");
-        entry.Add($"{field}profile: {Scalar(member.Profile)}{eol}");
+        // The first entry's own spacing is reused ("-   profile:"): its dash column and its gap give the field column. A member has
+        // no display name: it is shown by its reach.
+        entry.Add($"{dash}- {new string(' ', list.FieldIndent - list.DashIndent - 2)}profile: {Scalar(member.Profile)}{eol}");
         entry.Add($"{field}machine: {Scalar(member.Machine)}{eol}");
         entry.Add($"{field}tags: [{string.Join(", ", member.Tags.Select(Flow))}]{eol}");
         entry.Add($"{field}reach: {Scalar(member.Reach)}{eol}");
         doc.Lines.InsertRange(list.LastContent + 1, entry);
 
-        if (addBoardSection && !ReadFile(text).Board.IsSet) doc.AddBoardHeading(member.Name); // a task board keeps the work, not the file
+        if (addBoardSection && !ReadFile(text).Board.IsSet) doc.AddBoardHeading(member.Label); // a task board keeps the work, not the file
         var result = doc.Text();
 
         var parsed = Parse(result);
@@ -47,7 +46,7 @@ public static partial class GroupFileEditor
             throw new GroupEditException("The group file couldn't be updated safely; edit it by hand.");
         // The first member of a group that has no leader leads it, when the person's defaults say so.
         if (leaderIfFirst && before.Members.Count == 0 && string.IsNullOrWhiteSpace(ReadFile(text).Options.Leader))
-            result = SetOptions(result, ReadFile(result).Options with { Leader = member.Name });
+            result = SetOptions(result, ReadFile(result).Options with { Leader = member.Label });
         return result;
     }
 
@@ -100,7 +99,7 @@ public static partial class GroupFileEditor
     }
 
     private static bool Equal(GroupMember a, GroupMember b) =>
-        (a.Name, a.Profile, a.Machine, a.Reach) == (b.Name, b.Profile, b.Machine, b.Reach) && a.Tags.SequenceEqual(b.Tags);
+        (a.Profile, a.Machine, a.Reach) == (b.Profile, b.Machine, b.Reach) && a.Tags.SequenceEqual(b.Tags);
 
     private static bool Same(GroupMember m, string profile, string machine) =>
         m.Profile.Equals(profile, StringComparison.OrdinalIgnoreCase) && m.Machine.Trim().Equals(machine.Trim(), StringComparison.OrdinalIgnoreCase);
@@ -145,7 +144,7 @@ public static partial class GroupFileEditor
     public static string SetOptions(string text, GroupOptions options)
     {
         var before = ReadFile(text);
-        var o = Normalize(options);
+        var o = GroupFileParser.LeaderAsReach(Normalize(options), before.Members);
         var doc = new Doc(text);
         foreach (var (key, value) in OptionValues(o)) doc.SetKey(key, value);
         var result = ReplaceRules(doc.Text(), GroupRules.Compose(GroupRules.Editable(before.Body), o));

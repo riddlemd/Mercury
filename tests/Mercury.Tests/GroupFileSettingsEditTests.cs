@@ -65,13 +65,13 @@ public class GroupFileSettingsEditTests
     public void Given_options_When_saved_Then_the_keys_sit_above_members_and_unknown_keys_stay()
     {
         // When
-        var text = GroupFileEditor.SetOptions(Studio, new GroupOptions("Scribe (mac)", true, 6, ["merge", "push"]));
+        var text = GroupFileEditor.SetOptions(Studio, new GroupOptions("laptop/scribe-mac", true, 6, ["merge", "push"]));
 
         // Then
-        Assert.Contains("leader: Scribe (mac)\nhandoff: on\nmax_exchanges: 6\nneeds_approval: [merge, push]\nmembers:\n", text);
+        Assert.Contains("leader: laptop/scribe-mac\nhandoff: on\nmax_exchanges: 6\nneeds_approval: [merge, push]\nmembers:\n", text);
         Assert.Contains("owner: someone\n", text);
         var o = Read(text).Options;
-        Assert.Equal(("Scribe (mac)", true, 6), (o.Leader, o.Handoff, o.MaxExchanges));
+        Assert.Equal(("laptop/scribe-mac", true, 6), (o.Leader, o.Handoff, o.MaxExchanges));
         Assert.Equal(["merge", "push"], o.NeedsApproval);
     }
 
@@ -164,10 +164,10 @@ public class GroupFileSettingsEditTests
     public void Given_an_empty_members_list_When_a_member_is_added_Then_the_entry_replaces_the_brackets()
     {
         // When
-        var text = GroupFileEditor.AddMember("---\ngroup: G\nmembers: []\n---\n\nrules\n", new GroupMember("Desk", "desk", "Laptop", ["macOS"], "laptop/desk"), addBoardSection: false);
+        var text = GroupFileEditor.AddMember("---\ngroup: G\nmembers: []\n---\n\nrules\n", new GroupMember("desk", "Laptop", ["macOS"], "laptop/desk"), addBoardSection: false);
 
         // Then
-        Assert.Equal("---\ngroup: G\nmembers:\n  - name: Desk\n    profile: desk\n    machine: Laptop\n    tags: [macos]\n    reach: laptop/desk\n---\n\nrules\n", text);
+        Assert.Equal("---\ngroup: G\nmembers:\n  - profile: desk\n    machine: Laptop\n    tags: [macos]\n    reach: laptop/desk\n---\n\nrules\n", text);
     }
 
     [Fact]
@@ -177,20 +177,54 @@ public class GroupFileSettingsEditTests
         var empty = "---\ngroup: G\nmembers: []\n---\n\nrules\n";
 
         // When
-        var text = GroupFileEditor.AddMember(empty, new GroupMember("Desk", "desk", "Laptop", [], "laptop/desk"), addBoardSection: false, leaderIfFirst: true);
+        var text = GroupFileEditor.AddMember(empty, new GroupMember("desk", "Laptop", [], "laptop/desk"), addBoardSection: false, leaderIfFirst: true);
 
         // Then
-        Assert.Equal("Desk", Read(text).Options.Leader);
-        Assert.Contains("Desk", GroupMembership.Rules(Read(text).Body));
+        Assert.Equal("laptop/desk", Read(text).Options.Leader);
+        Assert.Contains("leader: laptop/desk\n", text);
+        Assert.Contains("- Leader: laptop/desk.", GroupMembership.Rules(Read(text).Body));
     }
 
     [Fact]
     public void Given_members_already_there_When_a_member_joins_with_the_leader_policy_Then_no_leader_is_set()
     {
         // When
-        var text = GroupFileEditor.AddMember(Studio, new GroupMember("Desk", "desk", "Laptop", [], "laptop/desk"), leaderIfFirst: true);
+        var text = GroupFileEditor.AddMember(Studio, new GroupMember("desk", "Laptop", [], "laptop/desk"), leaderIfFirst: true);
 
         // Then
         Assert.Null(Read(text).Options.Leader);
+    }
+
+    [Fact]
+    public void Given_an_older_file_whose_leader_and_options_block_name_a_member_When_its_options_are_saved_Then_the_leader_is_written_as_the_reach_in_both()
+    {
+        // Given
+        var old = "---\ngroup: G\nleader: Desk bot\nmembers:\n  - name: Desk bot\n    profile: desk\n    machine: Laptop\n    reach: laptop/desk\n---\n\nrules\n\n"
+            + "<!-- collab-options -->\n## Group options\n- Leader: Desk bot. Ask them first about priorities, and tell them when you finish something the others depend on.\n<!-- /collab-options -->\n";
+
+        // When
+        var text = GroupFileEditor.SetOptions(old, Read(old).Options);
+
+        // Then
+        Assert.Contains("leader: laptop/desk\n", text);
+        Assert.Contains("- Leader: laptop/desk.", text);
+        Assert.DoesNotContain("Desk bot.", text);
+    }
+
+    [Fact]
+    public void Given_rules_whose_options_block_names_an_old_leader_When_refreshed_with_the_read_options_Then_the_block_names_the_reach_in_place_and_the_rest_stays()
+    {
+        // Given
+        var rules = "Be kind.\n\n<!-- collab-options -->\n## Group options\n- Leader: Desk bot. Ask them first.\n<!-- /collab-options -->\n\nAfter.";
+        var options = GroupOptions.None with { Leader = "laptop/desk" };
+
+        // When
+        var fresh = GroupRules.Refresh(rules, options);
+
+        // Then
+        Assert.StartsWith("Be kind.\n\n<!-- collab-options -->\n## Group options\n- Leader: laptop/desk.", fresh);
+        Assert.EndsWith("<!-- /collab-options -->\n\nAfter.", fresh);
+        Assert.Equal("No block here.", GroupRules.Refresh("No block here.", options));
+        Assert.Equal("Be kind.\n\nAfter.", GroupRules.Refresh(rules, GroupOptions.None));
     }
 }

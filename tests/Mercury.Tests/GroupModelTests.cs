@@ -8,7 +8,7 @@ namespace Mercury.Tests;
 public class GroupResolverTests
 {
     private static GroupMember Member(string machine, string profile = "scribe") =>
-        new("Scribe", profile, machine, [], $"{machine.ToLowerInvariant()}/{profile}");
+        new(profile, machine, [], $"{machine.ToLowerInvariant()}/{profile}");
 
     private static AgentFacts Agent(string name, bool working = false, string? label = null) =>
         new(name, label ?? name, "red", working, new BotChatInfo("root", "tip", "hi", DateTimeOffset.FromUnixTimeSeconds(500), 3));
@@ -64,16 +64,17 @@ public class GroupResolverTests
     }
 
     [Fact]
-    public void Given_a_member_view_When_asked_for_its_initial_Then_the_agent_label_wins_over_the_member_name()
+    public void Given_a_member_view_When_asked_for_its_initial_Then_it_is_the_profiles_first_letter_whatever_the_agent_label()
     {
         // Given
-        var member = new GroupMember("Scribe Bot", "scribe-bot", "Tower", [], "");
+        var member = new GroupMember("scribe-bot", "Tower", [], "");
         BotChatInfo? none = null;
 
         // Then
-        Assert.Equal("Z", new MemberView(member, "g1", "Tower", "scribe-bot", "zed", "red", MemberState.Idle, none).Initial);
+        Assert.Equal("S", new MemberView(member, "g1", "Tower", "scribe-bot", "zed", "red", MemberState.Idle, none).Initial);
         Assert.Equal("S", new MemberView(member, null, null, null, null, null, MemberState.NotConnected, none).Initial);
-        Assert.Equal("?", new MemberView(member with { Name = "" }, null, null, null, null, null, MemberState.NotConnected, none).Initial);
+        Assert.Equal("7", new MemberView(member with { Profile = "-7up" }, null, null, null, null, null, MemberState.NotConnected, none).Initial);
+        Assert.Equal("?", new MemberView(member with { Profile = "" }, null, null, null, null, null, MemberState.NotConnected, none).Initial);
     }
 
     [Fact]
@@ -110,9 +111,9 @@ public class GroupResolverTests
 
 public class GroupTimelineTests
 {
-    private static readonly GroupMember Mac = new("Scribe (mac)", "scribe-mac", "Laptop", [], "laptop/scribe-mac");
-    private static readonly GroupMember Bot = new("Scribe Bot", "scribe-bot", "Tower", [], "tower/scribe-bot");
-    private static readonly GroupMember Third = new("Editor", "editor", "Tower", [], "tower/editor");
+    private static readonly GroupMember Mac = new("scribe-mac", "Laptop", [], "laptop/scribe-mac");
+    private static readonly GroupMember Bot = new("scribe-bot", "Tower", [], "tower/scribe-bot");
+    private static readonly GroupMember Third = new("editor", "Tower", [], "tower/editor");
 
     private static JsonObject Call(string target, string message, double at, string id = "c1") => new()
     {
@@ -210,11 +211,27 @@ public class GroupTimelineTests
     }
 
     [Fact]
+    public void Given_a_relay_naming_a_sender_without_its_handle_When_built_Then_only_its_agents_own_label_matches_never_a_group_display_name()
+    {
+        // Given: an arrival that names the sender as "Scribe (mac)" with no @handle
+        var mac = Chat(Call("scribe-bot", "ping", 100, "c1"));
+        var bot = Chat(Prompt("Message from 🤖 Scribe (mac): ping", 101, 1));
+
+        // When
+        var bare = GroupTimeline.Build([Mac, Bot], [mac, bot]);
+        var aliased = GroupTimeline.Build([Mac, Bot], [mac, bot], [["Scribe (mac)"], []]);
+
+        // Then
+        Assert.Null(Assert.Single(bare).Delivered);
+        Assert.Equal((1, bot[0].Id), (Assert.Single(aliased).Delivered!.Member, Assert.Single(aliased).Delivered!.MessageId));
+    }
+
+    [Fact]
     public void Given_the_same_text_sent_twice_When_built_Then_each_arrival_pairs_with_its_own_send()
     {
         // Given
         var mac = Chat(Call("scribe-bot", "ping", 100, "c1"), Call("scribe-bot", "ping", 500, "c2"));
-        var bot = Chat(Prompt("Message from 🤖 Scribe (mac): ping", 101, 1), Prompt("Message from 🤖 Scribe (mac): ping", 501, 2));
+        var bot = Chat(Prompt("Message from 🤖 Scribe (mac) (@scribe-mac): ping", 101, 1), Prompt("Message from 🤖 Scribe (mac) (@scribe-mac): ping", 501, 2));
 
         // When
         var items = GroupTimeline.Build([Mac, Bot], [mac, bot]);
@@ -449,7 +466,7 @@ public class GroupWatchTests
 public class GroupComposerTests
 {
     private static MemberView View(MemberState state, string? host = "g1") =>
-        new(new GroupMember("Scribe Bot", "scribe-bot", "Tower", [], "tower/scribe-bot"), host, "Tower", "scribe-bot", "Scribe Bot", "red", state, null);
+        new(new GroupMember("scribe-bot", "Tower", [], "tower/scribe-bot"), host, "Tower", "scribe-bot", "Scribe Bot", "red", state, null);
 
     [Theory]
     [InlineData(MemberState.Idle, "hello", null)]

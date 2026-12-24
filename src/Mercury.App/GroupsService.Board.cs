@@ -44,7 +44,7 @@ public sealed partial class GroupsService
         var all = Groups;
         return
         [
-            .. state.Members.Select(v => new BoardTarget(BoardNames.MemberKey(v.Member.Profile, v.Member.Machine), v.Member.Name, v.ProfileName ?? v.Member.Profile,
+            .. state.Members.Select(v => new BoardTarget(BoardNames.MemberKey(v.Member.Profile, v.Member.Machine), v.Member.Label, v.ProfileName ?? v.Member.Profile,
                 v.HostId ?? "", v.HostLabel ?? v.Member.Machine, v.Online && v.HostId is not null, board.UserFor(v.Member.Profile, v.Member.Machine))
             {
                 Away = v.Online ? null : v.StateText,
@@ -125,7 +125,7 @@ public sealed partial class GroupsService
         var group = BoardGroupOf(state);
         var results = await BoardWatch.ApplyAsync(plan, group, tokens, BoardClients(), r =>
             PeerLog.Write(r.Target.HostLabel, $"board-{(plan.Removal ? "remove" : "setup")} {state.Key} {r.Target.Profile} {r.Outcome}")).ConfigureAwait(false);
-        var reached = results.Where(r => r.Outcome == BoardOutcome.Done).Select(r => $"{r.Target.MemberName} on {r.Target.HostLabel}").ToList();
+        var reached = results.Where(r => r.Outcome == BoardOutcome.Done).Select(r => r.Target.MemberName).ToList();
         var missed = results.Where(r => r.Outcome is BoardOutcome.Failed or BoardOutcome.Skipped).Select(r => r.Target.MemberName).ToList();
         Log(state.Key, plan.Removal ? "board-remove" : "board-setup", (plan.Removal ? "Board watch removed" : "Board watch set up")
             + (reached.Count > 0 ? $" for {string.Join(", ", reached)}" : ": nothing changed") + (missed.Count > 0 ? $"; not reached: {string.Join(", ", missed)}" : ""));

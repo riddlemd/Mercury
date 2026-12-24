@@ -156,7 +156,7 @@ public sealed class GroupConnectionsService
         var machines = new List<PeerMachine>();
         var unplaced = new List<string>();
         foreach (var view in group.Members.Where(m => m.HostId is null))
-            unplaced.Add($"{view.Member.Name}: machine '{view.Member.Machine}' isn't in Mercury, so it can't be linked from here");
+            unplaced.Add($"{view.Member.Label}: machine '{view.Member.Machine}' isn't in Mercury, so it can't be linked from here");
         foreach (var host in group.Members.Where(m => m.HostId is not null).GroupBy(m => m.HostId!))
         {
             var members = host.Select(v => v.Member).ToList();

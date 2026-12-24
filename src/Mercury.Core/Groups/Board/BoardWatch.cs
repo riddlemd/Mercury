@@ -7,7 +7,7 @@ namespace Mercury.Core.Groups.Board;
 /// <summary>The group a board watch is for: its store id (names everything on the machines), its name and its board.</summary>
 public sealed record BoardGroup(string Id, string Name, BoardConfig Config);
 
-/// <summary>One member's agent: who, on which machine, whether the machine answers, and its board username.</summary>
+/// <summary>One member's agent: who (<see cref="MemberName"/> is the member's reach, how members are shown), on which machine, whether the machine answers, and its board username.</summary>
 public sealed record BoardTarget(string Key, string MemberName, string Profile, string HostId, string HostLabel, bool Online, string? BoardUser)
 {
     /// <summary>Every board this agent is watching or could be, across all its groups (the one at hand included), as Mercury knows them. The
@@ -34,13 +34,13 @@ public sealed record BoardMemberPlan(BoardTarget Target, IReadOnlyList<BoardStep
     /// <summary>The boards the agent's script covers once the plan is applied (what a script write renders).</summary>
     public IReadOnlyList<BoardScriptValues> Boards { get; init; } = [];
 
-    /// <summary>The member's board account for the confirm: <c>Ada (Studio) → bot-ada ✓</c>, <c>⚠</c> when it carries a warning, or the
+    /// <summary>The member's board account for the confirm: <c>studio/ada → bot-ada ✓</c>, <c>⚠</c> when it carries a warning, or the
     /// saved name when no token was typed.</summary>
     public string Line
     {
         get
         {
-            var who = $"{Target.MemberName} ({Target.HostLabel}) → ";
+            var who = $"{Target.MemberName} → ";
             return Account switch
             {
                 { Status: BoardProbeStatus.Rejected } => who + "token rejected ✗",
@@ -67,7 +67,7 @@ public sealed record BoardPlan(IReadOnlyList<BoardMemberPlan> Members, bool Remo
     public bool WillWrite => Error is null && Members.Any(m => m.Skipped is null && m.Steps.Count > 0);
 
     /// <summary>"Bo on Tower: Tower is offline" per skipped member.</summary>
-    public IReadOnlyList<string> SkippedNames => [.. Members.Where(m => m.Skipped is not null).Select(m => $"{m.Target.MemberName} on {m.Target.HostLabel}: {m.Skipped}")];
+    public IReadOnlyList<string> SkippedNames => [.. Members.Where(m => m.Skipped is not null).Select(m => $"{m.Target.MemberName}: {m.Skipped}")];
 
     /// <summary>What a confirm would do, for the page's <c>data-request</c>: per member, machine, agent and step kinds (no token).</summary>
     public string Json() => new JsonArray([.. Members.Select(m => (JsonNode)new JsonObject

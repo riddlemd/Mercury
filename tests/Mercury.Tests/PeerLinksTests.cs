@@ -43,7 +43,7 @@ internal static class PeerWorld
 
 public class PeerNamesTests
 {
-    private static GroupMember Member(string machine, string? reach) => new("Scribe", "scribe", machine, [], reach ?? "");
+    private static GroupMember Member(string machine, string? reach) => new("scribe", machine, [], reach ?? "");
 
     [Theory]
     [InlineData("Tower", "tower/scribe", "tower")]

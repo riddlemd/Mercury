@@ -45,12 +45,12 @@ internal static class SelfCheckCollab
     {
         var page = window.WebContents;
         Task<string> Q(string expr, Func<string, bool>? done = null, int tries = 100) => js(expr, done, tries);
-        var put = await world.PutAsync("broadcast", $"---\ngroup: Broadcast Check\ngoal: Check all-members sends.\nmembers:\n  - name: Ann\n    profile: {localAgent}\n    machine: This device\n  - name: Bo\n    profile: {localAgent}\n    machine: This device\n  - name: Cy\n    profile: scribe\n    machine: Nowhere\n---\n# Broadcast Check\n\n## Board\n").ConfigureAwait(false);
+        var put = await world.PutAsync("broadcast", $"---\ngroup: Broadcast Check\ngoal: Check all-members sends.\nmembers:\n  - profile: {localAgent}\n    reach: Ann\n    machine: This device\n  - profile: {localAgent}\n    reach: Bo\n    machine: This device\n  - profile: scribe\n    reach: Cy\n    machine: Nowhere\n---\n# Broadcast Check\n\n## Board\n").ConfigureAwait(false);
         if (put is not null) { check(false, $"the check group could not be put in the in-memory store ({put})"); return; }
         var sends = new List<(string Member, string Text)>();
         var chats = new Dictionary<string, IReadOnlyList<ChatMessage>?>();
-        GroupsService.CheckSender = (view, text) => { lock (sends) sends.Add((view.Member.Name, text)); return Task.FromResult<string?>(null); };
-        GroupsService.CheckTranscripts = view => Task.FromResult(chats.GetValueOrDefault(view.Member.Name));
+        GroupsService.CheckSender = (view, text) => { lock (sends) sends.Add((view.Member.Label, text)); return Task.FromResult<string?>(null); };
+        GroupsService.CheckTranscripts = view => Task.FromResult(chats.GetValueOrDefault(view.Member.Label));
         var before = tabs.ActiveId;
         var tabsBefore = tabs.Tabs.Count;
         try
@@ -150,12 +150,12 @@ internal static class SelfCheckCollab
     {
         Task<string> Q(string expr, Func<string, bool>? done = null, int tries = 100) => js(expr, done, tries);
         var host = GroupMembership.ShortHost(GroupsService.LocalNames[0]);
-        var put = await world.PutAsync("threads", $"---\ngroup: Threads Check\ngoal: Check threads.\nmembers:\n  - name: Ann\n    profile: {localAgent}\n    machine: This device\n  - name: Bo\n    profile: {localAgent}\n    machine: {host}\n  - name: Cy\n    profile: scribe\n    machine: Nowhere\n---\n# Threads Check\n\n## Board\n").ConfigureAwait(false);
+        var put = await world.PutAsync("threads", $"---\ngroup: Threads Check\ngoal: Check threads.\nmembers:\n  - profile: {localAgent}\n    reach: Ann\n    machine: This device\n  - profile: {localAgent}\n    reach: Bo\n    machine: {host}\n  - profile: scribe\n    reach: Cy\n    machine: Nowhere\n---\n# Threads Check\n\n## Board\n").ConfigureAwait(false);
         if (put is not null) { check(false, $"the check group could not be put in the in-memory store ({put})"); return; }
         var sends = new List<(string Member, string Text)>();
         var chats = new Dictionary<string, IReadOnlyList<ChatMessage>?>();
-        GroupsService.CheckSender = (view, text) => { lock (sends) sends.Add((view.Member.Name, text)); return Task.FromResult<string?>(null); };
-        GroupsService.CheckTranscripts = view => Task.FromResult(chats.GetValueOrDefault(view.Member.Name));
+        GroupsService.CheckSender = (view, text) => { lock (sends) sends.Add((view.Member.Label, text)); return Task.FromResult<string?>(null); };
+        GroupsService.CheckTranscripts = view => Task.FromResult(chats.GetValueOrDefault(view.Member.Label));
         var before = tabs.ActiveId;
         const string View = ".tabpane.active [data-group-view=threads]";
         const string Threads = View + " [data-thread]";
@@ -310,7 +310,7 @@ internal static class SelfCheckCollab
         await Q($$"""
             (() => {
               const root = document.querySelector('{{Pane}}[data-group-settings]');
-              const lead = root.querySelector('[data-field=leader]'); lead.value = 'Local Member'; lead.dispatchEvent(new Event('change', { bubbles: true }));
+              const lead = root.querySelector('[data-field=leader]'); lead.value = 'laptop/{{localAgent}}'; lead.dispatchEvent(new Event('change', { bubbles: true }));
               const h = root.querySelector('[data-field=handoff]'); h.checked = true; h.dispatchEvent(new Event('change', { bubbles: true }));
               const m = root.querySelector('[data-field=max-exchanges]'); m.value = '6'; m.dispatchEvent(new Event('change', { bubbles: true }));
               const a = root.querySelector('[data-approval=merge]'); a.checked = true; a.dispatchEvent(new Event('change', { bubbles: true }));
@@ -323,7 +323,7 @@ internal static class SelfCheckCollab
         await Q(Click($"{Pane}[data-action=save-options]"), null, 1).ConfigureAwait(false);
         await Q($"document.querySelector('{Pane}[data-gs-msg=options]')?.textContent ?? ''", v => v == "Saved.", 100).ConfigureAwait(false);
         var withOptions = groupText();
-        check(withOptions.Contains("leader: Local Member\n", StringComparison.Ordinal) && withOptions.Contains("handoff: on\n", StringComparison.Ordinal)
+        check(withOptions.Contains($"leader: laptop/{localAgent}\n", StringComparison.Ordinal) && withOptions.Contains($"- Leader: laptop/{localAgent}.", StringComparison.Ordinal) && withOptions.Contains("handoff: on\n", StringComparison.Ordinal)
             && withOptions.Contains("max_exchanges: 6\n", StringComparison.Ordinal) && withOptions.Contains("needs_approval: [merge, send invoices]\n", StringComparison.Ordinal)
             && withOptions.Contains("<!-- collab-options -->", StringComparison.Ordinal) && withOptions.Contains("## Group options", StringComparison.Ordinal)
             && preview.Contains("6 messages", StringComparison.Ordinal),
@@ -339,7 +339,7 @@ internal static class SelfCheckCollab
         await Task.Delay(200).ConfigureAwait(false);
         await Q(Click($"{Pane}[data-action=save-rules]"), null, 1).ConfigureAwait(false);
         var warning = await Q($"document.querySelector('{Pane}[data-rules-warning]')?.textContent ?? ''", v => v.Length > 0, 100).ConfigureAwait(false);
-        check(warning.StartsWith("Would be cut for Local Member", StringComparison.Ordinal), $"rules longer than the plugin serves warn in Group settings, naming the member ('{warning}')");
+        check(warning.StartsWith($"Would be cut for laptop/{localAgent}", StringComparison.Ordinal), $"rules longer than the plugin serves warn in Group settings, naming the member ('{warning}')");
 
         // Back on the group page: the same warning, and the members still carrying the group's block in SOUL.md (found on first
         // contact) are listed in one confirm; nothing is written before Move.

@@ -11,7 +11,7 @@
     <ul class="gs-results">
       @foreach (var r in results)
       {
-        <li data-move-result="@r.Target.Profile" data-outcome="@r.Outcome.ToString().ToLowerInvariant()">@r.Target.MemberName on @r.Target.HostLabel: @(r.Outcome switch { MoveOutcome.Moved => "moved to its rules file (block removed from SOUL.md)", MoveOutcome.Skipped => r.Note, _ => $"not moved: {r.Note}" })</li>
+        <li data-move-result="@r.Target.Profile" data-outcome="@r.Outcome.ToString().ToLowerInvariant()">@r.Target.MemberName: @(r.Outcome switch { MoveOutcome.Moved => "moved to its rules file (block removed from SOUL.md)", MoveOutcome.Skipped => r.Note, _ => $"not moved: {r.Note}" })</li>
       }
     </ul>
     <div class="conn-buttons"><button class="btn quiet" type="button" data-action="dismiss-rules-move" @onclick="() => _results = null">Dismiss</button></div>
@@ -26,7 +26,7 @@ else if (Groups.SoulLeftovers(Key) is { Count: > 0 } leftovers)
     {
       <div class="conn-machine" data-move-machine="@machine.Key">
         <b>@machine.Key</b>
-        <ul>@foreach (var t in machine) { <li data-move-agent="@t.Profile">@t.Profile (@t.MemberName)</li> }</ul>
+        <ul>@foreach (var t in machine) { <li data-move-agent="@t.Profile">@t.MemberName</li> }</ul>
       </div>
     }
     <div class="conn-buttons">

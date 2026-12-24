@@ -473,7 +473,7 @@ public class HermesGroupStoreTests
         var group = store.Find(StoreWorld.Id)!.Group!;
         string HostOf(string machine) => machine == "mac" ? "local" : machine;
         var items = group.Members.Select(m => new MemberRulesItem(HostOf(m.Machine), m.Profile,
-            StoreRules.For("Be brief.", store.BoardPath(StoreWorld.Id, HostOf(m.Machine)), m.Name), "{}\n")).ToList();
+            StoreRules.For("Be brief.", store.BoardPath(StoreWorld.Id, HostOf(m.Machine)), BoardSections.NameIn(StoreWorld.Text, m)), "{}\n")).ToList();
 
         // When
         await MemberRulesSync.RefreshAsync(StoreWorld.Id, items, w.Machines, [], CancellationToken.None);

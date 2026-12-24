@@ -200,7 +200,7 @@ public sealed partial class GroupsService : IDisposable
 
     // The members whose Bot Chat made it into this read; one on a machine not connected yet comes back null.
     private static HashSet<string> ReadMembers(GroupFile group, IReadOnlyList<IReadOnlyList<ChatMessage>?> messages) =>
-        [.. group.Members.Select((m, i) => (m.Name, Read: i < messages.Count && messages[i] is not null)).Where(p => p.Read).Select(p => p.Name)];
+        [.. group.Members.Select((m, i) => (Name: m.Label, Read: i < messages.Count && messages[i] is not null)).Where(p => p.Read).Select(p => p.Name)];
 
     private IReadOnlyList<TimelineItem> BuildTimeline(string key, GroupFile group, IReadOnlyList<MemberView> members, IReadOnlyList<IReadOnlyList<ChatMessage>?> messages)
     {
@@ -235,7 +235,7 @@ public sealed partial class GroupsService : IDisposable
         try { return (await BotChatTranscript.ReadAsync(channel, profile, chat, TranscriptPages).ConfigureAwait(false), null); }
         catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
         {
-            return (null, $"Couldn't read {view.Member.Name}'s Bot Chat: {e.Message}");
+            return (null, $"Couldn't read {view.Member.Label}'s Bot Chat: {e.Message}");
         }
     }
 
@@ -244,7 +244,7 @@ public sealed partial class GroupsService : IDisposable
     public async Task<ChatTab?> OpenBotChatAsync(MemberView view, CancellationToken ct = default, bool activate = true)
     {
         if (view.HostId is not { } hostId || view.ProfileName is not { } profile || _pool.Find(hostId)?.Chats is not { BotChats: { } client } chats)
-            throw new BotChatException($"{view.Member.Name} isn't connected.");
+            throw new BotChatException($"{view.Member.Label} isn't connected.");
         var opener = new BotChatOpener(client, _tabs, _windows.TryFocus, _hub.ReloadAsync);
         return await opener.OpenAsync(hostId, profile, chats.Catalog?.Find(profile)?.Profile.BotChat, ct, activate).ConfigureAwait(false);
     }
@@ -267,7 +267,7 @@ public sealed partial class GroupsService : IDisposable
             Put(groupKey, record);
             RefreshTimeline(groupKey);
             ScheduleReload(groupKey);
-            LogSend(groupKey, view.Member.Name, text);
+            LogSend(groupKey, view.Member.Label, text);
             return record.Outcomes[index] is { Kind: OutcomeKind.Failed } failed ? failed.Reason : null;
         }
         finally
@@ -325,11 +325,11 @@ public sealed partial class GroupsService : IDisposable
         try
         {
             var tab = await OpenBotChatAsync(view, activate: activate).ConfigureAwait(false);
-            if (tab is null) return $"{view.Member.Name}'s Bot Chat is open in its own window: send from there.";
+            if (tab is null) return $"{view.Member.Label}'s Bot Chat is open in its own window: send from there.";
             var session = _hub.Get(tab.Id);
             if (session is null) return $"{view.HostLabel} isn't connected.";
             await session.OpenAsync().ConfigureAwait(false);
-            if (session.State == ChatLoadState.Failed) return $"Couldn't open {view.Member.Name}'s Bot Chat: {session.Error}";
+            if (session.State == ChatLoadState.Failed) return $"Couldn't open {view.Member.Label}'s Bot Chat: {session.Error}";
             await session.SendAsync(text.Trim()).ConfigureAwait(false);
             return null;
         }
@@ -480,9 +480,11 @@ public sealed partial class GroupsService : IDisposable
 
     /// <summary>The agents the move out of SOUL.md would reach: members on machines that are connected and plugin-ready.</summary>
     public static IReadOnlyList<SoulTarget> SoulTargets(GroupState state) =>
-        [.. state.Members.Select(v => new SoulTarget($"{v.Member.Profile}@{v.Member.Machine}", v.Member.Name, v.ProfileName ?? v.Member.Profile, v.HostId ?? "", v.HostLabel ?? v.Member.Machine, v.Online && v.HostId is not null))];
+        [.. state.Members.Select(v => new SoulTarget($"{v.Member.Profile}@{v.Member.Machine}", v.Member.Label, v.ProfileName ?? v.Member.Profile, v.HostId ?? "", v.HostLabel ?? v.Member.Machine, v.Online && v.HostId is not null))];
 
-    public static string RulesOf(GroupState state) => GroupMembership.Rules(state.Entry.Group?.Body ?? "");
+    // The options block is rewritten for the options as read, so an older file's block naming the leader by a display name reaches the bots as the reach.
+    public static string RulesOf(GroupState state) =>
+        GroupRules.Refresh(GroupMembership.Rules(state.Entry.Group?.Body ?? ""), state.Entry.Group?.Options ?? GroupOptions.None);
 
     // ---- the one-time move of rules out of SOUL.md (docs/mercury-plugin.md § Migration) ----
 
@@ -511,7 +513,7 @@ public sealed partial class GroupsService : IDisposable
         if (Find(key) is not { } state || RulesFiles(state) is not { } files) return [];
         var results = await SoulMigration.MoveAsync(SoulLeftovers(key), Souls, key, t => RulesFor(state, t), files,
             r => PeerLog.Write(r.Target.HostLabel, $"rules-move {key} {r.Target.Profile} {r.Outcome}{(r.Note is { } n ? ": " + n : "")}"), ct).ConfigureAwait(false);
-        var moved = results.Where(r => r.Outcome == MoveOutcome.Moved).Select(r => $"{r.Target.MemberName} on {r.Target.HostLabel}").ToList();
+        var moved = results.Where(r => r.Outcome == MoveOutcome.Moved).Select(r => r.Target.MemberName).ToList();
         var missed = results.Where(r => r.Outcome != MoveOutcome.Moved).Select(r => r.Target.MemberName).ToList();
         Log(key, "rules-move", (moved.Count == 0 ? "Rules moved to the plugin: nobody" : $"Rules moved from SOUL.md to the plugin for {string.Join(", ", moved)}")
             + (missed.Count > 0 ? $"; not moved: {string.Join(", ", missed)}" : ""));

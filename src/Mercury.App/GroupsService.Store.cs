@@ -55,11 +55,11 @@ public sealed partial class GroupsService
     public Task<string?> SetMemberTagsAsync(string key, MemberView view, IEnumerable<string> tags)
     {
         var list = tags.ToList();
-        return EditAsync(key, t => GroupFileEditor.SetMemberTags(t, view.Member.Profile, view.Member.Machine, list), "tags", $"{view.Member.Name}'s tags: {string.Join(", ", list)}");
+        return EditAsync(key, t => GroupFileEditor.SetMemberTags(t, view.Member.Profile, view.Member.Machine, list), "tags", $"{view.Member.Label}'s tags: {string.Join(", ", list)}");
     }
 
     public Task<string?> RemoveMemberAsync(string key, MemberView view) =>
-        EditAsync(key, t => GroupFileEditor.RemoveMember(t, view.Member.Profile, view.Member.Machine), "remove-member", $"Removed {view.Member.Name} ({view.Member.Profile} on {view.Member.Machine})");
+        EditAsync(key, t => GroupFileEditor.RemoveMember(t, view.Member.Profile, view.Member.Machine), "remove-member", $"Removed {view.Member.Label}");
 
     // ---- new groups ----
 
@@ -76,18 +76,22 @@ public sealed partial class GroupsService
 
     /// <summary>The rules as one member's rules file holds them: the group's rules, plus that member's board path on its machine, plus
     /// the group's task-board line (with the member's board username) when the group has a board.</summary>
-    public string RulesForMember(GroupState state, string? hostId, string memberName, string? memberKey = null)
+    public string RulesForMember(GroupState state, string? hostId, string sectionName, string? memberKey = null)
     {
         var board = state.Entry.Group?.Board ?? Core.Groups.Board.BoardConfig.None;
         var user = memberKey is null ? null : board.Users.FirstOrDefault(kv => kv.Key.Equals(memberKey, StringComparison.OrdinalIgnoreCase)).Value;
         var accounts = board.IsSet
-            ? state.Members.Select(m => (Member: m.Member.Name, User: board.UserFor(m.Member.Profile, m.Member.Machine))).Where(a => a.User is not null).Select(a => (a.Member, a.User!)).ToList()
+            ? state.Members.Select(m => (Member: m.Member.Label, User: board.UserFor(m.Member.Profile, m.Member.Machine))).Where(a => a.User is not null).Select(a => (a.Member, a.User!)).ToList()
             : [];
-        return StoreRules.For(RulesOf(state), Shared.BoardPath(state.Key, hostId), memberName, Core.Groups.Board.BoardRules.Line(board, user, accounts),
+        return StoreRules.For(RulesOf(state), Shared.BoardPath(state.Key, hostId), sectionName, Core.Groups.Board.BoardRules.Line(board, user, accounts),
             GroupFileEditor.BoardText(state.Entry.Group?.Body ?? ""));
     }
 
-    private string RulesFor(GroupState state, SoulTarget target) => RulesForMember(state, target.HostId, target.MemberName, target.Key);
+    // The heading of the member's own board section (file mode): its reach, or an older file's display-name heading still there.
+    private static string SectionName(GroupState state, GroupMember member) => BoardSections.NameIn(state.Entry.Group?.Body ?? "", member);
+
+    private string RulesFor(GroupState state, SoulTarget target) =>
+        RulesForMember(state, target.HostId, state.Members.FirstOrDefault(v => $"{v.Member.Profile}@{v.Member.Machine}" == target.Key) is { } v ? SectionName(state, v.Member) : target.MemberName, target.Key);
 
     // ---- the Mercury plugin's rules files (docs/mercury-plugin.md): the only way group rules reach the bots ----
 
@@ -129,7 +133,7 @@ public sealed partial class GroupsService
             var profile = v.ProfileName ?? v.Member.Profile;
             // Until the machine's home and the agent are known the text would be the generic wording under a guessed file name.
             var ready = v.ProfileName is not null && Shared.BoardPath(state.Key, v.HostId) is not null;
-            return new MemberRulesItem(v.HostId!, profile, RulesForMember(state, v.HostId, v.Member.Name, key), MetaFor(state, groupId, profile, key), ready);
+            return new MemberRulesItem(v.HostId!, profile, RulesForMember(state, v.HostId, SectionName(state, v.Member), key), MetaFor(state, groupId, profile, key), ready);
         }),
     ];
 
@@ -140,8 +144,8 @@ public sealed partial class GroupsService
     public IReadOnlyList<RulesWarning> RulesWarnings(GroupState state)
     {
         IEnumerable<RulesEntry> EntriesOf(GroupState s) => s.Entry.Group is not { } g ? [] :
-            s.Members.Where(v => v.HostId is not null).Select(v => new RulesEntry(g.Name, v.Member.Name, v.HostId!, v.ProfileName ?? v.Member.Profile,
-                RulesForMember(s, v.HostId, v.Member.Name, $"{v.Member.Profile}@{v.Member.Machine}")));
+            s.Members.Where(v => v.HostId is not null).Select(v => new RulesEntry(g.Name, v.Member.Label, v.HostId!, v.ProfileName ?? v.Member.Profile,
+                RulesForMember(s, v.HostId, SectionName(s, v.Member), $"{v.Member.Profile}@{v.Member.Machine}")));
         return RulesBudget.Check([.. EntriesOf(state)], [.. Groups.SelectMany(EntriesOf)]);
     }
 
@@ -176,7 +180,7 @@ public sealed partial class GroupsService
         if (Find(request.GroupKey) is not { } state || Shared.Find(request.GroupKey) is not { } g) throw new MachineFilesException("the group isn't in the store");
         if (Gated(request.HostId)) throw new MachineFilesException(Core.Plugin.PluginWording.GateTitle(request.HostLabel));
         var item = RulesItems(state, g.Id).FirstOrDefault(i => i.MachineId == request.HostId && i.Profile.Equals(request.Profile, StringComparison.OrdinalIgnoreCase))
-            ?? throw new MachineFilesException($"{request.DisplayName} isn't reachable on {request.HostLabel}");
+            ?? throw new MachineFilesException($"{request.Label} isn't reachable on {request.HostLabel}");
         if (RulesMachines().FirstOrDefault(m => m.Id == request.HostId) is not { Online: true } machine) throw new MachineFilesException($"{request.HostLabel} isn't connected");
         await MemberRulesSync.WriteAsync(machine.Files, g.Id, item, ct).ConfigureAwait(false);
     }

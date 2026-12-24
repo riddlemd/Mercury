@@ -229,7 +229,7 @@ public class BoardConfigTests
 
         // Then
         Assert.True(group.Board.Same(Vikunja()));
-        Assert.Equal("Ada", group.Options.Leader);
+        Assert.Equal("studio/ada", group.Options.Leader);
         Assert.Equal(2, group.Members.Count);
         Assert.Equal(Parse(Text).Body, group.Body);
         Assert.Contains("task_board:\n  kind: vikunja\n  url: https://board.example\n", written, StringComparison.Ordinal);

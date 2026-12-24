@@ -42,9 +42,9 @@ public class GroupFileTests
         Assert.Equal(("Studio", "Ship the app on every platform.", "acme/studio", "studio"), (group.Name, group.Goal, group.Repo, group.Key));
         Assert.Equal(2, group.Members.Count);
         var first = group.Members[0];
-        Assert.Equal(("Scribe (mac)", "scribe-mac", "Laptop", "laptop/scribe-mac"), (first.Name, first.Profile, first.Machine, first.Reach));
+        Assert.Equal(("scribe-mac", "Laptop", "laptop/scribe-mac", "laptop/scribe-mac"), (first.Profile, first.Machine, first.Reach, first.Label));
         Assert.Equal(["macos", "linux", "arm64", "docker"], first.Tags);
-        Assert.Equal("Scribe Bot", group.Members[1].Name);
+        Assert.Equal("tower/scribe-bot", group.Members[1].Label);
         Assert.StartsWith("# Studio rules", group.Body);
         Assert.Contains("### Scribe (mac)", group.Body);
         Assert.DoesNotContain("members:", group.Body);
@@ -105,7 +105,7 @@ public class GroupFileTests
         var group = GroupFileParser.Parse(text, "x.md").Group!;
 
         // Then
-        Assert.Equal(["A", "B"], group.Members.Select(m => m.Name));
+        Assert.Equal(["a", "b"], group.Members.Select(m => m.Profile));
     }
 
     [Fact]
@@ -126,7 +126,7 @@ public class GroupFileTests
     [Theory]
     [InlineData("# just markdown\n", "front matter")]
     [InlineData("---\ngroup: X\nmembers:\n  - name: A\n", "never closed")]
-    [InlineData("---\ngroup: X\nmembers:\n  - profile: a\n    machine: M\n---\n", "Member 1 has no name")]
+    [InlineData("---\ngroup: X\nmembers:\n  - machine: M\n---\n", "Member 1 has no profile")]
     [InlineData("---\ngroup: X\nmembers:\n  - name: A\n---\n", "Member 'A' has no profile")]
     [InlineData("---\ngroup: X\n---\n", "no members")]
     [InlineData("---\ngroup: X\nmembers: nope\n---\n", "must be a list")]
@@ -152,13 +152,13 @@ public class GroupFileTests
         // Then
         Assert.True(member.Answers("tower/scribe-bot"));
         Assert.True(member.Answers("@Scribe-Bot"));
-        Assert.True(member.Answers("scribe bot"));
+        Assert.False(member.Answers("Scribe Bot"));
         Assert.True(member.Answers("SCRIBE-BOT@tower"));
         Assert.False(member.Answers("scribe-mac"));
-        var odd = new GroupMember("Display Name", "the-profile", "Tower", [], "tower/the-alias");
+        var odd = new GroupMember("the-profile", "Tower", [], "tower/the-alias");
         Assert.True(odd.Answers("the-alias"));
         Assert.True(odd.Answers("the-profile"));
-        Assert.True(odd.Answers("display name"));
+        Assert.False(odd.Answers("display name"));
         Assert.False(member.Answers(""));
     }
 
@@ -174,5 +174,82 @@ public class GroupFileTests
         // Then
         Assert.Equal("Studio", group.Name);
         Assert.Equal("Tower", group.Members[1].Machine);
+    }
+
+    [Fact]
+    public void Given_an_older_file_whose_members_have_names_When_parsed_Then_the_name_is_ignored_and_each_member_is_shown_by_its_reach()
+    {
+        // When
+        var group = GroupFileParser.Parse(Studio, "studio.md").Group!;
+
+        // Then
+        Assert.Equal(["laptop/scribe-mac", "tower/scribe-bot"], group.Members.Select(m => m.Label));
+        Assert.Equal("Scribe (mac)", group.Members[0].LegacyName);
+    }
+
+    [Fact]
+    public void Given_a_file_whose_members_have_no_name_When_parsed_Then_it_reads_and_a_member_without_a_reach_is_shown_by_machine_and_profile()
+    {
+        // Given
+        var text = "---\ngroup: G\nmembers:\n  - profile: desk\n    machine: Back Office\n  - profile: ops\n    machine: Tower\n    reach: tower/ops\n---\nbody\n";
+
+        // When
+        var result = GroupFileParser.Parse(text, "g.md");
+
+        // Then
+        Assert.Null(result.Error);
+        Assert.Equal(["back office/desk", "tower/ops"], result.Group!.Members.Select(m => m.Label));
+        Assert.All(result.Group.Members, m => Assert.Null(m.LegacyName));
+    }
+
+    [Fact]
+    public void Given_a_member_without_a_profile_When_parsed_Then_the_error_names_the_profile_as_missing()
+    {
+        // When
+        var result = GroupFileParser.Parse("---\ngroup: G\nmembers:\n  - machine: Tower\n---\n", "g.md");
+
+        // Then
+        Assert.Null(result.Group);
+        Assert.Equal("Member 1 has no profile.", result.Error);
+    }
+
+    [Fact]
+    public void Given_an_older_file_whose_leader_is_a_members_name_When_parsed_Then_the_leader_is_that_members_reach()
+    {
+        // Given
+        var text = Studio.Replace("members:\n", "leader: Scribe Bot\nmembers:\n");
+
+        // When
+        var group = GroupFileParser.Parse(text, "studio.md").Group!;
+
+        // Then
+        Assert.Equal("tower/scribe-bot", group.Options.Leader);
+    }
+
+    [Theory]
+    [InlineData("SCRIBE-BOT", "tower/scribe-bot")]
+    [InlineData("Tower/Scribe-Bot", "tower/scribe-bot")]
+    [InlineData("tower/scribe-bot", "tower/scribe-bot")]
+    [InlineData("Somebody Else", "Somebody Else")]
+    public void Given_a_leader_written_as_a_profile_a_reach_or_an_unknown_name_When_parsed_Then_a_member_is_read_as_its_reach_and_anything_else_is_kept(string written, string read)
+    {
+        // Given
+        var text = Studio.Replace("members:\n", $"leader: {written}\nmembers:\n");
+
+        // When
+        var group = GroupFileParser.Parse(text, "studio.md").Group!;
+
+        // Then
+        Assert.Equal(read, group.Options.Leader);
+    }
+
+    [Fact]
+    public void Given_a_member_whose_reach_is_not_machine_slash_profile_When_shown_Then_its_label_is_the_reach_as_written()
+    {
+        // Given
+        var member = new GroupMember("the-profile", "Tower", [], "tower/the-alias");
+
+        // Then
+        Assert.Equal("tower/the-alias", member.Label);
     }
 }

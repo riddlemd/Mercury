@@ -242,23 +242,23 @@ public class MemberAdditionTests
     private (AgentsClient Client, Rest Http) Make() { var rest = new Rest(); return (new AgentsClient(rest, new NoRpc(), local: false), rest); }
 
     private AddMemberRequest NewAgent(string profile = "studio-desk") =>
-        new("studio", "Studio", "tower", "Tower", "Desk", profile, profile, ["Windows"], CreateNew: true, "default", "Main agent", "Be kind.");
+        new("studio", "Studio", "tower", "Tower", "Desk", profile, ["Windows"], CreateNew: true, "default", "Main agent", "Be kind.");
 
     private AddMemberRequest Existing(string profile = "helper") =>
-        new("studio", "Studio", "tower", "Tower", "Desk", profile, "Helper", ["Windows"], CreateNew: false, null, null, null);
+        new("studio", "Studio", "tower", "Tower", "Desk", profile, ["Windows"], CreateNew: false, null, null, null);
 
-    private static string Fields(GroupMember m) => $"{m.Name}|{m.Profile}|{m.Machine}|{string.Join(',', m.Tags)}|{m.Reach}";
+    private static string Fields(GroupMember m) => $"{m.Profile}|{m.Machine}|{string.Join(',', m.Tags)}|{m.Reach}";
 
     private IReadOnlyList<GroupMember> Members() => GroupFileParser.Parse(_text.Text, "studio.md").Group!.Members;
 
     [Fact]
-    public void Given_a_request_When_its_member_is_read_Then_it_carries_name_profile_machine_tags_and_reach()
+    public void Given_a_request_When_its_member_is_read_Then_it_carries_profile_machine_tags_and_reach_and_no_display_name()
     {
         // When
         var member = NewAgent().Member;
 
         // Then
-        Assert.Equal("studio-desk|studio-desk|Desk|windows|desk/studio-desk", Fields(member));
+        Assert.Equal("studio-desk|Desk|windows|desk/studio-desk", Fields(member));
     }
 
     [Fact]
@@ -304,8 +304,8 @@ public class MemberAdditionTests
         var call = Assert.Single(rest.Calls);
         Assert.Equal(("POST", "/api/profiles"), (call.Method, call.Path));
         Assert.Equal(("studio-desk", "default", "Be kind."), (call.Body!["name"]!.GetValue<string>(), call.Body["clone_from"]!.GetValue<string>(), call.Body["soul"]!.GetValue<string>()));
-        Assert.Equal("studio-desk|studio-desk|Desk|windows|desk/studio-desk", Fields(Members()[1]));
-        Assert.EndsWith("- Now: x\n\n### studio-desk\n", _text.Text);
+        Assert.Equal("studio-desk|Desk|windows|desk/studio-desk", Fields(Members()[1]));
+        Assert.EndsWith("- Now: x\n\n### desk/studio-desk\n", _text.Text);
         Assert.Contains("Adding to the group file…", steps);
     }
 
@@ -373,7 +373,7 @@ public class MemberAdditionTests
         // Then
         Assert.Equal(CreationState.Done, addition.State);
         Assert.Empty(rest.Calls);
-        Assert.Equal("Helper|helper|Desk|windows|desk/helper", Fields(Members()[1]));
+        Assert.Equal("helper|Desk|windows|desk/helper", Fields(Members()[1]));
     }
 
     [Fact]

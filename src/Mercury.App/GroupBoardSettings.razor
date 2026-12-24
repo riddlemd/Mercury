@@ -101,7 +101,7 @@
         <div class="setting-row board-member" data-board-member="@t.Key" data-board-state="@(status?.State.ToString().ToLowerInvariant() ?? "unread")">
           <div class="setting-main">
             <div class="setting-text">
-              <span class="setting-label">@t.MemberName <span class="muted">· @t.HostLabel</span></span>
+              <span class="setting-label">@t.MemberName</span>
               <span class="setting-note board-status @(status?.State.ToString().ToLowerInvariant())" data-board-status>@(status?.Text(DateTimeOffset.UtcNow) ?? (_busy ? "Reading…" : "Not checked yet"))</span>
               @if (AccountText(t) is { } account) { <span class="setting-note board-account @(AccountClass(t))" data-board-account>@account</span> }
               @if (status is { State: BoardWatchState.NotSetUp, TokenSet: false } && !_tokens.ContainsKey(t.Key)) { <span class="setting-note board-hint" data-board-hint>Paste this member's bot token</span> }
@@ -149,7 +149,7 @@
                 <b>@machine.Key</b>
                 @foreach (var m in machine)
                 {
-                  <div class="board-confirm-agent" data-confirm-agent="@m.Target.Profile">@m.Target.Profile (@m.Target.MemberName)</div>
+                  <div class="board-confirm-agent" data-confirm-agent="@m.Target.Profile">@m.Target.MemberName</div>
                   <ul>@foreach (var s in m.Steps) { <li data-confirm-step="@s.Kind">@s.Text</li> }</ul>
                 }
               </div>
@@ -177,7 +177,7 @@
       @if (_results is { } results)
       {
         <ul class="gs-results" data-board-results>
-          @foreach (var r in results) { <li data-board-result="@r.Target.Key" data-outcome="@r.Outcome.ToString().ToLowerInvariant()">@r.Target.MemberName on @r.Target.HostLabel: @OutcomeText(r)</li> }
+          @foreach (var r in results) { <li data-board-result="@r.Target.Key" data-outcome="@r.Outcome.ToString().ToLowerInvariant()">@r.Target.MemberName: @OutcomeText(r)</li> }
         </ul>
       }
     </div>

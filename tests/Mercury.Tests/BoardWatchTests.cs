@@ -135,7 +135,7 @@ public class BoardWatchTests
         // Then
         Assert.Equal("Tower is offline", plan.Members[1].Skipped);
         Assert.Empty(world.Tower.Calls);
-        Assert.Equal(["Bo on Tower: Tower is offline"], plan.SkippedNames);
+        Assert.Equal(["Bo: Tower is offline"], plan.SkippedNames);
     }
 
     [Fact]
@@ -649,7 +649,7 @@ public class BoardWatchTests
         // Then
         var member = Assert.Single(plan.Members);
         Assert.Null(member.Skipped);
-        Assert.Equal("Ada (Studio) → bot-ada ✓", member.Line);
+        Assert.Equal("Ada → bot-ada ✓", member.Line);
         Assert.Equal("bot-ada", member.Target.BoardUser);
         Assert.Empty(member.Warnings ?? []);
         Assert.Contains("bot-ada", world.Studio.Files["/home/u/.hermes/profiles/ada/scripts/" + Script], StringComparison.Ordinal);
@@ -669,7 +669,7 @@ public class BoardWatchTests
 
         // Then
         Assert.Contains("can't read its own account", plan.Members[0].Skipped, StringComparison.Ordinal);
-        Assert.Equal("Ada (Studio) → token can't read its account ✗", plan.Members[0].Line);
+        Assert.Equal("Ada → token can't read its account ✗", plan.Members[0].Line);
         Assert.Empty(world.Studio.Calls);
     }
 
@@ -684,7 +684,7 @@ public class BoardWatchTests
 
         // Then
         Assert.Equal("the board rejected this token (401)", plan.Members[0].Skipped);
-        Assert.Equal("Ada (Studio) → token rejected ✗", plan.Members[0].Line);
+        Assert.Equal("Ada → token rejected ✗", plan.Members[0].Line);
         Assert.Empty(world.Studio.Calls);
         Assert.False(plan.WillWrite);
     }
@@ -702,7 +702,7 @@ public class BoardWatchTests
         var member = plan.Members[0];
         Assert.Null(member.Skipped);
         Assert.Equal(["acts as mduff, not a bot — create a bot in Vikunja Settings → Bots"], member.Warnings);
-        Assert.Equal("Ada (Studio) → mduff ⚠", member.Line);
+        Assert.Equal("Ada → mduff ⚠", member.Line);
         Assert.True(plan.WillWrite);
     }
 
@@ -719,7 +719,7 @@ public class BoardWatchTests
         // Then
         Assert.Equal(["bot-shared is also the account of Bo"], plan.Members[0].Warnings);
         Assert.Equal(["bot-shared is also the account of Ada"], plan.Members[1].Warnings);
-        Assert.StartsWith("Ada (Studio) → bot-shared ⚠", plan.Members[0].Line, StringComparison.Ordinal);
+        Assert.StartsWith("Ada → bot-shared ⚠", plan.Members[0].Line, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -743,7 +743,7 @@ public class BoardWatchTests
 
         // Then
         Assert.Equal(["bot-ada can't see project 12: share the project with bot-ada in Vikunja"], plan.Members[0].Warnings);
-        Assert.Equal("Ada (Studio) → bot-ada ⚠", plan.Members[0].Line);
+        Assert.Equal("Ada → bot-ada ⚠", plan.Members[0].Line);
         Assert.Null(plan.Members[0].Skipped);
     }
 
@@ -754,7 +754,7 @@ public class BoardWatchTests
         probe.ProjectUnknown.Add("tok-ada-secret");
         var plan = await BoardWatch.PlanSetupAsync(Group(), [Ada()], AdaToken, new World().Client, probe);
         Assert.Empty(plan.Members[0].Warnings!);
-        Assert.Equal("Ada (Studio) → bot-ada ✓", plan.Members[0].Line);
+        Assert.Equal("Ada → bot-ada ✓", plan.Members[0].Line);
     }
 
     [Fact]
@@ -817,7 +817,7 @@ public class BoardWatchTests
         Assert.Empty(probe.Calls);
         Assert.Null(plan.Error);
         Assert.Null(plan.Members[0].Skipped);
-        Assert.Equal("Ada (Studio) → ada-board", plan.Members[0].Line);
+        Assert.Equal("Ada → ada-board", plan.Members[0].Line);
     }
 
     [Fact]
@@ -827,7 +827,7 @@ public class BoardWatchTests
         var plan = await BoardWatch.PlanSetupAsync(Group(), [Ada(user: null)], new Dictionary<string, string>(), new World().Client, probe);
         Assert.Empty(probe.Calls);
         Assert.Equal("Paste this member's bot token", plan.Members[0].Skipped);
-        Assert.Equal("Ada (Studio) → no account yet", plan.Members[0].Line);
+        Assert.Equal("Ada → no account yet", plan.Members[0].Line);
     }
 
     [Fact]
@@ -964,7 +964,7 @@ public class BoardWatchTests
         var results = await BoardWatch.ApplyAsync(plan, Group(), tokens, world.Client);
 
         // Then
-        Assert.Equal(["Bo on Tower: the board rejected this token (401)"], plan.SkippedNames);
+        Assert.Equal(["Bo: the board rejected this token (401)"], plan.SkippedNames);
         Assert.Equal([BoardOutcome.Done, BoardOutcome.Skipped], results.Select(r => r.Outcome));
         Assert.Empty(world.Tower.Calls);
     }

@@ -29,7 +29,7 @@
 
     protected override void OnParametersSet()
     {
-        var key = string.Join('|', Members.Select(m => $"{m.Member.Name}/{m.Color}/{m.HostId}/{m.State}"));
+        var key = string.Join('|', Members.Select(m => $"{m.Member.Label}/{m.Color}/{m.HostId}/{m.State}"));
         // The limit and the two Collab settings change what each card shows, so they are part of what makes the cards redraw.
         var max = GroupKey is { } k ? Groups.Find(k)?.Entry.Group?.Options.MaxExchanges : null;
         var (fold, after) = (Groups.Defaults.FoldAcks, Groups.Defaults.LoopAfterCount);
