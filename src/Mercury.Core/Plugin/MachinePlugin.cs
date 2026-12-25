@@ -245,17 +245,26 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
         e is OperationCanceledException or TimeoutException || deadline.IsCancellationRequested
         || e is Gateway.GatewayRpcException { Reason: "request_timeout" };
 
-    // Versions are cheap file reads, read a few side by side. Whether the plugin is on comes from Hermes's plugin list, which scans
-    // the whole plugin catalogue per call: asked one agent at a time, since parallel scans slow a slow machine past every deadline.
+    // Versions and whether the plugin is on are cheap file reads (plugin.yaml, config.yaml), read a few side by side. Only a config
+    // the reader can't be sure of asks Hermes's plugin list, which scans the whole plugin catalogue per call: one agent at a time,
+    // since parallel scans slow a slow machine past every deadline.
     private static async Task<List<PluginCopy>> ReadCopiesAsync(IPluginMachine m, Dictionary<string, PluginCopy> known, CancellationToken ct)
     {
         var profiles = await m.ProfilesAsync(ct).ConfigureAwait(false);
         using var gate = new SemaphoreSlim(ParallelFileReads);
-        var versions = await Task.WhenAll(profiles.Select(async p =>
+        var reads = await Task.WhenAll(profiles.Select(async p =>
         {
-            if (known.TryGetValue(KnownKey(p), out var done)) return done.Version;
+            if (known.TryGetValue(KnownKey(p), out var done)) return (done.Version, (bool?)null);
             await gate.WaitAsync(ct).ConfigureAwait(false);
-            try { return PluginManifest.Version(await m.Files.ReadTextAsync(PluginPaths.File(p.Home, "plugin.yaml"), ct).ConfigureAwait(false)); }
+            try
+            {
+                var version = PluginManifest.Version(await m.Files.ReadTextAsync(PluginPaths.File(p.Home, "plugin.yaml"), ct).ConfigureAwait(false));
+                if (version is null) return (version, (bool?)false);
+                string? config;
+                try { config = await m.Files.ReadTextAsync(StorePaths.Join(p.Home, "config.yaml"), ct).ConfigureAwait(false); }
+                catch (MachineFilesException) { config = null; }
+                return (version, PluginConfig.IsOn(config, MercuryPluginPackage.Key));
+            }
             finally { gate.Release(); }
         })).ConfigureAwait(false);
         var copies = new List<PluginCopy>(profiles.Count);
@@ -264,7 +273,8 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
             var p = profiles[i];
             if (!known.TryGetValue(KnownKey(p), out var copy))
             {
-                copy = new PluginCopy(p.Name, p.Home, versions[i], versions[i] is not null && await m.IsOnAsync(p.Name, ct).ConfigureAwait(false));
+                var (version, on) = reads[i];
+                copy = new PluginCopy(p.Name, p.Home, version, on ?? await m.IsOnAsync(p.Name, ct).ConfigureAwait(false));
                 known[KnownKey(p)] = copy;
             }
             copies.Add(copy);

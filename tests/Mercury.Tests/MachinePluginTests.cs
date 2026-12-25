@@ -29,8 +29,11 @@ public class MachinePluginTests
 
         public Func<string, CancellationToken, Task>? OnHook { get; set; }
 
+        public int IsOnCalls { get; private set; }
+
         public async Task<bool> IsOnAsync(string profile, CancellationToken ct)
         {
+            IsOnCalls++;
             if (OnHook is { } hook) await hook(profile, ct);
             return OnFails is { } why ? throw new InvalidOperationException(why) : !Off.Contains(profile);
         }
@@ -655,6 +658,97 @@ public class MachinePluginTests
         await plugin.CheckAsync();
         // Then
         Assert.All(gates, g => Assert.Equal(PluginGate.Open, g));
+    }
+
+    [Fact]
+    public async Task Given_every_agent_lists_the_plugin_in_its_config_When_checked_Then_Hermes_is_not_asked_and_it_is_current()
+    {
+        // Given
+        var machine = new FakeMachine();
+        foreach (var p in machine.Profiles)
+        {
+            machine.Install(p.Home, "0.2.0");
+            await machine.Memory.WriteTextAsync(p.Home + "/config.yaml", "plugins:\n  enabled:\n    - mercury\n", default);
+        }
+        var plugin = new MachinePlugin("h1", "Tower", () => machine, "0.2.0", Package, connected: () => true);
+
+        // When
+        await plugin.CheckAsync();
+
+        // Then
+        Assert.Equal(PluginState.Current, plugin.State);
+        Assert.Equal(0, machine.IsOnCalls);
+    }
+
+    [Fact]
+    public async Task Given_an_agent_whose_config_leaves_the_plugin_out_When_checked_Then_it_is_turned_off_without_asking_Hermes()
+    {
+        // Given
+        var machine = new FakeMachine();
+        foreach (var p in machine.Profiles) machine.Install(p.Home, "0.2.0");
+        await machine.Memory.WriteTextAsync("/u/.hermes/config.yaml", "plugins:\n  enabled:\n    - mercury\n", default);
+        await machine.Memory.WriteTextAsync("/u/.hermes/profiles/scribe/config.yaml", "plugins:\n  enabled:\n    - google\n", default);
+        var plugin = new MachinePlugin("h1", "Tower", () => machine, "0.2.0", Package, connected: () => true);
+
+        // When
+        await plugin.CheckAsync();
+
+        // Then
+        Assert.Equal(PluginState.TurnedOff, plugin.State);
+        Assert.Equal(0, machine.IsOnCalls);
+    }
+
+    [Fact]
+    public async Task Given_an_agent_whose_config_cannot_be_read_with_certainty_When_checked_Then_only_that_agent_is_asked()
+    {
+        // Given
+        var machine = new FakeMachine();
+        foreach (var p in machine.Profiles) machine.Install(p.Home, "0.2.0");
+        await machine.Memory.WriteTextAsync("/u/.hermes/config.yaml", "plugins:\n  enabled:\n    - mercury\n", default);
+        var plugin = new MachinePlugin("h1", "Tower", () => machine, "0.2.0", Package, connected: () => true);
+
+        // When
+        await plugin.CheckAsync();
+
+        // Then
+        Assert.Equal(PluginState.Current, plugin.State);
+        Assert.Equal(1, machine.IsOnCalls);
+    }
+
+    [Fact]
+    public async Task Given_an_agent_whose_config_file_fails_to_read_When_checked_Then_only_that_agent_is_asked_Hermes()
+    {
+        // Given
+        var machine = new FakeMachine();
+        foreach (var p in machine.Profiles)
+        {
+            machine.Install(p.Home, "0.2.0");
+            await machine.Memory.WriteTextAsync(p.Home + "/config.yaml", "plugins:\n  enabled:\n    - mercury\n", default);
+        }
+        machine.Memory.Fail = (op, path) => op == "read" && path.EndsWith("scribe/config.yaml", StringComparison.Ordinal) ? "unreadable" : null;
+        var plugin = new MachinePlugin("h1", "Tower", () => machine, "0.2.0", Package, connected: () => true);
+
+        // When
+        await plugin.CheckAsync();
+
+        // Then
+        Assert.Equal(PluginState.Current, plugin.State);
+        Assert.Equal(1, machine.IsOnCalls);
+    }
+
+    [Fact]
+    public async Task Given_no_agent_has_the_plugin_When_checked_Then_neither_config_nor_Hermes_decide_anything()
+    {
+        // Given
+        var machine = new FakeMachine();
+
+        // When
+        var plugin = new MachinePlugin("h1", "Tower", () => machine, "0.2.0", Package, connected: () => true);
+        await plugin.CheckAsync();
+
+        // Then
+        Assert.Equal(PluginState.NotInstalled, plugin.State);
+        Assert.Equal(0, machine.IsOnCalls);
     }
 
     [Fact]
