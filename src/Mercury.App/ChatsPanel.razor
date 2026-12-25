@@ -102,7 +102,7 @@
         }
         else
         {
-          @if (Plugins.Find(host.Id) is { Phase: Mercury.Core.Plugin.PluginPhase.Done or Mercury.Core.Plugin.PluginPhase.ConfirmRestart or Mercury.Core.Plugin.PluginPhase.Restarting } after && (after.RestartNeeded || after.Phase != Mercury.Core.Plugin.PluginPhase.Done))
+          @if (Plugins.Find(host.Id) is { Phase: Mercury.Core.Plugin.PluginPhase.Done or Mercury.Core.Plugin.PluginPhase.ConfirmRestart or Mercury.Core.Plugin.PluginPhase.Restarting or Mercury.Core.Plugin.PluginPhase.Failed } after && (after.RestartNeeded || after.Phase != Mercury.Core.Plugin.PluginPhase.Done))
           {
             <div class="plugin-gate plugin-gate-after" data-plugin-after="@host.Id"><PluginFlow Plugin="after" /></div>
           }

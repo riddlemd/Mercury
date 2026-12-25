@@ -30,6 +30,9 @@ public sealed record GatewayFacts
     /// <summary>The gateway process is alive (<c>gateway_running</c>).</summary>
     public bool Running { get; init; } = true;
 
+    /// <summary>The gateway process's id (<c>gateway_pid</c>); null when the machine didn't say.</summary>
+    public int? GatewayPid { get; init; }
+
     /// <summary>The gateway is the stand-in Hermes's session relay starts (<c>gateway run --sessions-only</c>): no platforms, no scheduler.
     /// Read from the argv in the gateway's <c>gateway.pid</c>; no route reports it.</summary>
     public bool SessionsOnly { get; init; }

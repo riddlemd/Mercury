@@ -43,6 +43,8 @@ public class MachinePluginTests
         }
 
         public GatewayFacts Gateway { get; set; } = new();
+        /// <summary>Called when the restart is asked for; lets a test change what the gateway reports afterwards.</summary>
+        public Action? OnRestart { get; set; }
         public Queue<GatewayFacts> Later { get; } = new();
         public int Reads { get; private set; }
 
@@ -58,6 +60,7 @@ public class MachinePluginTests
         public Task RestartAsync(CancellationToken ct)
         {
             Restarts++;
+            OnRestart?.Invoke();
             return Task.CompletedTask;
         }
 
@@ -798,6 +801,7 @@ public class MachinePluginTests
         var plugin = Plugin(machine);
         plugin.RestartPoll = TimeSpan.Zero;
         plugin.RestartMaxPolls = 3;
+        plugin.RestartMaxBackPolls = 3;
         await plugin.CheckAsync();
         plugin.RequestInstall();
         await plugin.ConfirmAsync();
@@ -981,6 +985,65 @@ public class MachinePluginTests
         Assert.Equal(PluginPhase.Done, plugin.Phase);
         Assert.Equal(PluginWording.StillBusy("Tower"), plugin.RestartNote);
         Assert.Equal(1 + 1 + 3, machine.Reads);
+    }
+
+    [Theory]
+    [InlineData("windows", "schtasks /Run /TN Hermes_Gateway")]
+    [InlineData("launchd", "hermes gateway start")]
+    [InlineData("systemd", "hermes gateway start")]
+    [InlineData(null, "hermes gateway start")]
+    public async Task Given_a_gateway_that_never_comes_back_When_the_restart_is_confirmed_Then_it_fails_naming_the_machine_and_the_fix(string? kind, string command)
+    {
+        // Given
+        var machine = new FakeMachine { Gateway = new GatewayFacts { ServiceKind = kind, GatewayPid = 7 } };
+        var plugin = await InstalledNeedingRestartAsync(machine);
+        plugin.RequestRestart();
+        // When
+        await plugin.ConfirmRestartAsync();
+        // Then
+        Assert.Equal(1, machine.Restarts);
+        Assert.Equal(1 + 1 + 3, machine.Reads);
+        Assert.Equal(PluginPhase.Failed, plugin.Phase);
+        Assert.True(plugin.RestartNeeded);
+        Assert.Contains("Tower", plugin.Error);
+        Assert.EndsWith(command, plugin.Error);
+        Assert.Null(plugin.Progress);
+    }
+
+    [Fact]
+    public async Task Given_a_new_gateway_after_the_restart_When_the_restart_is_confirmed_Then_it_is_done()
+    {
+        // Given
+        var machine = new FakeMachine { Gateway = new GatewayFacts { GatewayPid = 7 } };
+        var plugin = await InstalledNeedingRestartAsync(machine);
+        plugin.RequestRestart();
+        machine.OnRestart = () => machine.Gateway = new GatewayFacts { GatewayPid = 8 };
+        // When
+        await plugin.ConfirmRestartAsync();
+        // Then
+        Assert.Equal(PluginPhase.Done, plugin.Phase);
+        Assert.False(plugin.RestartNeeded);
+        Assert.Null(plugin.Error);
+    }
+
+    [Fact]
+    public void Given_each_restart_outcome_When_worded_Then_only_a_finished_restart_has_no_note_and_not_back_names_the_fix()
+    {
+        // Given / When / Then
+        Assert.Null(PluginWording.OutcomeNote(RestartOutcome.Restarted, "Tower", "windows"));
+        Assert.Equal(PluginWording.NotBack("Tower", "windows"), PluginWording.OutcomeNote(RestartOutcome.NotBack, "Tower", "windows"));
+        Assert.Equal(PluginWording.NeedsService("Tower"), PluginWording.OutcomeNote(RestartOutcome.NoService, "Tower", null));
+        Assert.Equal(PluginWording.UnknownService("Tower"), PluginWording.OutcomeNote(RestartOutcome.ServiceUnknown, "Tower", null));
+        Assert.Equal(PluginWording.StillBusy("Tower"), PluginWording.OutcomeNote(RestartOutcome.StillBusy, "Tower", null));
+    }
+
+    [Fact]
+    public void Given_the_not_back_words_When_read_Then_windows_gets_the_scheduled_task_and_others_the_hermes_command()
+    {
+        // Given / When / Then
+        Assert.Equal("Tower's gateway was asked to restart but no new one came up, so the machine isn't answering. On Tower, run: schtasks /Run /TN Hermes_Gateway",
+            PluginWording.NotBack("Tower", "Windows"));
+        Assert.EndsWith("hermes gateway start", PluginWording.NotBack("Tower", "launchd"));
     }
 
     [Fact]

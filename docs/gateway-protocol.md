@@ -97,5 +97,6 @@ Rules (`GatewayHealthRules`), worst first:
 5. **Amber** a Mercury plugin update is installed and its gateway restart is still owed (`docs/mercury-plugin.md`).
 
 A stand-in or stopped gateway explains its own missing platforms and scheduler, so those aren't listed again. The popover's **Restart gateway**
-(only with a service) is the plugin update's `SafeGatewayRestart`: it waits for running chats. The warning clears on the next read after the
+(only with a service) is the plugin update's `SafeGatewayRestart`: it waits for running chats, then for a gateway with a new
+`gateway_pid` (else it shows the machine's start command, see `docs/mercury-plugin.md`). The warning clears on the next read after the
 condition does.

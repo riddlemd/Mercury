@@ -131,6 +131,9 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
     /// <summary>How many looks at a busy gateway before the restart is given up.</summary>
     public int RestartMaxPolls { get; set; } = 120;
 
+    /// <summary>How many looks for a new gateway after the restart was asked for.</summary>
+    public int RestartMaxBackPolls { get; set; } = 36;
+
     /// <summary>Profiles written or turned on by the last install.</summary>
     public IReadOnlyList<string> Written { get; private set; } = [];
 
@@ -364,13 +367,20 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
         try
         {
             RestartPlan plan = RestartPlan.Ready;
+            string? kind = null;
             var restart = new SafeGatewayRestart(async token =>
             {
                 var facts = await m.GatewayAsync(token).ConfigureAwait(false);
                 plan = ToPlan(facts.Supervision);
+                kind = facts.ServiceKind;
                 return facts;
-            }, m.RestartAsync) { Poll = RestartPoll, MaxPolls = RestartMaxPolls, Progress = text => Set(() => Progress = text) };
+            }, m.RestartAsync) { Poll = RestartPoll, MaxPolls = RestartMaxPolls, MaxBackPolls = RestartMaxBackPolls, Progress = text => Set(() => Progress = text) };
             var outcome = await restart.RunAsync(ct).ConfigureAwait(false);
+            if (outcome == RestartOutcome.NotBack)
+            {
+                Set(() => (Phase, Progress, Error, RestartNeeded, RestartPlan) = (PluginPhase.Failed, null, PluginWording.NotBack(label, kind), true, plan));
+                return;
+            }
             Set(() =>
             {
                 (Phase, Progress, Error) = (PluginPhase.Done, null, null);
@@ -440,6 +450,24 @@ public static class PluginWording
     public static string RestartNote(string machineLabel) => $"Restart the gateway on {machineLabel} to load it.";
 
     public static string StillBusy(string machineLabel) => $"Chats are still running on {machineLabel}, so its gateway wasn't restarted. Try again when they finish.";
+
+    /// <summary>What to tell the person after a safe restart ended as <paramref name="outcome"/>; null when it worked.</summary>
+    public static string? OutcomeNote(RestartOutcome outcome, string machineLabel, string? serviceKind) => outcome switch
+    {
+        RestartOutcome.Restarted => null,
+        RestartOutcome.NoService => NeedsService(machineLabel),
+        RestartOutcome.ServiceUnknown => UnknownService(machineLabel),
+        RestartOutcome.NotBack => NotBack(machineLabel, serviceKind),
+        _ => StillBusy(machineLabel),
+    };
+
+    /// <summary>The gateway was asked to restart but no new one answered: says so and gives the command that starts it, by service kind.</summary>
+    public static string NotBack(string machineLabel, string? serviceKind) =>
+        $"{machineLabel}'s gateway was asked to restart but no new one came up, so the machine isn't answering. On {machineLabel}, run: {StartCommand(serviceKind)}";
+
+    /// <summary>The command that starts a stopped gateway under its service: the scheduled task on Windows, else Hermes's own.</summary>
+    public static string StartCommand(string? serviceKind) =>
+        string.Equals(serviceKind, "windows", StringComparison.OrdinalIgnoreCase) ? "schtasks /Run /TN Hermes_Gateway" : "hermes gateway start";
 
     /// <summary>Why Mercury leaves a restart to the person when the gateway has no service: a restart would stop it and nothing would start it again.</summary>
     public static string NeedsService(string machineLabel) =>
