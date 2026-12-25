@@ -2057,3 +2057,18 @@ span.group-repo { color: var(--muted-foreground); }
 /* ── Board token chips: one line; an inherited token reads as in use ───── */
 .board-token-chip { white-space: nowrap; flex-shrink: 0; }
 .board-token-chip.inherited { font-style: italic; }
+
+/* ── Agent orb glyph + custom colour: the page's custom swatch and hex box, the Letter row, emoji-safe orbs ───── */
+.swatches input[type=color].swatch { appearance: none; -webkit-appearance: none; padding: 0; background: none; overflow: hidden; }
+.swatches input[type=color].swatch::-webkit-color-swatch-wrapper { padding: 0; }
+.swatches input[type=color].swatch::-webkit-color-swatch { border: 0; border-radius: 50%; }
+.swatches input[type=color].swatch.unset { background: conic-gradient(#f43f5e, #f59e0b, #eab308, #22c55e, #06b6d4, #6366f1, #d946ef, #f43f5e); }
+.swatches input[type=color].swatch.unset::-webkit-color-swatch { opacity: 0; }
+.swatch-hex { width: 88px; font-family: var(--font-mono, monospace); }
+.glyph-field { display: flex; align-items: center; gap: 10px; }
+.glyph-input { width: 64px; text-align: center; }
+.agent-orb { line-height: 1; overflow: hidden; white-space: nowrap; }
+.agent-swatches input[type=color].agent-swatch { appearance: none; -webkit-appearance: none; background: none; overflow: hidden; }
+.agent-swatches input[type=color].agent-swatch::-webkit-color-swatch-wrapper { padding: 0; }
+.agent-swatches input[type=color].agent-swatch::-webkit-color-swatch { border: 0; border-radius: 50%; }
+.avatar { line-height: 1; overflow: hidden; white-space: nowrap; }

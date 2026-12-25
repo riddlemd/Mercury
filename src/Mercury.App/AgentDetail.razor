@@ -94,7 +94,7 @@
     private ModelRoutesModel? _routes;
     private (string Provider, string Model)? _pendingModel, _pendingAux;
     private bool _confirmDelete, _deleting;
-    private string _rename = "", _renameId = "", _skillFilter = "", _pluginFilter = "";
+    private string _glyph = "", _rename = "", _renameId = "", _skillFilter = "", _pluginFilter = "";
     private int _vaultVersion;
     private string? _jumpPanel;
 
@@ -116,6 +116,7 @@
         Nav.Changed += OnNav;
         _rows.Changed += OnRows;
         _rename = CurrentName;
+        _glyph = Agent.Glyph ?? string.Empty;
         _renameId = Agent.Name;
         // Opened from the chats panel's agent menu at an area ("Edit instructions…"): show it, then bring its panel up.
         if (Nav.TakePendingArea() is { } jump)
@@ -297,7 +298,18 @@
                   <button class="swatch @(string.Equals(Agent.Color, color, StringComparison.OrdinalIgnoreCase) ? "current" : "")" style="--swatch: @color"
                           title="@color" aria-label="Color @color" data-color="@color" @onclick="() => SetColor(color)"></button>
                 }
+                <input @key="@(Rev(row.Key) + ":picker")" type="color" class="swatch custom @(AgentAppearance.IsCustom(Agent.Color, AgentSummaries.Colors) ? "current" : "unset")"
+                       style="--swatch: @AgentAppearance.HexOr(Agent.Color)" value="@AgentAppearance.HexOr(Agent.Color)" title="Custom color" aria-label="Custom color"
+                       data-action="custom-color" @onchange="e => SetColor(Text(e) ?? string.Empty)" />
+                <input @key="@(Rev(row.Key) + ":hex")" type="text" class="setting-text-input swatch-hex" data-field="agent-color-hex" aria-label="Color hex" maxlength="7" spellcheck="false"
+                       placeholder="#rrggbb" value="@(Agent.Color ?? string.Empty)" @onchange="e => SetColor(Text(e) ?? string.Empty)" />
               </div>,
+            "agent-glyph" => @<span class="setting-inline glyph-field">
+                <span class="agent-orb" style="--orb: @(Agent.Color is { Length: > 0 } glyphColor ? glyphColor : ProfileInfo.FallbackColor(Agent.Name)); --orb-size: 28px" data-role="glyph-preview" aria-hidden="true">@PreviewGlyph</span>
+                <input @key="Rev(row.Key)" class="setting-text-input glyph-input" data-field="agent-glyph" aria-label="Letter" maxlength="16" value="@_glyph"
+                       data-committed="@(Agent.Glyph ?? string.Empty)" placeholder="@AgentAppearance.Letter(null, Agent.Label)"
+                       @oninput="e => _glyph = Text(e) ?? string.Empty" @onchange="_ => SaveGlyph()" />
+              </span>,
             "instructions" => Instructions(),
             "personality" => PersonalitySelect(row.Key, a!),
             "voice" => @<select @key="Rev(row.Key)" aria-label="Voice" value="@(a!.Voice ?? "")" @onchange='e => { var v = Text(e) ?? ""; if (v.Length > 0) SaveConfig("voice", "tts.provider", v, s => s with { Voice = v }); }'>
@@ -649,12 +661,39 @@
         });
     }
 
-    private void SetColor(string color) => _ = Save("agent-color", async c =>
+    // What the orb preview shows while typing: the typed glyph when the rule accepts it, else the saved one.
+    private string PreviewGlyph => AgentAppearance.CheckGlyph(_glyph) is { Problem: null } ok ? AgentAppearance.Letter(ok.Glyph, Agent.Label) : AgentAppearance.Letter(Agent.Glyph, Agent.Label);
+
+    private void SaveGlyph()
+    {
+        // No "unchanged" shortcut against Agent.Glyph: it still holds the value from before an earlier save that is out, so a
+        // change back to it (typing a letter and clearing it at once) would be dropped.
+        var (glyph, problem) = AgentAppearance.CheckGlyph(_glyph);
+        _ = Save("agent-glyph", async c =>
+        {
+            if (problem is not null) throw new SettingInputException(problem);
+            await c.SetGlyphAsync(Agent.Name, glyph);
+            await OnChanged.InvokeAsync();
+            _ = Host.Chats!.ReloadAgentsAsync();
+        }, () => _glyph = Agent.Glyph ?? string.Empty);
+    }
+
+    private void SetColor(string typed)
+    {
+        var (color, problem) = AgentAppearance.CheckColor(typed);
+        _ = Save("agent-color", async c =>
+        {
+            if (problem is not null) throw new SettingInputException(problem);
+            await SaveColor(c, color!);
+        });
+    }
+
+    private async Task SaveColor(AgentsClient c, string color)
     {
         await c.SetColorAsync(Agent.Name, color);
         await OnChanged.InvokeAsync();
         _ = Host.Chats!.ReloadAgentsAsync();
-    });
+    }
 
     private void Rename()
     {

@@ -328,7 +328,7 @@ internal static class SelfCheck
             tabs.OpenSession(ownedRef, "Owner check");
             var ownedTab = tabs.FindBySession(ownedRef)!.Id;
             var orb = await Js($"(() => {{ const t = document.querySelector('.tab[data-tab=\"{ownedTab}\"]'); const o = t?.querySelector('.tab-face'); return o ? o.textContent + '|' + t.title : ''; }})()", v => v.Length > 0).ConfigureAwait(false);
-            var expectInitial = owned.Label.Length > 0 ? char.ToUpperInvariant(owned.Label[0]).ToString() : "?";
+            var expectInitial = Mercury.Core.Agents.AgentAppearance.Letter(owned.Glyph, owned.Label);
             Check(orb == $"{expectInitial}|Owner check — {owned.Label}", $"an ordinary chat tab of a non-default local agent shows its orb and 'title — agent' tooltip ('{orb}')");
             var footerOrder = await Js("(() => { const m = document.querySelector('.footer-item.machine'); const n = m?.querySelector('.machine-name'), o = m?.querySelector('.footer-owner'); return n && o ? String(!!(n.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_FOLLOWING)) : ''; })()", v => v.Length > 0).ConfigureAwait(false);
             Check(footerOrder == "true", $"the footer names the machine first, then the chat's agent ('{footerOrder}')");
@@ -537,6 +537,64 @@ internal static class SelfCheck
                 $"the agent's Default model opens the composer's model picker (vendor headers, search focused) and Escape closes it ('{(ap.Length == 15 ? ap[12] + "|" + ap[13] : agentsPage)}')");
             Check(ap.Length == 15 && ap[14] == "Auto (main model)",
                 $"the agent's Compression model uses the same picker with its Auto row first ('{(ap.Length == 15 ? ap[14] : agentsPage)}')");
+            // Looks: a custom hex colour and a letter set on the default agent through its page show on the page's orb and on
+            // its chats-panel card, bad input shows on the row, and a letter set then cleared at once ends cleared. The writes
+            // land in SelfCheckAppearance's memory (never on the real agent) and are dropped when the step ends.
+            var looks = await Js("""
+                (async () => {
+                  try {
+                    const wait = (f, ms) => new Promise(res => { const s = performance.now(); const t = () => { const v = f(); if (v || performance.now() - s > ms) res(v); else setTimeout(t, 50); }; t(); });
+                    const fire = (get, v) => { const el = get(); el.focus(); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+                    const change = async (get, v) => { let el = get(); el.focus(); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); await new Promise(z => setTimeout(z, 100)); el = get() ?? el; el.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(z => setTimeout(z, 150)); };
+                    const preview = () => document.querySelector('.agents-page [data-role=glyph-preview]');
+                    const avatar = () => document.querySelector('.profile-card[data-profile=default] .profile-head .avatar');
+                    const hexBox = () => document.querySelector('[data-field=agent-color-hex]');
+                    const glyphBox = () => document.querySelector('[data-field=agent-glyph]');
+                    const openPage = async () => {
+                      document.querySelector('#rail-agents').click();
+                      // The page may reopen on the agent it showed last.
+                      const first = await wait(() => document.querySelector('.agent-card[data-agent=default]') || document.querySelector('.agents-page .settings-area-btn'), 15000);
+                      if (!first) return false;
+                      if (first.classList.contains('agent-card')) first.click();
+                      (await wait(() => document.querySelector('.agents-page .settings-area-btn[data-area="who"]'), 15000))?.click();
+                      return !!await wait(() => hexBox() && glyphBox(), 15000);
+                    };
+                    // The page being left is gone before the next visit starts: acting on it while it is torn down loses the edit.
+                    const onChats = async (want, color) => { document.querySelector('#rail-chats').click(); return !!await wait(() => !document.querySelector('.agents-page') && avatar()?.textContent === want && (!color || /aabbcc|170, 187, 204/i.test(avatar().style.getPropertyValue('--avatar'))), 8000); };
+                    if (!await openPage()) return 'no rows';
+                    const plain = glyphBox().placeholder;
+                    const out = [!!document.querySelector('[data-row=agent-color] [data-action=custom-color]')];
+                    await change(glyphBox, 'abc');
+                    out.push(!!await wait(() => glyphBox().closest('[data-row]')?.querySelector('.setting-error'), 5000));
+                    await change(glyphBox, '\u{1F642}');
+                    out.push(!!await wait(() => preview()?.textContent === '\u{1F642}', 8000));
+                    await change(hexBox, 'zzz');
+                    out.push(!!await wait(() => hexBox().closest('[data-row]')?.querySelector('.setting-error'), 5000));
+                    await change(hexBox, '#ABC');
+                    out.push(!!await wait(() => hexBox()?.value === '#aabbcc' && document.querySelector('[data-action=custom-color].current'), 8000));
+                    out.push(!!await wait(() => /aabbcc|170, 187, 204/i.test(preview()?.style.getPropertyValue('--orb') ?? ''), 8000));
+                    out.push(await onChats('\u{1F642}', true));
+                    if (!await openPage()) return out.join('|') + '|no rows after';
+                    out.push(glyphBox().value === '\u{1F642}');
+                    await change(glyphBox, '');
+                    await wait(() => preview()?.textContent === plain && !glyphBox().closest('[data-row]')?.querySelector('.setting-status.saving'), 8000);
+                    await new Promise(z => setTimeout(z, 500));
+                    // Set then clear in the same breath: the clear is not lost while the first save is still out.
+                    fire(glyphBox, 'Q');
+                    fire(glyphBox, '');
+                    out.push(!!await wait(() => preview()?.textContent === plain && glyphBox().value === '', 8000));
+                    out.push(await onChats(plain, true));
+                    return out.join('|');
+                  } catch (e) { return 'error:' + e; }
+                })()
+                """).ConfigureAwait(false);
+            var lk = looks.Split('|');
+            Check(lk.Length == 10 && lk.All(v => v == "true"),
+                $"the agent page sets a custom hex colour and a letter (bad input is refused on the row), the page's orb and the chats-panel card show them, and a letter set then cleared at once ends cleared ('{looks}')");
+            Check(SelfCheckAppearance.Current is { Kept: > 0 },
+                "the agent page's appearance writes stayed in the check's memory and none reached the real agent");
+            SelfCheckAppearance.Current?.Clear();
+            if (pool?.Find(GatewayPool.LocalId)?.Chats is { } looksChats) await looksChats.ReloadAgentsAsync().ConfigureAwait(false);
             // Scheduled jobs: the rail opens the page over the chats and the machine's section appears. Read only: the
             // check never creates, edits, runs or deletes a real job.
             var schedulesPage = await Js("""

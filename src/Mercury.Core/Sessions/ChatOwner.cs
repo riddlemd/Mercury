@@ -16,7 +16,7 @@ public sealed record ChatOwner(string Profile, string Label, string Color, strin
         if (chat is null || roster?.FirstOrDefault(p => p.Name == chat.Profile) is not { } profile) return null;
         var label = profile.Label;
         var color = profile.Color is { Length: > 0 } c ? c : ProfileInfo.FallbackColor(profile.Name);
-        var initial = label.Length > 0 ? char.ToUpperInvariant(label[0]).ToString() : "?";
+        var initial = Mercury.Core.Agents.AgentAppearance.Letter(profile.Glyph, label);
         return new ChatOwner(profile.Name, label, color, initial, machineLabel, isRemote);
     }
 

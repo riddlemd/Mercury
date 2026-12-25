@@ -209,7 +209,7 @@
     {
         if (Pool.Find(item.Chat.Machine)?.Chats?.Catalog?.Find(item.Chat.Profile)?.Profile is not { } profile) return null;
         var label = AgentLabels.Distinct(item.Chat.Machine, item.Chat.Profile, Pool.AgentPlaces());
-        return new AgentFace(label, profile.Color is { Length: > 0 } c ? c : ProfileInfo.FallbackColor(profile.Name), profile.Label.Length > 0 ? char.ToUpperInvariant(profile.Label[0]).ToString() : "?");
+        return new AgentFace(label, profile.Color is { Length: > 0 } c ? c : ProfileInfo.FallbackColor(profile.Name), Mercury.Core.Agents.AgentAppearance.Letter(profile.Glyph, profile.Label));
     }
 
     private static string IconOf(LibraryItem item) => item.Kind switch

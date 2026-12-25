@@ -212,7 +212,7 @@
 
     private static string Slot(GatewayHost host, string agent) => $"{host.Id}/{agent}";
 
-    private static AgentRow Row(ProfileInfo p) => new(p.Name, p.Home, p.IsDefault, null, null, 0, p.Label, null, null, p.Color);
+    private static AgentRow Row(ProfileInfo p) => new(p.Name, p.Home, p.IsDefault, null, null, 0, p.Label, null, null, p.Color, p.Glyph);
 
     private static IReadOnlyList<ProfileInfo> Roster(GatewayHost host) => [.. host.Chats?.Catalog?.Profiles.Select(p => p.Profile) ?? []];
 

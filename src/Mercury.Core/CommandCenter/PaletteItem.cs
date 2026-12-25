@@ -29,6 +29,9 @@ public sealed record PaletteItem(string Id, PaletteKind Kind, string Title)
     /// <summary>An agent row's colour, as its orb in the chats panel.</summary>
     public string? Color { get; init; }
 
+    /// <summary>An agent row's own letter or emoji; null shows the first letter of its title.</summary>
+    public string? Glyph { get; init; }
+
     /// <summary>The chat's source (matrix, telegram, cron…) when it didn't start in the app; shown as its badge.</summary>
     public string? Source { get; init; }
 

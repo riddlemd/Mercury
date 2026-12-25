@@ -587,6 +587,98 @@ public class AgentsClientTests
         Assert.Equal(3 + 3, rpc.Calls.Count(c => c.Method == "profiles.configure"));
         Assert.Equal("The agent appearance could not be saved.", error.Reason);
     }
+
+    private static (AgentsClient Client, Rpc Rpc) MakeWithAppearance(string appearance)
+    {
+        var (client, _, rpc) = Make();
+        rpc.Answer = (m, _) => m == "profiles.list"
+            ? JsonNode.Parse("""{"profiles":[{"name":"coder","ui_meta":{"hermes-bots":""" + appearance + """},"ui_meta_revisions":{"hermes-bots":6}}]}""")
+            : JsonNode.Parse("""{"ok":true,"applied":{}}""");
+        return (client, rpc);
+    }
+
+    [Fact]
+    public async Task Given_an_appearance_When_a_glyph_is_set_Then_it_is_trimmed_and_the_other_keys_are_kept_at_the_revision()
+    {
+        // Given
+        var (client, rpc) = MakeWithAppearance("""{"title":"Coder","color":"#000","custom":true,"chat":"x"}""");
+
+        // When
+        await client.SetGlyphAsync("coder", "  🙂 ");
+
+        // Then
+        Assert.Equal("""{"name":"coder","ui_meta":{"hermes-bots":{"title":"Coder","color":"#000","custom":true,"glyph":"\uD83D\uDE42"}},"ui_meta_expected_revisions":{"hermes-bots":6}}""", rpc.Calls[^1].Params);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData(null)]
+    public async Task Given_an_appearance_with_a_glyph_When_it_is_cleared_Then_the_key_is_removed_and_the_others_are_kept(string? blank)
+    {
+        // Given
+        var (client, rpc) = MakeWithAppearance("""{"title":"Coder","glyph":"k","color":"#000"}""");
+
+        // When
+        await client.SetGlyphAsync("coder", blank);
+
+        // Then
+        Assert.Equal("""{"name":"coder","ui_meta":{"hermes-bots":{"title":"Coder","color":"#000"}},"ui_meta_expected_revisions":{"hermes-bots":6}}""", rpc.Calls[^1].Params);
+    }
+
+    private sealed class StoringRpc : IGatewayRpc
+    {
+        public JsonObject Meta = [];
+        public long Revision;
+        public readonly TaskCompletionSource FirstRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource Gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _lists;
+
+        public async Task<JsonNode?> RequestAsync(string method, JsonObject? parameters = null, TimeSpan? timeout = null, CancellationToken ct = default)
+        {
+            if (method == "profiles.list")
+            {
+                // The read is taken now; the first one then waits, as a slow gateway answer would.
+                var snapshot = new JsonObject { ["profiles"] = new JsonArray(new JsonObject
+                {
+                    ["name"] = "coder",
+                    ["ui_meta"] = new JsonObject { ["hermes-bots"] = Meta.DeepClone() },
+                    ["ui_meta_revisions"] = new JsonObject { ["hermes-bots"] = Revision },
+                }) };
+                if (++_lists == 1)
+                {
+                    FirstRead.SetResult();
+                    await Gate.Task;
+                }
+                return snapshot;
+            }
+            if (parameters?["ui_meta_expected_revisions"]?["hermes-bots"]?.GetValue<long>() != Revision)
+                return new JsonObject { ["applied"] = new JsonObject { ["ui_meta_conflicts"] = new JsonArray("hermes-bots") } };
+            Meta = (JsonObject)parameters!["ui_meta"]!["hermes-bots"]!.DeepClone();
+            Revision++;
+            return new JsonObject { ["applied"] = new JsonObject() };
+        }
+    }
+
+    [Fact]
+    public async Task Given_a_glyph_save_still_out_When_the_glyph_is_cleared_Then_the_clear_applies_after_it_and_wins()
+    {
+        // Given
+        var rpc = new StoringRpc();
+        var client = new AgentsClient(new Rest(), rpc, local: true);
+        var set = client.SetGlyphAsync("coder", "Q");
+        await rpc.FirstRead.Task;
+
+        // When
+        var clear = client.SetGlyphAsync("coder", "");
+        await Task.Delay(50);
+        rpc.Gate.SetResult();
+        await Task.WhenAll(set, clear);
+
+        // Then
+        Assert.False(rpc.Meta.ContainsKey("glyph"));
+        Assert.Equal(2, rpc.Revision);
+    }
 }
 
 public class AgentsPageStateTests
