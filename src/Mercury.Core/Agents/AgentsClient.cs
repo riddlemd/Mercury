@@ -377,7 +377,27 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
             else meta["title"] = title.Trim();
         }, ct);
 
+    /// <summary>Sets the letter or emoji on the agent's orb (the appearance's <c>glyph</c>), exactly as typed once trimmed;
+    /// blank removes it, so the first letter of its name shows again. Other appearance keys are kept.</summary>
+    public Task SetGlyphAsync(string name, string? glyph, CancellationToken ct = default) =>
+        SetAppearanceAsync(name, meta =>
+        {
+            if (string.IsNullOrWhiteSpace(glyph)) meta.Remove("glyph");
+            else meta["glyph"] = glyph.Trim();
+        }, ct);
+
+    // One write at a time: two edits made in quick succession (a letter typed and cleared) apply in the order made, not
+    // whichever one retries last after a revision conflict.
+    private readonly SemaphoreSlim _appearance = new(1, 1);
+
     private async Task SetAppearanceAsync(string name, Action<JsonObject> apply, CancellationToken ct)
+    {
+        await _appearance.WaitAsync(ct).ConfigureAwait(false);
+        try { await WriteAppearanceAsync(name, apply, ct).ConfigureAwait(false); }
+        finally { _appearance.Release(); }
+    }
+
+    private async Task WriteAppearanceAsync(string name, Action<JsonObject> apply, CancellationToken ct)
     {
         for (var attempt = 0; attempt < 3; attempt++)
         {

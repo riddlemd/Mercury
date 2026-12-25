@@ -23,7 +23,7 @@ public enum MemberState
 }
 
 /// <summary>What the resolver needs to know about one agent on a machine.</summary>
-public sealed record AgentFacts(string Name, string Label, string Color, bool Working, BotChatInfo? BotChat);
+public sealed record AgentFacts(string Name, string Label, string Color, bool Working, BotChatInfo? BotChat, string? Glyph = null);
 
 /// <summary>What the resolver needs to know about one machine Mercury is connected to (or trying to).</summary>
 public sealed record HostFacts(string Id, string Label, bool IsLocal, bool Connected, IReadOnlyList<AgentFacts> Agents)
@@ -34,7 +34,7 @@ public sealed record HostFacts(string Id, string Label, bool IsLocal, bool Conne
 
 /// <summary>A group member matched to a machine and agent, with how it is doing.</summary>
 public sealed record MemberView(GroupMember Member, string? HostId, string? HostLabel, string? ProfileName, string? AgentLabel,
-    string? Color, MemberState State, BotChatInfo? BotChat)
+    string? Color, MemberState State, BotChatInfo? BotChat, string? Glyph = null)
 {
     public bool Online => State is MemberState.Idle or MemberState.Working;
 
@@ -51,7 +51,7 @@ public sealed record MemberView(GroupMember Member, string? HostId, string? Host
 
     /// <summary>The face's letter: the profile's first letter or digit (a member has no display name; its agent's own label may
     /// belong to another agent of the same name on another machine).</summary>
-    public string Initial => Member.Profile.FirstOrDefault(char.IsLetterOrDigit) is var c && c != default ? char.ToUpperInvariant(c).ToString() : "?";
+    public string Initial => Mercury.Core.Agents.AgentAppearance.Letter(Glyph, Member.Profile.FirstOrDefault(char.IsLetterOrDigit) is var c && c != default ? c.ToString() : null);
 
     /// <summary>The dot's CSS state.</summary>
     public string Dot => State switch { MemberState.Working => "working", MemberState.Idle => "online", _ => "offline" };
@@ -78,10 +78,10 @@ public static class GroupResolver
         if (!host.Connected) return new MemberView(member, host.Id, host.Label, null, null, null, MemberState.Offline, null);
         var agent = host.Agents.FirstOrDefault(a => a.Name.Equals(member.Profile, StringComparison.OrdinalIgnoreCase));
         // A gated machine's member keeps its face but no profile, so nothing reads or sends to its chats.
-        if (host.PluginMissing) return new MemberView(member, host.Id, host.Label, null, agent?.Label, agent?.Color, MemberState.PluginMissing, null);
+        if (host.PluginMissing) return new MemberView(member, host.Id, host.Label, null, agent?.Label, agent?.Color, MemberState.PluginMissing, null, agent?.Glyph);
         if (agent is null) return new MemberView(member, host.Id, host.Label, null, null, null, MemberState.AgentMissing, null);
         return new MemberView(member, host.Id, host.Label, agent.Name, agent.Label, agent.Color,
-            agent.Working ? MemberState.Working : MemberState.Idle, agent.BotChat);
+            agent.Working ? MemberState.Working : MemberState.Idle, agent.BotChat, agent.Glyph);
     }
 
     /// <summary>The view of a member the member check found missing (its profile holds another agent, its id nowhere): agent not found,

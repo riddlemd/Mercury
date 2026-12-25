@@ -67,6 +67,9 @@
                       aria-pressed="@(string.Equals(swatch, current, StringComparison.OrdinalIgnoreCase) ? "true" : "false")"
                       @onclick="() => SetColorAsync(target, swatch)"></button>
             }
+            <input type="color" class="agent-swatch custom @(AgentAppearance.IsCustom(current, AgentSummaries.Colors) ? "picked" : "")" value="@AgentAppearance.HexOr(current)"
+                   style="color: @AgentAppearance.HexOr(current)" title="Custom color" aria-label="Custom color" data-action="custom-color"
+                   @onchange="e => SetColorAsync(target, e.Value?.ToString() ?? string.Empty)" />
           </div>
         }
       }
@@ -280,6 +283,12 @@
         var (host, agent) = (t.Host, t.State.Profile);
         if (host.Chats?.Agents is not { } client) return;
         var before = _picked;
+        if (AgentAppearance.CheckColor(color) is not { Problem: null, Color: { } normal })
+        {
+            await OnNotice.InvokeAsync((AgentAppearance.ColorInvalid, true));
+            return;
+        }
+        color = normal;
         _picked = color;
         try
         {

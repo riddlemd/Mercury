@@ -119,6 +119,9 @@ public sealed class ChatsService : IAsyncDisposable
         Catalog?.OnSessionsChanged([profile]);
     }
 
+    /// <summary>A self-check's seam: wraps the roster reads and the agents client's socket and REST so appearance writes stay in memory.</summary>
+    public static Func<IGatewayRpc, IRestClient, (IGatewayRpc Rpc, IRestClient Http)>? CheckRoster { get; set; }
+
     /// <summary>Raised when the catalog appears or any profile's state changes.</summary>
     public event Action? Changed;
 
@@ -139,8 +142,10 @@ public sealed class ChatsService : IAsyncDisposable
         var oldHttp = _http;
         _bound = channel;
         _http = http;
-        var source = new GatewaySessionSource(channel, http, GatewayId);
-        Agents = new Mercury.Core.Agents.AgentsClient(http, channel, local: _gateway.Target is not GatewayTarget.Remote);
+        IGatewayRpc roster = channel;
+        if (CheckRoster is { } wrap) (roster, http) = wrap(roster, http);
+        var source = new GatewaySessionSource(roster, http, GatewayId);
+        Agents = new Mercury.Core.Agents.AgentsClient(http, roster, local: _gateway.Target is not GatewayTarget.Remote);
         Updates = new Mercury.Core.Updates.HermesUpdateClient(http);
         channel.EventReceived += OnEvent;
         SessionCatalog catalog;

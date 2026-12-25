@@ -93,6 +93,8 @@ if (options.SelfCheck) GroupsService.CheckBoardClients = _ => null;
 if (options.SelfCheck) GroupsService.AutoUpgradeBoards = false;
 // Nor does it ask a real gateway for agents' instructions or keep rules files on any machine (docs/mercury-plugin.md); its steps use fakes.
 if (options.SelfCheck) GroupsService.RulesFilesOff = true;
+// Nor does a self-check write a real agent's appearance (colour, letter): those writes stay in memory (SelfCheckAppearance).
+if (options.SelfCheck) Mercury.Core.Sessions.ChatsService.CheckRoster = SelfCheckAppearance.Wrap;
 // Peer links between a group's machines (docs/peer-links-protocol.md): read when a group's Connections section shows.
 services.AddSingleton(sp => new GroupConnectionsService(sp.GetRequiredService<GatewayPool>(), layout, sp.GetRequiredService<GatewayHealthService>()));
 // The Mercury Hermes plugin, required on each machine (docs/mercury-plugin.md). A self-check reads no real machine's plugin: every machine

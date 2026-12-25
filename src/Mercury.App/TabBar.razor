@@ -116,7 +116,7 @@
     {
         if (Pool.OwnerOf(tab.Session) is { } owner) return (owner.Color, owner.Initial);
         if (!BotChat.IsTitle(tab.Title) || tab.Session is not { } s) return null;
-        return (ProfileInfo.FallbackColor(s.Profile), s.Profile.Length > 0 ? char.ToUpperInvariant(s.Profile[0]).ToString() : "?");
+        return (ProfileInfo.FallbackColor(s.Profile), Mercury.Core.Agents.AgentAppearance.Letter(null, s.Profile));
     }
 
     // "<chat> — <agent> on <machine>" (machine when remote); a Bot Chat keeps "<agent> · Bot Chat".

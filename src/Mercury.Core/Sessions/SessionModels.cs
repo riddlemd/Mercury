@@ -6,6 +6,9 @@ public sealed record ProfileInfo(string Name, string Home, string Label, string 
     /// <summary>A bot agent: Bot Mode has touched the profile or it already has a Bot Chat. Its card pins that chat first.</summary>
     public bool IsBot { get; init; }
 
+    /// <summary>The letter or emoji the agent chose for its orb; null shows the first letter of its name.</summary>
+    public string? Glyph { get; init; }
+
     /// <summary>The bot's permanent chat as the roster last reported it; null before it exists.</summary>
     public BotChatInfo? BotChat { get; init; }
 

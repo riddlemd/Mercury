@@ -106,7 +106,7 @@ public sealed partial class GroupsService : IDisposable
             IReadOnlyList<AgentFacts> agents = catalog is null ? [] :
             [
                 .. catalog.Profiles.Select(p => new AgentFacts(p.Profile.Name, p.Profile.Label,
-                    p.Profile.Color is { Length: > 0 } color ? color : ProfileInfo.FallbackColor(p.Profile.Name), p.WorkingCount > 0, p.Profile.BotChat)),
+                    p.Profile.Color is { Length: > 0 } color ? color : ProfileInfo.FallbackColor(p.Profile.Name), p.WorkingCount > 0, p.Profile.BotChat, p.Profile.Glyph)),
             ];
             return new HostFacts(h.Id, h.Label, h.IsLocal, connected, agents) { PluginMissing = connected && _plugins?.Blocks(h.Id) == true };
         }),

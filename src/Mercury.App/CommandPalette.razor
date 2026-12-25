@@ -227,7 +227,7 @@
                 builder.AddAttribute(4, "class", "agent-orb palette-orb");
                 builder.AddAttribute(5, "style", $"--orb: {color}; --orb-size: 20px");
                 builder.AddAttribute(6, "aria-hidden", "true");
-                builder.AddContent(7, item.Title.Length > 0 ? char.ToUpperInvariant(item.Title[0]).ToString() : "?");
+                builder.AddContent(7, Mercury.Core.Agents.AgentAppearance.Letter(item.Glyph, item.Title));
                 builder.CloseElement();
                 break;
             default:

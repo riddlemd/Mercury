@@ -132,7 +132,7 @@
     [Parameter] public IReadOnlyList<string> Order { get; set; } = [];
     [Parameter] public string SortList { get; set; } = "";
 
-    private string Initial => State.Profile.Label.Length > 0 ? char.ToUpperInvariant(State.Profile.Label[0]).ToString() : "?";
+    private string Initial => Mercury.Core.Agents.AgentAppearance.Letter(State.Profile.Glyph, State.Profile.Label);
 
     // Pinned first, then the hand-picked order over the server's recency order; a filter matches title or preview.
     private List<SessionRow> Visible() => [.. ManualOrder.Apply(State.Rows, r => r.Id, Order).Where(Matches).OrderByDescending(r => r.Pinned)];
