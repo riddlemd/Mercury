@@ -33,6 +33,19 @@ public class GatewayFactsReaderTests
 
     private static GatewayFactsReader Reader(ScriptedRest rest) => new(rest, () => null);
 
+    [Theory]
+    [InlineData("""{"gateway_running":true,"gateway_pid":4321}""", 4321)]
+    [InlineData("""{"gateway_running":true,"gateway_pid":null}""", null)]
+    [InlineData("""{"gateway_running":true}""", null)]
+    [InlineData("""{"gateway_running":true,"gateway_pid":"x"}""", null)]
+    public void Given_a_status_answer_When_parsed_Then_the_gateway_pid_is_the_number_it_gave_or_unknown(string status, int? pid)
+    {
+        // Given / When
+        var facts = GatewayFactsReader.Parse(JsonNode.Parse(status), null);
+        // Then
+        Assert.Equal(pid, facts.GatewayPid);
+    }
+
     [Fact]
     public async Task Given_a_default_profile_with_an_installed_service_When_read_Then_it_has_that_supervisor()
     {
@@ -166,8 +179,151 @@ public class SafeGatewayRestartTests
         public SafeGatewayRestart Restart() => new(
             _ => Task.FromResult(Reads.Count > 0 ? Last = Reads.Dequeue() : Last),
             _ => { Restarts++; return Task.CompletedTask; },
-            (_, _) => { Delays++; return Task.CompletedTask; })
-        { MaxPolls = 3, Progress = Said.Add };
+            // Only the waits before the restart count; the wait for the new gateway has its own tests.
+            (_, _) => { if (Restarts == 0) Delays++; return Task.CompletedTask; })
+        { MaxPolls = 3, MaxBackPolls = 3, Progress = Said.Add };
+    }
+
+    private static GatewayFacts Up(int? pid) => new() { GatewayPid = pid };
+
+    private static SafeGatewayRestart Scripted(Func<int, GatewayFacts?> afterRestart, out Func<int> reads, Action<string>? said = null)
+    {
+        var restarted = false;
+        var n = 0;
+        reads = () => n;
+        return new SafeGatewayRestart(
+            _ =>
+            {
+                if (!restarted) return Task.FromResult(Up(10));
+                n++;
+                return afterRestart(n) is { } facts ? Task.FromResult(facts) : throw new HttpRequestException("no answer");
+            },
+            _ => { restarted = true; return Task.CompletedTask; },
+            (_, _) => Task.CompletedTask) { MaxBackPolls = 4, Progress = said };
+    }
+
+    [Fact]
+    public async Task Given_a_new_pid_answers_after_the_restart_When_restarted_Then_it_is_restarted()
+    {
+        // Given
+        var restart = Scripted(n => n == 1 ? Up(10) : Up(11), out var reads);
+        // When
+        var outcome = await restart.RunAsync();
+        // Then
+        Assert.Equal(RestartOutcome.Restarted, outcome);
+        Assert.Equal(2, reads());
+    }
+
+    [Fact]
+    public async Task Given_the_same_pid_the_whole_wait_When_restarted_Then_no_new_gateway_came_back()
+    {
+        // Given
+        var restart = Scripted(_ => Up(10), out var reads);
+        // When
+        var outcome = await restart.RunAsync();
+        // Then
+        Assert.Equal(RestartOutcome.NotBack, outcome);
+        Assert.Equal(4, reads());
+    }
+
+    [Fact]
+    public async Task Given_reads_that_fail_and_then_a_new_pid_When_restarted_Then_it_keeps_waiting_and_is_restarted()
+    {
+        // Given
+        var restart = Scripted(n => n <= 2 ? null : Up(11), out _);
+        // When
+        var outcome = await restart.RunAsync();
+        // Then
+        Assert.Equal(RestartOutcome.Restarted, outcome);
+    }
+
+    [Fact]
+    public async Task Given_reads_that_never_answer_When_restarted_Then_no_new_gateway_came_back()
+    {
+        // Given
+        var restart = Scripted(_ => null, out _);
+        // When
+        var outcome = await restart.RunAsync();
+        // Then
+        Assert.Equal(RestartOutcome.NotBack, outcome);
+    }
+
+    [Fact]
+    public async Task Given_a_gateway_reported_stopped_and_then_running_with_the_old_pid_When_restarted_Then_it_is_not_back()
+    {
+        // Given
+        var restart = Scripted(n => n == 1 ? new GatewayFacts { Running = false } : Up(10), out _);
+        // When
+        var outcome = await restart.RunAsync();
+        // Then
+        Assert.Equal(RestartOutcome.NotBack, outcome);
+    }
+
+    [Fact]
+    public async Task Given_a_stopped_gateway_between_answers_with_no_new_pid_When_restarted_Then_the_stopped_look_does_not_count_and_the_next_running_one_does()
+    {
+        // Given
+        var restart = Scripted(n => n == 1 ? Up(10) : n == 2 ? new GatewayFacts { Running = false } : Up(null), out var reads);
+        // When
+        var outcome = await restart.RunAsync();
+        // Then
+        Assert.Equal(RestartOutcome.Restarted, outcome);
+        Assert.Equal(3, reads());
+    }
+
+    [Fact]
+    public async Task Given_a_failed_read_between_answers_with_no_new_pid_When_restarted_Then_the_failed_look_does_not_count_and_the_next_running_one_does()
+    {
+        // Given
+        var restart = Scripted(n => n == 1 ? Up(10) : n == 2 ? null : Up(null), out var reads);
+        // When
+        var outcome = await restart.RunAsync();
+        // Then
+        Assert.Equal(RestartOutcome.Restarted, outcome);
+        Assert.Equal(3, reads());
+    }
+
+    [Fact]
+    public async Task Given_no_pid_on_record_and_an_answer_at_once_When_restarted_Then_the_first_look_is_not_enough_but_the_second_is()
+    {
+        // Given
+        var restarted = false;
+        var looks = 0;
+        var restart = new SafeGatewayRestart(
+            _ => { if (restarted) looks++; return Task.FromResult(Up(null)); },
+            _ => { restarted = true; return Task.CompletedTask; },
+            (_, _) => Task.CompletedTask) { MaxBackPolls = 4 };
+        // When
+        var outcome = await restart.RunAsync();
+        // Then
+        Assert.Equal(RestartOutcome.Restarted, outcome);
+        Assert.Equal(2, looks);
+    }
+
+    [Fact]
+    public async Task Given_a_restart_wait_When_it_runs_Then_the_progress_says_it_waits_for_the_gateway_to_come_back()
+    {
+        // Given
+        var said = new List<string>();
+        var restart = Scripted(n => Up(11), out _, said.Add);
+        // When
+        await restart.RunAsync();
+        // Then
+        Assert.Equal(["Waiting for the gateway to come back…"], said);
+    }
+
+    [Fact]
+    public async Task Given_a_restart_wait_that_is_cancelled_When_it_runs_Then_the_cancel_reaches_the_caller()
+    {
+        // Given
+        using var cts = new CancellationTokenSource();
+        var restarted = false;
+        var restart = new SafeGatewayRestart(
+            _ => restarted ? throw new OperationCanceledException(cts.Token) : Task.FromResult(Up(10)),
+            _ => { restarted = true; return Task.CompletedTask; },
+            (_, _) => { cts.Cancel(); return Task.CompletedTask; });
+        // When / Then
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => restart.RunAsync(cts.Token));
     }
 
     [Fact]
@@ -261,7 +417,7 @@ public class SafeGatewayRestartTests
         // When
         await machine.Restart().RunAsync();
         // Then
-        Assert.Equal(["Waiting for 2 running chats to finish…", "Waiting for 1 running chat to finish…"], machine.Said);
+        Assert.Equal(["Waiting for 2 running chats to finish…", "Waiting for 1 running chat to finish…"], machine.Said.Take(2));
     }
 
     [Fact]
@@ -274,7 +430,7 @@ public class SafeGatewayRestartTests
         // When
         await machine.Restart().RunAsync();
         // Then
-        Assert.Equal(["Waiting for 1 running chat to finish…"], machine.Said);
+        Assert.Equal(["Waiting for 1 running chat to finish…"], machine.Said.Take(1));
     }
 
     [Fact]

@@ -172,20 +172,20 @@ public sealed class GatewayHealthService : IDisposable
         Changed?.Invoke();
         PeerLog.Write(host.Label, "gateway-health restart requested");
         string? note = null;
+        string? kind = null;
         try
         {
-            var restart = new SafeGatewayRestart(machine.Reader.ReadAsync, machine.Api.RestartGatewayAsync)
+            var restart = new SafeGatewayRestart(async token =>
+            {
+                var facts = await machine.Reader.ReadAsync(token).ConfigureAwait(false);
+                kind = facts.ServiceKind ?? kind;
+                return facts;
+            }, machine.Api.RestartGatewayAsync)
             {
                 Progress = text => { lock (_lock) _restarts[hostId] = new(true, text); Changed?.Invoke(); },
             };
             var outcome = await restart.RunAsync(_stop.Token).ConfigureAwait(false);
-            note = outcome switch
-            {
-                RestartOutcome.Restarted => null,
-                RestartOutcome.NoService => PluginWording.NeedsService(host.Label),
-                RestartOutcome.ServiceUnknown => PluginWording.UnknownService(host.Label),
-                _ => PluginWording.StillBusy(host.Label),
-            };
+            note = PluginWording.OutcomeNote(outcome, host.Label, kind);
             PeerLog.Write(host.Label, $"gateway-health restart {outcome.ToString().ToLowerInvariant()}");
             if (outcome == RestartOutcome.Restarted) _plugins.Find(hostId)?.MarkRestarted();
         }

@@ -42,7 +42,8 @@ internal static class SelfCheckPlugin
         public Task RestartAsync(CancellationToken ct) => Task.CompletedTask;
     }
 
-    /// <summary>A machine without the plugin: two agents, in-memory files, a recording switch and a restart that only counts.</summary>
+    /// <summary>A machine without the plugin: two agents, in-memory files, a recording switch (the second agent needs a gateway restart to
+    /// load it) and a restart that only counts and leaves the gateway with its old pid, as a Windows machine that never starts a new one.</summary>
     private sealed class MissingMachine : IPluginMachine
     {
         public MemoryMachineFiles Memory { get; } = new("/home/check/.hermes");
@@ -58,10 +59,11 @@ internal static class SelfCheckPlugin
         public Task<bool> EnableAsync(string profile, CancellationToken ct)
         {
             Enabled.Add(profile);
-            return Task.FromResult(false);
+            return Task.FromResult(profile == "scribe");
         }
 
-        public Task<GatewayFacts> GatewayAsync(CancellationToken ct) => Task.FromResult(new GatewayFacts());
+        public Task<GatewayFacts> GatewayAsync(CancellationToken ct) =>
+            Task.FromResult(new GatewayFacts { ServiceKind = "windows", GatewayPid = 7 });
 
         public Task RestartAsync(CancellationToken ct)
         {
@@ -176,10 +178,30 @@ internal static class SelfCheckPlugin
                 })()
                 """, null, 1).ConfigureAwait(false);
             check(after == $"Mercury plugin v{v}|true|false", $"after the install the menu names the installed version and New chat is back ('{after}')");
+
+            // The restart the install owes: the gateway keeps its old pid, so the card says no new gateway came up and gives the fix.
+            if (plugins.Find(GatewayPool.LocalId) is { } owed) (owed.RestartPoll, owed.RestartMaxBackPolls) = (TimeSpan.Zero, 3);
+            var notBack = await js($$"""
+                (async () => {
+                  {{Wait}}
+                  const after = await wait(() => document.querySelector('[data-plugin-after="local"] [data-action="restart-gateway"]'), 5000);
+                  if (!after) return 'no restart offer';
+                  after.click();
+                  const go = await wait(() => document.querySelector('[data-plugin-after="local"] [data-action="confirm-restart"]'), 3000);
+                  if (!go) return 'no confirm';
+                  go.click();
+                  const failed = await wait(() => document.querySelector('[data-plugin-after="local"] [data-result="plugin-failed"]'), 8000);
+                  return failed ? failed.textContent.trim() : 'no failure';
+                })()
+                """, null, 1).ConfigureAwait(false);
+            check(fake.Restarts == 1 && notBack.Contains("This device", StringComparison.Ordinal) && notBack.Contains("schtasks /Run /TN Hermes_Gateway", StringComparison.Ordinal),
+                $"a restart that leaves the old gateway pid shows that no new gateway came up, with the machine's start command, not a done card ('{notBack}', {fake.Restarts} restarts)");
         }
         finally
         {
             MercuryPluginService.CheckMachine = before;
+            // The fake's restart is still owed; the checks after this one must not see the machine as waiting for it.
+            plugins.Find(GatewayPool.LocalId)?.MarkRestarted();
             if (probe is { } id) tabs.Close(id);
             if (back is { } b) tabs.Activate(b);
             await plugins.ResetAsync(GatewayPool.LocalId).ConfigureAwait(false);

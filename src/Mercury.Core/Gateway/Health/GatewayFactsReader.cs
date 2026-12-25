@@ -8,7 +8,7 @@ namespace Mercury.Core.Gateway.Health;
 /// <summary>
 /// Reads <see cref="GatewayFacts"/> from a machine with GETs only:
 /// <list type="bullet">
-/// <item><c>/api/status</c> (<c>hermes_cli/web_routers/status.py</c>): <c>gateway_running</c>, <c>gateway_exit_reason</c>, <c>gateway_platforms</c>
+/// <item><c>/api/status</c> (<c>hermes_cli/web_routers/status.py</c>): <c>gateway_running</c>, <c>gateway_pid</c>, <c>gateway_exit_reason</c>, <c>gateway_platforms</c>
 /// (state and error per platform), <c>gateway_busy</c>, <c>active_agents</c>.</item>
 /// <item><c>/api/gateway/migrate/plan</c> (<c>hermes_cli/gateway_migrate.py</c> <c>_installed_services</c>): the default profile's installed
 /// launchd plist, systemd unit or Windows task. No route reports the running gateway's own supervisor (<c>identify</c> is on its local control
@@ -51,6 +51,7 @@ public sealed class GatewayFactsReader(IRestClient rest, Func<string?> homeOf, I
             Busy = Bool(status?["gateway_busy"]),
             ActiveAgents = status?["active_agents"] is JsonValue a && a.TryGetValue<int>(out var agents) ? agents : 0,
             Running = running,
+            GatewayPid = status?["gateway_pid"] is JsonValue pid && pid.TryGetValue<int>(out var id) ? id : null,
             // A stopped gateway's old pid record says nothing about what runs now.
             SessionsOnly = running && SessionsOnlyIn(pidFile),
             Platforms = PlatformsOf(status),

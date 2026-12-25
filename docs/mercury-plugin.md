@@ -66,6 +66,12 @@ nothing is running on it (`Mercury.Core/Gateway/Health/SafeGatewayRestart.cs`):
   (`hermes_cli/web_routers/actions.py`) and Hermes has no gentler route (`POST /api/gateway/drain` only marks the gateway as
   draining), so Mercury waits (looking every 5 s, up to 10 min) and reads again right before the call. A turn that starts in
   that last gap is still interrupted; Hermes offers no way to close it.
+- A new gateway must come back: the call only starts the restart, and the old gateway keeps answering while it winds down (on
+  Windows for about two minutes) before nothing may start another. Mercury remembers `gateway_pid` from `GET /api/status` just before
+  the call and looks every 5 s for up to 3 min ("Waiting for the gateway to come back…") until the gateway runs with a different pid
+  (reads that fail count as "not back yet"; with no pid to compare, a gateway that answers on a later look counts). If none
+  does, the card fails in plain words naming the machine and the command to run on it: `schtasks /Run /TN Hermes_Gateway` for a
+  Windows service, `hermes gateway start` otherwise. The machine stays "restart needed".
 
 The result offers **Restart gateway…** in the panel and in Settings only when a service exists; it asks once ("Waits for running chats
 to finish first.") and shows the waiting in its progress line.
