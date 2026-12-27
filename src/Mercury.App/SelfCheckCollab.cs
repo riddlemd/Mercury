@@ -313,6 +313,10 @@ internal static class SelfCheckCollab
             && !withOptions.Contains("collab-options", StringComparison.Ordinal) && !withOptions.Contains("## Group options", StringComparison.Ordinal)
             && memberRules.Contains("## Group options", StringComparison.Ordinal) && memberRules.Contains("6 messages", StringComparison.Ordinal) && previewGone == "gone",
             $"Group options write leader, handoff, max_exchanges and needs_approval into the front matter only, the paragraph goes into the member's rules; the page shows no preview of it ('{previewGone}')");
+        var otherReach = optionsState is { Members.Count: > 1 } ? optionsState.Members[1].Member.Label : "";
+        check(otherReach.Length > 0 && memberRules.Contains("## Members", StringComparison.Ordinal) && memberRules.Contains($"`{otherReach}`", StringComparison.Ordinal)
+            && memberRules.Contains("Never use a bare name", StringComparison.Ordinal) && memberRules.IndexOf("## Members", StringComparison.Ordinal) > memberRules.IndexOf("## Group options", StringComparison.Ordinal),
+            $"The member's rules list the other member by reach ('{otherReach}') and say never to message by a bare name, after Group options");
 
         // Rules: no push any more; every save writes the members' rules files. Long rules warn, naming the member.
         await Section("rules").ConfigureAwait(false);

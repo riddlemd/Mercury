@@ -83,7 +83,7 @@ public sealed partial class GroupsService
         var accounts = board.IsSet
             ? state.Members.Select(m => (Member: m.Member.Label, User: board.UserFor(m.Member.Profile, m.Member.Machine))).Where(a => a.User is not null).Select(a => (a.Member, a.User!)).ToList()
             : [];
-        return StoreRules.For(RulesOf(state), Shared.BoardPath(state.Key, hostId), sectionName, Core.Groups.Board.BoardRules.Line(board, user, accounts),
+        return StoreRules.For(GroupRules.WithMembers(RulesOf(state), sectionName, state.Members.Select(m => m.Member)), Shared.BoardPath(state.Key, hostId), sectionName, Core.Groups.Board.BoardRules.Line(board, user, accounts),
             GroupFileEditor.BoardText(state.Entry.Group?.Body ?? ""));
     }
 

@@ -86,6 +86,8 @@ machine, Mercury renders `GroupsService.RulesForMember` and writes it to the gro
 <root Hermes home>/mercury/groups/<group id>/members/<profile>.json   {version, group, group_id, profile, board, user?, agent_id?}
 ```
 
+The rules file reads: the group's rules, the `## Group options` paragraph, a generated `## Members` section (the member's own reach, every other member's reach and tags, and the rule to message by reach only, never a bare name or a signing @handle), then the board lines.
+
 `board` is null without a task board, else `{kind, url, project, token_env, url_env, user_env}` (the env names of `BoardNames`;
 never a token). `user` is the member's board username when the group names it. `agent_id` is the member's permanent id (`docs/collab-groups.md` § Agent
 ids), when the group file has one.

@@ -388,7 +388,8 @@ laid out like Mercury's Settings: sections on the left, grouped rows on the righ
 | `needs_approval` | `[merge, push]`, a dash list or `merge, push` | waits for the user's say-so (merge, push, release, issue, delete, free text) |
 
 The options are added to each member's rules file as a short `## Group options` paragraph (after the rules, before the
-board lines; nothing when no option is set); `group.md` keeps only the front-matter keys. The paragraph counts toward the
+board lines; nothing when no option is set); `group.md` keeps only the front-matter keys.
+Each member's rules file also gets a generated `## Members` section (after Group options, before the board lines): "You are `<own reach>`", one line per OTHER member (`- \`machine/profile\`: tags`), and the fixed rule to message a member with `agent_message` (`message_agent` in a Bot Chat) using their reach exactly as listed, never a bare name or the @handle a message was signed with. Nothing is added when the group has no other member. It is generated, not editable text, and counts toward the rules-length warnings. The paragraph counts toward the
 rules-length warnings. `members: []` is allowed: a new group has no members until one is added.
 * **Board**: the group's external task board and each member's board watch (below, *Task board and board watch*).
 

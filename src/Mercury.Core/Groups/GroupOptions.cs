@@ -65,4 +65,24 @@ public static class GroupRules
         var block = o is null ? "" : Block(o);
         return block.Length == 0 ? rules : rules.TrimEnd() + "\n\n" + block;
     }
+
+    /// <summary>The generated "## Members" section: the member's own reach, every OTHER member's reach with its tags, and the rule to
+    /// message by reach only. "" when the group has no other member.</summary>
+    public static string MembersBlock(string ownReach, IEnumerable<GroupMember> members)
+    {
+        var others = members.Where(m => !m.Label.Equals(ownReach.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+        if (others.Count == 0) return "";
+        var lines = new List<string> { "## Members", $"You are `{ownReach.Trim()}`. The other members:" };
+        foreach (var m in others)
+            lines.Add(m.Tags.Count == 0 ? $"- `{m.Label}`" : $"- `{m.Label}`: {string.Join(", ", m.Tags)}");
+        lines.Add("To message a member, call `agent_message` (or `message_agent` in your Bot Chat) with target set to their reach exactly as listed above (machine/profile). Never use a bare name or the @handle a message was signed with: a bare name can resolve to a stale or wrong agent.");
+        return string.Join("\n", lines);
+    }
+
+    /// <summary>The rules followed by a blank line and the members section; the rules as they are when it is empty.</summary>
+    public static string WithMembers(string rules, string ownReach, IEnumerable<GroupMember> members)
+    {
+        var block = MembersBlock(ownReach, members);
+        return block.Length == 0 ? rules : rules.TrimEnd() + "\n\n" + block;
+    }
 }
