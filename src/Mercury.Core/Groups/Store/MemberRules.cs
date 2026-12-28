@@ -82,7 +82,8 @@ public static class MemberRulesSync
                 var home = await m.Files.HomeAsync(ct).ConfigureAwait(false);
                 var had = await m.Files.ReadTextAsync(MemberRulesFiles.Rules(home, groupId, item.Profile), ct).ConfigureAwait(false);
                 var meta = had is null ? null : await m.Files.ReadTextAsync(MemberRulesFiles.Meta(home, groupId, item.Profile), ct).ConfigureAwait(false);
-                if (had == item.Rules && meta == item.Meta) { results.Add(new(item.MachineId, item.Profile, RulesFileOutcome.Unchanged)); continue; }
+                // Line endings aside: the files go out LF, but a template typed on Windows or JSON indented there carries CRLF.
+                if (had == RestMachineFiles.Lf(item.Rules) && meta == RestMachineFiles.Lf(item.Meta)) { results.Add(new(item.MachineId, item.Profile, RulesFileOutcome.Unchanged)); continue; }
                 await WriteAsync(m.Files, groupId, item, ct).ConfigureAwait(false);
                 results.Add(new(item.MachineId, item.Profile, RulesFileOutcome.Written));
             }

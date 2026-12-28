@@ -69,6 +69,20 @@ public class MemberRulesTests
     }
 
     [Fact]
+    public async Task Given_a_member_whose_file_matches_but_for_CRLF_When_refreshed_Then_it_is_left_unchanged()
+    {
+        // Given: a Windows template or indented JSON carries CRLF; the machine holds the LF copy that was written
+        var files = new MemoryMachineFiles("/h");
+        files.Put(MemberRulesFiles.Rules("/h", Id, "scribe"), "Line one.\nLine two.\n");
+        files.Put(MemberRulesFiles.Meta("/h", Id, "scribe"), "{\n  \"v\": 1\n}");
+        var item = new MemberRulesItem("m1", "scribe", "Line one.\r\nLine two.\r\n", "{\r\n  \"v\": 1\r\n}");
+        // When
+        var results = await MemberRulesSync.RefreshAsync(Id, [item], [M("m1", files)], [], CancellationToken.None);
+        // Then
+        Assert.Equal(RulesFileOutcome.Unchanged, Assert.Single(results).Outcome);
+    }
+
+    [Fact]
     public async Task Given_a_member_whose_board_details_changed_When_refreshed_Then_its_details_file_is_rewritten()
     {
         // Given: same rules, but the group got a board since
