@@ -100,7 +100,7 @@ public sealed class ChatWindows(IServiceProvider root, TabStore mainTabs, ChatHu
         var window = new BrowserWindow(new BrowserWindowOptions
         {
             Width = 960, Height = 820, MinWidth = 480, MinHeight = 360, Title = $"{Mercury.Core.Sessions.BotChat.TabTooltip(title, root.GetRequiredService<GatewayPool>().AgentLabel(session))} — {AppInfo.Name}", Icon = AppIcon.Png,
-            TitleBarStyle = TitleBarStyle.HiddenInset, BackgroundColor = "#0d1117", Show = !headless,
+            TitleBarStyle = TitleBarStyle.HiddenInset, AutoHideMenuBar = true, BackgroundColor = "#0d1117", Show = !headless,
             WebPreferences = headless ? new WebPreferences { Offscreen = new OffscreenOptions { DeviceScaleFactor = 2 } } : new WebPreferences(),
         });
         lock (_lock) _open[session] = (window, tabs, pane);

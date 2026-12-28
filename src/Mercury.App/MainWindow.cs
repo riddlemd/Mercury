@@ -14,6 +14,8 @@ public sealed class MainWindow(IServiceProvider services)
             Width = 1400, Height = 900, MinWidth = 720, MinHeight = 480, Title = AppInfo.Name,
             Icon = AppIcon.Png,
             TitleBarStyle = TitleBarStyle.HiddenInset,
+            // Windows and Linux: no menu bar strip across the top (it can't drag the window); Alt shows it.
+            AutoHideMenuBar = true,
             // The page's own background, so a resize never flashes white.
             BackgroundColor = "#0d1117",
             Show = !headless,
