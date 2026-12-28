@@ -93,11 +93,17 @@ public sealed class RestMachineFiles(IRestClient http) : IMachineFiles
         // read-text answers at most 512 KiB of a file; a cut copy must never be written back.
         if (body["truncated"] is JsonValue t && t.GetValueKind() == System.Text.Json.JsonValueKind.True)
             throw new MachineFilesException($"{FileName(path)} is too large to read whole");
-        return body["text"]?.ToString() ?? "";
+        return Lf(body["text"]?.ToString() ?? "");
     }
 
+    // Mercury's files are LF everywhere. A Windows Hermes saves text in Python's text mode, turning every \n into \r\n (and a
+    // \r\n into \r\r\n), and reads bytes back as they are: so LF goes out and CRLF is folded on the way in, or a file written
+    // and read back would never compare equal and would be rewritten on every refresh.
     public Task WriteTextAsync(string path, string content, CancellationToken ct = default) =>
-        Call(() => http.SendAsync(HttpMethod.Post, "/api/fs/write-text", new JsonObject { ["path"] = path, ["content"] = content }, null, ct), ct);
+        Call(() => http.SendAsync(HttpMethod.Post, "/api/fs/write-text", new JsonObject { ["path"] = path, ["content"] = Lf(content) }, null, ct), ct);
+
+    /// <summary>The text with every CRLF (and a stray CR before it) as a bare LF.</summary>
+    public static string Lf(string text) => text.Contains('\r') ? System.Text.RegularExpressions.Regex.Replace(text, "\r+\n", "\n") : text;
 
     public Task MkdirAsync(string path, CancellationToken ct = default) =>
         Call(() => http.SendAsync(HttpMethod.Post, "/api/files/mkdir", new JsonObject { ["path"] = path }, null, ct), ct);
