@@ -34,6 +34,16 @@
     <PackageReference Include="Riftway.Runtime.linux-x64" />
   </ItemGroup>
 
+  <!-- Windows: a GUI apphost so no console window opens beside the app (ParentConsole re-attaches a terminal it was started from).
+       Not OutputType=WinExe: the framework assets package adds blazor.web.js only for Exe. The SDK reads this flag when it
+       stamps the apphost. -->
+  <Target Name="MercuryUseWindowsGuiAppHost" AfterTargets="_GetAppHostCreationConfiguration"
+          Condition="$(RuntimeIdentifier.StartsWith('win')) or $(DefaultAppHostRuntimeIdentifier.StartsWith('win'))">
+    <PropertyGroup>
+      <_UseWindowsGraphicalUserInterface>true</_UseWindowsGraphicalUserInterface>
+    </PropertyGroup>
+  </Target>
+
   <ItemGroup>
     <ProjectReference Include="..\Mercury.Core\Mercury.Core.csproj" />
   </ItemGroup>

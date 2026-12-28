@@ -11,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Riftway;
 using Riftway.Blazor;
 
+ParentConsole.TryAttach();
 var options = LaunchOptions.Parse(args);
 var app = RiftwayApp.Create();
 // A check or headless run gets a browser profile of its own, so it runs beside the user's open Mercury
