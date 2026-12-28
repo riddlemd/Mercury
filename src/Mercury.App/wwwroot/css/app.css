@@ -2072,3 +2072,10 @@ span.group-repo { color: var(--muted-foreground); }
 .agent-swatches input[type=color].agent-swatch::-webkit-color-swatch-wrapper { padding: 0; }
 .agent-swatches input[type=color].agent-swatch::-webkit-color-swatch { border: 0; border-radius: 50%; }
 .avatar { line-height: 1; overflow: hidden; white-space: nowrap; }
+
+/* Windows/Linux: Riftway draws minimize, maximize and close over the top-right corner, as tall as the tab bar
+   (WindowCaption.cs). Whatever reaches that corner leaves room for them: the tab bar when no preview pane is open,
+   else the preview pane's tabs; the full-page sections and a chat's own window get a strip as tall as the buttons. */
+.caption-buttons { --caption-inset: 138px; }
+.caption-buttons .shell:not(:has(.preview-pane)) .tabbar, .caption-buttons .pv-tabs { padding-right: var(--caption-inset); }
+.caption-buttons .agents-page .titlebar-drag, .caption-buttons .settings-page .titlebar-drag, .caption-buttons .shell.detached .titlebar-drag { height: 44px; }

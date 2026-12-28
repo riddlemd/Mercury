@@ -9,7 +9,7 @@
 @inject PreviewHost PreviewHost
 @inject PreviewLoader PreviewFiles
 
-<div class="window">
+<div class="window @(WindowCaption.Drawn ? "caption-buttons" : "")">
 @if (Role.Detached)
 {
   @* A chat in a window of its own: the chat alone, with its status bar. *@
