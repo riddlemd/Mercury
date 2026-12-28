@@ -192,6 +192,41 @@ public class BusyCorrectionTests
     }
 
     [Fact]
+    public async Task Given_a_refused_message_When_the_person_sends_it_again_Then_it_goes_out_once_more_and_the_failed_bubble_goes()
+    {
+        // Given
+        var (rpc, session) = await RunningAsync("steer");
+        rpc.Answers["session.steer"] = _ => J("""{"status":"rejected"}""");
+        await session.SendAsync("fix that");
+        var failed = session.Messages.Single(m => m.PlainText == "fix that");
+        rpc.Answers["session.steer"] = _ => J("""{"status":"queued"}""");
+
+        // When
+        await session.ResendAsync(failed);
+
+        // Then
+        Assert.Equal(2, rpc.Calls.Count(c => c.Method == "session.steer"));
+        var now = Assert.Single(session.Messages, m => m.PlainText == "fix that");
+        Assert.Null(now.Error);
+        Assert.NotSame(failed, now);
+    }
+
+    [Fact]
+    public async Task Given_a_message_that_went_through_When_resend_is_asked_Then_nothing_is_sent()
+    {
+        // Given
+        var (rpc, session) = await RunningAsync("steer");
+        rpc.Answers["session.steer"] = _ => J("""{"status":"queued"}""");
+        await session.SendAsync("fine");
+
+        // When
+        await session.ResendAsync(session.Messages.Single(m => m.PlainText == "fine"));
+
+        // Then
+        Assert.Single(rpc.Calls, c => c.Method == "session.steer");
+    }
+
+    [Fact]
     public async Task Given_a_redirect_kept_for_the_next_turn_When_that_turn_starts_Then_the_message_is_confirmed_above_it()
     {
         // Given

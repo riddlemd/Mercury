@@ -745,6 +745,21 @@ public sealed partial class ChatSession
         return outcome != CorrectionOutcome.Undelivered;
     }
 
+    /// <summary>
+    /// Sends a message that failed, or that the running turn didn't confirm, again, because the person asked: one refused by
+    /// the running turn may have reached the agent, so Mercury never resends it on its own. The failed bubble goes, and its
+    /// text and attachments go out as a new message would (into the running turn, or queued behind it).
+    /// </summary>
+    public async Task ResendAsync(ChatMessage failed)
+    {
+        if (failed.Role != ChatRole.User || failed.Error is null) return;
+        var text = failed.PlainText;
+        List<MessageAttachment> kept = [.. failed.Attachments];
+        Set(() => _reducer.DropCorrection(failed));
+        if (kept.Count == 0 && CorrectionMode() is { } mode && await CorrectAsync(text, mode).ConfigureAwait(false)) return;
+        await SubmitAsync(text, [], kept).ConfigureAwait(false);
+    }
+
     private async Task SubmitAsync(string text, IReadOnlyList<ComposerAttachment> attachments, IReadOnlyList<MessageAttachment>? kept = null)
     {
         ChatMessage? prompt = null;

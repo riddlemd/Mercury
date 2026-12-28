@@ -210,7 +210,15 @@
   }
   @if (Message.Error is { Length: > 0 } error)
   {
-    <div class="message-error">@error</div>
+    <div class="message-error">
+      @error
+      @if (CanResend)
+      {
+        @* Nothing is lost to a failed send: one click sends it again, or copies it to change first. *@
+        <button class="link" type="button" data-action="resend" @onclick="Resend" disabled="@_busy">Send again</button>
+        <button class="link" type="button" data-action="copy-message" @onclick="CopyFailed">Copy</button>
+      }
+    </div>
   }
 </div>
 
@@ -321,6 +329,14 @@
         _ui++;
         StateHasChanged();
     }
+
+    // The person's own message that didn't go through (not a room member's, an agent relay, a command or a notice).
+    private bool CanResend => Session is not null && Message.Role == ChatRole.User && Attributed is null && Message.Command is null && Message.Notice is null
+        && (Message.PlainText.Length > 0 || Message.Attachments.Count > 0);
+
+    private Task Resend() => Run(async () => { await Session!.ResendAsync(Message); return null; }, closeEditor: false);
+
+    private Task CopyFailed() => Riftway.Clipboard.WriteTextAsync(Message.PlainText);
 
     private void StartEdit()
     {
