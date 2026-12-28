@@ -6,12 +6,24 @@ namespace Mercury.Tests;
 public class MercuryPluginPackageTests
 {
     [Fact]
-    public void Given_the_embedded_plugin_When_its_files_are_listed_Then_the_four_runtime_files_ship_and_no_tests()
+    public void Given_the_embedded_plugin_When_its_version_is_read_Then_the_manifest_and_the_module_agree_and_it_is_the_collab_tool_release()
+    {
+        // Given
+        var module = MercuryPluginPackage.Files.Single(f => f.Name == "__init__.py").Text;
+        // When
+        var inModule = System.Text.RegularExpressions.Regex.Match(module, "^VERSION = \"([^\"]+)\"", System.Text.RegularExpressions.RegexOptions.Multiline).Groups[1].Value;
+        // Then
+        Assert.Equal(MercuryPluginPackage.Version, inModule);
+        Assert.Equal("0.5.3", inModule);
+    }
+
+    [Fact]
+    public void Given_the_embedded_plugin_When_its_files_are_listed_Then_the_runtime_files_ship_and_no_tests()
     {
         // Given / When
         var names = MercuryPluginPackage.Files.Select(f => f.Name).ToList();
         // Then
-        Assert.Equal(["plugin.yaml", "__init__.py", "rules.py", "board.py"], names);
+        Assert.Equal(["plugin.yaml", "__init__.py", "rules.py", "board.py", "agent_message.py", "reply_keeper.py", "collab.py", "request_watcher.py", "identity.py", "rules_notice.py", "claims.py"], names);
         Assert.All(MercuryPluginPackage.Files, f => Assert.False(string.IsNullOrWhiteSpace(f.Text)));
     }
 

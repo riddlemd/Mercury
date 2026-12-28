@@ -19,7 +19,7 @@ else
           <ItemStatus Page="Page" Key="@key" />
           <span class="status-chip @(app.Enabled && app.Configured ? "on" : "")">@(app.Error ?? (app.Enabled && app.Configured ? "Connected" : app.Configured ? "Set up, off" : "Not set up"))</span>
           <button class="btn" data-action="setup-app" @onclick="() => Open(app)">@(_open == app.Id ? "Close" : app.Configured ? "Edit" : "Set up")</button>
-          <input type="checkbox" class="setting-switch" role="switch" aria-label="@app.Name" checked="@app.Enabled" @onchange="e => Toggle(app, e.Value is true)" />
+          <input @key="Flip(app.Id)" type="checkbox" class="setting-switch" role="switch" aria-label="@app.Name" checked="@app.Enabled" @onchange="e => Toggle(app, e.Value is true)" />
         </div>
         @if (_open == app.Id)
         {
@@ -69,15 +69,21 @@ else
         _values.Clear();
     }
 
+    // A refused switch leaves the model as it was, so Blazor sees no change; a new key makes it draw the model's state again.
+    private readonly Dictionary<string, int> _flips = [];
+
+    private string Flip(string app) => $"{app}:{_flips.GetValueOrDefault(app)}";
+
     private void Toggle(ChatAppRow app, bool on) =>
         _ = Page.SaveAsync($"app:{app.Id}", async () => { await Client.SetChatAppAsync(Agent, app.Id, on); await OnChanged.InvokeAsync(); },
-            () => StateHasChanged());
+            () => { _flips[app.Id] = _flips.GetValueOrDefault(app.Id) + 1; StateHasChanged(); });
 
     private void Save(ChatAppRow app)
     {
         var env = _values.Where(kv => kv.Value.Trim().Length > 0).ToDictionary(kv => kv.Key, kv => kv.Value.Trim());
         _values.Clear();
-        _ = Page.SaveAsync($"app:{app.Id}", async () => { await Client.SetChatAppAsync(Agent, app.Id, null, env); await OnChanged.InvokeAsync(); });
+        _ = Page.SaveAsync($"app:{app.Id}", async () => { await Client.SetChatAppAsync(Agent, app.Id, null, env); await OnChanged.InvokeAsync(); },
+            () => SecretDrafts.Restore(_values, env));
     }
 
     private void Clear(ChatAppRow app, string field) =>

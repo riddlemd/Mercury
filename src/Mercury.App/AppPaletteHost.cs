@@ -17,7 +17,7 @@ internal sealed class AppPaletteHost(TabStore tabs, ShellLayoutStore layout, Cha
     /// <summary>Back to the chats when the Agents or Settings page covers them, so what the palette opened is seen.</summary>
     private void ShowChats()
     {
-        if (layout.Layout.Section is ShellSection.Agents or ShellSection.Settings)
+        if (layout.Layout.Section is ShellSection.Agents or ShellSection.Settings or ShellSection.Schedules or ShellSection.Library)
             agents.TryLeave(() => layout.Update(l => l with { Section = ShellSection.Chats, ChatsCollapsed = false }));
     }
 
@@ -56,7 +56,7 @@ internal sealed class AppPaletteHost(TabStore tabs, ShellLayoutStore layout, Cha
                 break;
             case PaletteAction.ToggleChatsPanel:
                 // The icon rail's Chats button: toggles the panel, or brings the chats back from a page over them.
-                if (layout.Layout.Section is ShellSection.Agents or ShellSection.Settings) ShowChats();
+                if (layout.Layout.Section is ShellSection.Agents or ShellSection.Settings or ShellSection.Schedules or ShellSection.Library) ShowChats();
                 else layout.Update(l => l with { ChatsCollapsed = !l.ChatsCollapsed });
                 break;
             case PaletteAction.TogglePreviewPane:

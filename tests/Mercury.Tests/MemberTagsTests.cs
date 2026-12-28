@@ -182,7 +182,7 @@ public class MemberTagsTests
     {
         var host = HostSystem.FromStats(JsonNode.Parse("""{"os":"Linux","os_release":"6.1","platform":"Linux-6.1-x86_64","arch":"x86_64","hostname":"h","cpu_count":8}"""));
 
-        Assert.Equal(new HostSystem("Linux", "x86_64", "Linux-6.1-x86_64"), host);
+        Assert.Equal(new HostSystem("Linux", "x86_64", "Linux-6.1-x86_64", "h"), host);
         Assert.Equal("linux,x64", string.Join(",", MemberTags.Suggest(host)));
         Assert.Equal(new HostSystem(null, null, null), HostSystem.FromStats(JsonNode.Parse("[1]")));
         Assert.Equal(new HostSystem(null, null, null), HostSystem.FromStats(null));
@@ -261,6 +261,38 @@ public class HostInfoClientTests
 public class TagEditorStateTests
 {
     private static string Tags(TagEditorState s) => string.Join(",", s.Tags);
+
+    [Fact]
+    public void Given_text_typed_When_a_tag_is_picked_from_the_menu_Then_it_is_added_and_the_typed_text_is_cleared()
+    {
+        // Given
+        var editor = new TagEditorState(["macos"]);
+        editor.Typed("lin");
+
+        // When
+        var changed = editor.Pick("linux");
+
+        // Then
+        Assert.True(changed);
+        Assert.Equal("macos,linux", Tags(editor));
+        Assert.Equal("", editor.Text);
+    }
+
+    [Fact]
+    public void Given_text_typed_When_a_tag_already_chosen_is_picked_Then_nothing_changes_but_the_typed_text_is_cleared()
+    {
+        // Given
+        var editor = new TagEditorState(["linux"]);
+        editor.Typed("lin");
+
+        // When
+        var changed = editor.Pick("linux");
+
+        // Then
+        Assert.False(changed);
+        Assert.Equal("linux", Tags(editor));
+        Assert.Equal("", editor.Text);
+    }
 
     [Fact]
     public void Given_typed_text_When_enter_is_pressed_Then_it_becomes_tags_and_the_box_empties()

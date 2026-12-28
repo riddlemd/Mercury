@@ -169,7 +169,7 @@ public sealed class CommandPaletteState : IDisposable
                 switch (item.Action)
                 {
                     case PaletteAction.NewChatWith: _host.NewChat(item.Gateway, item.Agent); break;
-                    case PaletteAction.NewChat: _host.NewChat(Mercury.Core.Gateway.GatewayRegistry.LocalId, null); break;
+                    case PaletteAction.NewChat: _host.NewChat(Mercury.Core.Gateway.GatewayPool.LocalId, null); break;
                     case PaletteAction.ArchivedChats: _host.OpenAgentPage(item.Gateway, item.Agent!, "archive", "archived-chats"); break;
                     case { } action: _host.Run(action, item); break;
                 }

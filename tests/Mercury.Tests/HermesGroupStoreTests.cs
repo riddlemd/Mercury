@@ -32,7 +32,7 @@ internal sealed class StoreWorld
 
     public const string Id = "studio-abc123";
 
-    public const string Text = "---\ngroup: Studio\ngoal: Ship it.\nleader: Ann\nmembers:\n  - name: Ann\n    profile: ann\n    machine: mac\n  - name: Bo\n    profile: bo\n    machine: win\n  - name: Cy\n    profile: cy\n    machine: lin\n---\n# Rules\n\nBe brief.\n\n## Board\n### Ann\n- Now: a\n\n### Bo\n- Now: b\n\n### Cy\n- Now: c\n";
+    public const string Text = "---\ngroup: Studio\ngoal: Ship it.\nleader: mac/ann\nmembers:\n  - profile: ann\n    machine: mac\n  - profile: bo\n    machine: win\n  - profile: cy\n    machine: lin\n---\n# Rules\n\nBe brief.\n\n## Board\n### mac/ann\n- Now: a\n\n### win/bo\n- Now: b\n\n### lin/cy\n- Now: c\n";
 
     public string GroupPath(MemoryMachineFiles m) => StorePaths.GroupFile(m.Home, Id);
 
@@ -53,13 +53,13 @@ internal sealed class StoreWorld
 public class HermesGroupStoreTests
 {
     [Theory]
-    [InlineData("leader: Bo\n", "win")]
+    [InlineData("leader: win/bo\n", "win")]
     [InlineData("leader: Nobody\n", "local")]
     [InlineData("", "local")]
     public void Given_a_group_When_its_default_home_is_picked_Then_it_is_the_leaders_machine_else_the_first_members(string leader, string home)
     {
         var w = new StoreWorld();
-        var text = StoreWorld.Text.Replace("leader: Ann\n", leader, StringComparison.Ordinal);
+        var text = StoreWorld.Text.Replace("leader: mac/ann\n", leader, StringComparison.Ordinal);
         Assert.Equal(home, w.Store().DefaultHome(GroupFileParser.Parse(text, "g.md").Group!)?.Id);
     }
 
@@ -420,7 +420,7 @@ public class HermesGroupStoreTests
         var w = new StoreWorld();
         var store = w.Store();
         await store.RefreshAsync();
-        var noLeader = StoreWorld.Text.Replace("leader: Ann\n", "", StringComparison.Ordinal).Replace("group: Studio", "group: Lab", StringComparison.Ordinal)
+        var noLeader = StoreWorld.Text.Replace("leader: mac/ann\n", "", StringComparison.Ordinal).Replace("group: Studio", "group: Lab", StringComparison.Ordinal)
             .Replace("    machine: mac\n", "    machine: lin2\n", StringComparison.Ordinal);
         var tails = new Queue<string>(["abc123", "def456"]);
 
@@ -473,16 +473,16 @@ public class HermesGroupStoreTests
         var group = store.Find(StoreWorld.Id)!.Group!;
         string HostOf(string machine) => machine == "mac" ? "local" : machine;
         var items = group.Members.Select(m => new MemberRulesItem(HostOf(m.Machine), m.Profile,
-            StoreRules.For("Be brief.", store.BoardPath(StoreWorld.Id, HostOf(m.Machine)), m.Name), "{}\n")).ToList();
+            StoreRules.For("Be brief.", store.BoardPath(StoreWorld.Id, HostOf(m.Machine)), m.Label), "{}\n")).ToList();
 
         // When
         await MemberRulesSync.RefreshAsync(StoreWorld.Id, items, w.Machines, [], CancellationToken.None);
 
         // Then
         string Rules(MemoryMachineFiles m, string profile) => m.Read(MemberRulesFiles.Rules(m.Home, StoreWorld.Id, profile))!;
-        Assert.Contains("Your board is `/Users/person/.hermes/mercury/groups/studio-abc123/group.md` (on your own machine). Edit only your own section there (`### Ann`)", Rules(w.Mac, "ann"), StringComparison.Ordinal);
+        Assert.Contains("Your board is `/Users/person/.hermes/mercury/groups/studio-abc123/group.md` (on your own machine). Edit only your own section there (`### mac/ann`)", Rules(w.Mac, "ann"), StringComparison.Ordinal);
         Assert.Contains(@"Your board is `C:\Users\person\AppData\Local\hermes\mercury\groups\studio-abc123\group.md`", Rules(w.Win, "bo"), StringComparison.Ordinal);
-        Assert.Contains("`### Bo`", Rules(w.Win, "bo"), StringComparison.Ordinal);
+        Assert.Contains("`### win/bo`", Rules(w.Win, "bo"), StringComparison.Ordinal);
         Assert.Contains("/home/person/.hermes/mercury/groups/studio-abc123/group.md", Rules(w.Lin, "cy"), StringComparison.Ordinal);
         Assert.Null(w.Mac.Read(MemberRulesFiles.Rules(w.Mac.Home, StoreWorld.Id, "bo")));
     }

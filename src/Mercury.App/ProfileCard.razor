@@ -5,6 +5,8 @@
     <span class="avatar" style="--avatar: @State.Profile.Color">@Initial</span>
     <span class="profile-label">@State.Profile.Label</span>
     @* The count's slot holds the new-chat +: hovering the count swaps it for the button, as a chat row's time does. *@
+    @* What is wrong with this agent (a failed delivery, a provider with no sign-in): a warning mark that opens a popover; drawn only then. *@
+    <AgentProblemMark HostId="@HostId" Profile="@State.Profile.Name" AgentLabel="@State.Profile.Label" />
     <span class="profile-end">
       @if (State.WorkingCount > 0)
       {
@@ -122,13 +124,15 @@
     /// <summary>The chat is being looked up or created after a click.</summary>
     [Parameter] public bool BotChatBusy { get; set; }
     [Parameter] public bool BotChatMenuOpen { get; set; }
+    /// <summary>The machine this agent is on (its notices are looked up by machine and agent).</summary>
+    [Parameter] public string? HostId { get; set; }
     [Parameter] public EventCallback OnOpenBotChat { get; set; }
     [Parameter] public EventCallback<(double X, double Y)> OnBotChatActions { get; set; }
     /// <summary>The hand-picked order of this card's chats, and the list name a drag saves it under.</summary>
     [Parameter] public IReadOnlyList<string> Order { get; set; } = [];
     [Parameter] public string SortList { get; set; } = "";
 
-    private string Initial => State.Profile.Label.Length > 0 ? char.ToUpperInvariant(State.Profile.Label[0]).ToString() : "?";
+    private string Initial => Mercury.Core.Agents.AgentAppearance.Letter(State.Profile.Glyph, State.Profile.Label);
 
     // Pinned first, then the hand-picked order over the server's recency order; a filter matches title or preview.
     private List<SessionRow> Visible() => [.. ManualOrder.Apply(State.Rows, r => r.Id, Order).Where(Matches).OrderByDescending(r => r.Pinned)];

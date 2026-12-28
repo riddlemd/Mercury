@@ -61,15 +61,15 @@
             @foreach (var row in card.Rows)
             {
               var who = Member(row.Member);
-              <li class="gb-row" @key="row.Member" data-member="@who?.Member.Name" data-status="@row.Status.ToString().ToLowerInvariant()">
+              <li class="gb-row" @key="row.Member" data-member="@who?.Member.Label" data-status="@row.Status.ToString().ToLowerInvariant()">
                 <div class="gb-line">
                   @Orb(who)
-                  <b class="gb-name">@(who?.Member.Name ?? "?")</b>
+                  <b class="gb-name">@(who?.Member.Label ?? "?")</b>
                   <span class="al-chip @Chip(row.Status)" data-row-status><span class="al-dot"></span>@Label(row.Status)</span>
                   @if (row.Detail is { Length: > 0 } detail) { <span class="muted gb-detail" title="@detail">@detail</span> }
                   @if (row.Link is { } link)
                   {
-                    <button class="group-source" type="button" data-source="@link.Member" title="Open in @(who?.Member.Name)'s Bot Chat@(link.MessageId.Length > 0 ? " at this message" : "")" @onclick="() => OnOpen.InvokeAsync(link)">Bot Chat ↗</button>
+                    <button class="group-source" type="button" data-source="@link.Member" title="Open in @(who?.Member.Label)'s Bot Chat@(link.MessageId.Length > 0 ? " at this message" : "")" @onclick="() => OnOpen.InvokeAsync(link)">Bot Chat ↗</button>
                   }
                 </div>
                 @if (row.Answer is { } answer)
@@ -209,7 +209,7 @@
             foreach (var index in _watch.LoopMembers.Distinct())
                 if (Member(index) is { } view) await Groups.OpenBotChatAsync(view).ConfigureAwait(true);
         }
-        catch (Exception e) when (e is BotChatException or TimeoutException)
+        catch (Exception e) when (e is BotChatException)
         {
             _stopResult = e.Message;
             _confirm = true;
@@ -282,7 +282,7 @@
 
     private MemberView? Member(int index) => index >= 0 && index < Members.Count ? Members[index] : null;
 
-    private string Name(int member) => Member(member)?.Member.Name ?? "?";
+    private string Name(int member) => Member(member)?.Member.Label ?? "?";
 
     // Past about three lines of words (or three line breaks) a message is cut with Show all.
     private static bool Long(string text) => text.Length > 240 || text.Count(c => c == '\n') >= 3;
@@ -311,7 +311,7 @@
       }
     </text>;
 
-    private string ReplyName(string handle) => Members.FirstOrDefault(m => m.Member.Answers(handle))?.Member.Name ?? handle;
+    private string ReplyName(string handle) => Members.FirstOrDefault(m => m.Member.Answers(handle))?.Member.Label ?? handle;
 
     private static string Label(BroadcastStatus s) => s switch
     {

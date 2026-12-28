@@ -150,12 +150,6 @@ public class GroupMembershipTests
     }
 
     [Fact]
-    public void Given_a_group_When_its_markers_are_made_Then_they_name_the_groups_slug()
-    {
-        Assert.Equal(("<!-- collab-group:riftway -->", "<!-- /collab-group:riftway -->"), (GroupMembership.OpenMarker("Riftway"), GroupMembership.CloseMarker("Riftway")));
-    }
-
-    [Fact]
     public void Given_a_group_When_the_new_agents_instructions_are_made_Then_they_are_the_identity_line_without_a_rules_block()
     {
         // When
@@ -163,17 +157,6 @@ public class GroupMembershipTests
 
         // Then
         Assert.Equal("You are a member of the “Riftway Crew” collaboration group, working on Desk.\n", soul);
-    }
-
-    [Fact]
-    public void Given_instructions_with_the_marker_When_checked_Then_the_block_is_there_only_for_that_group()
-    {
-        // Given
-        var soul = "Hi.\n<!-- collab-group:riftway -->\nx\n<!-- /collab-group:riftway -->";
-
-        // Then
-        Assert.True(GroupMembership.HasBlock(soul, "riftway"));
-        Assert.False(GroupMembership.HasBlock(soul, "studio"));
     }
 
     [Fact]
@@ -191,7 +174,7 @@ public class GroupMembershipTests
 
 public class MemberAdditionTests
 {
-    private const string Group = "---\ngroup: Studio\nmembers:\n  - name: Scribe\n    profile: scribe\n    machine: Laptop\n    platforms: [macOS]\n    reach: laptop/scribe\n---\n\n## Board\n### Scribe\n- Now: x\n";
+    private const string Group = "---\ngroup: Studio\nmembers:\n  - profile: scribe\n    machine: Laptop\n    tags: [macOS]\n    reach: laptop/scribe\n---\n\n## Board\n### laptop/scribe\n- Now: x\n";
 
     /// <summary>A group's text held in memory, as the store hands it to an addition (nothing on disk).</summary>
     private sealed class MemoryText(string text) : IGroupText
@@ -242,23 +225,23 @@ public class MemberAdditionTests
     private (AgentsClient Client, Rest Http) Make() { var rest = new Rest(); return (new AgentsClient(rest, new NoRpc(), local: false), rest); }
 
     private AddMemberRequest NewAgent(string profile = "studio-desk") =>
-        new("studio", "Studio", "tower", "Tower", "Desk", profile, profile, ["Windows"], CreateNew: true, "default", "Main agent", "Be kind.");
+        new("studio", "Studio", "tower", "Tower", "Desk", profile, ["Windows"], CreateNew: true, "default", "Main agent", "Be kind.");
 
     private AddMemberRequest Existing(string profile = "helper") =>
-        new("studio", "Studio", "tower", "Tower", "Desk", profile, "Helper", ["Windows"], CreateNew: false, null, null, null);
+        new("studio", "Studio", "tower", "Tower", "Desk", profile, ["Windows"], CreateNew: false, null, null, null);
 
-    private static string Fields(GroupMember m) => $"{m.Name}|{m.Profile}|{m.Machine}|{string.Join(',', m.Tags)}|{m.Reach}";
+    private static string Fields(GroupMember m) => $"{m.Profile}|{m.Machine}|{string.Join(',', m.Tags)}|{m.Reach}";
 
     private IReadOnlyList<GroupMember> Members() => GroupFileParser.Parse(_text.Text, "studio.md").Group!.Members;
 
     [Fact]
-    public void Given_a_request_When_its_member_is_read_Then_it_carries_name_profile_machine_tags_and_reach()
+    public void Given_a_request_When_its_member_is_read_Then_it_carries_profile_machine_tags_and_reach_and_no_display_name()
     {
         // When
         var member = NewAgent().Member;
 
         // Then
-        Assert.Equal("studio-desk|studio-desk|Desk|windows|desk/studio-desk", Fields(member));
+        Assert.Equal("studio-desk|Desk|windows|desk/studio-desk", Fields(member));
     }
 
     [Fact]
@@ -304,8 +287,8 @@ public class MemberAdditionTests
         var call = Assert.Single(rest.Calls);
         Assert.Equal(("POST", "/api/profiles"), (call.Method, call.Path));
         Assert.Equal(("studio-desk", "default", "Be kind."), (call.Body!["name"]!.GetValue<string>(), call.Body["clone_from"]!.GetValue<string>(), call.Body["soul"]!.GetValue<string>()));
-        Assert.Equal("studio-desk|studio-desk|Desk|windows|desk/studio-desk", Fields(Members()[1]));
-        Assert.EndsWith("- Now: x\n\n### studio-desk\n", _text.Text);
+        Assert.Equal("studio-desk|Desk|windows|desk/studio-desk", Fields(Members()[1]));
+        Assert.EndsWith("- Now: x\n\n### desk/studio-desk\n", _text.Text);
         Assert.Contains("Adding to the group file…", steps);
     }
 
@@ -373,7 +356,68 @@ public class MemberAdditionTests
         // Then
         Assert.Equal(CreationState.Done, addition.State);
         Assert.Empty(rest.Calls);
-        Assert.Equal("Helper|helper|Desk|windows|desk/helper", Fields(Members()[1]));
+        Assert.Equal("helper|Desk|windows|desk/helper", Fields(Members()[1]));
+    }
+
+    [Fact]
+    public async Task Given_the_agents_id_When_an_existing_agent_is_added_Then_the_member_is_written_with_its_agent_id()
+    {
+        // Given
+        var (client, _) = Make();
+        var addition = new MemberAddition(Existing(), client, () => Task.CompletedTask, _text, agentId: _ => Task.FromResult<string?>("0f8e4b2a-1111-4222-8333-944455556666"));
+
+        // When
+        await addition.RunAsync();
+
+        // Then
+        Assert.Equal(CreationState.Done, addition.State);
+        Assert.Equal("0f8e4b2a-1111-4222-8333-944455556666", Members()[1].AgentId);
+        Assert.Contains("    reach: desk/helper\n    agent_id: 0f8e4b2a-1111-4222-8333-944455556666\n", _text.Text);
+    }
+
+    [Theory]
+    [InlineData("machine")]
+    [InlineData("file")]
+    [InlineData("unreadable")]
+    public async Task Given_the_agents_id_cannot_be_read_or_made_When_an_existing_agent_is_added_Then_it_fails_with_that_reason_and_the_group_file_is_not_changed(string how)
+    {
+        // Given
+        var (client, _) = Make();
+        Func<CancellationToken, Task<string?>> agentId = how switch
+        {
+            "machine" => _ => throw new MachineFilesException("refused"),
+            "file" => _ => throw new GroupEditException("odd id file"),
+            _ => _ => Task.FromResult<string?>(null),
+        };
+        var wrote = false;
+        var addition = new MemberAddition(Existing(), client, () => Task.CompletedTask, _text, _ => { wrote = true; return Task.CompletedTask; }, agentId);
+
+        // When
+        await addition.RunAsync();
+
+        // Then
+        Assert.Equal(CreationState.Failed, addition.State);
+        Assert.StartsWith("Couldn't add desk/helper: it has no agent id (", addition.Error);
+        Assert.Contains(how switch { "machine" => "refused", "file" => "odd id file", _ => "isn't one Mercury can read" }, addition.Error);
+        Assert.Equal(Group, _text.Text);
+        Assert.False(wrote);
+    }
+
+    [Fact]
+    public async Task Given_a_new_agent_whose_id_cannot_be_had_When_added_Then_it_says_the_agent_was_created_but_not_added_and_the_group_file_is_not_changed()
+    {
+        // Given
+        var (client, _) = Make();
+        var addition = new MemberAddition(NewAgent(), client, () => Task.CompletedTask, _text, agentId: _ => Task.FromResult<string?>(null));
+
+        // When
+        await addition.RunAsync();
+
+        // Then
+        Assert.Equal(CreationState.Failed, addition.State);
+        Assert.Contains("“studio-desk” was created on Tower, but it wasn't added to the group: it has no agent id", addition.Error);
+        Assert.Contains("Add it again with “Existing agent”.", addition.Error);
+        Assert.Equal(Group, _text.Text);
     }
 
     [Fact]

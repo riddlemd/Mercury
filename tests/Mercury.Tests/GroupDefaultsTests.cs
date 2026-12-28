@@ -34,6 +34,16 @@ public class GroupDefaultsTests
     }
 
     [Fact]
+    public void Given_the_built_in_template_When_read_Then_members_are_told_to_change_the_group_through_collab_groups_and_never_by_hand()
+    {
+        // Given / When
+        var line = GroupTemplates.DefaultRules.Split('\n').First(l => l.Contains("collab_groups", StringComparison.Ordinal));
+        // Then
+        Assert.Contains("add or remove a member", line);
+        Assert.Contains("Never edit", line);
+    }
+
+    [Fact]
     public void Given_a_blank_custom_template_When_the_defaults_resolve_it_Then_the_built_in_one_is_used()
     {
         Assert.Equal(GroupTemplates.DefaultRules, new CollabDefaults { RulesTemplate = "  \n" }.Template);
@@ -124,7 +134,7 @@ public class GroupDefaultsTests
         Assert.Empty(group.Members);
         Assert.True(group.Options.Handoff);
         Assert.Contains("Rules for Studio.", GroupMembership.Rules(group.Body));
-        Assert.Contains("<!-- collab-options -->", GroupMembership.Rules(group.Body));
+        Assert.DoesNotContain("Group options", group.Body);
         Assert.Contains("## Board", group.Body);
     }
 

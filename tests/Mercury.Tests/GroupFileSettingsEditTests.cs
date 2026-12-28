@@ -4,7 +4,7 @@ namespace Mercury.Tests;
 
 public class GroupFileSettingsEditTests
 {
-    private const string Studio = "---\ngroup: Studio\ngoal: Ship it.\nmembers:\n  - name: Scribe (mac)\n    profile: scribe-mac\n    machine: Laptop\n    platforms: [macOS]\n    reach: laptop/scribe-mac\nowner: someone\n---\n\n# Studio rules\n\nBe kind.\n\n## Board\n### Scribe (mac)\n- Now: drafting\n\n## Hand-offs\n<!-- Newest first. -->\n";
+    private const string Studio = "---\ngroup: Studio\ngoal: Ship it.\nmembers:\n  - profile: scribe-mac\n    machine: Laptop\n    tags: [macOS]\n    reach: laptop/scribe-mac\nowner: someone\n---\n\n# Studio rules\n\nBe kind.\n\n## Board\n### laptop/scribe-mac\n- Now: drafting\n\n## Hand-offs\n<!-- Newest first. -->\n";
 
     private static GroupFile Read(string text) => GroupFileParser.Parse(text, "studio.md").Group ?? throw new Xunit.Sdk.XunitException("did not parse");
 
@@ -65,27 +65,27 @@ public class GroupFileSettingsEditTests
     public void Given_options_When_saved_Then_the_keys_sit_above_members_and_unknown_keys_stay()
     {
         // When
-        var text = GroupFileEditor.SetOptions(Studio, new GroupOptions("Scribe (mac)", true, 6, ["merge", "push"]));
+        var text = GroupFileEditor.SetOptions(Studio, new GroupOptions("laptop/scribe-mac", true, 6, ["merge", "push"]));
 
         // Then
-        Assert.Contains("leader: Scribe (mac)\nhandoff: on\nmax_exchanges: 6\nneeds_approval: [merge, push]\nmembers:\n", text);
+        Assert.Contains("leader: laptop/scribe-mac\nhandoff: on\nmax_exchanges: 6\nneeds_approval: [merge, push]\nmembers:\n", text);
         Assert.Contains("owner: someone\n", text);
         var o = Read(text).Options;
-        Assert.Equal(("Scribe (mac)", true, 6), (o.Leader, o.Handoff, o.MaxExchanges));
+        Assert.Equal(("laptop/scribe-mac", true, 6), (o.Leader, o.Handoff, o.MaxExchanges));
         Assert.Equal(["merge", "push"], o.NeedsApproval);
     }
 
     [Fact]
-    public void Given_options_When_saved_Then_the_rules_gain_the_generated_block_and_the_board_is_untouched()
+    public void Given_options_When_saved_Then_the_body_is_byte_identical_and_has_no_marker()
     {
         // When
         var text = GroupFileEditor.SetOptions(Studio, new GroupOptions(null, true, null, []));
 
         // Then
-        var group = Read(text);
-        Assert.Contains("<!-- collab-options -->", GroupMembership.Rules(group.Body));
-        Assert.EndsWith("## Board\n### Scribe (mac)\n- Now: drafting\n\n## Hand-offs\n<!-- Newest first. -->\n", text);
-        Assert.Contains("Be kind.", GroupMembership.Rules(group.Body));
+        Assert.Equal(Read(Studio).Body, Read(text).Body);
+        Assert.EndsWith("\n---\n\n# Studio rules\n\nBe kind.\n\n## Board\n### laptop/scribe-mac\n- Now: drafting\n\n## Hand-offs\n<!-- Newest first. -->\n", text);
+        Assert.DoesNotContain("collab-options", text);
+        Assert.DoesNotContain("## Group options", text);
     }
 
     [Fact]
@@ -102,20 +102,7 @@ public class GroupFileSettingsEditTests
     }
 
     [Fact]
-    public void Given_options_saved_twice_When_the_second_differs_Then_one_block_remains_with_the_new_text()
-    {
-        // When
-        var once = GroupFileEditor.SetOptions(Studio, new GroupOptions(null, true, null, []));
-        var twice = GroupFileEditor.SetOptions(once, new GroupOptions(null, false, 4, []));
-
-        // Then
-        Assert.Equal(2, twice.Split("<!-- collab-options -->").Length);
-        Assert.Contains("4 messages", twice);
-        Assert.DoesNotContain("- Hand-off:", twice);
-    }
-
-    [Fact]
-    public void Given_new_rules_When_saved_Then_the_old_rules_are_replaced_and_the_options_block_is_kept()
+    public void Given_new_rules_When_saved_Then_the_old_rules_are_replaced_and_no_block_is_added()
     {
         // Given
         var withOptions = GroupFileEditor.SetOptions(Studio, new GroupOptions(null, true, null, []));
@@ -125,9 +112,10 @@ public class GroupFileSettingsEditTests
 
         // Then
         var rules = GroupMembership.Rules(Read(text).Body);
-        Assert.Contains("Be bold.", rules);
-        Assert.DoesNotContain("Be kind.", rules);
-        Assert.Contains("Hand-off", rules);
+        Assert.Equal("# Studio rules\n\nBe bold.", rules.Trim());
+        Assert.DoesNotContain("collab-options", text);
+        Assert.True(Read(text).Options.Handoff);
+        Assert.Contains("## Board\n### laptop/scribe-mac\n- Now: drafting", text);
         Assert.StartsWith("---\ngroup: Studio", text);
     }
 
@@ -141,13 +129,13 @@ public class GroupFileSettingsEditTests
     public void Given_a_file_without_a_board_When_rules_are_saved_Then_the_whole_body_is_the_rules()
     {
         // Given
-        var text = "---\ngroup: G\nmembers:\n  - name: A\n    profile: a\n    machine: M\n---\n\nold\n";
+        var text = "---\ngroup: G\nmembers:\n  - profile: a\n    machine: M\n---\n\nold\n";
 
         // When
         var next = GroupFileEditor.SetRules(text, "new");
 
         // Then
-        Assert.Equal("---\ngroup: G\nmembers:\n  - name: A\n    profile: a\n    machine: M\n---\n\nnew\n", next);
+        Assert.Equal("---\ngroup: G\nmembers:\n  - profile: a\n    machine: M\n---\n\nnew\n", next);
     }
 
     [Fact]
@@ -164,10 +152,10 @@ public class GroupFileSettingsEditTests
     public void Given_an_empty_members_list_When_a_member_is_added_Then_the_entry_replaces_the_brackets()
     {
         // When
-        var text = GroupFileEditor.AddMember("---\ngroup: G\nmembers: []\n---\n\nrules\n", new GroupMember("Desk", "desk", "Laptop", ["macOS"], "laptop/desk"), addBoardSection: false);
+        var text = GroupFileEditor.AddMember("---\ngroup: G\nmembers: []\n---\n\nrules\n", new GroupMember("desk", "Laptop", ["macOS"], "laptop/desk"), addBoardSection: false);
 
         // Then
-        Assert.Equal("---\ngroup: G\nmembers:\n  - name: Desk\n    profile: desk\n    machine: Laptop\n    tags: [macos]\n    reach: laptop/desk\n---\n\nrules\n", text);
+        Assert.Equal("---\ngroup: G\nmembers:\n  - profile: desk\n    machine: Laptop\n    tags: [macos]\n    reach: laptop/desk\n---\n\nrules\n", text);
     }
 
     [Fact]
@@ -177,18 +165,19 @@ public class GroupFileSettingsEditTests
         var empty = "---\ngroup: G\nmembers: []\n---\n\nrules\n";
 
         // When
-        var text = GroupFileEditor.AddMember(empty, new GroupMember("Desk", "desk", "Laptop", [], "laptop/desk"), addBoardSection: false, leaderIfFirst: true);
+        var text = GroupFileEditor.AddMember(empty, new GroupMember("desk", "Laptop", [], "laptop/desk"), addBoardSection: false, leaderIfFirst: true);
 
         // Then
-        Assert.Equal("Desk", Read(text).Options.Leader);
-        Assert.Contains("Desk", GroupMembership.Rules(Read(text).Body));
+        Assert.Equal("laptop/desk", Read(text).Options.Leader);
+        Assert.Contains("leader: laptop/desk\n", text);
+        Assert.DoesNotContain("## Group options", text);
     }
 
     [Fact]
     public void Given_members_already_there_When_a_member_joins_with_the_leader_policy_Then_no_leader_is_set()
     {
         // When
-        var text = GroupFileEditor.AddMember(Studio, new GroupMember("Desk", "desk", "Laptop", [], "laptop/desk"), leaderIfFirst: true);
+        var text = GroupFileEditor.AddMember(Studio, new GroupMember("desk", "Laptop", [], "laptop/desk"), leaderIfFirst: true);
 
         // Then
         Assert.Null(Read(text).Options.Leader);

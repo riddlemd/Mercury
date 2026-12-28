@@ -64,6 +64,11 @@ public sealed partial class ChatSession
     private Timer? _processPoll, _processExpiry;
     private int _processReading;
     private bool _processAgain;
+    private bool _processesDetached;
+    private (IGatewayRpc Rpc, string Runtime, string Subscription)? _superseded;
+
+    /// <summary>The last background drop of a superseded subscription (never faults); tests await it.</summary>
+    internal Task? SubscriptionDrop { get; private set; }
 
     /// <summary>The chat's background processes (<c>terminal(background=true)</c>): running ones, and finished ones until
     /// they linger out. Copies, safe to read while snapshots arrive.</summary>
@@ -93,14 +98,15 @@ public sealed partial class ChatSession
         {
             answer = await _rpc.RequestAsync("process.list", Scoped(new JsonObject { ["session_id"] = id }), TimeSpan.FromSeconds(10)).ConfigureAwait(false);
         }
-        catch (GatewayRpcException)
+        catch (GatewayRpcException e) when (e.Reason != "request_timeout")
         {
             // The gateway refused (the runtime is gone): polling it again would only repeat the refusal.
             lock (_lock) { _processPoll?.Dispose(); _processPoll = null; }
             return;
         }
-        catch (Exception e) when (e is GatewayDisconnectedException or GatewayConnectException or TimeoutException)
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
         {
+            // A timeout or a drop says nothing about the runtime: the next poll asks again.
             return;
         }
         bool changed;
@@ -141,7 +147,9 @@ public sealed partial class ChatSession
     // The poll runs only while a process runs; a second timer repaints when a finished row lingers out.
     private void ArmProcessTimersLocked()
     {
-        if (_processes.AnyRunning) _processPoll ??= new Timer(_ => _ = RefreshProcessesAsync(), null, ProcessPollInterval, ProcessPollInterval);
+        // A closed tab's late answer must not start the poll again.
+        if (_processesDetached) { _processPoll?.Dispose(); _processPoll = null; }
+        else if (_processes.AnyRunning) _processPoll ??= new Timer(_ => _ = RefreshProcessesAsync(), null, ProcessPollInterval, ProcessPollInterval);
         else { _processPoll?.Dispose(); _processPoll = null; }
         _processExpiry?.Dispose();
         _processExpiry = _processes.NextExpiry() is { } left
@@ -163,6 +171,7 @@ public sealed partial class ChatSession
     {
         lock (_lock)
         {
+            _processesDetached = true;
             _processPoll?.Dispose();
             _processExpiry?.Dispose();
             _processPoll = _processExpiry = null;
@@ -371,6 +380,8 @@ public sealed partial class ChatSession
     {
         lock (_lock)
         {
+            // The old link may still be alive on the gateway: its subscription is dropped once the new one is known.
+            if (RuntimeId is { } runtime && SubscriptionId is { } subscription) _superseded = (_rpc, runtime, subscription);
             _rpc = rpc;
             ConnectionNote = null;
             if (StoredId is null || State == ChatLoadState.NotLoaded && !_attached) return false;
@@ -438,7 +449,8 @@ public sealed partial class ChatSession
         }
         catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
         {
-            Set(() => { if (State != ChatLoadState.Ready) State = ChatLoadState.Failed; Error = $"Couldn't attach: {e.Message}"; });
+            // A transcript already on screen is replaced by the next open, never prepended to a second time.
+            Set(() => { if (State != ChatLoadState.Ready) State = ChatLoadState.Failed; else _reattach = true; Error = $"Couldn't attach: {e.Message}"; });
         }
         finally
         {
@@ -467,11 +479,18 @@ public sealed partial class ChatSession
         // The ring holds the turn from its start: it rebuilds the live bubble, replacing the turn's partial stored rows.
         var ringOwnsTurn = replay.Any(e => e.Type == "message.start");
 
+        (IGatewayRpc Rpc, string Runtime, string Subscription)? stale;
         lock (_lock)
         {
             RuntimeId = Str(snapshot, "session_id") ?? StoredId;
+            // A re-attach of the chat this session created keeps its runtime id the one it sends to.
+            var sameChat = (Str(snapshot, "stored_session_id") ?? StoredId) == StoredId;
             StoredId = Str(snapshot, "stored_session_id") ?? StoredId;
+            if (sameChat) _ownSession = RuntimeId;
             SubscriptionId = Str(snapshot, "subscription_id");
+            stale = _superseded is { } old && old.Subscription != SubscriptionId ? old : null;
+            _superseded = null;
+            _processesDetached = false;
             ExecutionGeneration = generation;
             _lastSeq = lastSeq;
             _attached = true;
@@ -508,9 +527,19 @@ public sealed partial class ChatSession
             foreach (var ev in _early.OrderBy(e => e.Seq ?? long.MaxValue)) ApplyLocked(ev);
             _early.Clear();
         }
+        if (stale is { } old2) SubscriptionDrop = DropSubscriptionAsync(old2.Rpc, old2.Runtime, old2.Subscription);
         Trace("open", RuntimeId);
         FlushPreviewEvents();
         Changed?.Invoke(true);
+    }
+
+    private async Task DropSubscriptionAsync(IGatewayRpc rpc, string runtime, string subscription)
+    {
+        try
+        {
+            await rpc.RequestAsync("session.detach", Scoped(new JsonObject { ["session_id"] = runtime, ["subscription_id"] = subscription }), TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException) { }
     }
 
     /// <summary>
@@ -609,7 +638,7 @@ public sealed partial class ChatSession
             });
             return added;
         }
-        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException)
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
         {
             Set(() => Error = e.Message);
             return 0;
@@ -664,7 +693,7 @@ public sealed partial class ChatSession
             var mode = BusyInput.Parse(await _rpc.RequestAsync("config.get", Scoped(new JsonObject { ["key"] = "busy", ["session_id"] = id }), TimeSpan.FromSeconds(10)).ConfigureAwait(false));
             lock (_lock) BusyMode = mode;
         }
-        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or TimeoutException) { }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException) { }
     }
 
     // Sends the text into the running turn. False when no agent saw it, so the caller queues it instead.
@@ -880,7 +909,7 @@ public sealed partial class ChatSession
                 }), upload).ConfigureAwait(false);
                 refs.Add(Str(attached as JsonObject, "ref_text") ?? throw new AttachmentException($"Couldn't attach {a.Name}: the gateway gave no reference."));
             }
-            catch (Exception e) when (e is GatewayRpcException or IOException or UnauthorizedAccessException or TimeoutException)
+            catch (Exception e) when (e is GatewayRpcException or IOException or UnauthorizedAccessException)
             {
                 throw new AttachmentException($"Couldn't attach {a.Name}: {e.Message}");
             }
@@ -1034,7 +1063,7 @@ public sealed partial class ChatSession
         {
             answer = await _rpc.RequestAsync("subagent.list", Scoped(new JsonObject { ["session_id"] = id }), TimeSpan.FromSeconds(10)).ConfigureAwait(false);
         }
-        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or TimeoutException)
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
         {
             return;
         }
@@ -1060,7 +1089,7 @@ public sealed partial class ChatSession
             return new SubagentTail(answer?["available"]?.GetValueKind() == JsonValueKind.True, Str(answer, "text") ?? "",
                 answer?["truncated"]?.GetValueKind() == JsonValueKind.True);
         }
-        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or TimeoutException)
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
         {
             return null;
         }
@@ -1115,8 +1144,9 @@ public sealed partial class ChatSession
                 ["session_id"] = RuntimeId, ["execution_generation"] = ExecutionGeneration,
             })).ConfigureAwait(false);
         }
-        catch (GatewayRpcException e)
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
         {
+            // Every caller fires and forgets, and edit/retry/"/stop" call it first: a drop must not escape.
             Set(() => Error = $"Couldn't stop: {e.Message}");
         }
     }
@@ -1343,11 +1373,7 @@ public sealed partial class ChatSession
         string? runtime, subscription;
         lock (_lock) (runtime, subscription) = (RuntimeId, SubscriptionId);
         if (runtime is null || subscription is null) return;
-        try
-        {
-            await _rpc.RequestAsync("session.detach", Scoped(new JsonObject { ["session_id"] = runtime, ["subscription_id"] = subscription }), TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-        }
-        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException) { }
+        await DropSubscriptionAsync(_rpc, runtime, subscription).ConfigureAwait(false);
     }
 
     /// <summary>Self-check seam: applies events as if the gateway had streamed them, to a chat that has no session to stream
@@ -1438,7 +1464,7 @@ public sealed partial class ChatSession
         var scope = new JsonObject();
         if (RuntimeId is { } id) scope["session_id"] = id;
         try { return ModelCatalog.Parse(await _rpc.RequestAsync("model.options", Scoped(scope), TimeSpan.FromSeconds(20)).ConfigureAwait(false) as JsonObject); }
-        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or TimeoutException)
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
         {
             Set(() => Error = $"Couldn't list models: {e.Message}");
             return null;
@@ -1574,7 +1600,7 @@ public sealed partial class ChatSession
         var p = new JsonObject { ["text"] = text };
         if (RuntimeId is { } id) p["session_id"] = id;
         try { return SlashCommands.ParseCompletions(await _rpc.RequestAsync("complete.slash", Scoped(p), TimeSpan.FromSeconds(5)).ConfigureAwait(false)); }
-        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or TimeoutException) { return []; }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException) { return []; }
     }
 
     /// <summary>
@@ -1593,7 +1619,7 @@ public sealed partial class ChatSession
             }), TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             return ComposerRefs.Rows(query, answer);
         }
-        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or TimeoutException)
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
         {
             return ComposerRefs.StarterRows(query);
         }

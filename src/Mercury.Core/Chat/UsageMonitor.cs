@@ -53,6 +53,6 @@ public sealed class UsageMonitor(Func<string, IGatewayRpc?> channelFor, Func<Dat
             _latest[gateway] = (AccountUsage.Parse(result), now);
             Changed?.Invoke(gateway);
         }
-        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or TimeoutException) { }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException) { }
     }
 }

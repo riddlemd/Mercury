@@ -6,7 +6,7 @@ namespace Mercury.Core.Groups.Store;
 
 /// <summary>
 /// Where the Mercury plugin reads a member's rules on its own machine: <c>mercury/groups/&lt;id&gt;/members/&lt;profile&gt;.md</c>
-/// (the rules exactly as pushed to a SOUL.md block, without the markers) and <c>&lt;profile&gt;.json</c> beside it (the group's name
+/// (the rules as the plugin serves them) and <c>&lt;profile&gt;.json</c> beside it (the group's name
 /// and its board's address, project and env names; never a token). Layout: <c>docs/mercury-plugin.md</c>.
 /// </summary>
 public static partial class MemberRulesFiles
@@ -24,7 +24,7 @@ public static partial class MemberRulesFiles
 
     /// <summary>The member's details file: the group, its id, the profile, the board (null without one) and the member's board
     /// username when the group names it.</summary>
-    public static string MetaJson(string groupName, string groupId, string profile, BoardConfig board, string? user, string? soulMarker = null)
+    public static string MetaJson(string groupName, string groupId, string profile, BoardConfig board, string? user, string? agentId = null)
     {
         var meta = new JsonObject
         {
@@ -45,8 +45,8 @@ public static partial class MemberRulesFiles
                 : null,
         };
         if (user is { Length: > 0 }) meta["user"] = user;
-        // The plugin skips this group while the profile's SOUL.md still holds this marker (a block not moved yet).
-        if (soulMarker is { Length: > 0 }) meta["soul_marker"] = soulMarker;
+        // The member's permanent id: a renamed profile's plugin finds this file by it until Mercury rewrites it under the new name.
+        if (agentId is { Length: > 0 }) meta["agent_id"] = agentId;
         return meta.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }) + "\n";
     }
 
@@ -55,7 +55,7 @@ public static partial class MemberRulesFiles
 }
 
 /// <summary>One member's rules as the plugin would serve them: on which machine, for which profile, the text and the details file.</summary>
-public sealed record MemberRulesItem(string MachineId, string Profile, string Rules, string Meta);
+public sealed record MemberRulesItem(string MachineId, string Profile, string Rules, string Meta, bool Ready = true);
 
 public enum RulesFileOutcome { Written, Unchanged, Offline, Removed, Failed }
 
@@ -63,14 +63,14 @@ public sealed record RulesFileResult(string MachineId, string Profile, RulesFile
 
 /// <summary>
 /// Keeps the plugin's rules files in step with the group: every member on a reachable machine gets its file written when it is
-/// missing or the rendered text changed (a SOUL.md block not moved yet is covered by the plugin's marker guard, so rules are never
-/// served twice); files of profiles no longer in the group are removed from the machines named for pruning.
+/// missing or the rendered text changed; files of profiles no longer in the group are removed from the machines named for pruning.
 /// </summary>
 public static class MemberRulesSync
 {
     public static async Task<IReadOnlyList<RulesFileResult>> RefreshAsync(string groupId, IReadOnlyList<MemberRulesItem> items, IReadOnlyList<StoreMachine> machines,
-        IEnumerable<string> prune, CancellationToken ct)
+        IEnumerable<string> prune, CancellationToken ct, IReadOnlyList<MemberRulesItem>? keepItems = null)
     {
+        keepItems ??= items;
         var results = new List<RulesFileResult>();
         foreach (var item in items)
         {
@@ -94,7 +94,7 @@ public static class MemberRulesSync
         foreach (var machineId in prune.Distinct())
         {
             if (machines.FirstOrDefault(x => x.Id == machineId) is not { Online: true } m) continue;
-            var keep = items.Where(i => i.MachineId == machineId).Select(i => i.Profile).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var keep = keepItems.Where(i => i.MachineId == machineId).Select(i => i.Profile).ToHashSet(StringComparer.OrdinalIgnoreCase);
             try
             {
                 var home = await m.Files.HomeAsync(ct).ConfigureAwait(false);

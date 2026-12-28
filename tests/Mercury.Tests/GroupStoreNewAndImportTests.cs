@@ -129,7 +129,7 @@ public class GroupStoreNewAndImportTests
         var store = await w.SeededAsync();
         var text = store.Groups.Single().Text;
         var group = GroupFileParser.Parse(text, "g.md").Group!;
-        var more = GroupFileParser.Parse(text.Replace("  - name: Cy\n    profile: cy\n    machine: lin\n", "", StringComparison.Ordinal), "g.md").Group!;
+        var more = GroupFileParser.Parse(text.Replace("  - profile: cy\n    machine: lin\n", "", StringComparison.Ordinal), "g.md").Group!;
 
         // When / Then
         Assert.False(added ? more.SameContent(group) : group.SameContent(more));

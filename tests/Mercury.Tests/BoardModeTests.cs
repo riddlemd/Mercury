@@ -16,9 +16,9 @@ public class BoardModeTests
     private static string FileModeGroup()
     {
         var text = GroupTemplates.NewFile("Crew", "Ship it", "acme/crew", GroupTemplates.DefaultRules, new GroupOptions(null, true, null, []));
-        text = GroupFileEditor.AddMember(text, new GroupMember("Ada", "ada", "studio", ["macos"], "ada@studio"));
-        text = GroupFileEditor.AddMember(text, new GroupMember("Bo", "bo", "tower", ["linux"], "bo@tower"));
-        return text.Replace("### Ada\n", "### Ada\n- Now: porting the parser\n", StringComparison.Ordinal)
+        text = GroupFileEditor.AddMember(text, new GroupMember("ada", "studio", ["macos"], "studio/ada"));
+        text = GroupFileEditor.AddMember(text, new GroupMember("bo", "tower", ["linux"], "tower/bo"));
+        return text.Replace("### studio/ada\n", "### studio/ada\n- Now: porting the parser\n", StringComparison.Ordinal)
             .Replace("<!-- Newest first. One line each: date, from → to, what, status. -->", "<!-- Newest first. One line each: date, from → to, what, status. -->\n2026-12-01, Ada → Bo, run the suite, done", StringComparison.Ordinal);
     }
 
@@ -64,6 +64,7 @@ public class BoardModeTests
         Assert.StartsWith("Work is tracked on the group's task board, not in the group file.", text, StringComparison.Ordinal);
         Assert.Contains("Pick up only the cards assigned to you from the to-do column; leave unassigned cards for the user to assign.", text, StringComparison.Ordinal);
         Assert.Contains("in-progress column", text, StringComparison.Ordinal);
+        Assert.Contains("Before starting a card, check you aren't already working on it in another chat.", text, StringComparison.Ordinal);
         Assert.Contains("goes back to the to-do column with a comment saying what it waits on", text, StringComparison.Ordinal);
         Assert.Contains("waiting on the user, another member or an outside event", text, StringComparison.Ordinal);
         Assert.Contains("If the board has a Backlog column, never pull from it", text, StringComparison.Ordinal);
@@ -155,9 +156,9 @@ public class BoardModeTests
     {
         var text = GroupTemplates.NewFile("Crew", null, null, GroupTemplates.DefaultRules, new GroupOptions(null, false, null, []), Board);
 
-        var added = GroupFileEditor.AddMember(text, new GroupMember("Ada", "ada", "studio", [], "ada@studio"));
+        var added = GroupFileEditor.AddMember(text, new GroupMember("ada", "studio", [], "studio/ada"));
 
-        Assert.DoesNotContain("### Ada", added, StringComparison.Ordinal);
+        Assert.DoesNotContain("### studio/ada", added, StringComparison.Ordinal);
         Assert.Single(Parse(added).Members);
     }
 
@@ -226,10 +227,10 @@ public class BoardModeTests
         Assert.DoesNotContain(BoardModeText.FileTrackRule, result, StringComparison.Ordinal);
         Assert.Equal(BoardModeText.BoardBody(taskBoard: true, oldNotes: true), BoardBodyOf(result));
         Assert.Single(result.Split('\n'), l => l == BoardModeText.OldNotesHeading);
-        Assert.Contains(BoardModeText.OldNotesHeading + "\n\n### Ada\n- Now: porting the parser\n", result, StringComparison.Ordinal);
+        Assert.Contains(BoardModeText.OldNotesHeading + "\n\n### studio/ada\n- Now: porting the parser\n", result, StringComparison.Ordinal);
         Assert.Contains("### Hand-offs\n<!-- Newest first.", result, StringComparison.Ordinal);
         Assert.Contains("2026-12-01, Ada → Bo, run the suite, done", result, StringComparison.Ordinal);
-        Assert.DoesNotContain("### Bo", result, StringComparison.Ordinal);
+        Assert.DoesNotContain("### tower/bo", result, StringComparison.Ordinal);
         Assert.DoesNotContain("\n## Hand-offs", result, StringComparison.Ordinal);
         var group = Parse(result);
         Assert.True(group.Board.Same(Board));
@@ -242,7 +243,7 @@ public class BoardModeTests
     {
         var text = FileModeGroup().Replace("- Now: porting the parser\n", "", StringComparison.Ordinal)
             .Replace("\n2026-12-01, Ada → Bo, run the suite, done", "", StringComparison.Ordinal)
-            .Replace("### Bo\n", "### Bo\n<!-- nothing yet\nsecond comment line -->\n\n", StringComparison.Ordinal);
+            .Replace("### tower/bo\n", "### tower/bo\n<!-- nothing yet\nsecond comment line -->\n\n", StringComparison.Ordinal);
 
         var result = GroupFileEditor.SetBoardMode(text, Board);
 
@@ -260,7 +261,7 @@ public class BoardModeTests
 
         var result = GroupFileEditor.SetBoardMode(text, Board);
 
-        Assert.Contains("### Ada\n- Now: porting the parser", result, StringComparison.Ordinal);
+        Assert.Contains("### studio/ada\n- Now: porting the parser", result, StringComparison.Ordinal);
         Assert.DoesNotContain("Hand-offs", result, StringComparison.Ordinal);
     }
 
@@ -280,10 +281,10 @@ public class BoardModeTests
         var lines = back.Split('\n');
         var board = Array.IndexOf(lines, "## Board");
         var old = Array.IndexOf(lines, BoardModeText.OldNotesHeading);
-        Assert.Equal(["### Ada", "### Bo"], lines.Where((l, i) => i > board && i < old && l.StartsWith("### ", StringComparison.Ordinal)).ToArray());
+        Assert.Equal(["### studio/ada", "### tower/bo"], lines.Where((l, i) => i > board && i < old && l.StartsWith("### ", StringComparison.Ordinal)).ToArray());
         Assert.Equal(1, lines.Count(l => l == "## Hand-offs"));
         Assert.True(Array.IndexOf(lines, "## Hand-offs") > old);
-        Assert.Contains("### Ada\n- Now: porting the parser", back, StringComparison.Ordinal);
+        Assert.Contains("### studio/ada\n- Now: porting the parser", back, StringComparison.Ordinal);
         Assert.False(Parse(back).Board.IsSet);
     }
 
@@ -291,13 +292,13 @@ public class BoardModeTests
     public void Given_notes_moved_once_When_the_group_goes_to_a_board_again_Then_there_is_still_one_old_notes_heading_holding_both()
     {
         var back = GroupFileEditor.SetBoardMode(GroupFileEditor.SetBoardMode(FileModeGroup(), Board), BoardConfig.None)
-            .Replace("### Bo\n", "### Bo\n- Now: second round\n", StringComparison.Ordinal);
+            .Replace("### tower/bo\n", "### tower/bo\n- Now: second round\n", StringComparison.Ordinal);
 
         var again = GroupFileEditor.SetBoardMode(back, Board);
 
         Assert.Single(again.Split('\n'), l => l == BoardModeText.OldNotesHeading);
         Assert.Contains("- Now: porting the parser", again, StringComparison.Ordinal);
-        Assert.Contains("### Bo\n- Now: second round", again, StringComparison.Ordinal);
+        Assert.Contains("### tower/bo\n- Now: second round", again, StringComparison.Ordinal);
         Assert.DoesNotContain("\n## Hand-offs", again, StringComparison.Ordinal);
     }
 
@@ -322,7 +323,7 @@ public class BoardModeTests
 
         var back = GroupFileEditor.SetBoardMode(onBoard, BoardConfig.None);
 
-        Assert.Contains("## Board\n" + BoardModeText.FileBoardBody + "\n\n### Ada\n\n### Bo\n\n" + BoardModeText.OldNotesHeading, back, StringComparison.Ordinal);
+        Assert.Contains("## Board\n" + BoardModeText.FileBoardBody + "\n\n### studio/ada\n\n### tower/bo\n\n" + BoardModeText.OldNotesHeading, back, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -355,7 +356,7 @@ public class BoardModeTests
     [Fact]
     public void Given_a_file_without_a_board_section_When_a_board_is_set_Then_only_the_bullet_changes_and_no_section_is_added()
     {
-        var text = "---\ngroup: Crew\nmembers:\n  - name: Ada\n    profile: ada\n    machine: studio\n    tags: []\n    reach: ada@studio\n---\n\n# Rules\n\n" + BoardModeText.FileTrackRule + "\n";
+        var text = "---\ngroup: Crew\nmembers:\n  - profile: ada\n    machine: studio\n    tags: []\n    reach: studio/ada\n---\n\n# Rules\n\n" + BoardModeText.FileTrackRule + "\n";
 
         var result = GroupFileEditor.SetBoardMode(text, Board);
 
@@ -449,47 +450,6 @@ public class BoardModeTests
     }
 
     [Fact]
-    public void Given_a_task_board_group_left_with_file_mode_parts_When_its_board_is_saved_again_Then_the_confirm_lists_the_cleanup()
-    {
-        // Given: already on a board, but with a hand-reworded bullet, its own Board text and the empty sections and log of the file mode
-        var leftover = SetBoardOnly(FileModeGroup().Replace("- Now: porting the parser\n", "", StringComparison.Ordinal)
-            .Replace("\n2026-12-01, Ada → Bo, run the suite, done", "", StringComparison.Ordinal)
-            .Replace(BoardModeText.FileTrackRule, "- Track your work on the task board (see Board below): move your cards.", StringComparison.Ordinal));
-
-        // When
-        var changes = GroupFileEditor.BoardModeChanges(leftover, Board with { EveryMinutes = 5 });
-
-        // Then
-        Assert.Equal(new[]
-        {
-            "Rules: track-your-work line → task board",
-            "Board section text → column workflow",
-            "Empty member sections and Hand-offs log → removed",
-        }, changes);
-    }
-
-    [Fact]
-    public void Given_a_task_board_group_left_with_file_mode_parts_When_its_board_is_saved_again_Then_the_file_is_cleaned_up()
-    {
-        // Given
-        var leftover = SetBoardOnly(FileModeGroup().Replace("- Now: porting the parser\n", "", StringComparison.Ordinal)
-            .Replace("\n2026-12-01, Ada → Bo, run the suite, done", "", StringComparison.Ordinal));
-
-        // When
-        var result = GroupFileEditor.SetBoardMode(leftover, Board with { EveryMinutes = 5 });
-
-        // Then
-        Assert.DoesNotContain("###", result, StringComparison.Ordinal);
-        Assert.DoesNotContain("Hand-offs", result, StringComparison.Ordinal);
-        Assert.Contains(BoardModeText.TaskTrackRule, result, StringComparison.Ordinal);
-        Assert.Equal(BoardModeText.TaskBoardBody, BoardBodyOf(result));
-        Assert.Equal(5, Parse(result).Board.EveryMinutes);
-    }
-
-    // A file put on a board by the old Mercury: the board block set, nothing else rewritten.
-    private static string SetBoardOnly(string text) => GroupFileEditor.SetBoard(text, Board);
-
-    [Fact]
     public void Given_a_board_group_with_its_own_board_text_When_rules_are_pushed_Then_that_text_travels_instead_of_the_shipped_workflow()
     {
         // Given
@@ -518,7 +478,7 @@ public class BoardModeTests
     public void Given_a_group_body_When_its_board_text_is_read_Then_it_is_the_board_section_up_to_the_next_heading()
     {
         // Given
-        var body = "Rules here.\n\n## Board\n\nColumns: A, B.\n\n```\n## not a heading\n```\n\n### Ada\nnotes\n";
+        var body = "Rules here.\n\n## Board\n\nColumns: A, B.\n\n```\n## not a heading\n```\n\n### studio/ada\nnotes\n";
 
         // When
         var text = GroupFileEditor.BoardText(body);
@@ -532,27 +492,13 @@ public class BoardModeTests
     public void Given_a_board_section_with_the_old_notes_pointer_When_its_board_text_is_read_Then_the_pointer_is_left_out()
     {
         // Given
-        var body = "## Board\n" + BoardModeText.TaskBoardBody + "\n\n" + BoardModeText.OldNotesNote + "\n\n" + BoardModeText.OldNotesHeading + "\n### Ada\nx\n";
+        var body = "## Board\n" + BoardModeText.TaskBoardBody + "\n\n" + BoardModeText.OldNotesNote + "\n\n" + BoardModeText.OldNotesHeading + "\n### studio/ada\nx\n";
 
         // When
         var text = GroupFileEditor.BoardText(body);
 
         // Then
         Assert.Equal(BoardModeText.TaskBoardBody.Replace("\r\n", "\n").Trim(), text);
-    }
-
-    [Fact]
-    public void Given_a_board_group_with_only_leftover_member_sections_When_its_board_is_saved_again_Then_they_are_removed()
-    {
-        // Given
-        var leftover = SetBoardOnly(FileModeGroup().Replace("- Now: porting the parser\n", "", StringComparison.Ordinal))
-            .Replace("## Hand-offs", "## Later", StringComparison.Ordinal);
-
-        // When
-        var result = GroupFileEditor.SetBoardMode(leftover, Board);
-
-        // Then
-        Assert.DoesNotContain("### Ada", result, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -578,23 +524,8 @@ public class BoardModeTests
         var changes = GroupFileEditor.BoardModeChanges(converted, Board with { EveryMinutes = 5 });
 
         // Then
-        Assert.Contains("### Ada", converted, StringComparison.Ordinal);
+        Assert.Contains("### studio/ada", converted, StringComparison.Ordinal);
         Assert.Empty(changes);
-    }
-
-    [Fact]
-    public void Given_a_board_group_with_only_a_leftover_hand_offs_log_When_its_board_is_saved_again_Then_the_log_is_cleaned_up()
-    {
-        // Given
-        var leftover = SetBoardOnly(FileModeGroup().Replace("- Now: porting the parser\n", "", StringComparison.Ordinal)
-            .Replace("\n2026-12-01, Ada → Bo, run the suite, done", "", StringComparison.Ordinal)
-            .Replace("### Ada\n", "", StringComparison.Ordinal).Replace("### Bo\n", "", StringComparison.Ordinal));
-
-        // When
-        var result = GroupFileEditor.SetBoardMode(leftover, Board);
-
-        // Then
-        Assert.DoesNotContain("Hand-offs", result, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -618,7 +549,7 @@ public class BoardModeTests
 
     // ---- edges of the rewrite ----
 
-    private const string NoSection = "---\ngroup: Crew\nmembers:\n  - name: Ada\n    profile: ada\n    machine: studio\n    tags: []\n    reach: ada@studio\n---\n\n";
+    private const string NoSection = "---\ngroup: Crew\nmembers:\n  - profile: ada\n    machine: studio\n    tags: []\n    reach: studio/ada\n---\n\n";
 
     [Fact]
     public void Given_the_old_notes_note_When_the_task_board_text_is_made_Then_a_blank_line_separates_it_from_the_workflow()
@@ -633,7 +564,7 @@ public class BoardModeTests
 
         var result = GroupFileEditor.SetBoardMode(text, Board);
 
-        Assert.Contains("### Ada\n- Keep your Board section short.\n  - Track your work on the task board indented", result, StringComparison.Ordinal);
+        Assert.Contains("### studio/ada\n- Keep your Board section short.\n  - Track your work on the task board indented", result, StringComparison.Ordinal);
         Assert.Single(result.Split('\n'), l => l == BoardModeText.TaskTrackRule);
     }
 
@@ -671,8 +602,8 @@ public class BoardModeTests
     }
 
     [Theory]
-    [InlineData("### Ada\nnote\n", true)]
-    [InlineData("### Ada\n\n", false)]
+    [InlineData("### studio/ada\nnote\n", true)]
+    [InlineData("### studio/ada\n\n", false)]
     [InlineData("## Hand-offs\nsome log line\n", true)]
     [InlineData("## Hand-offs\n<!-- empty -->\n", false)]
     [InlineData("", false)]
@@ -735,7 +666,7 @@ public class BoardModeTests
         var recorded = new Dictionary<string, string> { ["ada@studio"] = "old-hash" };
 
         // When
-        var result = BoardMerge.Merge(home, [new("ada@studio", "Ada", mirror)], recorded);
+        var result = BoardMerge.Merge(home, [new("ada@studio", "studio/ada", mirror)], recorded);
 
         // Then
         Assert.Equal(home, result.Text);
@@ -747,7 +678,7 @@ public class BoardModeTests
     {
         var mirror = FileModeGroup().Replace("- Now: porting the parser", "- Now: something new", StringComparison.Ordinal);
 
-        var result = BoardMerge.Merge(FileModeGroup(), [new("ada@studio", "Ada", mirror)], new Dictionary<string, string> { ["ada@studio"] = "old-hash" });
+        var result = BoardMerge.Merge(FileModeGroup(), [new("ada@studio", "studio/ada", mirror)], new Dictionary<string, string> { ["ada@studio"] = "old-hash" });
 
         Assert.True(result.Changed);
         Assert.Contains("- Now: something new", result.Text, StringComparison.Ordinal);
@@ -756,13 +687,13 @@ public class BoardModeTests
     [Fact]
     public void Given_the_log_lies_above_the_old_notes_When_more_notes_move_Then_they_join_the_old_notes_and_the_log_is_handled()
     {
-        var text = NoSection + "## Board\nOld text.\n\n### Ada\nnew note\n\n## Hand-offs\nlog line\n\n" + BoardModeText.OldNotesHeading + "\n\n### Zed\nolder note\n\n# Appendix\nz\n";
+        var text = NoSection + "## Board\nOld text.\n\n### studio/ada\nnew note\n\n## Hand-offs\nlog line\n\n" + BoardModeText.OldNotesHeading + "\n\n### Zed\nolder note\n\n# Appendix\nz\n";
 
         var result = GroupFileEditor.SetBoardMode(text, Board);
 
         Assert.Single(result.Split('\n'), l => l == BoardModeText.OldNotesHeading);
         Assert.DoesNotContain("\n## Hand-offs", result, StringComparison.Ordinal);
-        Assert.EndsWith(BoardModeText.OldNotesHeading + "\n\n### Zed\nolder note\n\n### Ada\nnew note\n\n### Hand-offs\nlog line\n\n# Appendix\nz\n", result, StringComparison.Ordinal);
+        Assert.EndsWith(BoardModeText.OldNotesHeading + "\n\n### Zed\nolder note\n\n### studio/ada\nnew note\n\n### Hand-offs\nlog line\n\n# Appendix\nz\n", result, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -775,7 +706,7 @@ public class BoardModeTests
         var result = GroupFileEditor.SetBoardMode(text, Board);
 
         Assert.DoesNotContain("not a heading", result, StringComparison.Ordinal);
-        Assert.Contains("### Ada\n- Now: porting the parser", result, StringComparison.Ordinal);
+        Assert.Contains("### studio/ada\n- Now: porting the parser", result, StringComparison.Ordinal);
     }
 
     // ---- one part of the rewrite alone ----
@@ -785,29 +716,29 @@ public class BoardModeTests
     [Fact]
     public void Given_only_an_empty_member_section_to_remove_When_a_board_is_set_Then_it_is_removed()
     {
-        var text = NoSection + "## Board\n" + BoardModeText.TaskBoardBody + "\n\n### Ada\n\n";
+        var text = NoSection + "## Board\n" + BoardModeText.TaskBoardBody + "\n\n### studio/ada\n\n";
 
         var result = GroupFileEditor.SetBoardMode(text, Board);
 
-        Assert.DoesNotContain("### Ada", result, StringComparison.Ordinal);
+        Assert.DoesNotContain("### studio/ada", result, StringComparison.Ordinal);
         Assert.Equal(["Empty member sections and Hand-offs log → removed"], GroupFileEditor.BoardModeChanges(text, Board));
     }
 
     [Fact]
     public void Given_only_a_note_to_move_When_a_board_is_set_Then_it_is_moved_under_old_notes()
     {
-        var text = NoSection + "## Board\n" + BoardModeText.BoardBody(true, true) + "\n\n### Ada\nnote\n";
+        var text = NoSection + "## Board\n" + BoardModeText.BoardBody(true, true) + "\n\n### studio/ada\nnote\n";
 
         var result = GroupFileEditor.SetBoardMode(text, Board);
 
-        Assert.Contains(BoardModeText.OldNotesHeading + "\n\n### Ada\nnote\n", result, StringComparison.Ordinal);
+        Assert.Contains(BoardModeText.OldNotesHeading + "\n\n### studio/ada\nnote\n", result, StringComparison.Ordinal);
         Assert.Equal(["Notes in member sections and Hand-offs → moved under “Old notes” (read-only)"], GroupFileEditor.BoardModeChanges(text, Board));
     }
 
     [Fact]
     public void Given_old_notes_already_in_the_file_and_nothing_to_move_When_a_board_is_set_Then_the_board_text_still_points_at_them()
     {
-        var text = NoSection + "## Board\nOld text.\n\n### Ada\n\n" + BoardModeText.OldNotesHeading + "\n\n### Zed\nolder\n";
+        var text = NoSection + "## Board\nOld text.\n\n### studio/ada\n\n" + BoardModeText.OldNotesHeading + "\n\n### Zed\nolder\n";
 
         var result = GroupFileEditor.SetBoardMode(text, Board);
 
@@ -832,7 +763,7 @@ public class BoardModeTests
 
         var result = GroupFileEditor.SetBoardMode(text, BoardConfig.None);
 
-        Assert.Contains(BoardModeText.FileBoardBody + "\n\n### Ada\n\n## Hand-offs", result, StringComparison.Ordinal);
+        Assert.Contains(BoardModeText.FileBoardBody + "\n\n### studio/ada\n\n## Hand-offs", result, StringComparison.Ordinal);
         Assert.Equal(["Member sections and Hand-offs log → recreated (empty)"], GroupFileEditor.BoardModeChanges(text, BoardConfig.None));
     }
 
@@ -843,7 +774,7 @@ public class BoardModeTests
 
         var result = GroupFileEditor.SetBoardMode(text, BoardConfig.None);
 
-        Assert.Contains(BoardModeText.FileBoardBody + "\n\n### Ada\n\n## Hand-offs\n", result, StringComparison.Ordinal);
+        Assert.Contains(BoardModeText.FileBoardBody + "\n\n### studio/ada\n\n## Hand-offs\n", result, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -853,7 +784,7 @@ public class BoardModeTests
 
         var result = GroupFileEditor.SetBoardMode(text, BoardConfig.None);
 
-        Assert.Contains("\n## Board\n" + BoardModeText.FileBoardBody + "\n\n### Ada\n", result, StringComparison.Ordinal);
+        Assert.Contains("\n## Board\n" + BoardModeText.FileBoardBody + "\n\n### studio/ada\n", result, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -874,7 +805,6 @@ public class BoardModeTests
 
         var result = GroupFileEditor.SetBoardMode(text, BoardConfig.None);
 
-        Assert.Contains(BoardModeText.FileBoardBody + "\n\n### Ada\n\n## Hand-offs\n", result, StringComparison.Ordinal);
+        Assert.Contains(BoardModeText.FileBoardBody + "\n\n### studio/ada\n\n## Hand-offs\n", result, StringComparison.Ordinal);
     }
 }
-

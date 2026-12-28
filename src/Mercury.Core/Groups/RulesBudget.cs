@@ -17,7 +17,7 @@ public static class RulesBudget
     public const int MemberLimit = 3800;
 
     /// <summary>The plugin's budget for both sections together (rules.py <c>TOTAL_CHARS</c>).</summary>
-    public const int TotalChars = 7700;
+    public const int TotalChars = 6000;
 
     /// <summary>The line each section starts with (rules.py <c>LEAD</c>).</summary>
     public const string Lead = "Rules of the collaboration groups you belong to (kept by Mercury). Each applies to your work in that group.";

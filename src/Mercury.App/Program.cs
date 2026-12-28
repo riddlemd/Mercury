@@ -58,10 +58,14 @@ services.AddSingleton(sp => new ChatsService(sp.GetRequiredService<GatewayServic
 services.AddSingleton(sp => new ChatHub(sp.GetRequiredService<GatewayService>(), tabs, hiddenSessions: options.SelfCheck));
 // The remotes Hermes desktop's Settings → Gateways registered; a self-check or capture run stays on this device.
 services.AddSingleton(sp => new GatewayPool(sp.GetRequiredService<GatewayService>(), sp.GetRequiredService<ChatsService>(),
-    sp.GetRequiredService<ChatHub>(), tabs, options.Ephemeral && !options.Remotes ? [] : HermesConnections.Load(HermesConnections.DefaultPath)));
+    sp.GetRequiredService<ChatHub>(), tabs, options.Ephemeral && !options.Remotes ? [] : HermesConnections.Load(HermesConnections.DefaultPath))
+{
+    LocalMachineName = GroupsService.LocalNames.Count > 0 ? Mercury.Core.Groups.GroupMembership.ShortHost(GroupsService.LocalNames[0]) : null,
+});
 // Plan limits (the footer's Anthropic meters) per machine, read from that machine's model catalog.
 services.AddSingleton(sp => new UsageMonitor(gw => sp.GetRequiredService<ChatHub>() is var h && h.IsConnected(gw) ? h.GatewayFor(gw)?.Channel : null));
 services.AddSingleton(new Mercury.Core.Agents.AgentsPageState());
+services.AddSingleton(sp => new LibraryService(sp.GetRequiredService<GatewayPool>()));
 services.AddSingleton(new Mercury.Core.Settings.SettingsPageState());
 // The command palette (⌘K): full-text search over every machine's chats, and the window actions it can run.
 services.AddSingleton(sp => new Mercury.Core.CommandCenter.ContentSearch(
@@ -75,18 +79,41 @@ services.AddSingleton(sp => new Mercury.Core.CommandCenter.CommandPaletteState(
 services.AddSingleton(sp => new ChatWindows(sp, tabs, sp.GetRequiredService<ChatHub>(), options.Headless));
 // Collaboration groups (docs/collab-groups.md): kept in the group store on the Hermes machines (no folder setting).
 services.AddSingleton(sp => new GroupsService(sp.GetRequiredService<GatewayPool>(), layout, tabs, sp.GetRequiredService<ChatHub>(), sp.GetRequiredService<ChatWindows>()));
+// The person's own board tokens (this computer only, never in the synced group) and the Board tab built on them.
+services.AddSingleton(new Mercury.Core.Groups.Board.BoardTokenStore(options.Ephemeral && options.DataDir is null ? null : Mercury.Core.Groups.Board.BoardTokenStore.FileIn(Path.GetDirectoryName(layoutPath)!)));
+// What agents ask Mercury for through the plugin's collab_groups tool (docs/mercury-plugin.md): shown as a confirm card. A self-check or
+// headless run reads no real machine's requests.
+if (options.Ephemeral) CollabRequestService.Off = true;
+services.AddSingleton(sp => new CollabRequestService(sp.GetRequiredService<GroupsService>(), sp.GetRequiredService<GatewayPool>(), sp.GetRequiredService<MercuryPluginService>()));
+services.AddSingleton(sp => new BoardTabService(sp.GetRequiredService<GroupsService>(), sp.GetRequiredService<Mercury.Core.Groups.Board.BoardTokenStore>()));
 // A self-check's group store sees no real machine (it never reads, let alone writes, a real store); its steps use in-memory machines.
 if (options.SelfCheck) GroupStoreService.CheckMachines = () => [];
 // Nor does a self-check's board watch (docs/board-watch-protocol.md): no real machine is read or written; its steps use memory machines.
 if (options.SelfCheck) GroupsService.CheckBoardClients = _ => null;
+if (options.SelfCheck) GroupsService.AutoUpgradeBoards = false;
 // Nor does it ask a real gateway for agents' instructions or keep rules files on any machine (docs/mercury-plugin.md); its steps use fakes.
 if (options.SelfCheck) GroupsService.RulesFilesOff = true;
+// Nor does a self-check write a real agent's appearance (colour, letter): those writes stay in memory (SelfCheckAppearance).
+if (options.SelfCheck) Mercury.Core.Sessions.ChatsService.CheckRoster = SelfCheckAppearance.Wrap;
 // Peer links between a group's machines (docs/peer-links-protocol.md): read when a group's Connections section shows.
-services.AddSingleton(sp => new GroupConnectionsService(sp.GetRequiredService<GatewayPool>(), layout));
+services.AddSingleton(sp => new GroupConnectionsService(sp.GetRequiredService<GatewayPool>(), layout, sp.GetRequiredService<GatewayHealthService>()));
 // The Mercury Hermes plugin, required on each machine (docs/mercury-plugin.md). A self-check reads no real machine's plugin: every machine
 // is a plugin-ready fake, so its other steps run as before; its plugin step swaps in a fake that lacks it.
 if (options.SelfCheck) MercuryPluginService.CheckMachine = host => new SelfCheckPlugin.ReadyMachine(host);
-services.AddSingleton(sp => new MercuryPluginService(sp.GetRequiredService<GatewayPool>()));
+services.AddSingleton(sp => new MercuryPluginService(sp.GetRequiredService<GatewayPool>(),
+    new Mercury.Core.Plugin.PluginReadyMemory(options.Ephemeral && options.DataDir is null ? null : Mercury.Core.Plugin.PluginReadyMemory.FileIn(Path.GetDirectoryName(layoutPath)!))));
+// Every agent gets a Bot Chat when its machine connects (docs/bot-chat-protocol.md). A self-check or headless run reaches the user's
+// real machines, so it creates none.
+if (options.Ephemeral) BotChatDefaultsService.Off = true;
+services.AddSingleton(sp => new BotChatDefaultsService(sp.GetRequiredService<GatewayPool>(), sp.GetRequiredService<MercuryPluginService>()));
+// What is wrong with each agent (a delivered message that failed to run, a provider with no sign-in), read-only. A self-check's
+// steps measure the cards as they are, so it reads none.
+if (options.SelfCheck) AgentProblemsService.Off = true;
+services.AddSingleton(sp => new AgentProblemsService(sp.GetRequiredService<GatewayPool>(), layout));
+// What is wrong with each machine's gateway (a stand-in, a failed platform, no service, a stopped scheduler), for the mark on its header;
+// GETs only. A self-check reads none.
+if (options.SelfCheck) GatewayHealthService.Off = true;
+services.AddSingleton(sp => new GatewayHealthService(sp.GetRequiredService<GatewayPool>(), layout, sp.GetRequiredService<MercuryPluginService>()));
 var provider = services.BuildServiceProvider();
 var gateway = provider.GetRequiredService<GatewayService>();
 var chats = provider.GetRequiredService<ChatsService>();
@@ -97,6 +124,10 @@ var plugins = provider.GetRequiredService<MercuryPluginService>();
 hub.Blocked = plugins.Blocks;
 plugins.GateOpened += hub.Reopen;
 provider.GetRequiredService<GroupsService>().WatchGate(plugins);
+provider.GetRequiredService<CollabRequestService>();
+provider.GetRequiredService<BotChatDefaultsService>();
+provider.GetRequiredService<AgentProblemsService>();
+provider.GetRequiredService<GatewayHealthService>().MemberMachines = provider.GetRequiredService<GroupsService>().MemberMachinesOn;
 
 app.Ready += (_, _) =>
 {
@@ -112,8 +143,20 @@ app.Ready += (_, _) =>
         window.WebContents.ConsoleMessage += (_, e) => { if (e.Level >= ConsoleMessageLevel.Warning) Console.WriteLine($"console {e.Level}: {e.Message} ({e.SourceId}:{e.LineNumber})"); };
         _ = Task.Run(async () =>
         {
-            Environment.ExitCode = await Capture.RunAsync(window, capturePath, options.CaptureScript, provider).ConfigureAwait(false);
-            app.Quit();
+            // The app quits however the capture ends; a throw otherwise leaves the headless window running forever.
+            try
+            {
+                Environment.ExitCode = await Capture.RunAsync(window, capturePath, options.CaptureScript, provider).ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine($"capture failed: {e}");
+                Environment.ExitCode = 1;
+            }
+            finally
+            {
+                app.Quit();
+            }
         });
         return;
     }
@@ -124,7 +167,7 @@ app.Ready += (_, _) =>
     {
         try
         {
-            Environment.ExitCode = await SelfCheck.RunAsync(window, gateway, tabs, layout, hub, options.ExpectGateway, options.LiveTurn, options.LiveApproval, provider.GetRequiredService<ChatWindows>(), pool, previewPane, provider.GetRequiredService<GroupsService>(), provider.GetRequiredService<MercuryPluginService>()).ConfigureAwait(false);
+            Environment.ExitCode = await SelfCheck.RunAsync(window, gateway, tabs, layout, hub, options.ExpectGateway, options.LiveTurn, options.LiveApproval, provider.GetRequiredService<ChatWindows>(), pool, previewPane, provider.GetRequiredService<GroupsService>(), provider.GetRequiredService<MercuryPluginService>(), provider.GetRequiredService<BoardTabService>(), provider.GetRequiredService<CollabRequestService>(), provider.GetRequiredService<GatewayHealthService>()).ConfigureAwait(false);
         }
         finally
         {

@@ -9,7 +9,7 @@ namespace Mercury.Core.Sessions;
 /// The catalog's data from the local gateway owner: the roster over the socket (<c>profiles.list</c>), each
 /// profile's recents from the REST sidebar route (as the reference client), live status from <c>session.active_list</c>.
 /// </summary>
-public sealed class GatewaySessionSource(GatewayChannel channel, IRestClient http, string gateway = GatewayRegistry.LocalId) : ISessionSource
+public sealed class GatewaySessionSource(IGatewayRpc channel, IRestClient http, string gateway = GatewayPool.LocalId) : ISessionSource
 {
     /// <summary>The batched sidebar read the reference client makes: recents without cron and messaging (they arrive in
     /// their own slices), the cron slice and the messaging slice. acp, kanban, oneshot, subagent and tool rows are in none.</summary>
@@ -51,6 +51,7 @@ public sealed class GatewaySessionSource(GatewayChannel channel, IRestClient htt
             var color = First(Str(bot, "color")) ?? ProfileInfo.FallbackColor(name);
             list.Add(new ProfileInfo(name, home, label, color, isDefault, p["has_avatar"]?.GetValueKind() == JsonValueKind.True)
             {
+                Glyph = Mercury.Core.Agents.AgentAppearance.Read(bot),
                 IsBot = true, // Hermes desktop draws no line: every listed agent (default included) opens its Bot Chat.
                 BotChat = BotChatInfo.Parse(p["canonical_session"]),
             });
@@ -59,7 +60,7 @@ public sealed class GatewaySessionSource(GatewayChannel channel, IRestClient htt
         return [.. list.OrderByDescending(p => p.IsDefault).ThenBy(p => p.Label, StringComparer.CurrentCultureIgnoreCase)];
     }
 
-    internal static SidebarPage ParseSidebar(JsonNode? body, string profile, string gateway = GatewayRegistry.LocalId)
+    internal static SidebarPage ParseSidebar(JsonNode? body, string profile, string gateway = GatewayPool.LocalId)
     {
         var recents = body?["recents"];
         if (recents?["failed"]?.GetValueKind() == JsonValueKind.True)

@@ -64,7 +64,7 @@ public class GroupStorePiecesTests
     [Fact]
     public void Given_a_group_file_When_store_keys_are_set_Then_id_and_home_are_added_and_nothing_else_moves()
     {
-        var text = "---\r\ngroup: Studio\r\n# kept comment\r\nmembers:\r\n  - name: Ann\r\n    profile: ann\r\n    machine: mac\r\n---\r\n# Rules\r\n";
+        var text = "---\r\ngroup: Studio\r\n# kept comment\r\nmembers:\r\n  - profile: ann\r\n    machine: mac\r\n---\r\n# Rules\r\n";
         var stored = GroupFileEditor.SetStoreKeys(text, "studio-abc123", "mac");
         Assert.Equal(text.Replace("members:\r\n", "id: studio-abc123\r\nhome: mac\r\nmembers:\r\n", StringComparison.Ordinal), stored);
         var moved = GroupFileEditor.SetStoreKeys(stored, "studio-abc123", "win");
@@ -290,5 +290,26 @@ public class GroupStorePiecesTests
         await Assert.ThrowsAsync<MachineFilesException>(() => files.ReadTextAsync(@"C:\h\big"));
         await files.HomeAsync();
         Assert.Single(rest.Calls, c => c.Path == "/api/profiles");
+    }
+
+    [Fact]
+    public async Task Given_a_machine_When_its_agents_are_asked_Then_each_profile_comes_with_its_home_and_every_ask_reads_fresh()
+    {
+        // Given
+        var rest = new ScriptedRest
+        {
+            Answer = (_, path, _) => path == "/api/profiles"
+                ? JsonNode.Parse("""{"profiles":[{"name":"bot","path":"C:\\h\\hermes\\profiles\\bot\\"},{"name":"default","path":"C:\\h\\hermes"}]}""")
+                : JsonNode.Parse("""{"ok":true}"""),
+        };
+        var files = new RestMachineFiles(rest);
+
+        // When
+        var agents = await ((IMachineFiles)files).AgentsAsync();
+        await ((IMachineFiles)files).AgentsAsync();
+
+        // Then
+        Assert.Equal([new MachineAgent("bot", @"C:\h\hermes\profiles\bot"), new MachineAgent("default", @"C:\h\hermes")], agents);
+        Assert.Equal(2, rest.Calls.Count(c => c.Path == "/api/profiles"));
     }
 }

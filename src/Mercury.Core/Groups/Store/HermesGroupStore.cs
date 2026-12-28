@@ -4,6 +4,10 @@ namespace Mercury.Core.Groups.Store;
 /// (<see cref="FileName"/>: a remote's label, this Mac's short host name), whether it answers now, and its files.</summary>
 public sealed record StoreMachine(string Id, string Label, string FileName, bool IsLocal, bool Online, IMachineFiles Files, IReadOnlyList<string>? Names = null)
 {
+    /// <summary>The machine is to hold a read-only copy of every group (it runs the Mercury plugin, whose agents should know the groups exist),
+    /// member or not. Set from the plugin's state; a machine without it holds copies only of the groups it has members in.</summary>
+    public bool WantsCopies { get; init; }
+
     /// <summary>Does a group file's machine name (a member's <c>machine</c>, the <c>home</c>) mean this machine? As the member
     /// resolver matches: the label, the file name or (this Mac) a host name, case-insensitively, domains dropped.</summary>
     public bool Is(string? machine)
@@ -50,10 +54,10 @@ public sealed record StoreGroup(string Id, string Key, string Text, GroupFile? G
     public IReadOnlyList<string> Rivals { get; init; } = [];
 }
 
-/// <summary>A refused write: who changed the home since this Mercury read it, and when.</summary>
 /// <summary>A new group's outcome: its key and home machine, or why it wasn't made.</summary>
 public sealed record NewStoreGroup(string? Key, string? Home, string? Error);
 
+/// <summary>A refused write: who changed the home since this Mercury read it, and when.</summary>
 public sealed record StoreConflict(string By, DateTimeOffset? At, string Message);
 
 /// <summary>A write's outcome: null refusal = written.</summary>
@@ -85,6 +89,7 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
     private readonly Dictionary<string, string> _homes = [];
     private readonly Dictionary<(string Id, string Machine), StoreCopy> _copies = [];
     private readonly Dictionary<string, StoreConflict> _conflicts = [];
+    private readonly Dictionary<string, IReadOnlyList<MemberLink>> _links = [];
     private IReadOnlyList<StoreMachine> _machines = [];
     private IReadOnlyList<StoreGroup> _groups = [];
     private IReadOnlyList<MachineStoreStatus> _statuses = [];
@@ -230,7 +235,7 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
             if (key == id) keys.Add(id);
             var group = GroupFileParser.Parse(source.Text, key + ".md");
             var memberMachines = (group.Group?.Members ?? []).Select(m => Machine(m.Machine)).OfType<StoreMachine>();
-            var stale = memberMachines.Concat(copies.Select(c => Machine(c.MachineId)).OfType<StoreMachine>())
+            var stale = memberMachines.Concat(copies.Select(c => Machine(c.MachineId)).OfType<StoreMachine>()).Concat(_machines.Where(m => m.WantsCopies))
                 .Where(m => m.Id != homeMachine?.Id && m.Online && Answers(m.Id)).DistinctBy(m => m.Id)
                 .Where(m => copies.FirstOrDefault(c => c.MachineId == m.Id) is not { } c || (c.Rev < source.Rev && !rivals.Contains(c)))
                 .Select(m => m.Id).ToList();
@@ -247,7 +252,8 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
         lock (_lock)
             signature = string.Join('\n', _groups.Select(g => $"{g.Id}|{g.Rev}|{g.SourceMachineId}|{g.ReadOnly}|{g.SplitBrain}|{g.StaleMachines.Count}|{g.Text.GetHashCode()}|{g.UpdatedAt}"))
                 + "#" + string.Join('\n', _statuses.Select(s => $"{s.MachineId}|{s.State}|{s.Groups}|{s.Detail}"))
-                + "#" + string.Join('\n', _conflicts.Select(c => $"{c.Key}|{c.Value.Message}"));
+                + "#" + string.Join('\n', _conflicts.Select(c => $"{c.Key}|{c.Value.Message}"))
+                + "#" + string.Join('\n', _links.Select(l => $"{l.Key}|{string.Join(',', l.Value.Where(x => x.Kind == MemberLinkKind.NotFound).Select(x => x.Member.Label))}"));
         if (signature == _signature) return;
         _signature = signature;
         Changed?.Invoke();
@@ -283,7 +289,7 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
         foreach (var member in g.Group?.Members ?? [])
         {
             if (Machine(member.Machine) is not { } m || m.Id == g.HomeMachineId) continue;
-            if (textOn(g.Id, m.Id) is { } text) yield return new MirrorBoard(MemberKey(member), member.Name, text);
+            if (textOn(g.Id, m.Id) is { } text) yield return new MirrorBoard(MemberKey(member), member.Label, text);
         }
     }
 
@@ -295,12 +301,17 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
         var homePath = HomeOf(home.Id)!;
         try
         {
-            if ((await home.Files.StatAsync(StorePaths.GroupFile(homePath, g.Id), ct).ConfigureAwait(false))?.Stamp != Seen(g)?.GroupStamp) return;
-            var meta = GroupMeta.Parse(await home.Files.ReadTextAsync(StorePaths.Meta(homePath, g.Id), ct).ConfigureAwait(false));
-            if (meta is null || meta.Rev != g.Rev) return;
+            // The home is re-checked before every write: a commit that lands meanwhile makes this pass stale, and the next one redoes it.
+            async Task<GroupMeta?> CurrentAsync()
+            {
+                if ((await home.Files.StatAsync(StorePaths.GroupFile(homePath, g.Id), ct).ConfigureAwait(false))?.Stamp != Seen(g)?.GroupStamp) return null;
+                var m = GroupMeta.Parse(await home.Files.ReadTextAsync(StorePaths.Meta(homePath, g.Id), ct).ConfigureAwait(false));
+                return m is null || m.Rev != g.Rev ? null : m;
+            }
+            if (await CurrentAsync().ConfigureAwait(false) is not { } meta) return;
             var targets = g.StaleMachines.Select(Machine).OfType<StoreMachine>().ToList();
-            var (boards, _) = await MirrorAsync(g.Id, targets, g.Text, meta, g.Group, ct).ConfigureAwait(false);
-            if (!boards.OrderBy(p => p.Key).SequenceEqual(meta.Boards.OrderBy(p => p.Key)))
+            var (boards, _) = await MirrorAsync(g.Id, targets, g.Text, meta, g.Group, ct, async () => await CurrentAsync().ConfigureAwait(false) is not null, CachedStamps(g.Id)).ConfigureAwait(false);
+            if (!boards.OrderBy(p => p.Key).SequenceEqual(meta.Boards.OrderBy(p => p.Key)) && await CurrentAsync().ConfigureAwait(false) is not null)
             {
                 var updated = meta with { Boards = boards };
                 await home.Files.WriteTextAsync(StorePaths.Meta(homePath, g.Id), updated.ToText(), ct).ConfigureAwait(false);
@@ -310,10 +321,16 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
         catch (MachineFilesException) { }
     }
 
+    // The group file stamp of each machine's copy as last read.
+    private Dictionary<string, string> CachedStamps(string id)
+    {
+        lock (_lock) return _copies.Where(c => c.Key.Item1 == id).ToDictionary(c => c.Key.Item2, c => c.Value.GroupStamp);
+    }
+
     private StoreCopy? Seen(StoreGroup g) { lock (_lock) return _copies.GetValueOrDefault((g.Id, g.SourceMachineId)); }
 
     // Writes the text and meta to each target machine; returns the boards map with the hashes of what landed, and the failures.
-    private async Task<(Dictionary<string, string> Boards, List<string> Failed)> MirrorAsync(string id, IReadOnlyList<StoreMachine> targets, string text, GroupMeta meta, GroupFile? group, CancellationToken ct)
+    private async Task<(Dictionary<string, string> Boards, List<string> Failed)> MirrorAsync(string id, IReadOnlyList<StoreMachine> targets, string text, GroupMeta meta, GroupFile? group, CancellationToken ct, Func<Task<bool>>? stillCurrent = null, IReadOnlyDictionary<string, string>? readStamps = null)
     {
         var boards = new Dictionary<string, string>(meta.Boards, StringComparer.Ordinal);
         var failed = new List<string>();
@@ -321,15 +338,26 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
         {
             try
             {
+                if (stillCurrent is not null && !await stillCurrent().ConfigureAwait(false)) return (boards, failed);
                 var home = await m.Files.HomeAsync(ct).ConfigureAwait(false);
                 lock (_lock) _homes[m.Id] = home;
                 await m.Files.MkdirAsync(StorePaths.GroupDir(home, id), ct).ConfigureAwait(false);
+                // A machine with no member in the group holds a read-only copy: the meta says so, and an edit made there is never merged
+                // back or waited for, only overwritten.
+                var readOnly = !(group?.Members ?? []).Any(member => Machine(member.Machine)?.Id == m.Id);
+                // A mirror changed since it was read (its bot edited its section): left for the next merge pass, never overwritten.
+                if (!readOnly && readStamps is not null && readStamps.TryGetValue(m.Id, out var readStamp)
+                    && (await m.Files.StatAsync(StorePaths.GroupFile(home, id), ct).ConfigureAwait(false))?.Stamp != readStamp)
+                {
+                    failed.Add($"{m.Label} (edited there meanwhile; merged next pass)");
+                    continue;
+                }
                 await m.Files.WriteTextAsync(StorePaths.GroupFile(home, id), text, ct).ConfigureAwait(false);
-                await m.Files.WriteTextAsync(StorePaths.Meta(home, id), meta.ToText(), ct).ConfigureAwait(false);
+                await m.Files.WriteTextAsync(StorePaths.Meta(home, id), (readOnly ? meta with { ReadOnlyCopy = true } : meta).ToText(), ct).ConfigureAwait(false);
                 // Only what really landed on a machine is recorded: a failed copy keeps the old hash, so the stale text
                 // there is never mistaken for its bot's own edit.
                 foreach (var member in group?.Members ?? [])
-                    if (Machine(member.Machine)?.Id == m.Id) boards[MemberKey(member)] = BoardSections.Hash(BoardSections.Section(text, member.Name));
+                    if (Machine(member.Machine)?.Id == m.Id) boards[MemberKey(member)] = BoardSections.Hash(BoardSections.Section(text, member.Label));
             }
             catch (MachineFilesException e) { failed.Add($"{m.Label} ({e.Message})"); }
         }
@@ -363,34 +391,30 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
         try
         {
             // Compare: the home's copy must be the one this Mercury read (same file stamp, same revision).
-            var stat = await home.Files.StatAsync(StorePaths.GroupFile(homePath, id), ct).ConfigureAwait(false);
-            var meta = GroupMeta.Parse(await home.Files.ReadTextAsync(StorePaths.Meta(homePath, id), ct).ConfigureAwait(false))
-                ?? new GroupMeta(id, 0, "", "", null, null, new Dictionary<string, string>());
-            if (stat?.Stamp != seen.GroupStamp || meta.Rev != seen.Rev)
-            {
-                var byOther = meta.Rev != seen.Rev && meta.InstanceName.Length > 0;
-                var by = byOther ? meta.InstanceName : $"an edit on {home.Label} outside Mercury";
-                DateTimeOffset? at = byOther ? meta.UpdatedAt : stat is { MtimeMs: > 0 } s ? DateTimeOffset.FromUnixTimeMilliseconds((long)s.MtimeMs) : null;
-                var conflict = new StoreConflict(by, at, $"Changed by {by} {StoreText.Ago(at, _now())}: reload, then make your change again.".Replace("  ", " "));
-                lock (_lock) _conflicts[id] = conflict;
-                return new(conflict.Message, conflict);
-            }
+            var (meta, refused) = await CompareHomeAsync(home, homePath, id, seen, ct).ConfigureAwait(false);
+            if (refused is not null) return refused;
 
             string changed;
             try { changed = change(seen.Text); }
             catch (GroupEditException e) { return new(e.Message); }
             // Fold in bots' own board sections from their machines (read now, so a write never covers one).
             var mirrors = new List<MirrorBoard>();
+            var readStamps = CachedStamps(id);
             foreach (var member in g.Group?.Members ?? [])
             {
                 if (Machine(member.Machine) is not { } m || m.Id == home.Id || !m.Online) continue;
                 try
                 {
                     var mHome = await m.Files.HomeAsync(ct).ConfigureAwait(false);
-                    if (await m.Files.ReadTextAsync(StorePaths.GroupFile(mHome, id), ct).ConfigureAwait(false) is { } t) mirrors.Add(new MirrorBoard(MemberKey(member), member.Name, t));
+                    // Stat first: an edit landing after this read moves the stamp, and the copy below then skips this mirror.
+                    if ((await m.Files.StatAsync(StorePaths.GroupFile(mHome, id), ct).ConfigureAwait(false))?.Stamp is { } stamp) readStamps[m.Id] = stamp;
+                    if (await m.Files.ReadTextAsync(StorePaths.GroupFile(mHome, id), ct).ConfigureAwait(false) is { } t) mirrors.Add(new MirrorBoard(MemberKey(member), member.Label, t));
                 }
                 catch (MachineFilesException) { }
             }
+            // The mirror reads above are slow: compare again right before the write so an edit landing meanwhile is a conflict.
+            (meta, refused) = await CompareHomeAsync(home, homePath, id, seen, ct).ConfigureAwait(false);
+            if (refused is not null) return refused;
             var merged = BoardMerge.Merge(changed, mirrors, meta.Boards);
             var text = merged.Text;
             if (text == seen.Text && !force) return StoreWriteResult.Done;
@@ -402,7 +426,7 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
             var newStat = await home.Files.StatAsync(StorePaths.GroupFile(homePath, id), ct).ConfigureAwait(false);
             var next = new GroupMeta(id, meta.Rev + 1, me1.Id, me1.Name, _now(), newStat?.Stamp, meta.Boards, meta.HomeSinceRev, meta.ImportedFrom);
             var targets = MirrorTargets(g, parsed.Group, home.Id);
-            var (boards, failed) = await MirrorAsync(id, targets, text, next, parsed.Group, ct).ConfigureAwait(false);
+            var (boards, failed) = await MirrorAsync(id, targets, text, next, parsed.Group, ct, readStamps: readStamps).ConfigureAwait(false);
             next = next with { Boards = boards };
             await home.Files.WriteTextAsync(StorePaths.Meta(homePath, id), next.ToText(), ct).ConfigureAwait(false);
             lock (_lock) _conflicts.Remove(id);
@@ -420,11 +444,26 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
         }
     }
 
+    private async Task<(GroupMeta Meta, StoreWriteResult? Refused)> CompareHomeAsync(StoreMachine home, string homePath, string id, StoreCopy seen, CancellationToken ct)
+    {
+        var stat = await home.Files.StatAsync(StorePaths.GroupFile(homePath, id), ct).ConfigureAwait(false);
+        var meta = GroupMeta.Parse(await home.Files.ReadTextAsync(StorePaths.Meta(homePath, id), ct).ConfigureAwait(false))
+            ?? new GroupMeta(id, 0, "", "", null, null, new Dictionary<string, string>());
+        if (stat?.Stamp == seen.GroupStamp && meta.Rev == seen.Rev) return (meta, null);
+        var byOther = meta.Rev != seen.Rev && meta.InstanceName.Length > 0;
+        var by = byOther ? meta.InstanceName : $"an edit on {home.Label} outside Mercury";
+        DateTimeOffset? at = byOther ? meta.UpdatedAt : stat is { MtimeMs: > 0 } s ? DateTimeOffset.FromUnixTimeMilliseconds((long)s.MtimeMs) : null;
+        var conflict = new StoreConflict(by, at, $"Changed by {by} {StoreText.Ago(at, _now())}: reload, then make your change again.".Replace("  ", " "));
+        lock (_lock) _conflicts[id] = conflict;
+        return (meta, new(conflict.Message, conflict));
+    }
+
     // Every member machine and every machine that already holds a copy, except the home and split-brain rivals, that answers now.
     private List<StoreMachine> MirrorTargets(StoreGroup g, GroupFile group, string homeId) =>
     [
         .. group.Members.Select(m => Machine(m.Machine)).OfType<StoreMachine>()
             .Concat(g.CopyMachines.Select(Machine).OfType<StoreMachine>())
+            .Concat(_machines.Where(m => m.WantsCopies))
             .Where(m => m.Id != homeId && m.Online && !g.Rivals.Contains(m.Id)).DistinctBy(m => m.Id),
     ];
 
@@ -446,7 +485,7 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
             var boards = new List<MirrorBoard>();
             foreach (var member in g.Group?.Members ?? [])
                 if (Machine(member.Machine) is { } m && m.Id != g.SourceMachineId && copies.FirstOrDefault(c => c.MachineId == m.Id) is { } c)
-                    boards.Add(new MirrorBoard(MemberKey(member), member.Name, c.Text));
+                    boards.Add(new MirrorBoard(MemberKey(member), member.Label, c.Text));
             string text;
             try { text = GroupFileEditor.SetStoreKeys(BoardMerge.Merge(source.Text, boards, recorded).Text, id, target.FileName); }
             catch (GroupEditException e) { return new(e.Message); }
@@ -486,7 +525,7 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
     /// <summary>The home a group gets: its leader's machine, else its first member's, else this Mac.</summary>
     public StoreMachine? DefaultHome(GroupFile group)
     {
-        var lead = group.Options.Leader is { } leader ? group.Members.FirstOrDefault(m => m.Name.Equals(leader, StringComparison.OrdinalIgnoreCase)) : null;
+        var lead = group.Options.Leader is { } leader ? group.Members.FirstOrDefault(m => m.Means(leader)) : null;
         var member = lead ?? group.Members.FirstOrDefault();
         var list = machines();
         return (member is null ? null : list.FirstOrDefault(m => m.Is(member.Machine))) ?? (member is null ? list.FirstOrDefault(m => m.IsLocal) : null);
@@ -612,7 +651,8 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
             await home.Files.WriteTextAsync(StorePaths.GroupFile(homePath, id), stored, ct).ConfigureAwait(false);
             var stamp = (await home.Files.StatAsync(StorePaths.GroupFile(homePath, id), ct).ConfigureAwait(false))?.Stamp;
             var meta = new GroupMeta(id, 1, me1.Id, me1.Name, _now(), stamp, new Dictionary<string, string>(), 1, importedFrom);
-            var targets = (group?.Members ?? []).Select(m => Machine(m.Machine)).OfType<StoreMachine>().Where(m => m.Id != home.Id && m.Online).DistinctBy(m => m.Id).ToList();
+            var targets = (group?.Members ?? []).Select(m => Machine(m.Machine)).OfType<StoreMachine>().Concat(_machines.Where(m => m.WantsCopies))
+                .Where(m => m.Id != home.Id && m.Online).DistinctBy(m => m.Id).ToList();
             var (boards, failed) = await MirrorAsync(id, targets, stored, meta, group, ct).ConfigureAwait(false);
             meta = meta with { Boards = boards };
             await home.Files.WriteTextAsync(StorePaths.Meta(homePath, id), meta.ToText(), ct).ConfigureAwait(false);
@@ -621,6 +661,46 @@ public sealed class HermesGroupStore(Func<IReadOnlyList<StoreMachine>> machines,
             return null;
         }
         catch (MachineFilesException e) { return $"Couldn't write to {home.Label}: {e.Message}"; }
+    }
+
+    // ---- members followed by their permanent agent id ----
+
+    /// <summary>What the last member check found for each member of the group (empty before the first check).</summary>
+    public IReadOnlyList<MemberLink> Links(string id) { lock (_lock) return _links.GetValueOrDefault(id) ?? []; }
+
+    /// <summary>Is the member's agent missing from its machine, as the last member check found (its profile gone and its id nowhere)?</summary>
+    public bool NotFound(string id, GroupMember member) =>
+        Links(id).Any(l => l.Kind == MemberLinkKind.NotFound && l.Member.Profile.Equals(member.Profile, StringComparison.OrdinalIgnoreCase)
+            && l.Member.Machine.Trim().Equals(member.Machine.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Checks every group's members against their machines' agents (<see cref="MemberLinks"/>) and writes, through the home and
+    /// once per group, the new profile and reach of each member whose agent was renamed (and the id file's lost id, written back to its
+    /// agent's home). A group that is read-only (home offline) is checked but never written; machines that are offline are never
+    /// concluded about. Activity gets one line per write.</summary>
+    public async Task ReconcileMembersAsync(CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            foreach (var g in Groups.Where(g => g.Group is not null))
+            {
+                IReadOnlyList<StoreMachine> list;
+                lock (_lock) list = _machines;
+                var links = await MemberLinks.CheckAsync(g.Group!, list, ct).ConfigureAwait(false);
+                lock (_lock) _links[g.Id] = links;
+                var writes = links.Where(l => l.Kind == MemberLinkKind.Relink).ToList();
+                if (writes.Count == 0 || !g.Editable) continue;
+                string Change(string text)
+                {
+                    foreach (var w in writes) text = GroupFileEditor.SetMemberIdentity(text, w.Member.Profile, w.Member.Machine, w.Profile!, w.AgentId);
+                    return text;
+                }
+                var said = string.Join("; ", writes.Select(w => $"{w.Member.Label} was renamed {GroupMembership.Reach(w.Member.Machine, w.Profile!)}; group updated"));
+                await CommitCoreAsync(g.Id, Change, "rename", said, ct).ConfigureAwait(false);
+            }
+        }
+        finally { _gate.Release(); }
+        Announce();
     }
 
     // ---- the activity log ----

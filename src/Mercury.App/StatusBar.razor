@@ -13,7 +13,7 @@
   <span class="footer-items" data-sort="@ShellLayout.FooterList" data-sort-axis="x">
     @foreach (var id in Layout.Layout.FooterShown)
     {
-      @if (id == FooterItems.Machine && _session is not null && MachineBadge.For(Pool.Find(_gateway), _profile) is { } machine)
+      @if (id == FooterItems.Machine && _session is not null && MachineBadge.For(Pool.Find(_gateway), _profile, Pool.Find(_gateway) is { } badgeHost ? Pool.MachineName(badgeHost) : null) is { } machine)
       {
         @* Which machine this chat is on and which agent owns it (named as the chats panel's group header); first, it
            sits at the far left. The agent opens its Bot Chat, as its orb does on its card. *@
@@ -150,7 +150,7 @@
     private ChatSession? _session;
     private SessionMeter? _meter;
     private string _profile = "";
-    private string _gateway = GatewayRegistry.LocalId;
+    private string _gateway = GatewayPool.LocalId;
     private bool _ownerBusy;
     private string? _ownerNote;
     private bool _menu;
@@ -219,7 +219,7 @@
     private bool Bind()
     {
         var tab = Tabs.Active;
-        _gateway = tab?.Gateway ?? GatewayRegistry.LocalId;
+        _gateway = tab?.Gateway ?? GatewayPool.LocalId;
         _ = Usage.RefreshAsync(_gateway);
         var next = tab is not null ? Hub.Get(tab.Id) : null;
         if (ReferenceEquals(next, _session)) return false;

@@ -2,16 +2,13 @@
 @using Mercury.Core.Groups.Store
 @inject GroupsService Groups
 
-@* Under a group's title: where the group lives. A store group: its home, revision and last writer, plus a banner when it is
+@* Under a group's title: only the store's problems, as a banner when it is
    read-only (home offline), when two machines claim to be home, or when this Mercury's write was refused (with Reload).
    docs/collab-groups.md § Group store *@
 @if (Key is { } key && Groups.Shared.Find(key) is { } g)
 {
   var conflict = Groups.Shared.Conflict(key);
-  <p class="gstore-line" data-store-line="store" data-store-home="@g.Home" data-store-rev="@g.Rev">
-    <span>Home: <b>@g.Home</b></span><span class="gstore-sep"> · </span><span>rev @g.Rev</span>
-    @if (g.UpdatedBy is { } by) { <span class="gstore-sep"> · </span><span title="@g.UpdatedAt?.ToLocalTime().ToString("f")">edited by @by @StoreText.Ago(g.UpdatedAt, DateTimeOffset.UtcNow)</span> }
-  </p>
+  <span hidden data-store-line="store" data-store-home="@g.Home" data-store-rev="@g.Rev"></span>
   @if (conflict is not null)
   {
     <div class="gstore-banner conflict" role="alert" data-store-conflict>

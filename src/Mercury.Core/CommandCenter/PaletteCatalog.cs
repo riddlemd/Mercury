@@ -10,6 +10,8 @@ public sealed record PaletteAgent(string Name, string Label, bool IsDefault, IRe
 {
     /// <summary>The agent's colour (its orb in the chats panel).</summary>
     public string? Color { get; init; }
+
+    public string? Glyph { get; init; }
 }
 
 /// <summary>A machine as the palette sees it: this device or a remote, its connection and its agents.</summary>
@@ -24,6 +26,7 @@ public sealed record PaletteSnapshot(IReadOnlyList<PaletteMachine> Machines, boo
     public static PaletteSnapshot Capture(GatewayPool pool, TabStore tabs, ChatHub hub, bool chatsPanelShown, bool previewPaneShown = false)
     {
         var machines = new List<PaletteMachine>();
+        var places = pool.AgentPlaces();
         foreach (var host in pool.Hosts)
         {
             var catalog = host.Chats?.Catalog;
@@ -31,7 +34,7 @@ public sealed record PaletteSnapshot(IReadOnlyList<PaletteMachine> Machines, boo
             var reason = host.Problem ?? host.Service?.Error ?? (host.Service is { State: GatewayState.Connecting } ? "Connecting…" : "Not connected");
             var canReconnect = !online && host.Problem is null && host.Service is not null;
             var agents = (catalog?.Profiles ?? [])
-                .Select(p => new PaletteAgent(p.Profile.Name, p.Profile.Label, p.Profile.IsDefault, [.. p.Rows, .. p.Sourced]) { Color = p.Profile.Color })
+                .Select(p => new PaletteAgent(p.Profile.Name, AgentLabels.Distinct(host.Id, p.Profile.Name, places), p.Profile.IsDefault, [.. p.Rows, .. p.Sourced]) { Color = p.Profile.Color, Glyph = p.Profile.Glyph })
                 .ToList();
             machines.Add(new PaletteMachine(host.Id, host.Label, host.IsLocal, online, online ? null : reason, canReconnect, agents));
         }
@@ -84,7 +87,7 @@ public static class PaletteCatalog
                 var common = new PaletteItem($"agent:{machine.Id}/{agent.Name}", PaletteKind.Agent, agent.Label)
                 {
                     Detail = showMachine ? machine.Label : null, Gateway = machine.Id, MachineLabel = machine.Label, Agent = agent.Name,
-                    AgentLabel = agent.Label, Color = agent.Color, Enabled = machine.Online, Reason = offline, ShowMachine = showMachine,
+                    AgentLabel = agent.Label, Color = agent.Color, Glyph = agent.Glyph, Enabled = machine.Online, Reason = offline, ShowMachine = showMachine,
                     Keywords = $"agent {agent.Name} {machine.Label}", ShowWhenEmpty = false,
                 };
                 items.Add(common);

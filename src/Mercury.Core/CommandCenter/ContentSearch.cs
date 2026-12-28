@@ -100,10 +100,11 @@ public sealed class ContentSearch(Func<IReadOnlyList<ISearchMachine>> machines, 
                 _dispatched = true;
                 foreach (var m in asked)
                 {
-                    _asked.Add(m);
-                    _status[m.Id] = m.Online
+                    var status = m.Online
                         ? new MachineSearch(m.Id, m.Label, SearchStatus.Searching, null, 0)
                         : new MachineSearch(m.Id, m.Label, SearchStatus.Offline, m.OfflineReason ?? "offline", 0);
+                    _asked.Add(m);
+                    _status[m.Id] = status;
                 }
                 Publish(generation, query);
             }
@@ -111,6 +112,25 @@ public sealed class ContentSearch(Func<IReadOnlyList<ISearchMachine>> machines, 
             await Task.WhenAll(asked.Where(m => m.Online).Select(m => AskAsync(m, query, generation, cts.Token))).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { }
+        catch (Exception e)
+        {
+            // Nobody awaits this run: a throwing machine list or label must end the search, not strand it as pending.
+            lock (_lock)
+            {
+                if (generation != _generation) return;
+                _dispatched = true;
+                foreach (var (id, s) in _status.Where(p => p.Value.Status == SearchStatus.Searching).ToList())
+                    _status[id] = s with { Status = SearchStatus.Failed, Message = e.Message };
+                Publish(generation, query);
+            }
+            Changed?.Invoke();
+        }
+        finally
+        {
+            // The token source is disposed once its run ends, so no query leaves one behind.
+            lock (_lock) { if (ReferenceEquals(_current, cts)) _current = null; }
+            cts.Dispose();
+        }
     }
 
     private async Task AskAsync(ISearchMachine machine, string query, int generation, CancellationToken ct)

@@ -72,7 +72,12 @@
     [Parameter] public EventCallback OnDuplicate { get; set; }
 
     private readonly SettingsPageState _rows = new(AgentSettingsCatalog.Areas);
-    private readonly Dictionary<string, string> _failed = [];
+    private readonly AgentPageReads _reads = new();
+    private readonly Dictionary<string, Func<AgentsClient, Task>> _readers = [];
+    private IReadOnlyDictionary<string, string> _failed => _reads.Failed;
+    private bool _started;
+    private GatewayService? _watchedService;
+    private ChatsService? _watchedChats;
     private readonly Dictionary<string, int> _rev = [];
     private readonly HashSet<string> _areasLoaded = [];
     private readonly HashSet<string> _restart = [];
@@ -89,7 +94,7 @@
     private ModelRoutesModel? _routes;
     private (string Provider, string Model)? _pendingModel, _pendingAux;
     private bool _confirmDelete, _deleting;
-    private string _rename = "", _renameId = "", _skillFilter = "", _pluginFilter = "";
+    private string _glyph = "", _rename = "", _renameId = "", _skillFilter = "", _pluginFilter = "";
     private int _vaultVersion;
     private string? _jumpPanel;
 
@@ -111,6 +116,7 @@
         Nav.Changed += OnNav;
         _rows.Changed += OnRows;
         _rename = CurrentName;
+        _glyph = Agent.Glyph ?? string.Empty;
         _renameId = Agent.Name;
         // Opened from the chats panel's agent menu at an area ("Edit instructions…"): show it, then bring its panel up.
         if (Nav.TakePendingArea() is { } jump)
@@ -118,9 +124,44 @@
             _rows.Show(jump.Area);
             _jumpPanel = jump.Panel;
         }
-        _ = Load("settings", async c => _config = await c.GetConfigAsync(Agent.Name));
-        _ = Load("instructions", async c => { var (text, exists) = await c.GetSoulAsync(Agent.Name); (_soul, _soulExists) = (text, exists); Nav.Loaded(text); });
+        (_watchedService, _watchedChats) = (Host.Service, Host.Chats);
+        if (_watchedService is not null) _watchedService.Changed += OnMachine;
+        if (_watchedChats is not null) _watchedChats.Changed += OnMachine;
+        StartReads();
+    }
+
+    // The machine connecting (or reconnecting) starts what never ran while it was offline and reads again what failed.
+    private void OnMachine() => InvokeAsync(() =>
+    {
+        StartReads();
+        StateHasChanged();
+    });
+
+    private void StartReads()
+    {
+        if (!Online) return;
+        if (!_started)
+        {
+            _started = true;
+            _ = Load("settings", async c => _config = await c.GetConfigAsync(Agent.Name));
+            _ = Load("instructions", async c =>
+            {
+                var owner = AgentsView.Of(Host.Id, Agent.Name);
+                var (text, exists) = await c.GetSoulAsync(owner.Agent!);
+                (_soul, _soulExists) = (text, exists);
+                Nav.Loaded(text, owner);
+            });
+        }
         LoadShownAreas();
+        foreach (var key in _reads.ToRetry())
+            if (_readers.TryGetValue(key, out var read)) _ = Load(key, read);
+    }
+
+    private void RetryFailed(string[] keys)
+    {
+        foreach (var key in _reads.ToRetry().Where(keys.Contains))
+            if (_readers.TryGetValue(key, out var read)) _ = Load(key, read);
+        StateHasChanged();
     }
 
     private void OnNav() => InvokeAsync(StateHasChanged);
@@ -134,6 +175,8 @@
     // Each area reads what its rows need the first time it shows (picked, or found by a search).
     private void LoadShownAreas()
     {
+        // Offline, an area stays unread so it loads when the machine is back.
+        if (!Online) return;
         foreach (var area in _rows.Sections().Select(s => s.Area.Key))
         {
             if (!_areasLoaded.Add(area)) continue;
@@ -161,15 +204,15 @@
     private async Task Load(string key, Func<AgentsClient, Task> read)
     {
         if (Client is not { } client) return;
-        try
+        _readers[key] = read;
+        if (!_reads.Start(key)) return;
+        string? error = null;
+        try { await read(client); }
+        catch (Exception e) when (SettingsPageState.IsRefusal(e))
         {
-            await read(client);
-            _failed.Remove(key);
+            error = e is GatewayRpcException rpc ? rpc.Reason : e.Message;
         }
-        catch (Exception e) when (SettingsPageState.IsRefusal(e) || e is TimeoutException)
-        {
-            _failed[key] = e is GatewayRpcException rpc ? rpc.Reason : e.Message;
-        }
+        finally { _reads.Finish(key, error); }
         await InvokeAsync(StateHasChanged);
     }
 
@@ -191,20 +234,25 @@
     private void SaveConfig(string row, string path, JsonNode? value, Func<AgentSettings, AgentSettings> apply)
     {
         if (_config is not { } before) return;
-        _config = before with { Agent = apply(before.Agent) };
-        _ = Save(row, c => c.SetConfigAsync(Agent.Name, path, value), () => _config = before);
+        var applied = apply(before.Agent);
+        _config = before with { Agent = applied };
+        // Only this field goes back: other edits made while the write was out stay.
+        _ = Save(row, c => c.SetConfigAsync(Agent.Name, path, value),
+            () => _config = _config is { } now ? now with { Agent = OptimisticRevert.Fields(now.Agent, before.Agent, applied) } : before);
     }
 
     // A Hermes settings field: applied on screen at once, written as a sparse patch, put back if refused.
     private void SaveHermes(string row, Func<HermesSettings, (HermesSettings Next, JsonObject Patch)> change)
     {
         if (_config is not { } before) return;
+        HermesSettings? applied = null;
         _ = Save(row, async c =>
         {
             var (next, patch) = change(before.Hermes);
+            applied = next;
             _config = before with { Hermes = next };
             await c.PatchConfigAsync(Agent.Name, patch);
-        }, () => _config = before);
+        }, () => _config = _config is { } now && applied is not null ? now with { Hermes = OptimisticRevert.Fields(now.Hermes, before.Hermes, applied) } : before);
     }
 
     private RenderFragment Toggle(string row, bool on, Action<bool> set, string? label = null) =>
@@ -221,7 +269,7 @@
         </span>;
 
     private RenderFragment Wait(params string[] keys) => _failed.FirstOrDefault(f => keys.Contains(f.Key)) is { Key: not null } failed
-        ? @<span class="setting-value failed" title="@failed.Value">Couldn't load: @failed.Value</span>
+        ? @<span class="setting-value failed" title="@failed.Value">Couldn't load: @failed.Value <button class="link" data-action="retry-load" @onclick="() => RetryFailed(keys)">Retry</button></span>
         : @<span class="muted setting-value">Loading…</span>;
 
     private static readonly string[] s_configRows = ["agent-color", "personality", "voice", "default-model", "compression-enabled", "compression-threshold",
@@ -250,7 +298,18 @@
                   <button class="swatch @(string.Equals(Agent.Color, color, StringComparison.OrdinalIgnoreCase) ? "current" : "")" style="--swatch: @color"
                           title="@color" aria-label="Color @color" data-color="@color" @onclick="() => SetColor(color)"></button>
                 }
+                <input @key="@(Rev(row.Key) + ":picker")" type="color" class="swatch custom @(AgentAppearance.IsCustom(Agent.Color, AgentSummaries.Colors) ? "current" : "unset")"
+                       style="--swatch: @AgentAppearance.HexOr(Agent.Color)" value="@AgentAppearance.HexOr(Agent.Color)" title="Custom color" aria-label="Custom color"
+                       data-action="custom-color" @onchange="e => SetColor(Text(e) ?? string.Empty)" />
+                <input @key="@(Rev(row.Key) + ":hex")" type="text" class="setting-text-input swatch-hex" data-field="agent-color-hex" aria-label="Color hex" maxlength="7" spellcheck="false"
+                       placeholder="#rrggbb" value="@(Agent.Color ?? string.Empty)" @onchange="e => SetColor(Text(e) ?? string.Empty)" />
               </div>,
+            "agent-glyph" => @<span class="setting-inline glyph-field">
+                <span class="agent-orb" style="--orb: @(Agent.Color is { Length: > 0 } glyphColor ? glyphColor : ProfileInfo.FallbackColor(Agent.Name)); --orb-size: 28px" data-role="glyph-preview" aria-hidden="true">@PreviewGlyph</span>
+                <input @key="Rev(row.Key)" class="setting-text-input glyph-input" data-field="agent-glyph" aria-label="Letter" maxlength="16" value="@_glyph"
+                       data-committed="@(Agent.Glyph ?? string.Empty)" placeholder="@AgentAppearance.Letter(null, Agent.Label)"
+                       @oninput="e => _glyph = Text(e) ?? string.Empty" @onchange="_ => SaveGlyph()" />
+              </span>,
             "instructions" => Instructions(),
             "personality" => PersonalitySelect(row.Key, a!),
             "voice" => @<select @key="Rev(row.Key)" aria-label="Voice" value="@(a!.Voice ?? "")" @onchange='e => { var v = Text(e) ?? ""; if (v.Length > 0) SaveConfig("voice", "tts.provider", v, s => s with { Voice = v }); }'>
@@ -567,14 +626,14 @@
     {
         var before = _skills;
         _skills = [.. _skills!.Select(s => s.Name == skill.Name ? s with { Enabled = on } : s)];
-        _ = Save($"skill:{skill.Name}", c => c.SetSkillAsync(Agent.Name, skill.Name, on), () => _skills = before);
+        _ = Save($"skill:{skill.Name}", c => c.SetSkillAsync(Agent.Name, skill.Name, on), () => _skills = OptimisticRevert.Item(_skills, before, s => s.Name == skill.Name));
     }
 
     private void SetToolset(ToolsetRow toolset, bool on)
     {
         var before = _toolsets;
         _toolsets = [.. _toolsets!.Select(t => t.Name == toolset.Name ? t with { Enabled = on } : t)];
-        _ = Save($"toolset:{toolset.Name}", c => c.SetToolsetAsync(Agent.Name, toolset.Name, on), () => _toolsets = before);
+        _ = Save($"toolset:{toolset.Name}", c => c.SetToolsetAsync(Agent.Name, toolset.Name, on), () => _toolsets = OptimisticRevert.Item(_toolsets, before, t => t.Name == toolset.Name));
     }
 
     private void SetPlugin(PluginRow plugin, bool on) => _ = Save($"plugin:{plugin.Key}", async c =>
@@ -592,20 +651,49 @@
     private void SaveSoul()
     {
         var (text, revision) = (Nav.Text, Nav.Revision);
+        var owner = AgentsView.Of(Host.Id, Agent.Name);
         _ = Save("instructions", async c =>
         {
-            await c.SaveSoulAsync(Agent.Name, text);
+            await c.SaveSoulAsync(owner.Agent!, text);
             (_soul, _soulExists) = (text, true);
-            Nav.Saved(text, revision);
+            // The draft belongs to this agent: an answer after the page moved on must not reach the agent now shown.
+            Nav.Saved(text, revision, owner);
         });
     }
 
-    private void SetColor(string color) => _ = Save("agent-color", async c =>
+    // What the orb preview shows while typing: the typed glyph when the rule accepts it, else the saved one.
+    private string PreviewGlyph => AgentAppearance.CheckGlyph(_glyph) is { Problem: null } ok ? AgentAppearance.Letter(ok.Glyph, Agent.Label) : AgentAppearance.Letter(Agent.Glyph, Agent.Label);
+
+    private void SaveGlyph()
+    {
+        // No "unchanged" shortcut against Agent.Glyph: it still holds the value from before an earlier save that is out, so a
+        // change back to it (typing a letter and clearing it at once) would be dropped.
+        var (glyph, problem) = AgentAppearance.CheckGlyph(_glyph);
+        _ = Save("agent-glyph", async c =>
+        {
+            if (problem is not null) throw new SettingInputException(problem);
+            await c.SetGlyphAsync(Agent.Name, glyph);
+            await OnChanged.InvokeAsync();
+            _ = Host.Chats!.ReloadAgentsAsync();
+        }, () => _glyph = Agent.Glyph ?? string.Empty);
+    }
+
+    private void SetColor(string typed)
+    {
+        var (color, problem) = AgentAppearance.CheckColor(typed);
+        _ = Save("agent-color", async c =>
+        {
+            if (problem is not null) throw new SettingInputException(problem);
+            await SaveColor(c, color!);
+        });
+    }
+
+    private async Task SaveColor(AgentsClient c, string color)
     {
         await c.SetColorAsync(Agent.Name, color);
         await OnChanged.InvokeAsync();
         _ = Host.Chats!.ReloadAgentsAsync();
-    });
+    }
 
     private void Rename()
     {
@@ -663,5 +751,7 @@
     {
         Nav.Changed -= OnNav;
         _rows.Changed -= OnRows;
+        if (_watchedService is not null) _watchedService.Changed -= OnMachine;
+        if (_watchedChats is not null) _watchedChats.Changed -= OnMachine;
     }
 }

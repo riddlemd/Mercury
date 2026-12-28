@@ -56,31 +56,28 @@ public static class GroupMembership
     public static string FillIdentity(string? template, string groupName, string machine) =>
         (string.IsNullOrWhiteSpace(template) ? CollabDefaults.DefaultIdentity : template).Replace("{group}", groupName, StringComparison.Ordinal).Replace("{machine}", machine, StringComparison.Ordinal);
 
-    public static string OpenMarker(string groupKey) => $"<!-- collab-group:{Slug(groupKey)} -->";
-
-    public static string CloseMarker(string groupKey) => $"<!-- /collab-group:{Slug(groupKey)} -->";
-
     /// <summary>A new member's instructions: the identity line only. The group's rules reach it through the Mercury plugin's rules file.</summary>
     public static string Soul(string groupName, string machine, string? identityTemplate = null) =>
         $"{FillIdentity(identityTemplate, groupName, machine)}\n";
-
-    /// <summary>Whether the instructions still carry the group's block from before the plugin (read for the move to rules files).</summary>
-    public static bool HasBlock(string soul, string groupKey) => soul.Contains(OpenMarker(groupKey), StringComparison.Ordinal);
 
     /// <summary>The <c>message_agent</c> target the other members use: the machine's name in lower case, a slash, the profile.</summary>
     public static string Reach(string machine, string profile) => $"{machine.Trim().ToLowerInvariant()}/{profile}";
 }
 
-/// <summary>One member to add: where (group file, machine), who (profile, name, tags) and how (a new agent or an existing one).
-/// The group's rules reach it through its rules file for the Mercury plugin, never its instructions.</summary>
+/// <summary>One member to add: where (group file, machine), who (profile, tags) and how (a new agent or an existing one). A member
+/// has no display name: it is shown by its reach. The group's rules reach it through its rules file for the Mercury plugin, never
+/// its instructions.</summary>
 /// <param name="FileMachine">The machine as the group file writes it (the machine's label; this Mac's short host name).</param>
 public sealed record AddMemberRequest(
     string GroupKey, string GroupName, string HostId, string HostLabel, string FileMachine,
-    string Profile, string DisplayName, IReadOnlyList<string> Tags,
+    string Profile, IReadOnlyList<string> Tags,
     bool CreateNew, string? CloneFrom, string? CloneLabel, string? Soul, bool LeaderIfFirst = false)
 {
     /// <summary>The entry the group file gets.</summary>
-    public GroupMember Member => new(DisplayName, Profile, FileMachine, MemberTags.NormalizeAll(Tags), GroupMembership.Reach(FileMachine, Profile));
+    public GroupMember Member => new(Profile, FileMachine, MemberTags.NormalizeAll(Tags), GroupMembership.Reach(FileMachine, Profile));
+
+    /// <summary>How the member is shown while it is added: its reach.</summary>
+    public string Label => Member.Label;
 
     /// <summary>What running this would send and write, without sending or writing anything.</summary>
     public JsonObject Preview() => new()
@@ -90,7 +87,7 @@ public sealed record AddMemberRequest(
         ["rulesFile"] = true,
         ["member"] = new JsonObject
         {
-            ["name"] = Member.Name, ["profile"] = Member.Profile, ["machine"] = Member.Machine,
+            ["profile"] = Member.Profile, ["machine"] = Member.Machine,
             ["tags"] = new JsonArray([.. Member.Tags.Select(p => (JsonNode?)JsonValue.Create(p))]), ["reach"] = Member.Reach,
         },
     };
@@ -101,10 +98,14 @@ public sealed record AddMemberRequest(
 /// rules file. The file is checked first so nothing is created for a member the file would refuse, and written before the rules
 /// file so the rules are rendered from the group that has it. Runs on without any dialog; the person may stop waiting.
 /// </summary>
-public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents, Func<Task> refresh, IGroupText text, Func<CancellationToken, Task>? writeRules = null)
+/// <param name="agentId">The new member's permanent agent id, read from or made in its agent's home. When it gives none (or throws) the
+/// member is not added: a member is never written without its id.</param>
+public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents, Func<Task> refresh, IGroupText text, Func<CancellationToken, Task>? writeRules = null,
+    Func<CancellationToken, Task<string?>>? agentId = null)
 {
     private readonly CancellationTokenSource _stop = new();
     private AgentCreation? _creation;
+    private bool _added;
 
     public AddMemberRequest Request { get; } = request;
 
@@ -134,10 +135,17 @@ public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents
     public async Task RunAsync()
     {
         try { await RunCoreAsync().ConfigureAwait(false); }
-        catch (Exception e) when (State == CreationState.Running && e is not OperationCanceledException)
+        // An HTTP timeout is also an OperationCanceledException: only our own stop ends Stopped, a timeout is a failure.
+        catch (OperationCanceledException) when (State == CreationState.Running && _stop.IsCancellationRequested)
+        {
+            Finish(CreationState.Stopped, _added
+                ? $"Stopped waiting. {Request.Label} is already in the group; Mercury writes its rules file on the next save or sync."
+                : "Stopped waiting. The group file was not changed.");
+        }
+        catch (Exception e) when (State == CreationState.Running)
         {
             // Never leave the person watching a spinner that will not end.
-            Finish(CreationState.Failed, $"Couldn't add {Request.DisplayName}: {e.Message}");
+            Finish(CreationState.Failed, $"Couldn't add {Request.Label}: {Why(e)}");
         }
     }
 
@@ -172,10 +180,27 @@ public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents
             created = true;
         }
 
-        Set("Adding to the group file…", $"Writing {member.Name} into {Request.GroupName}.");
+        if (agentId is not null)
+        {
+            // The id travels with the agent (a profile rename moves its home), so a member the id can't be had for is not written.
+            string? id;
+            try { id = await agentId(_stop.Token).ConfigureAwait(false); }
+            catch (Exception e) when (e is Store.MachineFilesException or GroupEditException)
+            {
+                Finish(CreationState.Failed, NoId(created, e.Message));
+                return;
+            }
+            if (id is null)
+            {
+                Finish(CreationState.Failed, NoId(created, "its machine didn't say where the agent lives, or its id file isn't one Mercury can read"));
+                return;
+            }
+            member = member with { AgentId = id };
+        }
+        Set("Adding to the group file…", $"Writing {member.Label} into {Request.GroupName}.");
         try
         {
-            if (await Text.EditAsync(text => GroupFileEditor.AddMember(text, member, leaderIfFirst: Request.LeaderIfFirst), "add-member", $"Added {member.Name} ({member.Profile} on {member.Machine})").ConfigureAwait(false) is { } refused)
+            if (await Text.EditAsync(text => GroupFileEditor.AddMember(text, member, leaderIfFirst: Request.LeaderIfFirst), "add-member", $"Added {member.Label}").ConfigureAwait(false) is { } refused)
                 throw new GroupEditException(refused);
         }
         catch (GroupEditException e)
@@ -185,18 +210,25 @@ public sealed class MemberAddition(AddMemberRequest request, AgentsClient agents
                 : e.Message);
             return;
         }
+        _added = true;
         if (writeRules is not null)
         {
-            Set("Writing its rules file…", $"Writing {member.Name}'s rules for the Mercury plugin on {Request.HostLabel}.");
+            Set("Writing its rules file…", $"Writing {member.Label}'s rules for the Mercury plugin on {Request.HostLabel}.");
             try { await writeRules(_stop.Token).ConfigureAwait(false); }
-            catch (Exception e) when (e is not OperationCanceledException)
+            catch (Exception e) when (!_stop.IsCancellationRequested)
             {
                 // The member is in the group; its rules file follows on the next save or sync.
-                Set("Added", $"Its rules file wasn't written yet ({e.Message}); Mercury writes it on the next save or sync.");
+                Set("Added", $"Its rules file wasn't written yet ({Why(e)}); Mercury writes it on the next save or sync.");
             }
         }
         Finish(CreationState.Done, null);
     }
+
+    private string NoId(bool created, string why) => created
+        ? $"“{Request.Profile}” was created on {Request.HostLabel}, but it wasn't added to the group: it has no agent id ({why}). Add it again with “Existing agent”."
+        : $"Couldn't add {Request.Label}: it has no agent id ({why}).";
+
+    private static string Why(Exception e) => e is OperationCanceledException ? "the machine didn't answer in time" : e.Message;
 
     private void Set(string step, string detail)
     {

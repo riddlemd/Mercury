@@ -152,6 +152,30 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
         return all;
     }
 
+    /// <summary>The agent's newest chats that hold messages, as the Library lists them (at most <paramref name="limit"/>, which the route caps at 100).</summary>
+    public async Task<IReadOnlyList<Library.LibrarySession>> RecentChatsAsync(string profile, int limit, CancellationToken ct = default) =>
+        Library.LibrarySessions.Parse((await http.GetAsync($"/api/sessions?limit={limit}&offset=0&min_messages=1&archived=exclude&order=recent&{Q(profile)}",
+            await HomeAsync(profile, ct).ConfigureAwait(false), ct: ct).ConfigureAwait(false)).Body);
+
+    /// <summary>Pages of stored rows read per chat at most (500 rows each): a chat longer than this is read up to its first 10,000 rows.</summary>
+    public const int MaxMessagePages = 20;
+
+    /// <summary>One chat's stored messages, oldest first, compacted rows included (<c>GET /api/sessions/{id}/messages</c>), read a page at a time.</summary>
+    public async Task<IReadOnlyList<Chat.ChatMessage>> ChatMessagesAsync(string profile, string sessionId, CancellationToken ct = default)
+    {
+        const int page = 500;
+        var home = await HomeAsync(profile, ct).ConfigureAwait(false);
+        var rows = new List<JsonNode?>();
+        for (var number = 0; number < MaxMessagePages; number++)
+        {
+            var body = (await http.GetAsync($"/api/sessions/{P(sessionId)}/messages?limit={page}&offset={number * page}&order=oldest&include_compacted=true&{Q(profile)}", home, ct: ct).ConfigureAwait(false)).Body;
+            var got = body?["messages"] as JsonArray ?? [];
+            rows.AddRange(got);
+            if (got.Count < page) break;
+        }
+        return Library.RestTranscript.Build(rows);
+    }
+
     public async Task<IReadOnlyList<EnvKey>> EnvKeysAsync(string profile, CancellationToken ct = default) =>
         AgentParse.EnvKeys((await http.GetAsync($"/api/env?{Q(profile)}", Home(profile), ct: ct).ConfigureAwait(false)).Body);
 
@@ -302,22 +326,34 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
         http.SendAsync(HttpMethod.Put, $"/api/tools/toolsets/{P(toolset)}?{Q(profile)}", new JsonObject { ["enabled"] = enabled, ["profile"] = profile }, Home(profile), ct);
 
     public async Task<IReadOnlyList<RoutineRow>> RoutinesAsync(string profile, CancellationToken ct = default) =>
-        AgentParse.Routines((await http.GetAsync($"/api/cron/jobs?{Q(profile)}", Home(profile), ct: ct).ConfigureAwait(false)).Body);
+        AgentParse.Routines((await http.GetAsync($"/api/cron/jobs?{Q(profile)}", await HomeAsync(profile, ct).ConfigureAwait(false), ct: ct).ConfigureAwait(false)).Body);
 
     /// <summary>Pauses, resumes or runs a routine now (<c>pause</c>, <c>resume</c>, <c>trigger</c>).</summary>
-    public Task RoutineActionAsync(string profile, string id, string action, CancellationToken ct = default) =>
-        action is "pause" or "resume" or "trigger"
-            ? http.SendAsync(HttpMethod.Post, $"/api/cron/jobs/{P(id)}/{action}?{Q(profile)}", new JsonObject(), Home(profile), ct)
-            : throw new ArgumentOutOfRangeException(nameof(action));
+    public async Task RoutineActionAsync(string profile, string id, string action, CancellationToken ct = default)
+    {
+        if (action is not ("pause" or "resume" or "trigger")) throw new ArgumentOutOfRangeException(nameof(action));
+        await http.SendAsync(HttpMethod.Post, $"/api/cron/jobs/{P(id)}/{action}?{Q(profile)}", new JsonObject(), await HomeAsync(profile, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+    }
 
-    public Task DeleteRoutineAsync(string profile, string id, CancellationToken ct = default) =>
-        http.SendAsync(HttpMethod.Delete, $"/api/cron/jobs/{P(id)}?{Q(profile)}", null, Home(profile), ct);
+    public async Task DeleteRoutineAsync(string profile, string id, CancellationToken ct = default) =>
+        await http.SendAsync(HttpMethod.Delete, $"/api/cron/jobs/{P(id)}?{Q(profile)}", null, await HomeAsync(profile, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+
+    /// <summary>Creates a routine from a <c>CronJobCreate</c> body (see <c>ScheduleDraft.CreateBody</c>).</summary>
+    public async Task CreateRoutineAsync(string profile, JsonObject body, CancellationToken ct = default) =>
+        await http.SendAsync(HttpMethod.Post, $"/api/cron/jobs?{Q(profile)}", body, await HomeAsync(profile, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+
+    /// <summary>Changes only the given fields of a routine (<c>PUT</c> with <c>{"updates": …}</c>).</summary>
+    public async Task UpdateRoutineAsync(string profile, string id, JsonObject updates, CancellationToken ct = default) =>
+        await http.SendAsync(HttpMethod.Put, $"/api/cron/jobs/{P(id)}?{Q(profile)}", new JsonObject { ["updates"] = updates }, await HomeAsync(profile, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+
+    public async Task<IReadOnlyList<DeliveryTarget>> DeliveryTargetsAsync(string profile, CancellationToken ct = default) =>
+        AgentParse.DeliveryTargets((await http.GetAsync($"/api/cron/delivery-targets?{Q(profile)}", await HomeAsync(profile, ct).ConfigureAwait(false), ct: ct).ConfigureAwait(false)).Body);
 
     public async Task<IReadOnlyList<ChatAppRow>> ChatAppsAsync(string profile, CancellationToken ct = default) =>
         AgentParse.ChatApps((await http.GetAsync($"/api/messaging/platforms?{Q(profile)}", Home(profile), ct: ct).ConfigureAwait(false)).Body);
 
     public async Task<IReadOnlyList<PluginRow>> PluginsAsync(string profile, CancellationToken ct = default) =>
-        AgentParse.Plugins(await rpc.RequestAsync("plugins.manage", new JsonObject { ["action"] = "list", ["profile"] = profile }, TimeSpan.FromSeconds(30), ct).ConfigureAwait(false));
+        AgentParse.Plugins(await rpc.RequestAsync("plugins.manage", new JsonObject { ["action"] = "list", ["profile"] = profile }, TimeSpan.FromSeconds(75), ct).ConfigureAwait(false));
 
     /// <summary>Turns a plugin on or off; true when the agent's gateway must restart for it to take effect.</summary>
     public async Task<bool> SetPluginAsync(string profile, string key, bool enabled, CancellationToken ct = default)
@@ -341,7 +377,27 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
             else meta["title"] = title.Trim();
         }, ct);
 
+    /// <summary>Sets the letter or emoji on the agent's orb (the appearance's <c>glyph</c>), exactly as typed once trimmed;
+    /// blank removes it, so the first letter of its name shows again. Other appearance keys are kept.</summary>
+    public Task SetGlyphAsync(string name, string? glyph, CancellationToken ct = default) =>
+        SetAppearanceAsync(name, meta =>
+        {
+            if (string.IsNullOrWhiteSpace(glyph)) meta.Remove("glyph");
+            else meta["glyph"] = glyph.Trim();
+        }, ct);
+
+    // One write at a time: two edits made in quick succession (a letter typed and cleared) apply in the order made, not
+    // whichever one retries last after a revision conflict.
+    private readonly SemaphoreSlim _appearance = new(1, 1);
+
     private async Task SetAppearanceAsync(string name, Action<JsonObject> apply, CancellationToken ct)
+    {
+        await _appearance.WaitAsync(ct).ConfigureAwait(false);
+        try { await WriteAppearanceAsync(name, apply, ct).ConfigureAwait(false); }
+        finally { _appearance.Release(); }
+    }
+
+    private async Task WriteAppearanceAsync(string name, Action<JsonObject> apply, CancellationToken ct)
     {
         for (var attempt = 0; attempt < 3; attempt++)
         {

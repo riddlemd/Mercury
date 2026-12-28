@@ -54,7 +54,13 @@ public sealed class HermesCli(string? executable = null, string? hermesHome = nu
         using var process = Process.Start(psi) ?? throw new GatewayConnectException("Could not start hermes");
         var stdout = process.StandardOutput.ReadToEndAsync(ct);
         var stderr = process.StandardError.ReadToEndAsync(ct);
-        await process.WaitForExitAsync(ct).ConfigureAwait(false);
+        try { await process.WaitForExitAsync(ct).ConfigureAwait(false); }
+        catch (OperationCanceledException)
+        {
+            // A launcher left running after its attempt is given up would pile up with every retry.
+            try { process.Kill(true); } catch (InvalidOperationException) { }
+            throw;
+        }
         return (process.ExitCode, await stdout.ConfigureAwait(false), await stderr.ConfigureAwait(false));
     }
 

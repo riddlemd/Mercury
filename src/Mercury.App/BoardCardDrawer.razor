@@ -1,0 +1,235 @@
+@implements IDisposable
+@using Mercury.Core.Groups.Board
+@inject BoardTabService Boards
+
+@* The card drawer of the Board tab: edit the title and description, give the card to a member, move it to a column, read and write
+   comments (as the person: their own token), hand it to a member (assign + comment in one step), archive it. Assigning or
+   commenting is what wakes a member through their board check; Mercury sends nothing else. *@
+@if (Card is { } card && Board is { } board)
+{
+  <aside class="bt-drawer" data-card-drawer="@card.Id" tabindex="-1" @onkeydown="OnKey" @onkeydown:stopPropagation="true">
+    <div class="bt-drawer-head">
+      <b data-drawer-id>@card.Identifier</b>
+      <a class="ext-link bt-drawer-link" href="@board.CardUrl(card.Id)" title="Open this card in Vikunja">↗</a>
+      <span class="bt-spacer"></span>
+      <button class="icon-button bt-close" type="button" data-action="drawer-close" aria-label="Close" title="Close" @onclick="OnClose">✕</button>
+    </div>
+    @if (Session.ActionProblem is { } problem)
+    {
+      <p class="bt-problem bt-drawer-problem" role="alert" data-board-problem>@problem <button class="link" type="button" data-action="board-dismiss-problem" @onclick="Session.DismissProblem">Dismiss</button></p>
+    }
+    <div class="bt-field">
+      <label for="drawer-title-@card.Id">Title</label>
+      <input id="drawer-title-@card.Id" class="setting-text-input bt-title-input" data-field="drawer-title" spellcheck="false" value="@_title" @oninput="e => _title = e.Value?.ToString() ?? string.Empty" />
+    </div>
+    <div class="bt-field">
+      <label>Assigned to</label>
+      <select class="bt-select" data-field="drawer-assignee" aria-label="Assigned to" disabled="@_busy" @onchange="AssignAsync">
+        <option value="" selected="@(card.Assignees.Count == 0)">Unassigned</option>
+        @foreach (var (username, name) in People.Members)
+        {
+          <option value="@username" selected="@HeldBy(card, username)">@name</option>
+        }
+        @foreach (var other in card.Assignees.Where(a => People.Members.All(m => !m.Username.Equals(a.Username, StringComparison.OrdinalIgnoreCase))))
+        {
+          <option value="@other.Username" selected="@(card.Assignees.Count > 0 && card.Assignees[0].Username == other.Username)">@People.NameOf(other)</option>
+        }
+      </select>
+      @if (card.Assignees.Count > 1) { <span class="bt-hint muted">Held by @string.Join(", ", card.Assignees.Select(People.NameOf)). Choosing one here replaces them.</span> }
+    </div>
+    @if (card.Labels.Count > 0)
+    {
+      <div class="bt-field">
+        <label>Labels</label>
+        <div class="bt-labels" data-drawer-labels>
+          @foreach (var label in card.Labels)
+          {
+            <span class="bt-label @(label.Color is null ? "plain" : "")" style="@(label.Color is { } bg ? $"background:{bg};color:{label.Ink}" : null)">@label.Title</span>
+          }
+        </div>
+        <span class="bt-hint muted">Change labels on the board itself.</span>
+      </div>
+    }
+    <div class="bt-field">
+      <label>Column</label>
+      <select class="bt-select" data-field="drawer-column" aria-label="Column" disabled="@_busy" @onchange="MoveAsync">
+        @foreach (var column in board.Columns)
+        {
+          <option value="@column.Id" selected="@(column.Id == card.ColumnId)">@column.Title</option>
+        }
+      </select>
+    </div>
+    <div class="bt-field">
+      <label for="drawer-description-@card.Id">Description</label>
+      <textarea id="drawer-description-@card.Id" class="bt-textarea" data-field="drawer-description" rows="6" spellcheck="false" @oninput="e => _description = e.Value?.ToString() ?? string.Empty">@_description</textarea>
+      <div class="bt-row">
+        <button class="btn primary" type="button" data-action="drawer-save" disabled="@(!Dirty || _busy)" @onclick="SaveAsync">Save</button>
+        @if (Dirty) { <button class="btn quiet" type="button" data-action="drawer-revert" @onclick="Revert">Discard changes</button> }
+      </div>
+    </div>
+    <div class="bt-field bt-comments">
+      <label>Comments @(_comments is { Count: > 0 } ? $"· {_comments.Count}" : "")</label>
+      @if (_comments is null) { <span class="muted bt-hint">@(_loadingComments ? "Loading…" : "Couldn't load the comments.")</span> }
+      else if (_comments.Count == 0) { <span class="muted bt-hint">No comments yet.</span> }
+      @foreach (var comment in _comments ?? [])
+      {
+        <div class="bt-comment" data-comment="@comment.Id">
+          <div><b>@People.NameOf(comment.Author)</b> <span class="muted">@Stamp(comment.Created)</span></div>
+          <div class="bt-comment-text">@BoardText.ToPlain(comment.Html)</div>
+        </div>
+      }
+      <textarea class="bt-textarea" data-field="drawer-comment" rows="3" placeholder="Write a comment… (the assignee is told)" @oninput="e => _comment = e.Value?.ToString() ?? string.Empty" @onkeydown="OnCommentKey">@_comment</textarea>
+      <div class="bt-row">
+        <button class="btn" type="button" data-action="drawer-comment-post" disabled="@(_comment.Trim().Length == 0 || _busy)" @onclick="CommentAsync">Comment</button>
+      </div>
+    </div>
+    <div class="bt-field bt-actions-row">
+      <select class="bt-select" data-field="drawer-hand-to" aria-label="Hand to" disabled="@_busy" @onchange="e => _handTo = string.IsNullOrEmpty(e.Value?.ToString()) ? null : e.Value!.ToString()">
+        <option value="" selected="@(_handTo is null)">Hand to…</option>
+        @foreach (var (username, name) in People.Members)
+        {
+          <option value="@username" selected="@(_handTo == username)">@name</option>
+        }
+      </select>
+      <button class="btn" type="button" data-action="drawer-archive" disabled="@_busy" title="Marks the card done and moves it to the Done column" @onclick="ArchiveAsync">Archive</button>
+    </div>
+    @if (_handTo is { } handTo)
+    {
+      <div class="bt-field bt-hand" data-drawer-hand>
+        <label>Hand to @NameOf(handTo)</label>
+        <textarea class="bt-textarea" data-field="drawer-hand-note" rows="2" placeholder="Add a note (optional): the card is assigned to them and the note posted as a comment" @oninput="e => _note = e.Value?.ToString() ?? string.Empty">@_note</textarea>
+        <div class="bt-row">
+          <button class="btn primary" type="button" data-action="drawer-hand-over" disabled="@_busy" @onclick="HandOverAsync">Hand over</button>
+          <button class="btn quiet" type="button" data-action="drawer-hand-cancel" @onclick="CancelHand">Cancel</button>
+        </div>
+      </div>
+    }
+  </aside>
+}
+
+@code {
+    [Parameter, EditorRequired] public BoardSession Session { get; set; } = default!;
+
+    [Parameter, EditorRequired] public BoardPeople People { get; set; } = default!;
+
+    [Parameter, EditorRequired] public long CardId { get; set; }
+
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private BoardSnapshot? Board => Session.Snapshot;
+
+    private BoardCard? Card => Board?.Find(CardId);
+
+    private long _loadedFor;
+    private int _loadedComments = -1;
+    private string _title = "", _description = "", _baseTitle = "", _baseDescription = "", _comment = "", _note = "";
+    private string? _handTo;
+    private IReadOnlyList<BoardComment>? _comments;
+    private bool _busy, _loadingComments;
+    private readonly CancellationTokenSource _stop = new();
+
+    private bool Dirty => _title != _baseTitle || _description != _baseDescription;
+
+    private static bool HeldBy(BoardCard card, string username) => card.Assignees.Count > 0 && card.Assignees[0].Username.Equals(username, StringComparison.OrdinalIgnoreCase);
+
+    private string NameOf(string username) => People.Members.FirstOrDefault(m => m.Username == username).Name ?? username;
+
+    private static string Stamp(DateTimeOffset? at) => at?.ToLocalTime().ToString("MMM d HH:mm", System.Globalization.CultureInfo.InvariantCulture) ?? "";
+
+    protected override void OnInitialized() => Session.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    protected override void OnParametersSet()
+    {
+        if (Card is not { } card)
+        {
+            // The card left the board (archived and filtered, or deleted elsewhere): nothing to edit.
+            if (_loadedFor == CardId && Session.Phase == BoardPhase.Ready && Board is not null) _ = OnClose.InvokeAsync();
+            return;
+        }
+        var description = BoardText.ToPlain(card.Description);
+        if (_loadedFor != card.Id)
+        {
+            (_loadedFor, _title, _baseTitle, _description, _baseDescription) = (card.Id, card.Title, card.Title, description, description);
+            (_comment, _note, _handTo, _comments, _loadedComments) = ("", "", null, null, -1);
+        }
+        else
+        {
+            // A refresh that changed the card shows through, unless the person is in the middle of editing that field.
+            if (_title == _baseTitle) _title = card.Title;
+            if (_description == _baseDescription) _description = description;
+            (_baseTitle, _baseDescription) = (card.Title, description);
+        }
+        // Comments load when the card opens and again when its count moved (someone commented).
+        if (_loadedComments != card.Comments) _ = LoadCommentsAsync(card.Comments);
+    }
+
+    private async Task LoadCommentsAsync(int expected)
+    {
+        _loadedComments = expected;
+        _loadingComments = true;
+        var found = await Session.CommentsAsync(CardId, _stop.Token);
+        _loadingComments = false;
+        // A failed load is not retried until the card's comment count moves or the card is opened again (a retry per redraw would loop).
+        if (found is not null) _comments = found;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task Run(Func<Task> work)
+    {
+        _busy = true;
+        try { await work(); }
+        finally { _busy = false; }
+    }
+
+    private Task AssignAsync(ChangeEventArgs e) => Run(async () => await Session.AssignAsync(CardId, string.IsNullOrEmpty(e.Value?.ToString()) ? null : e.Value!.ToString()));
+
+    private Task MoveAsync(ChangeEventArgs e) => Run(async () =>
+    {
+        if (long.TryParse(e.Value?.ToString(), out var column)) await Session.MoveAsync(CardId, column);
+    });
+
+    private Task SaveAsync() => Run(async () =>
+    {
+        if (await Session.SaveAsync(CardId, _title, _description)) (_baseTitle, _baseDescription) = (_title.Trim(), _description);
+    });
+
+    private void Revert() => (_title, _description) = (_baseTitle, _baseDescription);
+
+    private Task CommentAsync() => Run(async () =>
+    {
+        // The read after the post moves the card's comment count, which reloads the list.
+        if (await Session.CommentAsync(CardId, _comment)) _comment = "";
+    });
+
+    private Task HandOverAsync() => Run(async () =>
+    {
+        if (_handTo is not { } to) return;
+        if (await Session.HandToAsync(CardId, to, NameOf(to), _note)) (_handTo, _note) = (null, "");
+    });
+
+    private void CancelHand() => (_handTo, _note) = (null, "");
+
+    private Task ArchiveAsync() => Run(async () =>
+    {
+        if (await Session.ArchiveAsync(CardId)) await OnClose.InvokeAsync();
+    });
+
+    private async Task OnKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") await OnClose.InvokeAsync();
+    }
+
+    private async Task OnCommentKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && (e.CtrlKey || e.MetaKey) && _comment.Trim().Length > 0 && !_busy) await CommentAsync();
+    }
+
+    public void Dispose()
+    {
+        Session.Changed -= OnChanged;
+        _stop.Cancel();
+        _stop.Dispose();
+    }
+}

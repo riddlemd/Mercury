@@ -1,0 +1,72 @@
+@using Mercury.Core.Gateway.Health
+@inject IJSRuntime JS
+@* The popover both warning marks open (an agent's, a machine's): a title, one block per problem (an optional bold heading, the plain-words
+   sentence, the exact commands to run with a Copy beside each), a shared hint and command group, the caller's own buttons, and the raw
+   Hermes text under "Show details". Placed beside its mark when it opens (mercuryProblem.place). Nothing here knows what the problem is. *@
+<div class="chat-actions-menu agent-problem-popover @Class" role="dialog" aria-label="@Title" data-popup-open="" @ref="_pop" @attributes="Attributes"
+     @onclick:stopPropagation @onkeydown:stopPropagation @oncontextmenu:stopPropagation>
+  <button class="popup-close" data-popup-close hidden @onclick="OnClose"></button>
+  <b class="apm-title">@Title</b>
+  @foreach (var item in Items)
+  {
+    <p class="apm-text" data-problem-item>
+      @if (item.Heading is { } heading)
+      {
+        <b class="apm-heading">@heading</b>
+      }
+      @item.Text
+    </p>
+    @foreach (var command in item.Commands)
+    {
+      <div class="apm-cmd">
+        <code class="apm-code" data-problem-command>@command</code>
+        <button type="button" class="apm-copy" data-action="copy-command" @onclick="() => CopyAsync(command)">@(_copied == command ? "Copied" : "Copy")</button>
+      </div>
+    }
+  }
+  @if (Hint is { } hint)
+  {
+    <p class="apm-hint" data-problem-hint>@hint</p>
+  }
+  @foreach (var command in Commands)
+  {
+    <code class="apm-code" data-problem-command>@command</code>
+  }
+  <div class="apm-actions">@Actions</div>
+  @if (Raw is { } raw)
+  {
+    <details class="apm-details" data-problem-details>
+      <summary>Show details</summary>
+      <pre class="apm-raw">@raw</pre>
+    </details>
+  }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter] public IReadOnlyList<NoticeItem> Items { get; set; } = [];
+    [Parameter] public string? Hint { get; set; }
+    /// <summary>Commands listed once under the items, with no Copy of their own (the caller's button copies them).</summary>
+    [Parameter] public IReadOnlyList<string> Commands { get; set; } = [];
+    [Parameter] public string? Raw { get; set; }
+    /// <summary>The mark that opened it; the popover is placed beside it.</summary>
+    [Parameter] public ElementReference Anchor { get; set; }
+    [Parameter] public string? Class { get; set; }
+    [Parameter] public RenderFragment? Actions { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public Dictionary<string, object>? Attributes { get; set; }
+
+    private ElementReference _pop;
+    private string? _copied;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await JS.InvokeVoidAsync("mercuryProblem.place", _pop, Anchor);
+    }
+
+    private async Task CopyAsync(string text)
+    {
+        await Riftway.Clipboard.WriteTextAsync(text);
+        _copied = text;
+    }
+}

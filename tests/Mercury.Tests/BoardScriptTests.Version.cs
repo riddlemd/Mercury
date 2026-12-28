@@ -6,35 +6,32 @@ public class BoardScriptVersionTests
 {
     private static readonly BoardScriptValues Values = new("crew-abc123", "Crew", BoardKind.Vikunja, "https://board.example", "12", "bot-ada");
 
+    private static string AsVersion(int version) => BoardScript.Render(Values)
+        .Replace($"# mercury-board-watch v{BoardScript.Version}", $"# mercury-board-watch v{version}", StringComparison.Ordinal)
+        .Replace($"SCRIPT_VERSION = {BoardScript.Version}", $"SCRIPT_VERSION = {version}", StringComparison.Ordinal);
+
     [Fact]
-    public void Given_the_bot_user_script_When_rendered_Then_its_version_is_3_so_older_scripts_read_outdated()
+    public void Given_a_script_with_an_older_version_marker_When_compared_with_the_current_one_Then_it_reads_outdated()
     {
-        // Given a script written by the first version
-        var old = BoardScript.Render(Values).Replace("# mercury-board-watch v3", "# mercury-board-watch v1", StringComparison.Ordinal).Replace("SCRIPT_VERSION = 3", "SCRIPT_VERSION = 1", StringComparison.Ordinal);
+        // Given
+        var older = AsVersion(BoardScript.Version - 1);
+
+        // When
+        var current = BoardScript.IsCurrent(older, Values);
 
         // Then
-        Assert.Equal(3, BoardScript.Version);
-        Assert.Equal(1, BoardScript.VersionOf(old));
-        Assert.False(BoardScript.IsCurrent(old, Values));
+        Assert.Equal(BoardScript.Version - 1, BoardScript.VersionOf(older));
+        Assert.False(current);
+        Assert.True(BoardScript.IsCurrent(BoardScript.Render(Values), Values));
     }
 
     [Fact]
     public void Given_the_template_When_rendered_Then_it_learns_the_username_from_the_board_first_and_keeps_the_baked_one_as_fallback()
     {
         var text = BoardScript.Render(Values);
-        Assert.Contains("BOARD_USER = \"bot-ada\"", text, StringComparison.Ordinal);
+        Assert.Contains("bot-ada", text, StringComparison.Ordinal);
         Assert.Contains("def resolve_user(", text, StringComparison.Ordinal);
         Assert.Contains("/api/v1/user", text, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void Given_a_v2_script_on_a_machine_When_compared_with_the_current_one_Then_it_reads_outdated()
-    {
-        var v2 = BoardScript.Render(Values).Replace("# mercury-board-watch v3", "# mercury-board-watch v2", StringComparison.Ordinal).Replace("SCRIPT_VERSION = 3", "SCRIPT_VERSION = 2", StringComparison.Ordinal);
-
-        Assert.Equal(2, BoardScript.VersionOf(v2));
-        Assert.False(BoardScript.IsCurrent(v2, Values));
-        Assert.True(BoardScript.IsCurrent(BoardScript.Render(Values), Values));
     }
 
     [Fact]
@@ -47,5 +44,17 @@ public class BoardScriptVersionTests
         Assert.Contains("KANBAN_KINDS = (\"kanban\", 3)", text, StringComparison.Ordinal);
         Assert.Contains("SKIPPED_COLUMN = \"backlog\"", text, StringComparison.Ordinal);
         Assert.Contains("done_bucket_id", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Given_the_template_When_rendered_Then_it_honours_the_plugins_card_claims_and_warns_about_other_chats()
+    {
+        var text = BoardScript.Render(Values);
+
+        Assert.Contains("\"board-claims.json\"", text, StringComparison.Ordinal);
+        Assert.Contains("CLAIM_SECONDS = 2 * 3600", text, StringComparison.Ordinal);
+        Assert.Contains("\"board-notes\"", text, StringComparison.Ordinal);
+        Assert.Contains("If you are already working on one of these cards in another chat, don't start it again here.", text, StringComparison.Ordinal);
+        Assert.Contains("A card marked claimed_by is already being worked on in another of your chats", text, StringComparison.Ordinal);
     }
 }

@@ -18,6 +18,7 @@ from . import rules
 TOOLSET = "mercury"
 TIMEOUT_SECONDS = 20  # as board_watch.py
 PAGE_SIZE = 100  # as board_watch.py
+MAX_PAGES = 50  # a stop for a board that never runs out of pages
 EXCERPT_CHARS = 400  # as board_watch.py
 KANBAN_KINDS = ("kanban", 3)  # as board_watch.py: Vikunja writes a view's kind as a word; accept the number too
 REVIEW_COLUMN = "review"
@@ -32,6 +33,23 @@ _ENV_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$"
 
 class BoardError(Exception):
     """A failure the bot is told about in plain words (never a traceback)."""
+
+
+def _origin(url):
+    parts = urllib.parse.urlsplit(url)
+    return (parts.scheme.lower(), (parts.hostname or "").lower(), parts.port or {"http": 80, "https": 443}.get(parts.scheme.lower()))
+
+
+class _SameOriginRedirects(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only within the board's own origin: the token must never travel to another host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if _origin(newurl) != _origin(req.full_url):
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_SameOriginRedirects)
 
 
 def _scoped_secret(name):
@@ -91,7 +109,7 @@ class Vikunja:
             "User-Agent": "mercury-plugin",
         })
         try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as answer:
+            with _OPENER.open(request, timeout=TIMEOUT_SECONDS) as answer:
                 raw = answer.read()
         except urllib.error.HTTPError as e:
             if e.code in (401, 403):
@@ -116,12 +134,21 @@ class Vikunja:
         return expression
 
     def open_tasks(self, user, project):
-        query = urllib.parse.urlencode({"filter": self.filter_for(user, project), "filter_include_nulls": "false",
-                                        "sort_by": "updated", "order_by": "desc", "per_page": str(PAGE_SIZE), "page": "1"})
-        tasks = self._call("GET", "/api/v1/tasks?" + query)
-        if not isinstance(tasks, list):
-            raise BoardError("the board's task list was not a list")
-        return [t for t in tasks if isinstance(t, dict) and "id" in t]
+        found = {}
+        for page in range(1, MAX_PAGES + 1):
+            query = urllib.parse.urlencode({"filter": self.filter_for(user, project), "filter_include_nulls": "false",
+                                            "sort_by": "updated", "order_by": "desc", "per_page": str(PAGE_SIZE), "page": str(page)})
+            tasks = self._call("GET", "/api/v1/tasks?" + query)
+            if not isinstance(tasks, list):
+                raise BoardError("the board's task list was not a list")
+            rows = [t for t in tasks if isinstance(t, dict) and "id" in t]
+            fresh = [t for t in rows if t["id"] not in found]
+            for t in fresh:
+                found[t["id"]] = t
+            # A short page is the last; a page with nothing new means the board ignores the page number.
+            if len(tasks) < PAGE_SIZE or not fresh:
+                break
+        return list(found.values())
 
     def kanban_view(self, project):
         views = self._call("GET", "/api/v1/projects/%s/views" % project)
@@ -137,16 +164,24 @@ class Vikunja:
     def placed(self, project, view, user):
         """{task id: column title} for the user's open cards, read through the kanban view (a task's bucket is only
         filled in that way, as board_watch.py's layout())."""
-        query = urllib.parse.urlencode({"filter": self.filter_for(user, project), "filter_include_nulls": "false",
-                                        "per_page": str(PAGE_SIZE), "page": "1"})
-        buckets = self._call("GET", "/api/v1/projects/%s/views/%s/tasks?%s" % (project, view["id"], query))
         where = {}
-        for bucket in buckets if isinstance(buckets, list) else []:
-            if not isinstance(bucket, dict):
-                continue
-            for t in bucket.get("tasks") or []:
-                if isinstance(t, dict) and "id" in t:
-                    where[t["id"]] = str(bucket.get("title") or "").strip()
+        for page in range(1, MAX_PAGES + 1):
+            query = urllib.parse.urlencode({"filter": self.filter_for(user, project), "filter_include_nulls": "false",
+                                            "per_page": str(PAGE_SIZE), "page": str(page)})
+            buckets = self._call("GET", "/api/v1/projects/%s/views/%s/tasks?%s" % (project, view["id"], query))
+            full, fresh = False, False
+            for bucket in buckets if isinstance(buckets, list) else []:
+                if not isinstance(bucket, dict):
+                    continue
+                tasks = bucket.get("tasks") or []
+                # The view pages each column on its own: go on while any column filled its page.
+                full = full or len(tasks) >= PAGE_SIZE
+                for t in tasks:
+                    if isinstance(t, dict) and "id" in t and t["id"] not in where:
+                        where[t["id"]] = str(bucket.get("title") or "").strip()
+                        fresh = True
+            if not full or not fresh:
+                break
         return where
 
     def move(self, project, view, bucket, task_id):
@@ -225,6 +260,17 @@ class Tools:
             return bool(self._groups())
         except Exception:
             return False
+
+    def boards(self):
+        """``[{id, name, url}]`` for every board group of the profile, the address as the tools reach it (the ``_URL``
+        override first, no trailing slash); a group with no address is left out. Reads no token (card claims use it)."""
+        found = []
+        for g in self._groups():
+            board = g["meta"]["board"]
+            url = (self._env(str(board.get("url_env") or "")) or str(board.get("url") or "")).strip().rstrip("/")
+            if url:
+                found.append({"id": g["id"], "name": g["name"], "url": url})
+        return found
 
     def _group(self, args):
         groups = self._groups()

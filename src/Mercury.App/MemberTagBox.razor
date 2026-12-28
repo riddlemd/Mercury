@@ -1,0 +1,85 @@
+@inject GroupsService Groups
+
+@* A member's tag box, the one used everywhere tags are edited (Members tab, Group settings › Members, Add member): the
+   chips and text box (TagEditor), the tags the chosen machine suggests, and the error when a save fails. Save decides where
+   the tags go: the group file for a member, the dialog's request for a new one; it returns the reason a save failed, or null.
+   Buffered (the default) holds the changes until Save is pressed: each save rewrites the group on every machine and every
+   member's rules, so one write per edit, not one per chip. *@
+<div class="member-tag-box" data-member-tag-box="@Name" data-dirty="@(Dirty ? "" : null)">
+  <TagEditor @key="@($"{Name}#{_nonce}")" Name="@Name" Tags="_current" Suggested="_suggested" TagsChanged="ChangedAsync" />
+  @if (Buffered && (Dirty || _saving))
+  {
+    <div class="member-tag-actions">
+      <button class="btn primary" type="button" data-action="save-tags" disabled="@_saving" @onclick="SaveAsync">@(_saving ? "Saving…" : "Save")</button>
+      <button class="btn quiet" type="button" data-action="cancel-tags" disabled="@_saving" @onclick="Cancel">Cancel</button>
+    </div>
+  }
+  @if (_problem is { } why) { <span class="gs-msg bad" role="alert" data-gs-msg="tags">@why</span> }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Name { get; set; } = "";
+    [Parameter] public string? HostId { get; set; }
+    [Parameter] public IReadOnlyList<string> Tags { get; set; } = [];
+    [Parameter, EditorRequired] public Func<IReadOnlyList<string>, Task<string?>> Save { get; set; } = _ => Task.FromResult<string?>(null);
+    [Parameter] public bool Buffered { get; set; } = true;
+    /// <summary>Called after a save went through (the Members tab closes its box then).</summary>
+    [Parameter] public EventCallback Saved { get; set; }
+
+    private IReadOnlyList<string> _suggested = [];
+    private IReadOnlyList<string> _current = [], _given = [];
+    private string? _suggestedFor, _problem;
+    private int _nonce;
+    private bool _saving;
+    // The list a save replaced: a re-read that still hands it in (the write hasn't come back yet) must not undo the save.
+    private IReadOnlyList<string>? _replaced;
+
+    private bool Dirty => !_current.SequenceEqual(_given);
+
+    // A new list from the caller (the file re-read) replaces the box, unless edits are waiting to be saved. A different machine
+    // (the dialog's picker) swaps the suggestions; an answer for a machine no longer chosen is dropped.
+    protected override void OnParametersSet()
+    {
+        if (Tags.SequenceEqual(_given)) _replaced = null;
+        else if (!Dirty && !_saving && !(_replaced?.SequenceEqual(Tags) ?? false)) (_given, _current) = (Tags, Tags);
+        if (HostId == _suggestedFor) return;
+        (_suggestedFor, _suggested) = (HostId, []);
+        if (HostId is { } host) _ = SuggestAsync(host);
+    }
+
+    // GroupsService keeps each machine's answer once it gave one, so every box asks it rather than caching here.
+    private async Task SuggestAsync(string host)
+    {
+        var tags = await Groups.SuggestTagsAsync(host);
+        if (host != _suggestedFor || tags.SequenceEqual(_suggested)) return;
+        _suggested = tags;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task ChangedAsync(IReadOnlyList<string> tags)
+    {
+        // TagEditor hands over its live list, which it keeps changing: hold a copy, or the saved list changes with it.
+        (_current, _problem) = ([.. tags], null);
+        if (!Buffered) await SaveAsync();
+    }
+
+    private void Cancel()
+    {
+        (_current, _problem) = (_given, null);
+        _nonce++;
+    }
+
+    // Saved: the box keeps the saved list as its own until the file re-read hands the same list back. Failed: the edits stay
+    // in the box with the reason, so they can be saved again.
+    private async Task SaveAsync()
+    {
+        if (_saving) return;
+        _saving = true;
+        var tags = _current;
+        try { _problem = await Save(tags); }
+        finally { _saving = false; }
+        if (_problem is not null) return;
+        (_replaced, _given) = (_given, tags);
+        await Saved.InvokeAsync();
+    }
+}

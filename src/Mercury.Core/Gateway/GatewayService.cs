@@ -16,6 +16,9 @@ public sealed class GatewayService(GatewayTarget target, GatewayConnector? conne
     /// <summary>How long a remote may take to accept the socket and answer the handshake; an asleep machine never answers.</summary>
     public static readonly TimeSpan RemoteConnectTimeout = TimeSpan.FromSeconds(15);
 
+    /// <summary>How long this device's gateway may take to ensure and answer; a hung launcher otherwise holds the attempt forever.</summary>
+    public TimeSpan LocalConnectTimeout { get; init; } = TimeSpan.FromSeconds(60);
+
     private readonly GatewayConnector _connector = connector ?? new GatewayConnector();
     private readonly Func<TimeSpan, CancellationToken, Task> _delay = delay ?? Task.Delay;
     private readonly CancellationTokenSource _stop = new();
@@ -32,7 +35,7 @@ public sealed class GatewayService(GatewayTarget target, GatewayConnector? conne
     public string? Error { get; private set; }
     public GatewayChannel? Channel => _channel;
 
-    /// <summary>The gateway refused the credentials; retrying cannot help until they change.</summary>
+    /// <summary>The gateway refused the credentials; a retry only helps once they change or a restarting gateway accepts them, so it waits <see cref="AuthRetry"/>.</summary>
     public bool AuthRejected { get; private set; }
 
     /// <summary>How long the last connect took, ensure and handshake included.</summary>
@@ -60,7 +63,8 @@ public sealed class GatewayService(GatewayTarget target, GatewayConnector? conne
             Set(GatewayState.Connecting, null);
             var clock = System.Diagnostics.Stopwatch.StartNew();
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct, _stop.Token);
-            if (Target is GatewayTarget.Remote) limit.CancelAfter(RemoteConnectTimeout);
+            var limitAfter = Target is GatewayTarget.Remote ? RemoteConnectTimeout : LocalConnectTimeout;
+            limit.CancelAfter(limitAfter);
             try
             {
                 var channel = await _connector.ConnectAsync(Target, limit.Token).ConfigureAwait(false);
@@ -75,7 +79,9 @@ public sealed class GatewayService(GatewayTarget target, GatewayConnector? conne
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested && !_stop.IsCancellationRequested)
             {
-                Set(GatewayState.Failed, $"No answer within {RemoteConnectTimeout.TotalSeconds:0} s; the machine may be asleep or offline.");
+                Set(GatewayState.Failed, Target is GatewayTarget.Remote
+                    ? $"No answer within {RemoteConnectTimeout.TotalSeconds:0} s; the machine may be asleep or offline."
+                    : $"The local gateway gave no answer within {LocalConnectTimeout.TotalSeconds:0} s.");
             }
             catch (OperationCanceledException) { Set(GatewayState.Disconnected, null); }
             catch (Exception e)
@@ -88,8 +94,8 @@ public sealed class GatewayService(GatewayTarget target, GatewayConnector? conne
     }
 
     /// <summary>
-    /// Keeps this gateway connected: connects now, and after any drop (not a refused token) retries with a growing
-    /// pause (1 s doubling to 30 s) until connected. One attempt at a time; ends with <see cref="DisposeAsync"/>.
+    /// Keeps this gateway connected: connects now, and after any drop retries with a growing pause (1 s doubling to
+    /// 30 s, or <see cref="AuthRetry"/> after a refused token) until connected. One attempt at a time; ends with <see cref="DisposeAsync"/>.
     /// </summary>
     public void KeepConnected()
     {

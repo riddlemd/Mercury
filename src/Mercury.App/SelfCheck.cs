@@ -15,8 +15,10 @@ internal static class SelfCheck
     private const string LocalCards = "'.device-group:has(> .device-header[data-device=local]) .profile-card'";
 
     public static async Task<int> RunAsync(BrowserWindow window, GatewayService gateway, TabStore tabs, ShellLayoutStore layout, ChatHub hub, bool expectGateway, bool liveTurn = false, bool liveApproval = false, ChatWindows? windows = null,
-        GatewayPool? pool = null, Mercury.Core.Preview.PreviewPaneState? preview = null, GroupsService? groups = null, MercuryPluginService? plugins = null)
+        GatewayPool? pool = null, Mercury.Core.Preview.PreviewPaneState? preview = null, GroupsService? groups = null, MercuryPluginService? plugins = null, BoardTabService? boards = null, CollabRequestService? requests = null, GatewayHealthService? health = null)
     {
+        // Never update the person's real board watches from a check run; the board step turns it on for its own fake agent only.
+        GroupsService.AutoUpgradeBoards = false;
         var page = window.WebContents;
         var failures = 0;
         void Check(bool ok, string name)
@@ -319,14 +321,14 @@ internal static class SelfCheck
         Check(title == "Session A", $"the session's tab is active with its title ('{title}')");
 
         // An ordinary chat of a non-default local agent shows that agent's orb on its tab and names it in the tooltip.
-        var owned = pool?.Find(GatewayRegistry.LocalId)?.Chats?.Catalog?.Profiles.Select(p => p.Profile).FirstOrDefault(p => !p.IsDefault);
+        var owned = pool?.Find(GatewayPool.LocalId)?.Chats?.Catalog?.Profiles.Select(p => p.Profile).FirstOrDefault(p => !p.IsDefault);
         if (owned is not null)
         {
             var ownedRef = new SessionRef(owned.Name, "self-check-owner");
             tabs.OpenSession(ownedRef, "Owner check");
             var ownedTab = tabs.FindBySession(ownedRef)!.Id;
             var orb = await Js($"(() => {{ const t = document.querySelector('.tab[data-tab=\"{ownedTab}\"]'); const o = t?.querySelector('.tab-face'); return o ? o.textContent + '|' + t.title : ''; }})()", v => v.Length > 0).ConfigureAwait(false);
-            var expectInitial = owned.Label.Length > 0 ? char.ToUpperInvariant(owned.Label[0]).ToString() : "?";
+            var expectInitial = Mercury.Core.Agents.AgentAppearance.Letter(owned.Glyph, owned.Label);
             Check(orb == $"{expectInitial}|Owner check — {owned.Label}", $"an ordinary chat tab of a non-default local agent shows its orb and 'title — agent' tooltip ('{orb}')");
             var footerOrder = await Js("(() => { const m = document.querySelector('.footer-item.machine'); const n = m?.querySelector('.machine-name'), o = m?.querySelector('.footer-owner'); return n && o ? String(!!(n.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_FOLLOWING)) : ''; })()", v => v.Length > 0).ConfigureAwait(false);
             Check(footerOrder == "true", $"the footer names the machine first, then the chat's agent ('{footerOrder}')");
@@ -463,16 +465,18 @@ internal static class SelfCheck
             Check(footer == $"{FooterItems.All.Count}|true|false" && !layout.Layout.FooterShown.Contains(FooterItems.Cache),
                 $"right-clicking the footer lists its {FooterItems.All.Count} items inside the window; unticking hides one and Escape closes ('{footer}')");
             layout.Update(l => l with { Footer = null });
-            // The machine item names the active chat's machine as the panel's header does, at the footer's far left.
+            // The machine item names the active chat's machine by its own name (the host name, not "This device", so it matches
+            // the "· machine" tabs and cards add), at the footer's far left.
+            var ownName = GroupsService.LocalNames.Count > 0 ? Mercury.Core.Groups.GroupMembership.ShortHost(GroupsService.LocalNames[0]) : "This device";
             var machine = await Js("""
                 (() => {
                   const bar = document.querySelector('.statusbar'), m = bar?.querySelector('.footer-item.machine');
                   if (!m) return 'none';
                   return (m.querySelector('.machine-name')?.textContent.trim() ?? '') + '|' + (m.getBoundingClientRect().left - bar.getBoundingClientRect().left < 40) + '|' + m.title;
                 })()
-                """, v => v.StartsWith("This device|", StringComparison.Ordinal)).ConfigureAwait(false);
-            Check(machine.StartsWith("This device|true|This device · ", StringComparison.Ordinal),
-                $"the footer's far left names the chat's machine as the panel does, agent in the tooltip ('{machine}')");
+                """, v => v.StartsWith(ownName + "|", StringComparison.Ordinal)).ConfigureAwait(false);
+            Check(machine.StartsWith($"{ownName}|true|{ownName} · ", StringComparison.Ordinal),
+                $"the footer's far left names the chat's machine by its own name, agent in the tooltip ('{machine}')");
             // The Agents page lists this device's agents; the default agent opens in the Settings layout (its areas in the
             // rail, the shown area's panels as jumps), fills its rows from its own config (read only: the check never
             // writes an agent's settings), searches its own rows, and gives the chats back.
@@ -533,6 +537,93 @@ internal static class SelfCheck
                 $"the agent's Default model opens the composer's model picker (vendor headers, search focused) and Escape closes it ('{(ap.Length == 15 ? ap[12] + "|" + ap[13] : agentsPage)}')");
             Check(ap.Length == 15 && ap[14] == "Auto (main model)",
                 $"the agent's Compression model uses the same picker with its Auto row first ('{(ap.Length == 15 ? ap[14] : agentsPage)}')");
+            // Looks: a custom hex colour and a letter set on the default agent through its page show on the page's orb and on
+            // its chats-panel card, bad input shows on the row, and a letter set then cleared at once ends cleared. The writes
+            // land in SelfCheckAppearance's memory (never on the real agent) and are dropped when the step ends.
+            var looks = await Js("""
+                (async () => {
+                  try {
+                    const wait = (f, ms) => new Promise(res => { const s = performance.now(); const t = () => { const v = f(); if (v || performance.now() - s > ms) res(v); else setTimeout(t, 50); }; t(); });
+                    const fire = (get, v) => { const el = get(); el.focus(); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+                    const change = async (get, v) => { let el = get(); el.focus(); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); await new Promise(z => setTimeout(z, 100)); el = get() ?? el; el.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(z => setTimeout(z, 150)); };
+                    const preview = () => document.querySelector('.agents-page [data-role=glyph-preview]');
+                    const avatar = () => document.querySelector('.profile-card[data-profile=default] .profile-head .avatar');
+                    const hexBox = () => document.querySelector('[data-field=agent-color-hex]');
+                    const glyphBox = () => document.querySelector('[data-field=agent-glyph]');
+                    const openPage = async () => {
+                      document.querySelector('#rail-agents').click();
+                      // The page may reopen on the agent it showed last.
+                      const first = await wait(() => document.querySelector('.agent-card[data-agent=default]') || document.querySelector('.agents-page .settings-area-btn'), 15000);
+                      if (!first) return false;
+                      if (first.classList.contains('agent-card')) first.click();
+                      (await wait(() => document.querySelector('.agents-page .settings-area-btn[data-area="who"]'), 15000))?.click();
+                      return !!await wait(() => hexBox() && glyphBox(), 15000);
+                    };
+                    // The page being left is gone before the next visit starts: acting on it while it is torn down loses the edit.
+                    const onChats = async (want, color) => { document.querySelector('#rail-chats').click(); return !!await wait(() => !document.querySelector('.agents-page') && avatar()?.textContent === want && (!color || /aabbcc|170, 187, 204/i.test(avatar().style.getPropertyValue('--avatar'))), 8000); };
+                    if (!await openPage()) return 'no rows';
+                    const plain = glyphBox().placeholder;
+                    const out = [!!document.querySelector('[data-row=agent-color] [data-action=custom-color]')];
+                    await change(glyphBox, 'abc');
+                    out.push(!!await wait(() => glyphBox().closest('[data-row]')?.querySelector('.setting-error'), 5000));
+                    await change(glyphBox, '\u{1F642}');
+                    out.push(!!await wait(() => preview()?.textContent === '\u{1F642}', 8000));
+                    await change(hexBox, 'zzz');
+                    out.push(!!await wait(() => hexBox().closest('[data-row]')?.querySelector('.setting-error'), 5000));
+                    await change(hexBox, '#ABC');
+                    out.push(!!await wait(() => hexBox()?.value === '#aabbcc' && document.querySelector('[data-action=custom-color].current'), 8000));
+                    out.push(!!await wait(() => /aabbcc|170, 187, 204/i.test(preview()?.style.getPropertyValue('--orb') ?? ''), 8000));
+                    out.push(await onChats('\u{1F642}', true));
+                    if (!await openPage()) return out.join('|') + '|no rows after';
+                    out.push(glyphBox().value === '\u{1F642}');
+                    await change(glyphBox, '');
+                    await wait(() => preview()?.textContent === plain && !glyphBox().closest('[data-row]')?.querySelector('.setting-status.saving'), 8000);
+                    await new Promise(z => setTimeout(z, 500));
+                    // Set then clear in the same breath: the clear is not lost while the first save is still out.
+                    fire(glyphBox, 'Q');
+                    fire(glyphBox, '');
+                    out.push(!!await wait(() => preview()?.textContent === plain && glyphBox().value === '', 8000));
+                    out.push(await onChats(plain, true));
+                    return out.join('|');
+                  } catch (e) { return 'error:' + e; }
+                })()
+                """).ConfigureAwait(false);
+            var lk = looks.Split('|');
+            Check(lk.Length == 10 && lk.All(v => v == "true"),
+                $"the agent page sets a custom hex colour and a letter (bad input is refused on the row), the page's orb and the chats-panel card show them, and a letter set then cleared at once ends cleared ('{looks}')");
+            Check(SelfCheckAppearance.Current is { Kept: > 0 },
+                "the agent page's appearance writes stayed in the check's memory and none reached the real agent");
+            SelfCheckAppearance.Current?.Clear();
+            if (pool?.Find(GatewayPool.LocalId)?.Chats is { } looksChats) await looksChats.ReloadAgentsAsync().ConfigureAwait(false);
+            // Scheduled jobs: the rail opens the page over the chats and the machine's section appears. Read only: the
+            // check never creates, edits, runs or deletes a real job.
+            var schedulesPage = await Js("""
+                (async () => {
+                  const wait = (f, ms) => new Promise(res => { const s = performance.now(); const t = () => { const v = f(); if (v || performance.now() - s > ms) res(v); else setTimeout(t, 50); }; t(); });
+                  document.querySelector('#rail-schedules').click();
+                  const head = await wait(() => document.querySelector('.schedules-page h1')?.textContent.trim(), 5000);
+                  const section = !!await wait(() => document.querySelector('.schedules-page .agents-machine[data-machine=local]'), 15000);
+                  const settled = !!await wait(() => !document.querySelector('.schedules-page .agents-machine[data-machine=local] .agents-note')?.textContent.includes('Loading'), 15000);
+                  const covers = getComputedStyle(document.querySelector('.shell > .main')).visibility === 'hidden';
+                  const active = document.querySelector('#rail-schedules').classList.contains('active');
+                  const local = () => document.querySelector('.schedules-page .agents-machine[data-machine=local]');
+                  const fold = () => local().querySelector('[data-fold=machine]');
+                  const body = () => local().querySelectorAll('.schedule-agent, .agents-note, .agents-error').length;
+                  const before = body() > 0 && fold().getAttribute('aria-expanded') === 'true';
+                  fold().click();
+                  const folded = !!await wait(() => body() === 0 && fold().getAttribute('aria-expanded') === 'false', 3000);
+                  fold().click();
+                  const unfolded = !!await wait(() => body() > 0 && fold().getAttribute('aria-expanded') === 'true', 3000);
+                  document.querySelector('#rail-chats').click();
+                  await wait(() => !document.querySelector('.schedules-page'), 3000);
+                  return [head, section, settled, covers, active, `${before}:${folded}:${unfolded}`, !document.querySelector('.schedules-page')].join('|');
+                })()
+                """).ConfigureAwait(false);
+            Check(schedulesPage == "Scheduled jobs|true|true|true|true|true:true:true|true",
+                $"the Scheduled jobs page opens from the rail over the chats, lists this device's section, folds and unfolds it, and gives the chats back ('{schedulesPage}')");
+            // The Library: lists what the agents' recent chats made, counts per tab, a search narrows the rows (read only).
+            var libraryPage = await Js(SelfCheckLibrary.Script).ConfigureAwait(false);
+            Check(SelfCheckLibrary.Passed(libraryPage), $"the Library page shows its header and tabs with counts, reading ends, a search narrows the rows and the chats come back ('{libraryPage}')");
             // Settings: the gear opens the page over the chats; a footer switch saves to the layout at once; agent settings
             // are not here, only a pointer to the Agents page (a search for one finds it); Escape clears the search, then
             // closes the page.
@@ -565,7 +656,7 @@ internal static class SelfCheck
             var sp = settingsPage.Split('|');
             var footerOff = !layout.Layout.FooterShown.Contains(FooterItems.Cache);
             layout.Update(l => l with { Footer = null });
-            Check(sp.Length == 7 && sp[0] == "true" && sp[1] == "true" && sp[2] == "2" && sp[3] == "interface,collab-groups,appearance,agents,machines,about" && sp[4] == "1" && sp[5] == "true" && sp[6] == "true" && footerOff
+            Check(sp.Length == 7 && sp[0] == "true" && sp[1] == "true" && sp[2] == "2" && sp[3] == "interface,collab-groups,boards,appearance,agents,machines,about" && sp[4] == "1" && sp[5] == "true" && sp[6] == "true" && footerOff
                 && layout.Layout.Section == ShellSection.Chats,
                 $"Settings opens over the chats, saves a footer switch, keeps agent settings on the agents' pages, searches by keyword, and Escape clears then closes ('{settingsPage}', footer saved {footerOff})");
             // Settings > Machines shows this device's real Hermes version from the gateway's own update check (read when the
@@ -579,7 +670,8 @@ internal static class SelfCheck
                   document.querySelector('.settings-area-btn[data-area="machines"]').click();
                   const row = await wait(() => { const r = document.querySelector('.mver[data-machine-version="local"]'); return r && !['idle', 'checking'].includes(r.dataset.state) ? r : null; }, 20000);
                   const out = row ? [row.dataset.state, row.querySelector('.mver-line')?.textContent ?? '', row.querySelector('.mver-note')?.textContent ?? ''].join('~') : 'no answer';
-                  const dot = document.querySelector('.device-header[data-device="local"] .update-dot') ? 'dot' : 'nodot';
+                  const mark = document.querySelector('.device-header[data-device="local"] .update-mark')
+                  const dot = !mark ? 'nodot' : mark.classList.contains('available') && mark.querySelector('svg') && getComputedStyle(mark).animationName === 'none' ? 'dot' : 'bad-mark';
                   document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
                   await wait(() => !document.querySelector('.settings-page'), 3000);
                   return out + '|' + dot;
@@ -589,7 +681,7 @@ internal static class SelfCheck
             var mvParts = mv[0].Split('~');
             Check(mv.Length == 2 && mvParts.Length == 3 && mvParts[0] is "uptodate" or "available" or "manual" && System.Text.RegularExpressions.Regex.IsMatch(mvParts[1], @"^v\d+\.\d+\.\d+")
                 && (mvParts[0] == "available") == (mv[1] == "dot"),
-                $"Settings > Machines shows this device's real Hermes version and update state, and the machine header's dot follows it ('{machineVersion}')");
+                $"Settings > Machines shows this device's real Hermes version and update state, and the machine header's update arrow follows it ('{machineVersion}')");
             // The machine menu (⋯ or right-click on a header): This device lists its rows, and the update row is there exactly when
             // the check says an update is waiting. Nothing is run but "Machine settings", which only opens Settings > Machines at
             // that machine; Update/Cancel/Reconnect are never clicked.
@@ -598,7 +690,7 @@ internal static class SelfCheck
                   const wait = (f, ms) => new Promise(res => { const s = performance.now(); const t = () => { const v = f(); if (v || performance.now() - s > ms) res(v); else setTimeout(t, 50); }; t(); });
                   const header = document.querySelector('.device-header[data-device="local"]');
                   if (!header) return 'no header';
-                  const waiting = !!header.querySelector('.update-dot.available');
+                  const waiting = !!header.querySelector('.update-mark.available');
                   header.querySelector('.row-actions').click();
                   const menu = await wait(() => document.querySelector('.machine-actions-menu'), 3000);
                   if (!menu) return 'no menu';
@@ -729,6 +821,22 @@ internal static class SelfCheck
                     """).ConfigureAwait(false);
                 var restored = await Js("String(document.querySelectorAll('.session-row').length)", v => v != "0").ConfigureAwait(false);
                 Check(filtered == "0" && restored != "0", $"search filters the rows and clearing it brings them back ({filtered} -> {restored})");
+
+                // A window of its own has a separate service container: a service its components inject but it lacks renders it empty.
+                // Runs on the opened existing chat (no prompt sent), so the plain self-check catches that break.
+                if (windows is not null && tabs.Find(openedTab)?.Session is { } liveRef)
+                {
+                    var own = windows.Open(liveRef, "Self-check window");
+                    var moved = await PollStore(() => tabs.FindBySession(liveRef) is null).ConfigureAwait(false);
+                    var rendered = await Poll(own.WebContents, """
+                        (() => document.querySelector('.shell.detached') && !document.querySelector('.chats-panel')
+                          && document.querySelectorAll('.tabpane.active .message').length > 0 ? 'ok' : '')()
+                        """, v => v == "ok").ConfigureAwait(false);
+                    Check(moved && rendered == "ok" && windows.IsOpen(liveRef), $"New window moves the chat out of the tabs into a window that shows it alone (moved={moved}, page='{rendered}')");
+                    own.Close();
+                    var closed = await PollStore(() => !windows.IsOpen(liveRef)).ConfigureAwait(false);
+                    Check(closed, "closing the chat's window lets it go");
+                }
             }
 
             await SourceGroupsAsync(page, tabs, layout, hub, pool, Check).ConfigureAwait(false);
@@ -919,24 +1027,11 @@ internal static class SelfCheck
                       return '';
                     })()
                     """, v => v.Length > 0, 50).ConfigureAwait(false);
-                Check(items == "open-tab,new-window,terminal,rename,pin,unread,copy-id,branch,export,archive,delete",
+                Check(items == "open-tab,new-window,terminal,rename,pin,unread,appearance,copy-id,branch,export,archive,delete",
                     $"a chat's ⋯ opens the chat actions menu ('{items}')");
                 await page.ExecuteJavaScriptAsync("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))").ConfigureAwait(false);
                 var menuGone = await Js("document.querySelector('.chat-actions-menu') ? '' : 'gone'", v => v == "gone", 30).ConfigureAwait(false);
                 Check(menuGone == "gone", "Escape closes the chat actions menu");
-                if (windows is not null && tabs.Find(liveTab)?.Session is { } liveRef)
-                {
-                    var own = windows.Open(liveRef, "Self-check window");
-                    var moved = await PollStore(() => tabs.FindBySession(liveRef) is null).ConfigureAwait(false);
-                    var rendered = await Poll(own.WebContents, """
-                        (() => document.querySelector('.shell.detached') && !document.querySelector('.chats-panel')
-                          && document.querySelectorAll('.tabpane.active .message').length > 0 ? 'ok' : '')()
-                        """, v => v == "ok").ConfigureAwait(false);
-                    Check(moved && rendered == "ok" && windows.IsOpen(liveRef), $"New window moves the chat out of the tabs into a window that shows it alone (moved={moved}, page='{rendered}')");
-                    own.Close();
-                    var closed = await PollStore(() => !windows.IsOpen(liveRef)).ConfigureAwait(false);
-                    Check(closed, "closing the chat's window lets it go");
-                }
             }
             if (liveApproval)
             {
@@ -994,37 +1089,78 @@ internal static class SelfCheck
         if (groups is not null && pool?.Hosts[0].Chats?.Catalog?.Profiles.FirstOrDefault()?.Profile.Name is { } localAgent)
         {
             var connections = SelfCheckConnections.World(localAgent);
-            var souls = new SelfCheckCollab.RecordingSouls();
             GroupConnectionsService.CheckWorld = connections;
             var world = new SelfCheckGroups(groups);
             var putStudio = await world.PutAsync("studio",
-                $"---\ngroup: Studio\ngoal: Ship the app.\nrepo: acme/studio\nmembers:\n  - name: Local Member\n    profile: {localAgent}\n    machine: This device\n    platforms: [macOS]\n    reach: laptop/{localAgent}\n  - name: Far Member\n    profile: scribe\n    machine: Nowhere\n    platforms: [Windows]\n---\n# Studio\n\n## Board\n### Local Member\n- Now: testing\n").ConfigureAwait(false);
+                $"---\ngroup: Studio\ngoal: Ship the app.\nrepo: acme/studio\nmembers:\n  - profile: {localAgent}\n    machine: This device\n    tags: [macOS]\n    reach: laptop/{localAgent}\n    agent_id: 0f8e4b2a-1111-4222-8333-000000000001\n  - profile: scribe\n    machine: Nowhere\n    tags: [Windows]\n    reach: nowhere/scribe\n    agent_id: 0f8e4b2a-1111-4222-8333-000000000002\n---\n# Studio\n\n## Board\n### laptop/{localAgent}\n- Now: testing\n").ConfigureAwait(false);
             try
             {
                 Check(putStudio is null, $"the check group is in the in-memory group store ({putStudio})");
                 var row = await Js("document.querySelector('.group-row[data-group=studio] .group-name')?.textContent ?? ''", v => v == "Studio", 100).ConfigureAwait(false);
                 Check(row == "Studio", $"the panel lists the group from the group store ('{row}')");
+                groups.Shared.SetStalledForCheck(true);
+                var stalledNote = await Js("document.querySelector('[data-groups] [data-store-stalled]')?.textContent.trim() ?? ''", v => v.Length > 0, 100).ConfigureAwait(false);
+                groups.Shared.SetStalledForCheck(false);
+                var cleared = await Js("document.querySelector('[data-groups] [data-store-stalled]') ? 'still' : 'gone'", v => v == "gone", 100).ConfigureAwait(false);
+                Check(stalledNote.Contains("Restart Mercury", StringComparison.Ordinal) && cleared == "gone",
+                    $"a stuck group-store loop shows a restart notice in Collab Groups, gone once it recovers ('{stalledNote}', {cleared})");
                 var faces = await Js("[...document.querySelectorAll('.group-row[data-group=studio] .group-face')].map(f => f.dataset.state).join(',')", v => v.Length > 0, 100).ConfigureAwait(false);
                 Check(faces is "online,offline" or "working,offline", $"each member face has a status dot: connected agent up, unknown machine offline ('{faces}')");
                 await page.ExecuteJavaScriptAsync("document.querySelector('.group-row[data-group=studio]').click()").ConfigureAwait(false);
                 var view = await Js("""
-                    (() => {
+                    (async () => {
                       const v = document.querySelector('.tabpane.active [data-group-view=studio]');
                       if (!v) return '';
-                      const m = [...v.querySelectorAll('.group-member')].map(x => x.querySelector('.group-member-state').textContent + '/' + x.querySelector('.group-open-chat').disabled);
                       const opts = [...v.querySelectorAll('[data-group-to] option')].map(o => o.disabled ? 'x' : 'o').join('');
-                      return [v.querySelector('.group-header h2')?.textContent, v.querySelector('.group-repo')?.textContent, m.join(';'), !!v.querySelector('[data-board] h3'), opts, v.querySelector('[data-group-send]')?.disabled].join('|');
+                      const send = v.querySelector('[data-group-send]')?.disabled;
+                      const membersOnConversation = v.querySelectorAll('.group-member').length;
+                      v.querySelector('[data-group-tab=members]')?.click();
+                      const t = performance.now();
+                      while (!v.querySelector('[data-group-page=members] .group-member') && performance.now() - t < 3000) await new Promise(r => setTimeout(r, 50));
+                      const m = [...v.querySelectorAll('.group-member')].map(x => x.querySelector('.group-member-state').textContent + '/' + !x.querySelector('.group-open-chat') + '/' + getComputedStyle(x).flexDirection);
+                      return [v.querySelector('.group-header h2')?.textContent, String(!v.querySelector('.group-repo') && !v.querySelector('.group-header .gstore-line')), m.join(';'), !!v.querySelector('[data-board] h3'), opts, send, membersOnConversation].join('|');
                     })()
                     """, v => v.Length > 0, 100).ConfigureAwait(false);
                 var parts = view.Split('|');
-                Check(parts.Length == 6 && parts[0] == "Studio" && parts[1] == "acme/studio" && parts[2].EndsWith(";not connected in Mercury/true", StringComparison.Ordinal) && parts[3] == "true" && parts[4] == "ooo" && parts[5] == "true",
-                    $"the group tab shows header, members (one not connected, its Open Bot Chat disabled), the board, a selectable All members option and an idle Send ('{view}')");
+                Check(parts.Length == 7 && parts[0] == "Studio" && parts[1] == "true" && parts[2].EndsWith(";not connected in Mercury/true/row", StringComparison.Ordinal) && parts[3] == "true" && parts[4] == "ooo" && parts[5] == "true" && parts[6] == "0",
+                    $"the group tab shows its title with no repo or store line, a selectable All members option and an idle Send on Conversation, and the members (one row each with no Bot Chat button, one not connected) and notes on their own Members tab ('{view}')");
                 var pills = await Js("[...document.querySelectorAll('.tabpane.active [data-group-view=studio] .group-member')].map(m => [...m.querySelectorAll('.tag-pills .tag-pill')].map(p => p.textContent + '/' + p.dataset.cat).join('+')).join('|')", v => v.Length > 0, 100).ConfigureAwait(false);
-                Check(pills == "macos/os|windows/os", $"the members strip shows each member's tags as pills (old platforms lines read as tags) ('{pills}')");
+                Check(pills == "macos/os|windows/os", $"the members strip shows each member's tags as pills ('{pills}')");
                 if (Environment.GetEnvironmentVariable("MERCURY_CHECK_SHOTS") is { } stripShots) await SelfCheckConnections.ShotAsync(window, stripShots, "tags-members-strip.png").ConfigureAwait(false);
+                var tagEdit = await Js("""
+                    (async () => {
+                      const v = document.querySelector('.tabpane.active [data-group-view=studio]');
+                      const row = v.querySelector('.group-member');
+                      row.querySelector('[data-action=edit-member-tags]').click();
+                      const t = performance.now();
+                      while (!row.querySelector('[data-member-tags] [data-tag-editor]') && performance.now() - t < 3000) await new Promise(r => setTimeout(r, 50));
+                      const chips = [...row.querySelectorAll('[data-member-tags] [data-member-tag-box] .tag-chip')].map(c => c.dataset.tag).join(',');
+                      const open = row.querySelector('[data-action=edit-member-tags]').getAttribute('aria-expanded');
+                      const input = row.querySelector('[data-member-tags] [data-field=tag-input]');
+                      input.focus(); input.value = 'lin'; input.dispatchEvent(new Event('input', { bubbles: true }));
+                      const t1 = performance.now();
+                      while (!row.querySelector('[data-tag-option=linux]') && performance.now() - t1 < 3000) await new Promise(r => setTimeout(r, 50));
+                      row.querySelector('[data-tag-option=linux]')?.click();
+                      const t3 = performance.now();
+                      while (!row.querySelector('[data-member-tags] [data-action=cancel-tags]') && performance.now() - t3 < 3000) await new Promise(r => setTimeout(r, 50));
+                      const pills = [...row.querySelectorAll(':scope > .tag-pills .tag-pill')].map(p => p.textContent).join(',');
+                      const held = [...row.querySelectorAll('[data-member-tags] .tag-chip')].map(c => c.dataset.tag).join(',') + '/' + pills;
+                      row.querySelector('[data-member-tags] [data-action=cancel-tags]')?.click();
+                      const t4 = performance.now();
+                      while (row.querySelector('[data-member-tags] .tag-chip[data-tag=linux]') && performance.now() - t4 < 3000) await new Promise(r => setTimeout(r, 50));
+                      const back = [...row.querySelectorAll('[data-member-tags] .tag-chip')].map(c => c.dataset.tag).join(',') + (row.querySelector('[data-member-tags] [data-action=save-tags]') ? '+save' : '');
+                      row.querySelector('[data-action=edit-member-tags]').click();
+                      const t2 = performance.now();
+                      while (row.querySelector('[data-member-tags]') && performance.now() - t2 < 3000) await new Promise(r => setTimeout(r, 50));
+                      return chips + '|' + open + '|' + held + '|' + back + '|' + (row.querySelector('[data-member-tags]') ? 'still' : 'closed');
+                    })()
+                    """, v => v.Length > 0, 100).ConfigureAwait(false);
+                Check(tagEdit == "macos|true|macos,linux/macos|macos|closed", $"a member row's pencil opens its tag box with its tags; a picked tag is held in the box (the row still shows the saved tags) until Save, Cancel puts it back, and the pencil closes it ('{tagEdit}')");
                 var tabCount = tabs.Tabs.Count(t => t.Group == "studio");
                 await page.ExecuteJavaScriptAsync("document.querySelector('.group-row[data-group=studio]').click()").ConfigureAwait(false);
                 Check(tabCount == 1 && tabs.Tabs.Count(t => t.Group == "studio") == 1, "opening the group twice keeps one tab");
+                await Js(SelfCheckConnections.Wait(".tabpane.active [data-group-tab=conversation]"), v => v == "ok", 5).ConfigureAwait(false);
+                await Task.Delay(150).ConfigureAwait(false);
                 await page.ExecuteJavaScriptAsync("""
                     (() => {
                       const v = document.querySelector('.tabpane.active [data-group-view=studio]');
@@ -1038,13 +1174,13 @@ internal static class SelfCheck
                 Check(refused.Contains("not connected in Mercury", StringComparison.Ordinal) && tabs.Tabs.All(t => t.Profile != "scribe"),
                     $"a message to a member Mercury can't reach is refused and goes nowhere ('{refused}')");
                 await SelfCheckConnections.RunAsync(window, connections, localAgent, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
-                GroupsService.CheckSouls = souls;
-                await SelfCheckCollab.GroupPageAsync(window, groups, world, () => world.Text("studio"), localAgent, souls, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+                await SelfCheckCollab.GroupPageAsync(window, groups, world, () => world.Text("studio"), localAgent, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
 
 
                 // Add member / Remove from group on the in-memory group. The dialog is filled in and read but never submitted:
                 // a submit would create an agent on a real machine, so the check asserts the request it WOULD send instead.
                 var original = world.Text("studio");
+                await Js(SelfCheckConnections.Wait(".tabpane.active [data-group-tab=members]"), v => v == "ok", 5).ConfigureAwait(false);
                 await Js(SelfCheckConnections.Wait(".tabpane.active [data-action=add-member]"), v => v == "ok", 5).ConfigureAwait(false);
                 var machines = await Js("""
                     (() => {
@@ -1084,8 +1220,8 @@ internal static class SelfCheck
                 // Tags in the dialog: this machine's suggestions are chips, one click adds, typing offers the vocabulary, Enter adds
                 // what is typed (and never submits the form), a chip's x removes. Only the request it WOULD send changes.
                 var wantSuggested = string.Join(',', Mercury.Core.Groups.MemberTags.Suggest(Mercury.Core.Groups.HostSystem.Local()));
-                var suggested = await Js("[...document.querySelectorAll('[data-group-add] [data-suggested]')].map(c => c.dataset.suggested).join(',')", v => v.Length > 0, 100).ConfigureAwait(false);
-                Check(suggested == wantSuggested && wantSuggested.Length > 0, $"the dialog suggests this machine's tags as chips ('{suggested}' vs '{wantSuggested}')");
+                var suggested = await Js("[...document.querySelectorAll('[data-group-add] [data-member-tag-box] [data-suggested]')].map(c => c.dataset.suggested).join(',')", v => v.Length > 0, 100).ConfigureAwait(false);
+                Check(suggested == wantSuggested && wantSuggested.Length > 0, $"the dialog's tag box (the shared member tag box) suggests this machine's tags as chips ('{suggested}' vs '{wantSuggested}')");
                 const string RequestTags = "(() => { try { return JSON.parse(document.querySelector('[data-group-add]').dataset.request).member.tags.join(','); } catch { return 'none'; } })()";
                 const string Chips = "[...document.querySelectorAll('[data-group-add] .tag-chip')].map(c => c.dataset.tag).join(',')";
                 var firstTag = suggested.Split(',')[0];
@@ -1099,11 +1235,13 @@ internal static class SelfCheck
                       i.focus(); i.value = 'cu'; i.dispatchEvent(new Event('input', { bubbles: true }));
                     })()
                     """).ConfigureAwait(false);
-                var menu = await Js("[...document.querySelectorAll('[data-group-add] [data-tag-option]')].map(o => o.dataset.tagOption).join(',')", v => v.Length > 0, 50).ConfigureAwait(false);
+                var menu = await Js("[...document.querySelectorAll('[data-group-add] [data-tag-option]')].map(o => o.dataset.tagOption).join(',')", v => v == "cuda", 50).ConfigureAwait(false);
                 Check(menu == "cuda", $"typing 'cu' offers the matching known tag ('{menu}')");
                 await page.ExecuteJavaScriptAsync("document.querySelector('[data-group-add] [data-tag-option=cuda]').click()").ConfigureAwait(false);
                 var withCuda = await Js(Chips, v => v.Contains("cuda", StringComparison.Ordinal), 50).ConfigureAwait(false);
-                Check(withCuda.Split(',').Contains("gpu") && withCuda.Split(',').Contains("cuda"), $"picking cuda adds it with gpu ('{withCuda}')");
+                var typedAfter = await Js("document.querySelector('[data-group-add] .tag-input')?.value ?? '?'", v => v.Length == 0, 50).ConfigureAwait(false);
+                Check(withCuda.Split(',').Contains("gpu") && withCuda.Split(',').Contains("cuda") && typedAfter.Length == 0,
+                    $"picking cuda adds it with gpu and clears what was typed ('{withCuda}', typed '{typedAfter}')");
                 await page.ExecuteJavaScriptAsync("""
                     (() => {
                       const i = document.querySelector('[data-group-add] .tag-input');
@@ -1158,21 +1296,60 @@ internal static class SelfCheck
                 var memberBox = "document.querySelector('.tabpane.active [data-gs-member=' + CSS.escape('" + localAgent + "') + ']')";
                 await Js(SelfCheckConnections.Wait(".tabpane.active [data-action=group-settings]"), v => v == "ok", 5).ConfigureAwait(false);
                 await Js(SelfCheckConnections.Wait(".tabpane.active [data-gs-section=members]"), v => v == "ok", 5).ConfigureAwait(false);
-                var editors = await Js("[...document.querySelectorAll('.tabpane.active [data-gs-member]')].map(m => m.dataset.gsMember + ':' + [...m.querySelectorAll('.tag-chip')].map(c => c.dataset.tag).join('+')).join(',')", v => v.Contains(':', StringComparison.Ordinal) && !v.EndsWith(':'), 100).ConfigureAwait(false);
-                Check(editors == $"{localAgent}:macos,scribe:windows", $"Group settings › Members shows each member's tags in an editor ('{editors}')");
+                var editors = await Js("[...document.querySelectorAll('.tabpane.active [data-gs-member]')].map(m => m.dataset.gsMember + ':' + [...m.querySelectorAll('[data-member-tag-box] .tag-chip')].map(c => c.dataset.tag).join('+')).join(',')", v => v.Contains(':', StringComparison.Ordinal) && !v.EndsWith(':'), 100).ConfigureAwait(false);
+                Check(editors == $"{localAgent}:macos,scribe:windows", $"Group settings › Members shows each member's tags in the shared member tag box ('{editors}')");
                 await page.ExecuteJavaScriptAsync("(() => { const i = " + memberBox + ".querySelector('.tag-input'); i.focus(); i.value = 'docker'; i.dispatchEvent(new Event('input', { bubbles: true })); })()").ConfigureAwait(false);
                 await Task.Delay(200).ConfigureAwait(false);
                 await page.ExecuteJavaScriptAsync("(() => " + memberBox + ".querySelector('.tag-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))()").ConfigureAwait(false);
+                await Task.Delay(300).ConfigureAwait(false);
+                var held = await Js("(() => { const b = " + memberBox + "; return (b.querySelector('[data-tag=docker]') ? 'chip' : 'none') + ':' + (b.querySelector('[data-action=save-tags]') ? 'save' : 'nosave'); })()", v => v.Length > 0, 50).ConfigureAwait(false);
+                var unsaved = await FileUntil(_ => true).ConfigureAwait(false);
+                Check(held == "chip:save" && unsaved == original, $"a tag edit is held in the box with Save shown, and nothing is written until Save ('{held}')");
+                await page.ExecuteJavaScriptAsync(memberBox + ".querySelector('[data-action=save-tags]').click()").ConfigureAwait(false);
                 var tagged = await FileUntil(t => t.Contains("tags: [macos, docker]", StringComparison.Ordinal)).ConfigureAwait(false);
-                Check(tagged == original.Replace("    platforms: [macOS]\n", "    tags: [macos, docker]\n") && tagged.Contains("    platforms: [Windows]\n", StringComparison.Ordinal),
-                    "adding a tag in Group settings writes `tags` for that member only: the other member's platforms line is untouched");
+                Check(tagged == original.Replace("    tags: [macOS]\n", "    tags: [macos, docker]\n") && tagged.Contains("    tags: [Windows]\n", StringComparison.Ordinal),
+                    "adding a tag in Group settings writes `tags` for that member only: the other member's line is untouched");
                 await Js(memberBox + ".querySelector('[data-tag=docker]') ? 'ok' : ''", v => v == "ok", 100).ConfigureAwait(false);
                 await page.ExecuteJavaScriptAsync(memberBox + ".querySelector('[data-tag=docker] .tag-x').click()").ConfigureAwait(false);
+                await Js(memberBox + ".querySelector('[data-action=save-tags]') ? 'ok' : ''", v => v == "ok", 100).ConfigureAwait(false);
+                await page.ExecuteJavaScriptAsync(memberBox + ".querySelector('[data-action=save-tags]').click()").ConfigureAwait(false);
                 var untagged = await FileUntil(t => !t.Contains("docker", StringComparison.Ordinal)).ConfigureAwait(false);
-                Check(untagged == original.Replace("    platforms: [macOS]\n", "    tags: [macos]\n"), "removing the tag writes the shorter list back to that member's line");
+                Check(untagged == original.Replace("    tags: [macOS]\n", "    tags: [macos]\n"), "removing the tag writes the shorter list back to that member's line");
                 original = untagged;
                 await page.ExecuteJavaScriptAsync("document.querySelector('.tabpane.active [data-action=settings-back]').click()").ConfigureAwait(false);
                 await Js("document.querySelector('.tabpane.active [data-action=group-settings]') ? 'ok' : ''", v => v == "ok", 100).ConfigureAwait(false);
+                // Saving closes the row's box. linux is saved and removed again, so the file ends as it began.
+                var saveCloses = await Js("""
+                    (async () => {
+                      const v = document.querySelector('.tabpane.active [data-group-view=studio]');
+                      v.querySelector('[data-group-tab=members]')?.click();
+                      const until = async (f) => { const t = performance.now(); while (!f() && performance.now() - t < 5000) await new Promise(r => setTimeout(r, 50)); return f(); };
+                      await until(() => v.querySelector('[data-group-page=members] .group-member'));
+                      const row = v.querySelector('[data-group-page=members] .group-member');
+                      const pills = () => [...row.querySelectorAll(':scope > .tag-pills .tag-pill')].map(p => p.textContent).join(',');
+                      row.querySelector('[data-action=edit-member-tags]').click();
+                      await until(() => row.querySelector('[data-member-tags] [data-field=tag-input]'));
+                      const input = row.querySelector('[data-member-tags] [data-field=tag-input]');
+                      input.focus(); input.value = 'lin'; input.dispatchEvent(new Event('input', { bubbles: true }));
+                      await until(() => row.querySelector('[data-tag-option=linux]'));
+                      row.querySelector('[data-tag-option=linux]')?.click();
+                      await until(() => row.querySelector('[data-member-tags] [data-action=save-tags]'));
+                      row.querySelector('[data-member-tags] [data-action=save-tags]')?.click();
+                      const closed1 = await until(() => !row.querySelector('[data-member-tags]')) ? 'closed' : 'open';
+                      await until(() => pills() === 'macos,linux');
+                      const saved = pills();
+                      row.querySelector('[data-action=edit-member-tags]').click();
+                      await until(() => row.querySelector('[data-member-tags] [data-tag=linux] .tag-x'));
+                      row.querySelector('[data-member-tags] [data-tag=linux] .tag-x')?.click();
+                      await until(() => row.querySelector('[data-member-tags] [data-action=save-tags]'));
+                      row.querySelector('[data-member-tags] [data-action=save-tags]')?.click();
+                      const closed2 = await until(() => !row.querySelector('[data-member-tags]')) ? 'closed' : 'open';
+                      await until(() => pills() === 'macos');
+                      return closed1 + ':' + saved + '|' + closed2 + ':' + pills();
+                    })()
+                    """, v => v.Length > 0, 100).ConfigureAwait(false);
+                Check(saveCloses == "closed:macos,linux|closed:macos", $"Save in a member row's tag box writes the tags and closes the box, for adding and for removing ('{saveCloses}')");
+                Check(world.Text("studio") == original, "saving and then undoing a tag in the Members tab leaves the group file as it was");
 
                 // Remove from group lives in Group settings › Members now.
                 await Js(SelfCheckConnections.Wait(".tabpane.active [data-action=group-settings]"), v => v == "ok", 5).ConfigureAwait(false);
@@ -1185,7 +1362,7 @@ internal static class SelfCheck
                 await page.ExecuteJavaScriptAsync("document.querySelector('.tabpane.active [data-gs-member=scribe] [data-action=confirm-remove]').click()").ConfigureAwait(false);
                 var left = await Js("[...document.querySelectorAll('.tabpane.active [data-gs-member]')].map(m => m.dataset.gsMember).join(',')", v => v == localAgent, 100).ConfigureAwait(false);
                 var after = world.Text("studio");
-                Check(left == localAgent && !after.Contains("Far Member", StringComparison.Ordinal) && after.Contains("### Local Member", StringComparison.Ordinal),
+                Check(left == localAgent && !after.Contains("profile: scribe", StringComparison.Ordinal) && after.Contains($"### laptop/{localAgent}", StringComparison.Ordinal),
                     $"confirming removes the member from the file and the strip, keeps its board section ('{left}')");
                 var lastOne = await Js("document.querySelector('.tabpane.active [data-gs-member=' + CSS.escape('" + localAgent + "') + '] [data-action=remove-member]')?.disabled + ''", v => v is "true" or "false", 50).ConfigureAwait(false);
                 Check(lastOne == "true", "the last member can't be removed");
@@ -1199,7 +1376,6 @@ internal static class SelfCheck
             finally
             {
                 GroupConnectionsService.CheckWorld = null;
-                GroupsService.CheckSouls = null;
                 layout.Update(l => l with { GroupOrder = [] });
                 world.Dispose();
                 await groups.Shared.RefreshAsync().ConfigureAwait(false);
@@ -1212,14 +1388,22 @@ internal static class SelfCheck
         if (plugins is not null)
             await SelfCheckPlugin.RunAsync(window, plugins, tabs, hub, pool?.Hosts[0].Chats?.Catalog?.Profiles.FirstOrDefault()?.Profile.Name, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
 
+        // Settings › Machines › Name in collab groups and the name-mismatch mark, on staged facts and a recording config write.
+        if (health is not null)
+            await SelfCheckMachineName.RunAsync(health, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+
         // Group settings › Board: the board saved in the group, the board watch on memory machines only (never a real one).
         // Runs before the store's steps, whose end state (its groups gone from the store with their tabs open) it doesn't need.
         if (groups is not null)
-            await SelfCheckBoard.RunAsync(window, groups, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+            await SelfCheckBoard.RunAsync(window, groups, boards, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
 
         // The group store, on in-memory machines only (never a real machine's files).
         if (groups is not null)
             await SelfCheckStore.RunAsync(window, groups, tabs, layout, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+
+        // The confirm card for an agent's collab_groups request, on in-memory data only.
+        if (groups is not null && requests is not null)
+            await SelfCheckRequests.RunAsync(window, groups, requests, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
 
         Console.WriteLine(failures == 0 ? "SELF-CHECK PASS" : $"SELF-CHECK FAIL ({failures})");
         return failures == 0 ? 0 : 1;

@@ -10,10 +10,10 @@ import os
 import re
 
 # Hermes renders sections in id order, skips one longer than its max_chars, and caps all plugin sections at 8000
-# characters with framing, so the second section's budget leaves room for both frames.
+# characters with framing; collab.py's always-on section takes up to 1400 of them, so the rules keep 6000 and the frames fit.
 SECTION_IDS = ("mercury.group-rules", "mercury.group-rules-2")
 MAX_CHARS = 4000
-TOTAL_CHARS = 7700
+TOTAL_CHARS = 6000
 
 LEAD = "Rules of the collaboration groups you belong to (kept by Mercury). Each applies to your work in that group."
 CUT_NOTE = "[Rules cut here: longer than the Mercury plugin can serve. Ask the user to shorten them.]"
@@ -93,9 +93,30 @@ def _member_file(members_dir, profile, suffix):
     return os.path.join(members_dir, found) if found else None
 
 
-def entries(root, profile):
-    """Every group this profile has a rules file in: ``[{id, name, rules, meta}]`` ordered by name. Nothing when the
-    profile name isn't a real one or the store doesn't exist."""
+def _by_agent_id(members_dir, wanted):
+    """``(rules path, meta path)`` of the member whose details file names agent id ``wanted`` (a renamed profile, before Mercury
+    rewrote its files under the new name), or ``(None, None)``."""
+    if not wanted:
+        return None, None
+    try:
+        names = sorted(os.listdir(members_dir))
+    except OSError:
+        return None, None
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        meta_path = os.path.join(members_dir, name)
+        if str(_meta(meta_path).get("agent_id") or "").strip().lower() == wanted:
+            rules_path = os.path.join(members_dir, name[:-len(".json")] + ".md")
+            return (rules_path if os.path.exists(rules_path) else None), meta_path
+    return None, None
+
+
+def entries(root, profile, agent_id=None):
+    """Every group this profile has a rules file in: ``[{id, name, rules, meta}]`` ordered by name. A group with no file under the
+    profile's name serves the member file whose details carry the profile's ``agent_id`` (its permanent id: a renamed profile keeps
+    its rules until Mercury rewrites them under the new name). Nothing when the profile name isn't a real one or the store doesn't
+    exist."""
     profile = safe_profile(profile)
     if profile is None:
         return []
@@ -112,6 +133,10 @@ def entries(root, profile):
         members_dir = os.path.join(group_dir, "members")
         rules_path = _member_file(members_dir, profile, ".md")
         meta_path = _member_file(members_dir, profile, ".json")
+        if rules_path is None and meta_path is None:
+            if agent_id is None:
+                agent_id = _own_id(root, profile)
+            rules_path, meta_path = _by_agent_id(members_dir, str(agent_id or "").strip().lower())
         meta = _meta(meta_path) if meta_path else {}
         text = (_read(rules_path) if rules_path else None) or ""
         name = str(meta.get("group") or "").strip() or _group_file_name(group_dir) or group_id
@@ -121,18 +146,6 @@ def entries(root, profile):
 
 def _block(entry):
     return "### " + entry["name"] + "\n\n" + entry["rules"]
-
-
-def soul_holds(root, profile, entry):
-    """Whether the profile's SOUL.md still carries this group's block (the marker Mercury names in the details file): its
-    rules are then served from there, and serving the file too would give the bot the rules twice."""
-    marker = str(entry["meta"].get("soul_marker") or "")
-    if not marker:
-        return False
-    profile = safe_profile(profile)
-    if profile is None:
-        return False
-    return marker in (_read(os.path.join(profile_home(str(root), profile), "SOUL.md")) or "")
 
 
 def pack(blocks):
@@ -179,18 +192,27 @@ def _budget(index, lengths):
     return max(0, min(MAX_CHARS, TOTAL_CHARS - used))
 
 
-def render(root, profile):
+def render(root, profile, agent_id=None):
     """The text of every section for the profile (empty strings for unused sections)."""
-    blocks = [(e["name"], _block(e)) for e in entries(root, profile) if e["rules"] and not soul_holds(root, profile, e)]
+    blocks = [(e["name"], _block(e)) for e in entries(root, profile, agent_id) if e["rules"]]
     return pack(blocks) if blocks else ["" for _ in SECTION_IDS]
 
 
-def section_renderer(index, root_fn, profile_fn):
+def _own_id(root, profile):
+    """The profile's permanent id from its own home (identity.agent_id; imported late, identity imports this module)."""
+    from . import identity
+    return identity.agent_id(root, profile)
+
+
+def section_renderer(index, root_fn, profile_fn, on_render=None):
     """The callable Hermes calls once per new session for section ``index``: it reads the rules files of the session's
-    profile (the plugin's own profile when the session doesn't say) and returns that section's share."""
+    profile (the plugin's own profile when the session doesn't say) and returns that section's share. ``on_render(session_id,
+    profile)`` is told once per rendering (by the first section) what session was just given these rules."""
 
     def render_section(session_info):
         profile = str((session_info or {}).get("profile_name") or "").strip() or profile_fn()
+        if index == 0 and on_render is not None:
+            on_render(str((session_info or {}).get("session_id") or ""), profile)
         texts = render(root_fn(), profile)
         return texts[index] if 0 <= index < len(texts) else ""
 

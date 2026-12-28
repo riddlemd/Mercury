@@ -101,7 +101,9 @@
 
     private async Task PickAsync(string tag)
     {
-        if (_state.Add(tag)) await Changed(refocus: false);
+        var hadText = _state.Text.Length > 0;
+        if (_state.Pick(tag)) await Changed(refocus: hadText);
+        else if (hadText) { _generation++; _focusNext = true; }
     }
 
     private async Task RemoveAsync(string tag)

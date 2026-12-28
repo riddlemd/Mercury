@@ -75,6 +75,47 @@ If still nothing and the roster named an id, probe `session.info {session_id}`: 
 
 `profile` is omitted for the launch profile (`default`), as for every other Mercury call.
 
+## Every agent has one
+
+When a machine's roster is read (connect, reconnect, the agent list changing, an agent created) and its Mercury plugin
+gate is open, Mercury runs the creation above for each listed agent whose roster row names no Bot Chat
+(`BotChatDefaults`, the same `BotChatClient.EnsureAsync`: title lookup first, so a Bot Chat that REST `/api/sessions`
+hides is found, never doubled). It only creates: no prompt, so no turn starts. An agent is tried once per machine per
+run, success or failure; the pinned row's click stays the retry. An offline machine waits for its connection, and a
+self-check or headless run creates nothing (they reach real machines). Each outcome is a line in the peer-links log:
+`machine=<label> bot-chat <profile> Created|Exists|Failed <reason>`.
+
+## Failed deliveries and sign-in
+
+Everything that reaches an agent's Bot Chat (a `deliver: bot-chat` cron job, `message_agent`, a group hand-off) is a delivery
+receipt: `<profile home>/runtime/bot_live_delivery/<delivery id>.json` (`gateway/session_bot.py`,
+`gateway/session_bot_mailbox.py`, `bots/live_delivery.py`). Mercury reads them, read-only, through the machine's files API
+(`/api/fs/list`, `/api/fs/stat`, `/api/fs/read-text`; the profile homes come from the roster's `path`):
+
+- `status` is `queued`, `claimed`, `ambiguous` (waiting), `settled` (the turn ran), `cancelled` (withdrawn) or `failed`.
+  A `failed` receipt carries `error` (the provider's own text, e.g. "No Anthropic credentials found") and a `reason` code.
+  A retried delivery's receipt follows the retry's outcome, so `status` is the final word.
+- The receipt has no timestamp: the file's change time (`/api/fs/stat` `mtimeMs`) is its time.
+- A problem is the newest `failed` receipt that no later `settled` receipt followed (a tie stays shown). Only the newest is
+  shown, so dismissing it clears the notice and older failures never resurface. Finished receipts never change and are read
+  once; waiting ones are re-read only when their change stamp moves; at most 100 are fetched per agent per pass.
+- A failed delivery whose error is about signing in (missing, expired, revoked or rejected credentials, per
+  `AgentProblemWording`) is dropped, not dismissed, once the agent's model options report its current provider
+  `authenticated` and not `reauth_required`: it is fixed. Other failures (rate limit, unknown) need a later settled receipt
+  or Dismiss. A lookup that fails or a row that doesn't say keeps the failure.
+- Dismissals are kept in `layout.json` (`DismissedDeliveries`): a failed delivery by its id, a sign-in problem by
+  `sign-in:<machine>:<agent>:<provider>:<missing|expired>` (it returns when the problem changes). They apply on every
+  machine and in every place the notice shows.
+- Sign-in: `GET /api/model/options?profile=<name>` (Hermes's picker payload) lists providers with `is_current` and
+  `authenticated` (and `reauth_required`). A current provider that says `authenticated: false`, or that the list omits, is
+  "Not signed in to <provider>" (or "Sign-in expired for <provider>" on `reauth_required`).
+- Shown as a warning mark on the agent's card (one line) and on its group-settings row; its popover gives the plain reason,
+  the fix command (`hermes -p <profile> auth add <provider>`) and Copy / Open agent / Dismiss. The raw error is only under
+  "Show details". An open sign-in failure says the message won't re-run by itself.
+- Polled when a machine connects (and its agents arrive), then every 2 minutes, connected machines only; a machine that refuses
+  the files API (older Hermes) or a lookup that fails is skipped quietly (a pass that times out is logged once per outage).
+  A self-check reads none.
+
 ## Context menu
 
 Desktop's tab menu omits only Rename on a Bot Chat (`workspaceSessionRenameable`); the roster row's own menu

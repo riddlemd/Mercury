@@ -11,29 +11,12 @@ namespace Mercury.App;
 
 /// <summary>
 /// The self-check's collaboration-settings steps, on an in-memory group store only: a group's settings page (General and Group
-/// options written into the group, Rules and the members' instructions against RECORDING souls that never reach a machine, the
+/// options written into the group, Rules and the members' rules files, the
 /// confirm's request read before anything is sent), the panel's row menu, New group, dragging the rows, and the Settings page's
 /// Collab Groups area. Nothing here touches a real machine or the real layout.
 /// </summary>
 internal static class SelfCheckCollab
 {
-    /// <summary>Souls held in memory: reads answer <see cref="Soul"/>, writes are recorded.</summary>
-    internal sealed class RecordingSouls : ISoulStore
-    {
-        public List<(string Host, string Profile, string Text)> Saved { get; } = [];
-
-        /// <summary>What every read answers (a step sets a group's block here to stage a SOUL.md left from before the plugin).</summary>
-        public string Soul { get; set; } = "I am a check agent.\n";
-
-        public Task<string> ReadAsync(string hostId, string profile, CancellationToken ct) => Task.FromResult(Soul);
-
-        public Task WriteAsync(string hostId, string profile, string text, CancellationToken ct)
-        {
-            Saved.Add((hostId, profile, text));
-            return Task.CompletedTask;
-        }
-    }
-
     private const string Pane = ".tabpane.active ";
 
     /// <summary>
@@ -45,12 +28,12 @@ internal static class SelfCheckCollab
     {
         var page = window.WebContents;
         Task<string> Q(string expr, Func<string, bool>? done = null, int tries = 100) => js(expr, done, tries);
-        var put = await world.PutAsync("broadcast", $"---\ngroup: Broadcast Check\ngoal: Check all-members sends.\nmembers:\n  - name: Ann\n    profile: {localAgent}\n    machine: This device\n  - name: Bo\n    profile: {localAgent}\n    machine: This device\n  - name: Cy\n    profile: scribe\n    machine: Nowhere\n---\n# Broadcast Check\n\n## Board\n").ConfigureAwait(false);
+        var put = await world.PutAsync("broadcast", $"---\ngroup: Broadcast Check\ngoal: Check all-members sends.\nmembers:\n  - profile: {localAgent}\n    reach: Ann\n    machine: This device\n  - profile: {localAgent}\n    reach: Bo\n    machine: This device\n  - profile: scribe\n    reach: Cy\n    machine: Nowhere\n---\n# Broadcast Check\n\n## Board\n").ConfigureAwait(false);
         if (put is not null) { check(false, $"the check group could not be put in the in-memory store ({put})"); return; }
         var sends = new List<(string Member, string Text)>();
         var chats = new Dictionary<string, IReadOnlyList<ChatMessage>?>();
-        GroupsService.CheckSender = (view, text) => { lock (sends) sends.Add((view.Member.Name, text)); return Task.FromResult<string?>(null); };
-        GroupsService.CheckTranscripts = view => Task.FromResult(chats.GetValueOrDefault(view.Member.Name));
+        GroupsService.CheckSender = (view, text) => { lock (sends) sends.Add((view.Member.Label, text)); return Task.FromResult<string?>(null); };
+        GroupsService.CheckTranscripts = view => Task.FromResult(chats.GetValueOrDefault(view.Member.Label));
         var before = tabs.ActiveId;
         var tabsBefore = tabs.Tabs.Count;
         try
@@ -150,12 +133,12 @@ internal static class SelfCheckCollab
     {
         Task<string> Q(string expr, Func<string, bool>? done = null, int tries = 100) => js(expr, done, tries);
         var host = GroupMembership.ShortHost(GroupsService.LocalNames[0]);
-        var put = await world.PutAsync("threads", $"---\ngroup: Threads Check\ngoal: Check threads.\nmembers:\n  - name: Ann\n    profile: {localAgent}\n    machine: This device\n  - name: Bo\n    profile: {localAgent}\n    machine: {host}\n  - name: Cy\n    profile: scribe\n    machine: Nowhere\n---\n# Threads Check\n\n## Board\n").ConfigureAwait(false);
+        var put = await world.PutAsync("threads", $"---\ngroup: Threads Check\ngoal: Check threads.\nmembers:\n  - profile: {localAgent}\n    reach: Ann\n    machine: This device\n  - profile: {localAgent}\n    reach: Bo\n    machine: {host}\n  - profile: scribe\n    reach: Cy\n    machine: Nowhere\n---\n# Threads Check\n\n## Board\n").ConfigureAwait(false);
         if (put is not null) { check(false, $"the check group could not be put in the in-memory store ({put})"); return; }
         var sends = new List<(string Member, string Text)>();
         var chats = new Dictionary<string, IReadOnlyList<ChatMessage>?>();
-        GroupsService.CheckSender = (view, text) => { lock (sends) sends.Add((view.Member.Name, text)); return Task.FromResult<string?>(null); };
-        GroupsService.CheckTranscripts = view => Task.FromResult(chats.GetValueOrDefault(view.Member.Name));
+        GroupsService.CheckSender = (view, text) => { lock (sends) sends.Add((view.Member.Label, text)); return Task.FromResult<string?>(null); };
+        GroupsService.CheckTranscripts = view => Task.FromResult(chats.GetValueOrDefault(view.Member.Label));
         var before = tabs.ActiveId;
         const string View = ".tabpane.active [data-group-view=threads]";
         const string Threads = View + " [data-thread]";
@@ -275,7 +258,7 @@ internal static class SelfCheckCollab
         }
     }
 
-    public static async Task GroupPageAsync(BrowserWindow window, GroupsService groups, SelfCheckGroups world, Func<string> groupText, string localAgent, RecordingSouls souls, Func<string, Func<string, bool>?, int, Task<string>> js, Action<bool, string> check)
+    public static async Task GroupPageAsync(BrowserWindow window, GroupsService groups, SelfCheckGroups world, Func<string> groupText, string localAgent, Func<string, Func<string, bool>?, int, Task<string>> js, Action<bool, string> check)
     {
         var page = window.WebContents;
         Task Run(string script) => page.ExecuteJavaScriptAsync(script);
@@ -305,12 +288,12 @@ internal static class SelfCheckCollab
         var after = groupText();
         check(msg == "Saved." && after == before.Replace("goal: Ship the app.", "goal: Ship it everywhere"), $"General saves the goal into the front matter and nothing else moves ('{msg}')");
 
-        // Group options: leader, hand-off, limit and approvals go into the front matter and the rules block.
+        // Group options: leader, hand-off, limit and approvals go into the front matter, and into each member's rules file as a paragraph.
         await Section("options").ConfigureAwait(false);
         await Q($$"""
             (() => {
               const root = document.querySelector('{{Pane}}[data-group-settings]');
-              const lead = root.querySelector('[data-field=leader]'); lead.value = 'Local Member'; lead.dispatchEvent(new Event('change', { bubbles: true }));
+              const lead = root.querySelector('[data-field=leader]'); lead.value = 'laptop/{{localAgent}}'; lead.dispatchEvent(new Event('change', { bubbles: true }));
               const h = root.querySelector('[data-field=handoff]'); h.checked = true; h.dispatchEvent(new Event('change', { bubbles: true }));
               const m = root.querySelector('[data-field=max-exchanges]'); m.value = '6'; m.dispatchEvent(new Event('change', { bubbles: true }));
               const a = root.querySelector('[data-approval=merge]'); a.checked = true; a.dispatchEvent(new Event('change', { bubbles: true }));
@@ -319,64 +302,59 @@ internal static class SelfCheckCollab
             })()
             """, null, 1).ConfigureAwait(false);
         await Task.Delay(300).ConfigureAwait(false);
-        var preview = await Q($"document.querySelector('{Pane}[data-options-block]')?.textContent ?? ''", v => v.Contains("Leader", StringComparison.Ordinal), 100).ConfigureAwait(false);
+        var previewGone = await Q($"document.querySelector('{Pane}[data-options-block]') || [...document.querySelectorAll('{Pane}[data-gs-panel=options] .gs-note')].some(n => n.textContent.includes('What the members will read')) ? 'shown' : 'gone'", null, 1).ConfigureAwait(false);
         await Q(Click($"{Pane}[data-action=save-options]"), null, 1).ConfigureAwait(false);
         await Q($"document.querySelector('{Pane}[data-gs-msg=options]')?.textContent ?? ''", v => v == "Saved.", 100).ConfigureAwait(false);
         var withOptions = groupText();
-        check(withOptions.Contains("leader: Local Member\n", StringComparison.Ordinal) && withOptions.Contains("handoff: on\n", StringComparison.Ordinal)
+        var optionsState = groups.Groups.FirstOrDefault(g => g.Entry.Group?.Name == "Studio");
+        var memberRules = optionsState is { Members.Count: > 0 } ? groups.RulesForMember(optionsState, "local", optionsState.Members[0].Member.Label) : "";
+        check(withOptions.Contains($"leader: laptop/{localAgent}\n", StringComparison.Ordinal) && withOptions.Contains("handoff: on\n", StringComparison.Ordinal)
             && withOptions.Contains("max_exchanges: 6\n", StringComparison.Ordinal) && withOptions.Contains("needs_approval: [merge, send invoices]\n", StringComparison.Ordinal)
-            && withOptions.Contains("<!-- collab-options -->", StringComparison.Ordinal) && withOptions.Contains("## Group options", StringComparison.Ordinal)
-            && preview.Contains("6 messages", StringComparison.Ordinal),
-            "Group options write leader, handoff, max_exchanges and needs_approval, and the generated block into the rules");
+            && !withOptions.Contains("collab-options", StringComparison.Ordinal) && !withOptions.Contains("## Group options", StringComparison.Ordinal)
+            && memberRules.Contains("## Group options", StringComparison.Ordinal) && memberRules.Contains("6 messages", StringComparison.Ordinal) && previewGone == "gone",
+            $"Group options write leader, handoff, max_exchanges and needs_approval into the front matter only, the paragraph goes into the member's rules; the page shows no preview of it ('{previewGone}')");
+        var otherReach = optionsState is { Members.Count: > 1 } ? optionsState.Members[1].Member.Label : "";
+        check(otherReach.Length > 0 && memberRules.Contains("## Members", StringComparison.Ordinal) && memberRules.Contains($"`{otherReach}`", StringComparison.Ordinal)
+            && memberRules.Contains("Never use a bare name", StringComparison.Ordinal) && memberRules.IndexOf("## Members", StringComparison.Ordinal) > memberRules.IndexOf("## Group options", StringComparison.Ordinal),
+            $"The member's rules list the other member by reach ('{otherReach}') and say never to message by a bare name, after Group options");
 
         // Rules: no push any more; every save writes the members' rules files. Long rules warn, naming the member.
         await Section("rules").ConfigureAwait(false);
-        var follow = await Q($"(document.querySelector('{Pane}[data-rules-follow]') ? 'note' : '') + '|' + document.querySelectorAll('{Pane}[data-action=update-instructions], {Pane}[data-gs-soul]').length", v => v.StartsWith("note", StringComparison.Ordinal), 100).ConfigureAwait(false);
-        check(follow == "note|0", $"Rules says each save writes the members' rules files, with no Update members' instructions button or SOUL list ('{follow}')");
+        var follow = await Q($"(document.querySelector('{Pane}[data-field=rules]') ? 'rules' : '') + '|' + document.querySelectorAll('{Pane}[data-rules-follow], {Pane}[data-gs-panel=member-rules], {Pane}[data-action=update-instructions], {Pane}[data-gs-soul]').length", v => v.StartsWith("rules", StringComparison.Ordinal), 100).ConfigureAwait(false);
+        check(follow == "rules|0", $"Rules shows the rules editor with no Members' rules section, Update members' instructions button or SOUL list ('{follow}')");
         await Q($$"""
             (() => { const e = document.querySelector('{{Pane}}[data-field=rules]'); e.value = '# Long rules\n\n' + 'Keep every note short. '.repeat(180); e.dispatchEvent(new Event('input', { bubbles: true })); return 'ok'; })()
             """, null, 1).ConfigureAwait(false);
         await Task.Delay(200).ConfigureAwait(false);
         await Q(Click($"{Pane}[data-action=save-rules]"), null, 1).ConfigureAwait(false);
         var warning = await Q($"document.querySelector('{Pane}[data-rules-warning]')?.textContent ?? ''", v => v.Length > 0, 100).ConfigureAwait(false);
-        check(warning.StartsWith("Would be cut for Local Member", StringComparison.Ordinal), $"rules longer than the plugin serves warn in Group settings, naming the member ('{warning}')");
+        check(warning.StartsWith($"Would be cut for laptop/{localAgent}", StringComparison.Ordinal), $"rules longer than the plugin serves warn in Group settings, naming the member ('{warning}')");
 
-        // Back on the group page: the same warning, and the members still carrying the group's block in SOUL.md (found on first
-        // contact) are listed in one confirm; nothing is written before Move.
-        souls.Soul = "I am a check agent.\n\n<!-- collab-group:studio -->\nOld rules.\n<!-- /collab-group:studio -->\n";
+        // Back on the group page: the same warning sits with the members, on the Members tab.
         await Q(Click($"{Pane}[data-action=settings-back]"), null, 1).ConfigureAwait(false);
-        await groups.ScanLeftoversAsync("studio").ConfigureAwait(false);
-        var move = await Q($"[...document.querySelectorAll('{Pane}[data-rules-move] [data-move-agent]')].map(a => a.dataset.moveAgent).join(',') + '|' + (document.querySelector('{Pane}[data-group-rules-warning]') ? 'warn' : '')", v => v.Contains(localAgent, StringComparison.Ordinal), 100).ConfigureAwait(false);
-        check(move == $"{localAgent}|warn" && souls.Saved.Count == 0, $"the group view lists the agents whose SOUL.md still carries the group's block in one confirm, beside the rules warning, and writes nothing yet ('{move}')");
+        await Q(Click($"{Pane}[data-group-tab=members]"), null, 1).ConfigureAwait(false);
+        var warn = await Q($"document.querySelector('{Pane}[data-group-rules-warning]') ? 'warn' : ''", v => v.Length > 0, 100).ConfigureAwait(false);
+        check(warn == "warn", "the group view shows the rules warning on the Members tab");
         if (Environment.GetEnvironmentVariable("MERCURY_CHECK_SHOTS") is { } shots) await SelfCheckConnections.ShotAsync(window, shots, "group-rules-warning.png").ConfigureAwait(false);
-        await Q(Click($"{Pane}[data-action=confirm-rules-move]"), null, 1).ConfigureAwait(false);
-        var moved = await Q($"[...document.querySelectorAll('{Pane}[data-move-result]')].map(r => r.dataset.moveResult + '=' + r.dataset.outcome).join(',')", v => v.Contains('=', StringComparison.Ordinal), 100).ConfigureAwait(false);
-        var groupId = groups.Shared.Find("studio")?.Id ?? "";
-        var rulesFile = world.Local.Read(MemberRulesFiles.Rules(world.Local.Home, groupId, localAgent)) ?? "";
-        check(moved == $"{localAgent}=moved" && souls.Saved.Count == 1 && souls.Saved[0].Text == "I am a check agent.\n" && rulesFile.Contains("Keep every note short.", StringComparison.Ordinal),
-            $"Move writes the member's rules file, then removes only the group's block from its SOUL.md ('{moved}', {souls.Saved.Count} soul writes)");
-        souls.Soul = "I am a check agent.\n";
-        await groups.ScanLeftoversAsync("studio").ConfigureAwait(false);
-        await Q(Click($"{Pane}[data-action=dismiss-rules-move]"), null, 1).ConfigureAwait(false);
 
         // Rules edit and Reset to default.
         await Q(Click($"{Pane}[data-action=group-settings]"), null, 1).ConfigureAwait(false);
         await Section("rules").ConfigureAwait(false);
         await Q(Click($"{Pane}[data-action=reset-rules]"), null, 1).ConfigureAwait(false);
         var reset = await Q($"document.querySelector('{Pane}[data-field=rules]')?.value ?? ''", v => v.Contains("How to work together", StringComparison.Ordinal), 100).ConfigureAwait(false);
-        check(reset.Contains("# Collaboration group: Studio", StringComparison.Ordinal) && !reset.Contains("collab-options", StringComparison.Ordinal), "Reset to default fills the rules from the template with the group's own name, without the options block");
+        check(reset.Contains("# Collaboration group: Studio", StringComparison.Ordinal) && !reset.Contains("collab-options", StringComparison.Ordinal), "Reset to default fills the rules from the template with the group's own name");
         var rulesPreview = await Q($"document.querySelectorAll('{Pane}[data-gs-panel=rules] .markdown').length + ''", null, 1).ConfigureAwait(false);
         check(rulesPreview == "0", $"the group's rules are a markdown box only, with no rendered preview beside it ({rulesPreview})");
         await Q(Click($"{Pane}[data-action=save-rules]"), null, 1).ConfigureAwait(false);
         await Q($"document.querySelector('{Pane}[data-gs-msg=rules]')?.textContent ?? ''", v => v.StartsWith("Saved", StringComparison.Ordinal), 100).ConfigureAwait(false);
         var saved = groupText();
         var cleared = await Q($"document.querySelectorAll('{Pane}[data-rules-warning]').length + ''", v => v == "0", 100).ConfigureAwait(false);
-        check(saved.Contains("## How to work together", StringComparison.Ordinal) && saved.Contains("<!-- collab-options -->", StringComparison.Ordinal) && saved.Contains("### Local Member\n- Now: testing", StringComparison.Ordinal) && cleared == "0",
-            "saving the rules replaces the text above the board, keeps the options block, leaves the board alone and clears the warning");
+        check(saved.Contains("## How to work together", StringComparison.Ordinal) && !saved.Contains("collab-options", StringComparison.Ordinal) && saved.Contains("\n- Now: testing", StringComparison.Ordinal) && cleared == "0",
+            "saving the rules replaces the text above the board, adds no options marker, leaves the board alone and clears the warning");
 
         // Back returns to the group's page.
         await Q(Click($"{Pane}[data-action=settings-back]"), null, 1).ConfigureAwait(false);
-        var back = await Q($"document.querySelector('{Pane}[data-group-settings]') ? 'settings' : (document.querySelector('{Pane}[data-group-composer]') ? 'group' : '')", v => v == "group", 100).ConfigureAwait(false);
+        var back = await Q($"document.querySelector('{Pane}[data-group-settings]') ? 'settings' : (document.querySelector('{Pane}[data-group-page]') ? 'group' : '')", v => v == "group", 100).ConfigureAwait(false);
         check(back == "group", "Back returns to the group page");
 
         // The panel row's menu: right-click opens it with the group's items.

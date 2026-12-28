@@ -40,6 +40,10 @@ public interface IMachineFiles
 
     /// <summary>The folder's entries, or null when there is no such folder.</summary>
     Task<IReadOnlyList<FileEntry>?> ListAsync(string path, CancellationToken ct = default);
+
+    /// <summary>Every agent on the machine with its own home, asked fresh each time (a rename moves a home); null when the machine
+    /// can't say. Nothing is concluded about a member from a null or empty list.</summary>
+    Task<IReadOnlyList<MachineAgent>?> AgentsAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<MachineAgent>?>(null);
 }
 
 /// <summary>
@@ -58,9 +62,15 @@ public sealed class RestMachineFiles(IRestClient http) : IMachineFiles
     public async Task<string> HomeAsync(CancellationToken ct = default)
     {
         if (_home is { } known) return known;
-        var body = (await Call(() => http.GetAsync("/api/profiles", null, ct: ct)).ConfigureAwait(false)).Body;
+        var body = (await Call(() => http.GetAsync("/api/profiles", null, ct: ct), ct).ConfigureAwait(false)).Body;
         var home = RootHome(AgentParse.Directory(body).Agents.Select(a => a.Path));
         return _home = home ?? throw new MachineFilesException("the machine didn't report its Hermes home");
+    }
+
+    public async Task<IReadOnlyList<MachineAgent>?> AgentsAsync(CancellationToken ct = default)
+    {
+        var body = (await Call(() => http.GetAsync("/api/profiles", null, ct: ct), ct).ConfigureAwait(false)).Body;
+        return [.. AgentParse.Directory(body).Agents.Where(a => !string.IsNullOrWhiteSpace(a.Name) && !string.IsNullOrWhiteSpace(a.Path)).Select(a => new MachineAgent(a.Name, a.Path!.TrimEnd('/', '\\')))];
     }
 
     /// <summary>The root home among the profiles' paths: the shortest (every profile lives under it).</summary>
@@ -69,7 +79,7 @@ public sealed class RestMachineFiles(IRestClient http) : IMachineFiles
 
     public async Task<FileStat?> StatAsync(string path, CancellationToken ct = default)
     {
-        var body = await Missing(() => http.GetAsync($"/api/fs/stat?path={Q(path)}", null, ct: ct)).ConfigureAwait(false);
+        var body = await Missing(() => http.GetAsync($"/api/fs/stat?path={Q(path)}", null, ct: ct), ct).ConfigureAwait(false);
         if (body is null) return null;
         var stamp = body["stamp"]?.ToString();
         if (string.IsNullOrEmpty(stamp)) throw new MachineFilesException("the machine answered a stat without a stamp");
@@ -78,7 +88,7 @@ public sealed class RestMachineFiles(IRestClient http) : IMachineFiles
 
     public async Task<string?> ReadTextAsync(string path, CancellationToken ct = default)
     {
-        var body = await Missing(() => http.GetAsync($"/api/fs/read-text?path={Q(path)}", null, ct: ct)).ConfigureAwait(false);
+        var body = await Missing(() => http.GetAsync($"/api/fs/read-text?path={Q(path)}", null, ct: ct), ct).ConfigureAwait(false);
         if (body is null) return null;
         // read-text answers at most 512 KiB of a file; a cut copy must never be written back.
         if (body["truncated"] is JsonValue t && t.GetValueKind() == System.Text.Json.JsonValueKind.True)
@@ -87,17 +97,17 @@ public sealed class RestMachineFiles(IRestClient http) : IMachineFiles
     }
 
     public Task WriteTextAsync(string path, string content, CancellationToken ct = default) =>
-        Call(() => http.SendAsync(HttpMethod.Post, "/api/fs/write-text", new JsonObject { ["path"] = path, ["content"] = content }, null, ct));
+        Call(() => http.SendAsync(HttpMethod.Post, "/api/fs/write-text", new JsonObject { ["path"] = path, ["content"] = content }, null, ct), ct);
 
     public Task MkdirAsync(string path, CancellationToken ct = default) =>
-        Call(() => http.SendAsync(HttpMethod.Post, "/api/files/mkdir", new JsonObject { ["path"] = path }, null, ct));
+        Call(() => http.SendAsync(HttpMethod.Post, "/api/files/mkdir", new JsonObject { ["path"] = path }, null, ct), ct);
 
     public Task DeleteAsync(string path, bool recursive, CancellationToken ct = default) =>
-        Call(() => http.SendAsync(HttpMethod.Delete, "/api/files", new JsonObject { ["path"] = path, ["recursive"] = recursive }, null, ct));
+        Call(() => http.SendAsync(HttpMethod.Delete, "/api/files", new JsonObject { ["path"] = path, ["recursive"] = recursive }, null, ct), ct);
 
     public async Task<IReadOnlyList<FileEntry>?> ListAsync(string path, CancellationToken ct = default)
     {
-        var body = (await Call(() => http.GetAsync($"/api/fs/list?path={Q(path)}", null, ct: ct)).ConfigureAwait(false)).Body;
+        var body = (await Call(() => http.GetAsync($"/api/fs/list?path={Q(path)}", null, ct: ct), ct).ConfigureAwait(false)).Body;
         // A missing folder is an empty listing with error ENOENT (or ENOTDIR), not a 404.
         if (body?["error"]?.ToString() is "ENOENT" or "ENOTDIR") return null;
         if (body?["error"]?.ToString() is { Length: > 0 } error) throw new MachineFilesException($"couldn't list {FileName(path)}: {error}");
@@ -114,18 +124,29 @@ public sealed class RestMachineFiles(IRestClient http) : IMachineFiles
     private static string FileName(string path) => path[(path.LastIndexOfAny(['/', '\\']) + 1)..];
 
     // A 404 is "no such file"; every other refusal is a failure with the gateway's reason.
-    private static async Task<JsonNode?> Missing(Func<Task<RestResponse>> call)
+    private static async Task<JsonNode?> Missing(Func<Task<RestResponse>> call, CancellationToken ct)
     {
         try { return (await call().ConfigureAwait(false)).Body ?? new JsonObject(); }
         catch (GatewayRpcException e) when (e.Code == 404) { return null; }
-        catch (GatewayRpcException e) { throw new MachineFilesException(e.Reason, e); }
+        catch (Exception e) when (Failure(e, ct) is { } failure) { throw failure; }
     }
 
-    private static async Task<T> Call<T>(Func<Task<T>> call)
+    private static async Task<T> Call<T>(Func<Task<T>> call, CancellationToken ct)
     {
         try { return await call().ConfigureAwait(false); }
-        catch (GatewayRpcException e) { throw new MachineFilesException(e.Reason, e); }
+        catch (Exception e) when (Failure(e, ct) is { } failure) { throw failure; }
     }
 
-    private static Task Call(Func<Task<JsonNode?>> call) => Call<JsonNode?>(call);
+    private static Task Call(Func<Task<JsonNode?>> call, CancellationToken ct) => Call<JsonNode?>(call, ct);
+
+    // Every transport, auth, parse and timeout failure becomes the per-machine exception callers catch, so one machine's
+    // error can't abort a pass over all of them; a cancel the caller asked for (not an HTTP timeout) stays a cancel.
+    private static MachineFilesException? Failure(Exception e, CancellationToken ct) => e switch
+    {
+        GatewayRpcException r => new(r.Reason, e),
+        OperationCanceledException when ct.IsCancellationRequested => null,
+        OperationCanceledException => new("the machine didn't answer in time", e),
+        HttpRequestException or GatewayConnectException or GatewayDisconnectedException or System.Text.Json.JsonException => new(e.Message, e),
+        _ => null,
+    };
 }

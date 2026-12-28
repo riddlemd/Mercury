@@ -9,15 +9,13 @@ public class GroupFileEditorTests
         group: Studio
         goal: Ship it.
         members:
-          - name: Scribe (mac)
-            profile: scribe-mac
+          - profile: scribe-mac
             machine: Laptop
-            platforms: [macOS]
+            tags: [macOS]
             reach: laptop/scribe-mac
-          - name: Scribe Bot
-            profile: scribe-bot
+          - profile: scribe-bot
             machine: Tower
-            platforms: [Windows, linux-x64]
+            tags: [Windows, linux-x64]
             reach: tower/scribe-bot
         owner: someone
         ---
@@ -35,10 +33,10 @@ public class GroupFileEditorTests
         <!-- Newest first. -->
         """;
 
-    private static GroupMember Desk(string name = "Desk bot", string machine = "Desk", string profile = "studio-desk", params string[] tags) =>
-        new(name, profile, machine, tags.Length == 0 ? ["macos"] : tags, $"{machine.ToLowerInvariant()}/{profile}");
+    private static GroupMember Desk(string machine = "Desk", string profile = "studio-desk", params string[] tags) =>
+        new(profile, machine, tags.Length == 0 ? ["macos"] : tags, $"{machine.ToLowerInvariant()}/{profile}");
 
-    private static string Fields(GroupMember m) => $"{m.Name}|{m.Profile}|{m.Machine}|{string.Join(',', m.Tags)}|{m.Reach}";
+    private static string Fields(GroupMember m) => $"{m.Profile}|{m.Machine}|{string.Join(',', m.Tags)}|{m.Reach}";
 
     private static GroupFile Read(string text)
     {
@@ -46,7 +44,7 @@ public class GroupFileEditorTests
         return result.Group ?? throw new Xunit.Sdk.XunitException("did not parse: " + result.Error);
     }
 
-    private const string DeskEntry = "  - name: Desk bot\n    profile: studio-desk\n    machine: Desk\n    tags: [macos]\n    reach: desk/studio-desk\n";
+    private const string DeskEntry = "  - profile: studio-desk\n    machine: Desk\n    tags: [macos]\n    reach: desk/studio-desk\n";
 
     [Fact]
     public void Given_a_group_file_When_a_member_is_added_Then_only_its_entry_and_its_board_heading_are_new()
@@ -57,7 +55,7 @@ public class GroupFileEditorTests
         // Then
         var expected = Studio
             .Replace("owner: someone\n", DeskEntry + "owner: someone\n")
-            .Replace("- Now: —\n\n## Hand-offs", "- Now: —\n\n### Desk bot\n\n## Hand-offs");
+            .Replace("- Now: —\n\n## Hand-offs", "- Now: —\n\n### desk/studio-desk\n\n## Hand-offs");
         Assert.Equal(expected, result);
     }
 
@@ -69,7 +67,7 @@ public class GroupFileEditorTests
 
         // Then
         Assert.Equal(3, group.Members.Count);
-        Assert.Equal(Fields(new GroupMember("Desk bot", "studio-desk", "Desk", ["macos", "linux", "arm64", "docker"], "desk/studio-desk")), Fields(group.Members[2]));
+        Assert.Equal(Fields(new GroupMember("studio-desk", "Desk", ["macos", "linux", "arm64", "docker"], "desk/studio-desk")), Fields(group.Members[2]));
         Assert.Equal("Ship it.", group.Goal);
     }
 
@@ -77,13 +75,13 @@ public class GroupFileEditorTests
     public void Given_a_file_with_four_space_indents_When_a_member_is_added_Then_the_entry_uses_the_same_indents()
     {
         // Given
-        var text = "---\ngroup: G\nmembers:\n    -   name: A\n        profile: a\n        machine: M\n---\nbody\n";
+        var text = "---\ngroup: G\nmembers:\n    -   profile: a\n        machine: M\n---\nbody\n";
 
         // When
         var result = GroupFileEditor.AddMember(text, Desk());
 
         // Then
-        Assert.Contains("\n    -   name: Desk bot\n        profile: studio-desk\n        machine: Desk\n", result);
+        Assert.Contains("\n    -   profile: studio-desk\n        machine: Desk\n", result);
         Assert.Equal(2, Read(result).Members.Count);
     }
 
@@ -91,13 +89,13 @@ public class GroupFileEditorTests
     public void Given_a_list_written_at_the_keys_own_indent_When_a_member_is_added_Then_the_entry_joins_the_list()
     {
         // Given
-        var text = "---\ngroup: G\nmembers:\n- name: A\n  profile: a\n  machine: M\nrepo: x/y\n---\nbody\n";
+        var text = "---\ngroup: G\nmembers:\n- profile: a\n  machine: M\nrepo: x/y\n---\nbody\n";
 
         // When
         var result = GroupFileEditor.AddMember(text, Desk());
 
         // Then
-        Assert.Contains("  machine: M\n- name: Desk bot\n  profile: studio-desk\n", result);
+        Assert.Contains("  machine: M\n- profile: studio-desk\n  machine: Desk\n", result);
         Assert.Equal("x/y", Read(result).Repo);
         Assert.Equal(2, Read(result).Members.Count);
     }
@@ -130,13 +128,13 @@ public class GroupFileEditorTests
     public void Given_a_comment_after_the_last_member_When_a_member_is_added_Then_the_entry_goes_before_the_comment()
     {
         // Given
-        var text = "---\ngroup: G\nmembers:\n  - name: A\n    profile: a\n    machine: M\n  # more members below\n---\nbody\n";
+        var text = "---\ngroup: G\nmembers:\n  - profile: a\n    machine: M\n  # more members below\n---\nbody\n";
 
         // When
         var result = GroupFileEditor.AddMember(text, Desk());
 
         // Then
-        Assert.Contains("    machine: M\n  - name: Desk bot", result);
+        Assert.Contains("    machine: M\n  - profile: studio-desk", result);
         Assert.EndsWith("    reach: desk/studio-desk\n  # more members below\n---\nbody\n", result);
     }
 
@@ -144,7 +142,7 @@ public class GroupFileEditorTests
     public void Given_no_board_When_a_member_is_added_Then_the_body_is_untouched()
     {
         // Given
-        var text = "---\ngroup: G\nmembers:\n  - name: A\n    profile: a\n    machine: M\n---\n# Rules\n\nBe kind.\n";
+        var text = "---\ngroup: G\nmembers:\n  - profile: a\n    machine: M\n---\n# Rules\n\nBe kind.\n";
 
         // When
         var result = GroupFileEditor.AddMember(text, Desk());
@@ -158,39 +156,39 @@ public class GroupFileEditorTests
     public void Given_the_member_already_has_a_board_heading_When_added_Then_no_second_heading_is_made()
     {
         // Given
-        var text = Studio.Replace("### Scribe Bot", "### desk BOT\n- Now: —\n\n### Scribe Bot");
+        var text = Studio.Replace("### Scribe Bot", "### DESK/studio-desk\n- Now: —\n\n### Scribe Bot");
 
         // When
         var result = GroupFileEditor.AddMember(text, Desk());
 
         // Then
-        Assert.Single(result.Split('\n'), l => l.Equals("### Desk bot", StringComparison.OrdinalIgnoreCase));
+        Assert.Single(result.Split('\n'), l => l.Equals("### desk/studio-desk", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
     public void Given_a_board_at_the_end_of_a_file_with_no_final_newline_When_a_member_is_added_Then_it_still_has_no_final_newline()
     {
         // Given
-        var text = "---\ngroup: G\nmembers:\n  - name: A\n    profile: a\n    machine: M\n---\n## Board\n### A\n- Now: x";
+        var text = "---\ngroup: G\nmembers:\n  - profile: a\n    machine: M\n---\n## Board\n### A\n- Now: x";
 
         // When
         var result = GroupFileEditor.AddMember(text, Desk());
 
         // Then
-        Assert.EndsWith("### A\n- Now: x\n\n### Desk bot", result);
+        Assert.EndsWith("### A\n- Now: x\n\n### desk/studio-desk", result);
     }
 
     [Fact]
     public void Given_a_board_heading_inside_a_code_fence_When_a_member_is_added_Then_the_real_board_gets_the_heading()
     {
         // Given
-        var text = "---\ngroup: G\nmembers:\n  - name: A\n    profile: a\n    machine: M\n---\n```\n## Board\n```\n\n## Board\n### A\n- Now: x\n";
+        var text = "---\ngroup: G\nmembers:\n  - profile: a\n    machine: M\n---\n```\n## Board\n```\n\n## Board\n### A\n- Now: x\n";
 
         // When
         var result = GroupFileEditor.AddMember(text, Desk());
 
         // Then
-        Assert.EndsWith("## Board\n### A\n- Now: x\n\n### Desk bot\n", result);
+        Assert.EndsWith("## Board\n### A\n- Now: x\n\n### desk/studio-desk\n", result);
         Assert.StartsWith("---\ngroup: G", result);
         Assert.Contains("```\n## Board\n```\n\n## Board", result);
     }
@@ -199,13 +197,13 @@ public class GroupFileEditorTests
     public void Given_a_board_without_its_own_content_When_a_member_is_added_Then_the_heading_follows_the_board_heading()
     {
         // Given
-        var text = "---\ngroup: G\nmembers:\n  - name: A\n    profile: a\n    machine: M\n---\n## Board\n\n## Hand-offs\n";
+        var text = "---\ngroup: G\nmembers:\n  - profile: a\n    machine: M\n---\n## Board\n\n## Hand-offs\n";
 
         // When
         var result = GroupFileEditor.AddMember(text, Desk());
 
         // Then
-        Assert.EndsWith("## Board\n\n### Desk bot\n\n## Hand-offs\n", result);
+        Assert.EndsWith("## Board\n\n### desk/studio-desk\n\n## Hand-offs\n", result);
     }
 
     [Fact]
@@ -215,15 +213,15 @@ public class GroupFileEditorTests
         var result = GroupFileEditor.AddMember(Studio, Desk(), addBoardSection: false);
 
         // Then
-        Assert.DoesNotContain("### Desk bot", result);
-        Assert.Contains("Desk bot", result);
+        Assert.DoesNotContain("### desk/studio-desk", result);
+        Assert.Contains("desk/studio-desk", result);
     }
 
     [Fact]
     public void Given_a_member_already_in_the_file_When_added_again_Then_it_is_refused()
     {
         // When
-        var error = Assert.Throws<GroupEditException>(() => GroupFileEditor.AddMember(Studio, Desk("Scribe again", "LAPTOP", "Scribe-Mac")));
+        var error = Assert.Throws<GroupEditException>(() => GroupFileEditor.AddMember(Studio, Desk("LAPTOP", "Scribe-Mac")));
 
         // Then
         Assert.Contains("already in the group", error.Message);
@@ -233,7 +231,7 @@ public class GroupFileEditorTests
     public void Given_the_same_profile_on_another_machine_When_added_Then_it_is_a_new_member()
     {
         // When
-        var group = Read(GroupFileEditor.AddMember(Studio, Desk("Scribe on Desk", "Desk", "scribe-mac")));
+        var group = Read(GroupFileEditor.AddMember(Studio, Desk("Desk", "scribe-mac")));
 
         // Then
         Assert.Equal(3, group.Members.Count);
@@ -243,7 +241,7 @@ public class GroupFileEditorTests
     public void Given_values_YAML_would_misread_When_a_member_is_added_Then_they_are_quoted_and_read_back_whole()
     {
         // Given
-        var member = new GroupMember("Ops: night #2 \"crew\"", "ops-night", "Back Office", ["Linux, ARM", "[beta]", "macOS"], "back office/ops-night");
+        var member = new GroupMember("ops-night", "Back Office", ["Linux, ARM", "[beta]", "macOS"], "back office/ops-night");
 
         // When
         var group = Read(GroupFileEditor.AddMember(Studio, member));
@@ -263,13 +261,14 @@ public class GroupFileEditorTests
     [InlineData("[bracket]")]
     [InlineData("back\\slash: x")]
     [InlineData("two\nlines")]
-    public void Given_a_name_YAML_would_misread_When_a_member_is_added_Then_it_reads_back_the_same_words(string name)
+    public void Given_a_machine_name_YAML_would_misread_When_a_member_is_added_Then_it_reads_back_the_same_words(string machine)
     {
         // When
-        var group = Read(GroupFileEditor.AddMember(Studio, new GroupMember(name, "studio-desk", "Desk", ["macOS"], "desk/studio-desk")));
+        var group = Read(GroupFileEditor.AddMember(Studio, new GroupMember("studio-desk", machine, ["macOS"], GroupMembership.Reach(machine, "studio-desk"))));
 
         // Then
-        Assert.Equal(name.Replace("\n", " "), group.Members[2].Name);
+        Assert.Equal(machine.Replace("\n", " "), group.Members[2].Machine);
+        Assert.Equal(GroupMembership.Reach(machine.Replace("\n", " "), "studio-desk"), group.Members[2].Label);
     }
 
     [Theory]
@@ -280,13 +279,25 @@ public class GroupFileEditorTests
     [InlineData("back\\slash", "back\\slash")]
     [InlineData("back\\slash: x", "\"back\\\\slash: x\"")]
     [InlineData("plain (Docker)", "plain (Docker)")]
-    public void Given_a_name_When_a_member_is_added_Then_it_is_written_quoted_only_where_other_YAML_readers_need_it(string name, string written)
+    public void Given_a_machine_name_When_a_member_is_added_Then_it_is_written_quoted_only_where_other_YAML_readers_need_it(string machine, string written)
     {
         // When
-        var result = GroupFileEditor.AddMember(Studio, new GroupMember(name, "studio-desk", "Desk", ["macOS"], "desk/studio-desk"));
+        var result = GroupFileEditor.AddMember(Studio, new GroupMember("studio-desk", machine, ["macOS"], "desk/studio-desk"));
 
         // Then
-        Assert.Contains($"  - name: {written}\n", result);
+        Assert.Contains($"    machine: {written}\n", result);
+    }
+
+    [Fact]
+    public void Given_a_member_When_it_is_added_Then_no_display_name_is_written_and_its_entry_starts_with_the_profile()
+    {
+        // When
+        var result = GroupFileEditor.AddMember(Studio, Desk());
+
+        // Then
+        Assert.Contains("  - profile: studio-desk\n    machine: Desk\n", result);
+        Assert.DoesNotContain("name: Desk", result);
+        Assert.Equal("desk/studio-desk", Read(result).Members[2].Label);
     }
 
     [Theory]
@@ -296,11 +307,11 @@ public class GroupFileEditorTests
     public void Given_free_text_tags_When_a_member_is_added_Then_canonical_tags_are_written_that_need_no_quoting(string typed, string written)
     {
         // When
-        var result = GroupFileEditor.AddMember(Studio, new GroupMember("Desk bot", "studio-desk", "Desk", [typed], "desk/studio-desk"));
+        var result = GroupFileEditor.AddMember(Studio, new GroupMember("studio-desk", "Desk", [typed], "desk/studio-desk"));
 
         // Then
         Assert.Contains($"    tags: [{written}]\n", result);
-        Assert.DoesNotContain("    platforms: []", result);
+        Assert.DoesNotContain("    tags: []", result);
         Assert.Equal(written.Split(", "), Read(result).Members[2].Tags);
     }
 
@@ -308,7 +319,7 @@ public class GroupFileEditorTests
     public void Given_no_tags_When_a_member_is_added_Then_an_empty_tags_list_is_written_and_read_back()
     {
         // When
-        var result = GroupFileEditor.AddMember(Studio, new GroupMember("Desk bot", "studio-desk", "Desk", [], "desk/studio-desk"));
+        var result = GroupFileEditor.AddMember(Studio, new GroupMember("studio-desk", "Desk", [], "desk/studio-desk"));
 
         // Then
         Assert.Contains("    tags: []\n", result);
@@ -335,7 +346,7 @@ public class GroupFileEditorTests
         var result = GroupFileEditor.RemoveMember(three, "scribe-bot", "tower");
 
         // Then
-        Assert.Equal(three.Replace("  - name: Scribe Bot\n    profile: scribe-bot\n    machine: Tower\n    platforms: [Windows, linux-x64]\n    reach: tower/scribe-bot\n", ""), result);
+        Assert.Equal(three.Replace("  - profile: scribe-bot\n    machine: Tower\n    tags: [Windows, linux-x64]\n    reach: tower/scribe-bot\n", ""), result);
         Assert.Equal(["scribe-mac", "studio-desk"], Read(result).Members.Select(m => m.Profile));
     }
 
@@ -363,20 +374,20 @@ public class GroupFileEditorTests
     public void Given_a_comment_above_the_next_member_When_a_member_is_removed_Then_the_comment_stays()
     {
         // Given
-        var text = Studio.Replace("  - name: Scribe Bot", "  # the Windows one\n  - name: Scribe Bot");
+        var text = Studio.Replace("  - profile: scribe-bot", "  # the Windows one\n  - profile: scribe-bot");
 
         // When
         var result = GroupFileEditor.RemoveMember(text, "scribe-mac", "Laptop");
 
         // Then
-        Assert.Contains("members:\n  # the Windows one\n  - name: Scribe Bot", result);
+        Assert.Contains("members:\n  # the Windows one\n  - profile: scribe-bot", result);
     }
 
     [Fact]
     public void Given_the_same_profile_on_two_machines_When_one_is_removed_Then_the_other_stays()
     {
         // Given
-        var text = GroupFileEditor.AddMember(Studio, Desk("Scribe on Desk", "Desk", "scribe-mac"), addBoardSection: false);
+        var text = GroupFileEditor.AddMember(Studio, Desk("Desk", "scribe-mac"), addBoardSection: false);
 
         // When
         var group = Read(GroupFileEditor.RemoveMember(text, "scribe-mac", "desk"));
@@ -389,7 +400,7 @@ public class GroupFileEditorTests
     public void Given_the_only_member_When_removed_Then_it_is_refused_because_a_group_needs_one()
     {
         // Given
-        var text = "---\ngroup: G\nmembers:\n  - name: A\n    profile: a\n    machine: M\n---\nbody\n";
+        var text = "---\ngroup: G\nmembers:\n  - profile: a\n    machine: M\n---\nbody\n";
 
         // When
         var error = Assert.Throws<GroupEditException>(() => GroupFileEditor.RemoveMember(text, "a", "M"));

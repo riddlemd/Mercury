@@ -1,0 +1,72 @@
+@implements IDisposable
+@using Mercury.Core.Groups.Requests
+@inject CollabRequestService Requests
+
+@* Mercury's own confirm card for a change an agent asked for through its collab_groups tool (docs/mercury-plugin.md). Drawn like the
+   permission card (prompt-card), pinned bottom right so it shows whichever page is open. It always asks: nothing is approved here
+   or anywhere else without a press on its button. Approve runs the existing Add member / Remove / New group flow. *@
+@if (Pending.Count > 0 || Finished.Count > 0 || Requests.Stalled)
+{
+  <div class="collab-requests" data-collab-requests>
+    @if (Requests.Stalled)
+    {
+      <p class="cr-stalled" data-role="cr-stalled" role="alert">Collab requests stopped updating. Restart Mercury to see new ones.</p>
+    }
+    @foreach (var item in Pending)
+    {
+      var asker = Requests.Asker(item);
+      var running = item.Phase == CollabRequestPhase.Running;
+      <article class="prompt-card collab-request" role="alertdialog" aria-label="Agent request" data-collab-request="@item.Request.Id" data-phase="@(running ? "running" : "waiting")">
+        <div class="pc-head">
+          <svg class="pc-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M17 11a3 3 0 1 0 0-6M21 20c0-2.4-1.4-4.4-3.5-5.4"/></svg>
+          <span>Collab group request</span>
+        </div>
+        <p class="cr-who" data-role="cr-who">@asker.Agent on @item.MachineLabel@(asker.Chat is { } chat ? $", in “{chat}”" : "") asks:</p>
+        <p class="cr-what" data-role="cr-what">@CollabRequestWording.Describe(item.Request, Requests.MachineLabel)</p>
+        @if (CollabRequestWording.Caveat(item.Request) is { Length: > 0 } caveat)
+        {
+          <p class="cr-note muted">@caveat</p>
+        }
+        @if (item.Problem is { } problem)
+        {
+          <p class="cr-problem" data-role="cr-problem" role="alert">@problem</p>
+        }
+        <div class="pc-actions">
+          <button class="pc-btn text" data-choice="decline" disabled="@running" @onclick="() => Decline(item)">Decline</button>
+          <button class="pc-btn primary" data-choice="approve" disabled="@running" @onclick="() => Approve(item)">@(running ? "Working…" : ApproveLabel(item.Request))</button>
+        </div>
+      </article>
+    }
+    @foreach (var done in Finished)
+    {
+      <article class="prompt-card collab-request finished" role="status" data-collab-finished="@done.Request.Id" data-state="@done.State.ToString().ToLowerInvariant()">
+        <div class="pc-head quiet"><span>@(done.State == CollabRequestState.Failed ? "Request failed" : done.State == CollabRequestState.Done ? "Request done" : "Request answered")</span></div>
+        <p class="cr-what">@done.Text</p>
+        <div class="pc-actions"><button class="pc-btn text" data-choice="dismiss" @onclick="() => Requests.Engine.Dismiss(done.Request.Id)">Dismiss</button></div>
+      </article>
+    }
+  </div>
+}
+
+@code {
+    private IReadOnlyList<PendingCollabRequest> Pending => Requests.Engine.Pending;
+
+    private IReadOnlyList<FinishedCollabRequest> Finished => Requests.Engine.Finished;
+
+    protected override void OnInitialized() => Requests.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    private static string ApproveLabel(CollabRequest r) => r.Kind switch
+    {
+        CollabRequestKind.RemoveMember => "Remove",
+        CollabRequestKind.CreateGroup => "Create",
+        _ => "Add",
+    };
+
+    private Task Approve(PendingCollabRequest item) => Requests.ApproveAsync(item.Request.Id);
+
+    private Task Decline(PendingCollabRequest item) => Requests.DeclineAsync(item.Request.Id, null);
+
+    public void Dispose() => Requests.Changed -= OnChanged;
+}

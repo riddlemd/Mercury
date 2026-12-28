@@ -1,5 +1,6 @@
 using Mercury.Core.Agents;
 using Mercury.Core.Gateway;
+using Mercury.Core.Gateway.Health;
 using Mercury.Core.Groups.Store;
 using Mercury.Core.Peers;
 using Mercury.Core.Plugin;
@@ -24,15 +25,21 @@ public sealed class MercuryPluginService : IDisposable
     /// <summary>The self-check's machines (fakes); null reaches each connected machine.</summary>
     internal static Func<GatewayHost, IPluginMachine?>? CheckMachine { get; set; }
 
-    public MercuryPluginService(GatewayPool pool)
+    private readonly PluginReadyMemory _ready;
+
+    public MercuryPluginService(GatewayPool pool, PluginReadyMemory? ready = null)
     {
         _pool = pool;
+        _ready = ready ?? new PluginReadyMemory(null);
         foreach (var host in pool.Hosts)
         {
             var plugin = new MachinePlugin(host.Id, host.Label, () => MachineFor(host), connected: () => host.Service?.State == GatewayState.Connected);
+            plugin.Note += line => PeerLog.Write(host.Label, "mercury-plugin " + line);
+            plugin.Remember(_ready.WasReady(host.Id, plugin.Bundled));
             plugin.Changed += () => OnPluginChanged(plugin);
             _plugins[host.Id] = plugin;
-            if (host.Chats is { } chats) chats.Changed += Observe;
+            // A remote's chat changes already reach pool.Changed; only this device's don't.
+            if (host.IsLocal && host.Chats is { } chats) chats.Changed += Observe;
         }
         pool.Changed += Observe;
         Observe();
@@ -91,6 +98,9 @@ public sealed class MercuryPluginService : IDisposable
 
     private void OnPluginChanged(MachinePlugin plugin)
     {
+        // Remember ready machines for the next start; a read that found a gap forgets them (a timeout proves nothing either way).
+        if (plugin.Settled == PluginState.Current) _ready.Mark(plugin.Id, plugin.Bundled);
+        else if (plugin.Settled is PluginState.NotInstalled or PluginState.Outdated or PluginState.TurnedOff) _ready.Clear(plugin.Id);
         (PluginPhase Phase, PluginGate Gate) was;
         var now = (plugin.Phase, plugin.Gate);
         lock (_lock)
@@ -113,7 +123,7 @@ public sealed class MercuryPluginService : IDisposable
     {
         _pool.Changed -= Observe;
         foreach (var host in _pool.Hosts)
-            if (host.Chats is { } chats) chats.Changed -= Observe;
+            if (host.IsLocal && host.Chats is { } chats) chats.Changed -= Observe;
     }
 
     /// <summary>One connected machine: its agents (profiles and homes), files, plugin switch and gateway restart.</summary>
@@ -128,6 +138,8 @@ public sealed class MercuryPluginService : IDisposable
             (await agents.PluginsAsync(profile, ct).ConfigureAwait(false)).Any(r => r.Enabled && (r.Key == MercuryPluginPackage.Key || r.Name == MercuryPluginPackage.Key));
 
         public Task<bool> EnableAsync(string profile, CancellationToken ct) => agents.SetPluginAsync(profile, MercuryPluginPackage.Key, true, ct);
+
+        public Task<GatewayFacts> GatewayAsync(CancellationToken ct) => new GatewayFactsReader(rest, () => homeOf("default")).ReadAsync(ct);
 
         public Task RestartAsync(CancellationToken ct) => new DashboardPeerApi(rest, homeOf).RestartGatewayAsync(ct);
     }

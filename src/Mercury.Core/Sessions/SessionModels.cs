@@ -6,6 +6,9 @@ public sealed record ProfileInfo(string Name, string Home, string Label, string 
     /// <summary>A bot agent: Bot Mode has touched the profile or it already has a Bot Chat. Its card pins that chat first.</summary>
     public bool IsBot { get; init; }
 
+    /// <summary>The letter or emoji the agent chose for its orb; null shows the first letter of its name.</summary>
+    public string? Glyph { get; init; }
+
     /// <summary>The bot's permanent chat as the roster last reported it; null before it exists.</summary>
     public BotChatInfo? BotChat { get; init; }
 
@@ -29,7 +32,7 @@ public sealed record SessionRow(
         : !string.IsNullOrWhiteSpace(Preview) ? Preview! : "New chat";
 
     /// <summary>The gateway the row's chat lives on; <c>local</c> is this device.</summary>
-    public string Gateway { get; init; } = Mercury.Core.Gateway.GatewayRegistry.LocalId;
+    public string Gateway { get; init; } = Mercury.Core.Gateway.GatewayPool.LocalId;
 
     public Mercury.Core.Tabs.SessionRef Ref => new(Profile, Id, Gateway);
 

@@ -7,9 +7,13 @@ namespace Mercury.Core.Groups.Board;
 /// <summary>The group a board watch is for: its store id (names everything on the machines), its name and its board.</summary>
 public sealed record BoardGroup(string Id, string Name, BoardConfig Config);
 
-/// <summary>One member's agent: who, on which machine, whether the machine answers, and its board username.</summary>
+/// <summary>One member's agent: who (<see cref="MemberName"/> is the member's reach, how members are shown), on which machine, whether the machine answers, and its board username.</summary>
 public sealed record BoardTarget(string Key, string MemberName, string Profile, string HostId, string HostLabel, bool Online, string? BoardUser)
 {
+    /// <summary>Every board this agent is watching or could be, across all its groups (the one at hand included), as Mercury knows them. The
+    /// agent has ONE check script and job for all of them. Empty when only the group at hand is known.</summary>
+    public IReadOnlyList<BoardScriptValues> Boards { get; init; } = [];
+
     /// <summary>Why the member can't be reached when it isn't online (no agent of that name, not connected); null reads "&lt;machine&gt; is offline".</summary>
     public string? Away { get; init; }
 }
@@ -27,13 +31,16 @@ public sealed record BoardStep(BoardStepKind Kind, string Text, string? Path = n
 public sealed record BoardMemberPlan(BoardTarget Target, IReadOnlyList<BoardStep> Steps, string? Skipped, string? Home = null,
     BoardAccount? Account = null, IReadOnlyList<string>? Warnings = null)
 {
-    /// <summary>The member's board account for the confirm: <c>Ada (Studio) → bot-ada ✓</c>, <c>⚠</c> when it carries a warning, or the
+    /// <summary>The boards the agent's script covers once the plan is applied (what a script write renders).</summary>
+    public IReadOnlyList<BoardScriptValues> Boards { get; init; } = [];
+
+    /// <summary>The member's board account for the confirm: <c>studio/ada → bot-ada ✓</c>, <c>⚠</c> when it carries a warning, or the
     /// saved name when no token was typed.</summary>
     public string Line
     {
         get
         {
-            var who = $"{Target.MemberName} ({Target.HostLabel}) → ";
+            var who = $"{Target.MemberName} → ";
             return Account switch
             {
                 { Status: BoardProbeStatus.Rejected } => who + "token rejected ✗",
@@ -60,7 +67,7 @@ public sealed record BoardPlan(IReadOnlyList<BoardMemberPlan> Members, bool Remo
     public bool WillWrite => Error is null && Members.Any(m => m.Skipped is null && m.Steps.Count > 0);
 
     /// <summary>"Bo on Tower: Tower is offline" per skipped member.</summary>
-    public IReadOnlyList<string> SkippedNames => [.. Members.Where(m => m.Skipped is not null).Select(m => $"{m.Target.MemberName} on {m.Target.HostLabel}: {m.Skipped}")];
+    public IReadOnlyList<string> SkippedNames => [.. Members.Where(m => m.Skipped is not null).Select(m => $"{m.Target.MemberName}: {m.Skipped}")];
 
     /// <summary>What a confirm would do, for the page's <c>data-request</c>: per member, machine, agent and step kinds (no token).</summary>
     public string Json() => new JsonArray([.. Members.Select(m => (JsonNode)new JsonObject
@@ -105,16 +112,17 @@ public sealed record BoardMemberStatus(BoardTarget Target, BoardWatchState State
 /// </summary>
 public static class BoardWatch
 {
-    /// <summary>The job's fields Mercury owns (create body; the update compares and rewrites these).</summary>
-    public static JsonObject JobBody(BoardGroup group) => new()
+    /// <summary>The job's fields Mercury owns (create body; the update compares and rewrites these): the agent's one job, at the shortest
+    /// interval among its groups.</summary>
+    public static JsonObject JobBody(IReadOnlyList<BoardScriptValues> boards) => new()
     {
-        ["name"] = BoardNames.JobName(group.Id), ["schedule"] = group.Config.Schedule, ["prompt"] = "", ["script"] = BoardNames.ScriptFile(group.Id),
+        ["name"] = BoardNames.AgentJobName, ["schedule"] = $"every {BoardScript.EveryMinutes(boards)}m", ["prompt"] = "", ["script"] = BoardNames.AgentScriptFile,
         ["no_agent"] = true, ["deliver"] = "bot-chat", ["wrap_response"] = false,
     };
 
-    private static JsonObject JobUpdates(BoardGroup group)
+    private static JsonObject JobUpdates(IReadOnlyList<BoardScriptValues> boards)
     {
-        var updates = JobBody(group);
+        var updates = JobBody(boards);
         updates.Remove("name");
         updates.Remove("prompt");
         updates["failure_deliver"] = "local";
@@ -122,9 +130,9 @@ public static class BoardWatch
     }
 
     // Does the job on the machine still carry what Mercury would write?
-    private static bool JobCurrent(JsonObject job, BoardGroup group) =>
-        job["schedule"]?["kind"]?.ToString() == "interval" && JsonNumber.Long(job["schedule"]?["minutes"]) == group.Config.EveryMinutes
-        && job["script"]?.ToString() == BoardNames.ScriptFile(group.Id)
+    private static bool JobCurrent(JsonObject job, IReadOnlyList<BoardScriptValues> boards) =>
+        job["schedule"]?["kind"]?.ToString() == "interval" && JsonNumber.Long(job["schedule"]?["minutes"]) == BoardScript.EveryMinutes(boards)
+        && job["script"]?.ToString() == BoardNames.AgentScriptFile
         && IsTrue(job["no_agent"]) && job["deliver"]?.ToString() == "bot-chat"
         && job["wrap_response"] is JsonValue w && w.GetValueKind() == System.Text.Json.JsonValueKind.False
         && job["failure_deliver"]?.ToString() == "local";
@@ -140,6 +148,23 @@ public static class BoardWatch
     }
 
     private static string Why(Exception e) => e is GatewayRpcException rpc ? rpc.Reason : e.Message;
+
+    /// <summary>What an agent's machine holds for board checks: the boards its script covers (this group's, and every other of its groups
+    /// that is watched there: a token is set), the env names set, and the agent's own script and job.</summary>
+    private sealed record AgentView(IReadOnlyList<BoardScriptValues> Boards, IReadOnlySet<string> EnvSet,
+        string? Script, JsonObject? Job, string Home, string ScriptPath);
+
+    private static async Task<AgentView> ReadAgentAsync(BoardWatchClient client, BoardGroup group, BoardTarget t, bool includeThis, CancellationToken ct)
+    {
+        var home = await client.HomeAsync(t.Profile, ct).ConfigureAwait(false);
+        var others = t.Boards.Where(b => b.GroupId != group.Id).ToList();
+        var set = await client.EnvSetAsync(t.Profile, [.. BoardNames.EnvNames(group.Id), .. others.Select(b => BoardNames.TokenEnv(b.GroupId))], ct).ConfigureAwait(false);
+        var active = others.Where(b => set.Contains(BoardNames.TokenEnv(b.GroupId)));
+        var boards = (includeThis ? active.Append(BoardScript.ValuesFor(group, t)) : active).OrderBy(b => b.GroupId, StringComparer.Ordinal).ToList();
+        var path = await client.ScriptPathAsync(t.Profile, ct).ConfigureAwait(false);
+        return new AgentView(boards, set, await client.ReadTextAsync(t.Profile, path, ct).ConfigureAwait(false),
+            await client.FindJobAsync(t.Profile, BoardNames.AgentJobName, ct).ConfigureAwait(false), home, path);
+    }
 
     /// <summary>The writes a set-up would make on each member's machine (reads only). <paramref name="tokens"/> are the bot tokens the
     /// person pasted, by member key. With a <paramref name="probe"/> each pasted token is asked who it is (and whether it can see the
@@ -186,31 +211,31 @@ public static class BoardWatch
             }
             try
             {
-                var home = await client!.HomeAsync(t.Profile, ct).ConfigureAwait(false);
+                var view = await ReadAgentAsync(client!, group, t, includeThis: true, ct).ConfigureAwait(false);
+                var home = view.Home;
                 var dir = StorePaths.Join(home, "scripts");
-                var path = StorePaths.Join(dir, BoardNames.ScriptFile(group.Id));
-                var set = await client.EnvSetAsync(t.Profile, names, ct).ConfigureAwait(false);
+                var set = view.EnvSet;
                 if (!typed && !set.Contains(BoardNames.TokenEnv(group.Id))) { members.Add(new(t, [], "Paste this member's bot token", home, account, warnings)); continue; }
                 var steps = new List<BoardStep>();
-                if (!await client.FolderExistsAsync(t.Profile, dir, ct).ConfigureAwait(false))
+                if (!await client!.FolderExistsAsync(t.Profile, dir, ct).ConfigureAwait(false))
                     steps.Add(new(BoardStepKind.MakeFolder, $"make the folder {dir}", dir));
-                var script = await client.ReadTextAsync(t.Profile, path, ct).ConfigureAwait(false);
-                if (!BoardScript.IsCurrent(script, BoardScript.ValuesFor(group, t)))
-                    steps.Add(new(BoardStepKind.WriteScript, (script is null ? "write the check script " : "update the check script ") + path, path));
+                if (!BoardScript.IsCurrent(view.Script, view.Boards))
+                    steps.Add(new(BoardStepKind.WriteScript, (view.Script is null ? "write the board check script " : "update the board check script ") + view.ScriptPath
+                        + (view.Boards.Count > 1 ? $" (covers {view.Boards.Count} groups)" : ""), view.ScriptPath));
                 if (typed) steps.Add(new(BoardStepKind.SetToken, $"save the board token as {BoardNames.TokenEnv(group.Id)} in the agent's .env"));
                 var passthrough = await client.PassthroughAsync(t.Profile, ct).ConfigureAwait(false);
                 var missing = names.Where(n => !passthrough.Contains(n, StringComparer.Ordinal)).ToList();
                 if (missing.Count > 0)
                     steps.Add(new(BoardStepKind.AddPassthrough, $"add {string.Join(", ", missing)} to terminal.env_passthrough (keeps {passthrough.Count} existing)", Names: missing));
-                var job = await client.FindJobAsync(t.Profile, BoardNames.JobName(group.Id), ct).ConfigureAwait(false);
-                if (job is null)
+                var every = BoardScript.EveryMinutes(view.Boards);
+                if (view.Job is null)
                 {
-                    steps.Add(new(BoardStepKind.CreateJob, $"create the scheduled job {BoardNames.JobName(group.Id)} ({group.Config.Schedule}, script only, into its Bot Chat)"));
+                    steps.Add(new(BoardStepKind.CreateJob, $"create the agent's scheduled job {BoardNames.AgentJobName} (every {every}m, script only, into its Bot Chat)"));
                     steps.Add(new(BoardStepKind.SetFailureDeliver, "send the job's failure alerts to the machine's local log, not the Bot Chat"));
                 }
-                else if (!JobCurrent(job, group))
-                    steps.Add(new(BoardStepKind.UpdateJob, $"update the scheduled job {BoardNames.JobName(group.Id)} ({group.Config.Schedule})", JobId: job["id"]?.ToString()));
-                members.Add(new(t, steps, null, home, account, warnings));
+                else if (!JobCurrent(view.Job, view.Boards))
+                    steps.Add(new(BoardStepKind.UpdateJob, $"update the scheduled job {BoardNames.AgentJobName} (every {every}m)", JobId: view.Job["id"]?.ToString()));
+                members.Add(new(t, steps, null, home, account, warnings) { Boards = view.Boards });
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
@@ -258,21 +283,30 @@ public static class BoardWatch
             if (Unusable(t, clients, out var client) is { } why) { members.Add(new(t, [], why)); continue; }
             try
             {
-                var home = await client!.HomeAsync(t.Profile, ct).ConfigureAwait(false);
-                var path = StorePaths.Join(home, "scripts", BoardNames.ScriptFile(group.Id));
+                var view = await ReadAgentAsync(client!, group, t, includeThis: false, ct).ConfigureAwait(false);
+                var home = view.Home;
                 var steps = new List<BoardStep>();
-                if (await client.FindJobAsync(t.Profile, BoardNames.JobName(group.Id), ct).ConfigureAwait(false) is { } job)
-                    steps.Add(new(BoardStepKind.DeleteJob, $"delete the scheduled job {BoardNames.JobName(group.Id)}", JobId: job["id"]?.ToString()));
-                if (await client.ReadTextAsync(t.Profile, path, ct).ConfigureAwait(false) is not null)
-                    steps.Add(new(BoardStepKind.DeleteScript, $"delete the check script {path}", path));
-                var set = await client.EnvSetAsync(t.Profile, names, ct).ConfigureAwait(false);
-                if (set.Count > 0)
+                // The agent's one script and job keep watching its other groups; only the last group's removal takes them away.
+                if (view.Boards.Count == 0)
+                {
+                    if (view.Job is not null) steps.Add(new(BoardStepKind.DeleteJob, $"delete the scheduled job {BoardNames.AgentJobName}", JobId: view.Job["id"]?.ToString()));
+                    if (view.Script is not null) steps.Add(new(BoardStepKind.DeleteScript, $"delete the board check script {view.ScriptPath}", view.ScriptPath));
+                }
+                else
+                {
+                    if (!BoardScript.IsCurrent(view.Script, view.Boards))
+                        steps.Add(new(BoardStepKind.WriteScript, $"update the board check script {view.ScriptPath} (without this group)", view.ScriptPath));
+                    if (view.Job is not null && !JobCurrent(view.Job, view.Boards))
+                        steps.Add(new(BoardStepKind.UpdateJob, $"update the scheduled job {BoardNames.AgentJobName} (every {BoardScript.EveryMinutes(view.Boards)}m)", JobId: view.Job["id"]?.ToString()));
+                }
+                var set = view.EnvSet;
+                if (names.Any(set.Contains))
                     steps.Add(new(BoardStepKind.RemoveToken, $"remove {string.Join(", ", names.Where(set.Contains))} from the agent's .env", Names: [.. names.Where(set.Contains)]));
-                var passthrough = await client.PassthroughAsync(t.Profile, ct).ConfigureAwait(false);
+                var passthrough = await client!.PassthroughAsync(t.Profile, ct).ConfigureAwait(false);
                 var listed = names.Where(n => passthrough.Contains(n, StringComparer.Ordinal)).ToList();
                 if (listed.Count > 0)
                     steps.Add(new(BoardStepKind.RemovePassthrough, $"take {string.Join(", ", listed)} out of terminal.env_passthrough (keeps the other {passthrough.Count - listed.Count})", Names: listed));
-                members.Add(new(t, steps, null, home));
+                members.Add(new(t, steps, null, home) { Boards = view.Boards });
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
@@ -304,7 +338,7 @@ public static class BoardWatch
                     string? jobId = null;
                     foreach (var step in member.Steps)
                     {
-                        await RunAsync(client!, group, t, step, tokens, id => jobId = id, () => jobId, ct).ConfigureAwait(false);
+                        await RunAsync(client!, group, member.Boards, t, step, tokens, id => jobId = id, () => jobId, ct).ConfigureAwait(false);
                         done++;
                     }
                     result = new(t, BoardOutcome.Done, null);
@@ -320,14 +354,14 @@ public static class BoardWatch
         return results;
     }
 
-    private static async Task RunAsync(BoardWatchClient client, BoardGroup group, BoardTarget t, BoardStep step, IReadOnlyDictionary<string, string> tokens,
+    private static async Task RunAsync(BoardWatchClient client, BoardGroup group, IReadOnlyList<BoardScriptValues> boards, BoardTarget t, BoardStep step, IReadOnlyDictionary<string, string> tokens,
         Action<string> created, Func<string?> createdId, CancellationToken ct)
     {
         var p = t.Profile;
         switch (step.Kind)
         {
             case BoardStepKind.MakeFolder: await client.MkdirAsync(p, step.Path!, ct).ConfigureAwait(false); break;
-            case BoardStepKind.WriteScript: await client.WriteTextAsync(p, step.Path!, BoardScript.Render(BoardScript.ValuesFor(group, t)), ct).ConfigureAwait(false); break;
+            case BoardStepKind.WriteScript: await client.WriteTextAsync(p, step.Path!, BoardScript.Render(boards), ct).ConfigureAwait(false); break;
             case BoardStepKind.SetToken:
                 var token = tokens.TryGetValue(t.Key, out var typed) ? typed.Trim() : "";
                 if (token.Length == 0) throw new InvalidOperationException("no token was typed");
@@ -341,11 +375,11 @@ public static class BoardWatch
                 if (add.Count > 0) await client.SetPassthroughAsync(p, [.. now, .. add], ct).ConfigureAwait(false);
                 break;
             }
-            case BoardStepKind.CreateJob: created(await client.CreateJobAsync(p, JobBody(group), ct).ConfigureAwait(false)); break;
+            case BoardStepKind.CreateJob: created(await client.CreateJobAsync(p, JobBody(boards), ct).ConfigureAwait(false)); break;
             case BoardStepKind.SetFailureDeliver:
                 await client.UpdateJobAsync(p, createdId() ?? throw new InvalidOperationException("the job wasn't created"), new JsonObject { ["failure_deliver"] = "local" }, ct).ConfigureAwait(false);
                 break;
-            case BoardStepKind.UpdateJob: await client.UpdateJobAsync(p, step.JobId!, JobUpdates(group), ct).ConfigureAwait(false); break;
+            case BoardStepKind.UpdateJob: await client.UpdateJobAsync(p, step.JobId!, JobUpdates(boards), ct).ConfigureAwait(false); break;
             case BoardStepKind.DeleteJob: await client.DeleteJobAsync(p, step.JobId!, ct).ConfigureAwait(false); break;
             case BoardStepKind.DeleteScript: await client.DeleteFileAsync(p, step.Path!, ct).ConfigureAwait(false); break;
             case BoardStepKind.RemoveToken:
@@ -372,17 +406,17 @@ public static class BoardWatch
             if (Unusable(t, clients, out var client) is { } why) { statuses.Add(new(t, BoardWatchState.Offline, Note: why)); continue; }
             try
             {
-                var path = await client!.ScriptPathAsync(t.Profile, group.Id, ct).ConfigureAwait(false);
-                var job = await client.FindJobAsync(t.Profile, BoardNames.JobName(group.Id), ct).ConfigureAwait(false);
-                var script = await client.ReadTextAsync(t.Profile, path, ct).ConfigureAwait(false);
-                var tokenSet = (await client.EnvSetAsync(t.Profile, [BoardNames.TokenEnv(group.Id)], ct).ConfigureAwait(false)).Count > 0;
+                var view = await ReadAgentAsync(client!, group, t, includeThis: true, ct).ConfigureAwait(false);
+                var job = view.Job;
+                var script = view.Script;
+                var tokenSet = view.EnvSet.Contains(BoardNames.TokenEnv(group.Id));
                 var version = BoardScript.VersionOf(script);
                 if (job is null && script is null) { statuses.Add(new(t, BoardWatchState.NotSetUp, TokenSet: tokenSet)); continue; }
                 var every = (int?)JsonNumber.Long(job?["schedule"]?["minutes"]);
                 var lastRun = DateTimeOffset.TryParse(job?["last_run_at"]?.ToString(), System.Globalization.CultureInfo.InvariantCulture,
                     System.Globalization.DateTimeStyles.AssumeUniversal, out var at) ? at : (DateTimeOffset?)null;
                 var streak = (int)(JsonNumber.Long(job?["failure_streak"]) ?? 0);
-                var state = job is null || !JobCurrent(job, group) || !BoardScript.IsCurrent(script, BoardScript.ValuesFor(group, t)) ? BoardWatchState.Outdated
+                var state = job is null || !JobCurrent(job, view.Boards) || !BoardScript.IsCurrent(script, view.Boards) ? BoardWatchState.Outdated
                     : job["state"]?.ToString() == "paused" || job["enabled"] is JsonValue e && e.GetValueKind() == System.Text.Json.JsonValueKind.False ? BoardWatchState.Paused
                     : streak > 0 || job["last_status"]?.ToString() == "error" ? BoardWatchState.Failing
                     : BoardWatchState.Watching;

@@ -47,6 +47,15 @@ public sealed class MemoryMachineFiles(string home, Func<DateTimeOffset>? now = 
         if (Fail?.Invoke(op, path) is { } why) throw new MachineFilesException(why);
     }
 
+    /// <summary>The agents the machine reports with their homes; null (the default) is a machine that can't say, so nothing is concluded.</summary>
+    public IReadOnlyList<MachineAgent>? Agents { get; set; }
+
+    public async Task<IReadOnlyList<MachineAgent>?> AgentsAsync(CancellationToken ct = default)
+    {
+        await Enter("agents", Home, ct).ConfigureAwait(false);
+        return Agents;
+    }
+
     public async Task<string> HomeAsync(CancellationToken ct = default)
     {
         await Enter("home", Home, ct).ConfigureAwait(false);

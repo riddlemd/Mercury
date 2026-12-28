@@ -4,7 +4,7 @@ namespace Mercury.Tests;
 
 public class GroupOptionsTests
 {
-    private const string Front = "---\ngroup: S\n{0}members:\n  - name: Scribe (mac)\n    profile: a\n    machine: M\n---\n\n# Rules\n";
+    private const string Front = "---\ngroup: S\n{0}members:\n  - profile: a\n    machine: M\n---\n\n# Rules\n";
 
     private static GroupFile Parse(string extra)
     {
@@ -23,12 +23,6 @@ public class GroupOptionsTests
         Assert.False(o.Handoff);
         Assert.Null(o.MaxExchanges);
         Assert.Empty(o.NeedsApproval);
-    }
-
-    [Fact]
-    public void Given_a_leader_key_When_parsed_Then_the_leader_is_that_name()
-    {
-        Assert.Equal("Scribe (mac)", Parse("leader: Scribe (mac)\n").Options.Leader);
     }
 
     [Theory]
@@ -85,21 +79,20 @@ public class GroupOptionsTests
     }
 
     [Fact]
-    public void Given_every_option_When_the_block_is_made_Then_one_line_each_between_its_markers()
+    public void Given_every_option_When_the_block_is_made_Then_a_heading_and_one_line_each_with_no_markers()
     {
         // When
         var block = GroupRules.Block(new GroupOptions("Scribe (mac)", true, 6, ["merge", "push"]));
 
         // Then
         var lines = block.Split('\n');
-        Assert.Equal("<!-- collab-options -->", lines[0]);
-        Assert.Equal("## Group options", lines[1]);
-        Assert.Equal("<!-- /collab-options -->", lines[^1]);
+        Assert.Equal("## Group options", lines[0]);
+        Assert.DoesNotContain("collab-options", block);
         Assert.Contains(lines, l => l.Contains("Leader") && l.Contains("Scribe (mac)"));
         Assert.Contains(lines, l => l.Contains("Hand-off"));
         Assert.Contains(lines, l => l.Contains("6 messages"));
         Assert.Contains(lines, l => l.Contains("merge, push"));
-        Assert.Equal(7, lines.Length);
+        Assert.Equal(5, lines.Length);
     }
 
     [Fact]
@@ -109,33 +102,41 @@ public class GroupOptionsTests
     }
 
     [Fact]
-    public void Given_rules_with_a_block_When_stripped_Then_the_block_and_its_blank_lines_go()
-    {
-        // Given
-        var rules = "# R\n\nBe nice.\n\n" + GroupRules.Block(new GroupOptions(null, true, null, []));
-
-        // When / Then
-        Assert.Equal("# R\n\nBe nice.", GroupRules.Strip(rules));
-    }
-
-    [Fact]
-    public void Given_edited_rules_When_composed_with_options_Then_the_block_follows_after_one_blank_line()
+    public void Given_rules_and_an_option_When_the_options_are_added_Then_the_paragraph_follows_after_one_blank_line()
     {
         // When
-        var rules = GroupRules.Compose("Be nice.\n", new GroupOptions(null, true, null, []));
+        var rules = GroupRules.WithOptions("Be nice.\n\n", new GroupOptions(null, true, null, []));
 
         // Then
-        Assert.StartsWith("Be nice.\n\n<!-- collab-options -->\n", rules);
-        Assert.EndsWith("<!-- /collab-options -->", rules);
+        Assert.StartsWith("Be nice.\n\n## Group options\n- Hand-off:", rules);
+        Assert.DoesNotContain("collab-options", rules);
     }
 
     [Fact]
-    public void Given_a_body_with_a_block_and_a_board_When_the_editable_rules_are_taken_Then_neither_is_in_them()
+    public void Given_no_option_set_When_the_options_are_added_Then_the_rules_are_unchanged()
+    {
+        Assert.Equal("Be nice.\n", GroupRules.WithOptions("Be nice.\n", GroupOptions.None));
+        Assert.Equal("Be nice.\n", GroupRules.WithOptions("Be nice.\n", null));
+    }
+
+    [Fact]
+    public void Given_a_body_with_a_board_When_the_editable_rules_are_taken_Then_it_is_the_trimmed_text_before_the_board()
     {
         // Given
-        var body = "# R\n\nBe nice.\n\n" + GroupRules.Block(new GroupOptions(null, true, null, [])) + "\n\n## Board\n### A\n";
+        var body = "# R\n\nBe nice.\n\n## Board\n### A\n";
 
         // When / Then
         Assert.Equal("# R\n\nBe nice.", GroupRules.Editable(body));
+    }
+
+    [Theory]
+    [InlineData("tower/scribe", " TOWER/Scribe ", true)]
+    [InlineData("tower/scribe", "tower/scribe", true)]
+    [InlineData("tower/scribe", "tower/scribe-bot", false)]
+    [InlineData("tower/scribe", null, false)]
+    [InlineData("tower/scribe", "  ", false)]
+    public void Given_a_members_reach_and_a_leader_When_compared_Then_case_and_outer_spaces_dont_count(string label, string? leader, bool same)
+    {
+        Assert.Equal(same, GroupOptions.SameLeader(label, leader));
     }
 }

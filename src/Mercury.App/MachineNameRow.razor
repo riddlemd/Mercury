@@ -1,0 +1,53 @@
+@implements IDisposable
+@inject GatewayHealthService Health
+
+@* One machine's name in collab groups in Settings > Machines: the plugin on that machine matches its hostname with a member's machine in the group
+   files, and this setting (mercury.machine_name in the machine's config) replaces the hostname. Blank = use the hostname. Rules: docs/mercury-plugin.md. *@
+@{
+  var (configured, hostname) = Health.CollabNameOf(HostId);
+}
+<li class="mver mname" data-machine-name="@HostId">
+  <div class="mver-main">
+    <span class="machine-name">Name in collab groups</span>
+    <span class="mver-line setting-value" data-name-line>@Line(configured, hostname)</span>
+    <span class="mver-actions">
+      <input class="setting-text-input mname-input" type="text" autocomplete="off" spellcheck="false" data-field="collab-name" aria-label="@($"Name of {Label} in collab groups")"
+             placeholder="@(hostname ?? "Computer name")" value="@(_draft ?? configured ?? "")" disabled="@_busy"
+             @oninput="e => _draft = e.Value?.ToString()" @onchange="e => _ = SaveAsync(e.Value?.ToString())" />
+    </span>
+  </div>
+  @if (_error is { } error)
+  {
+    <p class="mver-note failed" role="alert" data-name-error>@error</p>
+  }
+</li>
+
+@code {
+    [Parameter, EditorRequired] public string HostId { get; set; } = "";
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+
+    private string? _draft, _error;
+    private bool _busy;
+
+    protected override void OnInitialized() => Health.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    // What the plugin on the machine will compare: the setting when there is one, else the computer's own name.
+    private static string Line(string? configured, string? hostname) =>
+        configured is not null ? $"Using the setting: {configured}" : hostname is not null ? $"Using the computer's name: {hostname}" : "Using the computer's name";
+
+    private async Task SaveAsync(string? value)
+    {
+        var name = (value ?? "").Trim();
+        _busy = true;
+        _error = null;
+        StateHasChanged();
+        _error = await Health.SetCollabNameAsync(HostId, name);
+        _draft = null;
+        _busy = false;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose() => Health.Changed -= OnChanged;
+}

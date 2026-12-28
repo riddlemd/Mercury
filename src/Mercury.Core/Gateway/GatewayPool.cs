@@ -7,25 +7,28 @@ namespace Mercury.Core.Gateway;
 /// <summary>One machine in the chats panel: this device or a remote, its connection and its chat list.</summary>
 public sealed record GatewayHost(string Id, string Label, GatewayService? Service, ChatsService? Chats, string? Problem)
 {
-    public bool IsLocal => Id == GatewayRegistry.LocalId;
+    public bool IsLocal => Id == GatewayPool.LocalId;
 }
 
 /// <summary>
 /// This device's gateway plus every remote in the Hermes home's shared registry, each with its own connection and
 /// chat list, in the registry's order. Remotes connect alongside this device; one that doesn't answer (asleep,
-/// offline, dropped) is retried with a growing pause, one that refuses its token is not.
+/// offline, dropped) is retried with a growing pause, one that refuses its token every 2 minutes.
 /// </summary>
 public sealed class GatewayPool : IAsyncDisposable
 {
+    /// <summary>The id the panel and tabs use for this device's own gateway; no remote may take it.</summary>
+    public const string LocalId = "local";
+
     private readonly List<GatewayHost> _hosts;
 
     public GatewayPool(GatewayService local, ChatsService localChats, ChatHub hub, TabStore tabs, IEnumerable<RemoteEndpoint> remotes)
     {
-        _hosts = [new GatewayHost(GatewayRegistry.LocalId, "This device", local, localChats, null)];
+        _hosts = [new GatewayHost(GatewayPool.LocalId, "This device", local, localChats, null)];
         // Open chats learn their row (source, origin, last model) from their own machine's listing.
         hub.MachineLabel = id => Find(id)?.Label;
         hub.Listing = session => ChatsFor(session.Gateway)?.Catalog?.FindRow(session.Profile, session.SessionId);
-        localChats.Changed += () => hub.ListingChanged(GatewayRegistry.LocalId);
+        localChats.Changed += () => hub.ListingChanged(GatewayPool.LocalId);
         foreach (var remote in remotes)
         {
             if (_hosts.Any(h => h.Id == remote.Id)) continue;
@@ -64,6 +67,29 @@ public sealed class GatewayPool : IAsyncDisposable
     /// <summary>The display name of the chat's agent (its card label), else the profile name before the agent list loads.</summary>
     public string AgentLabel(Tabs.SessionRef chat) => ChatsFor(chat.Gateway)?.Catalog?.Find(chat.Profile)?.Profile?.Label ?? chat.Profile;
 
+    /// <summary>This device's own name (its host name, e.g. "Tower"): what other places call this machine where "This device"
+    /// would be ambiguous. Null keeps the host's label.</summary>
+    public string? LocalMachineName { get; set; }
+
+    /// <summary>The machine's own name: This device's host name, a remote's label.</summary>
+    public string MachineName(GatewayHost host) => host.IsLocal && LocalMachineName is { Length: > 0 } name ? name : host.Label;
+
+    /// <summary>Every agent each machine last listed, with its machine's own name.</summary>
+    public IReadOnlyList<AgentPlace> AgentPlaces() =>
+        [.. _hosts.SelectMany(h => (h.Chats?.Catalog?.Profiles ?? []).Select(p => new AgentPlace(h.Id, MachineName(h), p.Profile.Name, p.Profile.Label)))];
+
+    /// <summary>The chat's agent as shown outside its machine's section: its name, plus its machine when another machine has an
+    /// agent of the same name (<see cref="AgentLabels"/>).</summary>
+    public string DistinctAgentLabel(Tabs.SessionRef chat) => AgentLabels.Distinct(chat.Gateway, chat.Profile, AgentPlaces());
+
+    /// <summary>The machine to add after anything of the chat's (a tab's title): its own name when its agent's name is shared
+    /// with an agent on another machine, else null.</summary>
+    public string? SharedNameMachine(Tabs.SessionRef? chat)
+    {
+        if (chat is null || Find(chat.Gateway) is not { } host) return null;
+        return AgentLabels.Shares(chat.Gateway, chat.Profile, AgentPlaces()) ? MachineName(host) : null;
+    }
+
     /// <summary>The agent <paramref name="chat"/> belongs to, from its machine's last roster (kept while the machine is offline).</summary>
     public Sessions.ChatOwner? OwnerOf(Tabs.SessionRef? chat) =>
         chat is null || Find(chat.Gateway) is not { } host ? null
@@ -73,7 +99,7 @@ public sealed class GatewayPool : IAsyncDisposable
     public event Action? Changed;
 
     /// <summary>Connects every remote (this device connects on its own) and keeps each connected: a remote that doesn't
-    /// answer, or drops (sleep, network), is retried by its service; one that refuses its token is not.</summary>
+    /// answer, or drops (sleep, network), is retried by its service, a refused token every 2 minutes.</summary>
     public void Start()
     {
         foreach (var host in _hosts)

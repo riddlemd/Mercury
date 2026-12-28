@@ -64,7 +64,7 @@
         New window @if (Windows.IsOpen(session)) { <span class="hint">Open</span> }
       </button>
       @* The terminal opens on this Mac, so a remote's chat (stored on that machine) can't resume there. *@
-      <button role="menuitem" data-action="terminal" disabled="@(row.Gateway != GatewayRegistry.LocalId)" @onclick="() => Run(OpenInTerminal)">
+      <button role="menuitem" data-action="terminal" disabled="@(row.Gateway != GatewayPool.LocalId)" @onclick="() => Run(OpenInTerminal)">
         <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 10 3 2-3 2M12 15h5"/></svg>
         Open in terminal
       </button>

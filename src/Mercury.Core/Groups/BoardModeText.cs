@@ -25,7 +25,7 @@ public static partial class BoardModeText
     public const string TaskBoardBody = """
         Work is tracked on the group's task board, not in the group file. Work through its columns like this:
         1. Pick up only the cards assigned to you from the to-do column; leave unassigned cards for the user to assign.
-        2. When you start a card, move it to the in-progress column.
+        2. Before starting a card, check you aren't already working on it in another chat. When you start a card, move it to the in-progress column.
         3. A card that stalls (waiting on the user, another member or an outside event) goes back to the to-do column with a comment saying what it waits on.
         4. If the board has a Backlog column, never pull from it: those cards are not ready to be worked on.
         5. If it has a Review column, every finished card goes there for a person to check; only a person moves a card from Review to Done, never you. Without a Review column, move your finished card to Done yourself.

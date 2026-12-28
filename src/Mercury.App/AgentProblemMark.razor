@@ -1,0 +1,80 @@
+@using Mercury.Core.Sessions
+@using Mercury.Core.Gateway
+@using Mercury.Core.Gateway.Health
+@implements IDisposable
+@inject AgentProblemsService Problems
+@inject GatewayPool Pool
+@inject AppPaletteHost Palette
+@* What is wrong with one agent, as a small warning mark that opens a popover (the chats card stays one line). The raw Hermes
+   error is only under "Show details". Drawn on the agent's card and on its row in group settings; one dismissal clears both.
+   Nothing is drawn while all is well. *@
+@if (Problems.Problem(HostId, Profile) is { } problem)
+{
+  var notice = problem.Notice(HostId!, AgentLabel ?? Profile!, Pool.Find(HostId!)?.Label ?? "its machine", DateTimeOffset.UtcNow);
+  <button type="button" class="agent-problem-mark" data-agent-problem="@Profile" title="@notice.Tooltip" aria-label="@notice.Title" aria-haspopup="dialog"
+          aria-expanded="@(_open ? "true" : "false")" data-popup-anchor="@(_open ? "" : null)" @ref="_mark" @onclick="Toggle" @onclick:stopPropagation>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 3 20h18zM12 10v5M12 17.5v.01"/></svg>
+  </button>
+  @if (_open)
+  {
+    <ProblemPopover Title="@notice.Title" Items="@(notice.Items.Select(i => new NoticeItem(null, i.Text, [])).ToList())" Hint="@notice.Hint" Commands="@notice.Commands"
+                    Raw="@notice.Raw" Anchor="_mark" OnClose="Close" data-agent-problem-popover="@Profile">
+      <Actions>
+        @if (notice.Commands.Count > 0)
+        {
+          <button type="button" class="btn" data-action="copy-problem-command" @onclick="() => CopyAsync(notice.CopyText)">@(_copied ? "Copied" : "Copy command")</button>
+        }
+        <button type="button" class="btn" data-action="open-problem-agent" @onclick="OpenAgent">Open agent</button>
+        <button type="button" class="btn" data-action="dismiss-problem" @onclick="() => Dismiss(notice.DismissKeys)">Dismiss</button>
+      </Actions>
+    </ProblemPopover>
+  }
+}
+
+@code {
+    /// <summary>The machine's id (<c>local</c> is this device); null before the agent is matched to a machine.</summary>
+    [Parameter] public string? HostId { get; set; }
+    [Parameter] public string? Profile { get; set; }
+    /// <summary>The agent's name as shown to the person.</summary>
+    [Parameter] public string? AgentLabel { get; set; }
+
+    private ElementReference _mark;
+    private bool _open, _copied;
+
+    protected override void OnInitialized() => Problems.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    protected override void OnParametersSet()
+    {
+        if (_open && Problems.Problem(HostId, Profile) is null) _open = false;
+    }
+
+    private void Toggle()
+    {
+        _open = !_open;
+        _copied = false;
+    }
+
+    private void Close() => _open = false;
+
+    private async Task CopyAsync(string text)
+    {
+        await Riftway.Clipboard.WriteTextAsync(text);
+        _copied = true;
+    }
+
+    private void OpenAgent()
+    {
+        _open = false;
+        if (HostId is not null && Profile is not null) Palette.OpenAgentPage(HostId, Profile);
+    }
+
+    private void Dismiss(IReadOnlyList<string> keys)
+    {
+        _open = false;
+        Problems.Dismiss(keys);
+    }
+
+    public void Dispose() => Problems.Changed -= OnChanged;
+}

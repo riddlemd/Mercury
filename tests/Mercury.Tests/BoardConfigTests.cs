@@ -6,7 +6,7 @@ namespace Mercury.Tests;
 
 public class BoardConfigTests
 {
-    private const string Text = "---\nid: crew-abc123\ngroup: Crew\nleader: Ada\nmembers:\n  - name: Ada\n    profile: ada\n    machine: studio\n  - name: Bo\n    profile: bo\n    machine: tower\n---\n\n# Rules\n\nBe kind.\n\n## Board\n### Ada\n- Now: x\n";
+    private const string Text = "---\nid: crew-abc123\ngroup: Crew\nleader: studio/ada\nmembers:\n  - profile: ada\n    machine: studio\n  - profile: bo\n    machine: tower\n---\n\n# Rules\n\nBe kind.\n\n## Board\n### studio/ada\n- Now: x\n";
 
     private static GroupFile Parse(string text)
     {
@@ -184,7 +184,7 @@ public class BoardConfigTests
     [Fact]
     public void Given_a_file_without_a_board_When_one_is_set_Then_the_block_goes_just_above_members()
     {
-        Assert.Contains("leader: Ada\ntask_board:\n", GroupFileEditor.SetBoard(Text, Vikunja()), StringComparison.Ordinal);
+        Assert.Contains("leader: studio/ada\ntask_board:\n", GroupFileEditor.SetBoard(Text, Vikunja()), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -229,7 +229,7 @@ public class BoardConfigTests
 
         // Then
         Assert.True(group.Board.Same(Vikunja()));
-        Assert.Equal("Ada", group.Options.Leader);
+        Assert.Equal("studio/ada", group.Options.Leader);
         Assert.Equal(2, group.Members.Count);
         Assert.Equal(Parse(Text).Body, group.Body);
         Assert.Contains("task_board:\n  kind: vikunja\n  url: https://board.example\n", written, StringComparison.Ordinal);
@@ -310,13 +310,11 @@ public class BoardConfigTests
     // ---- names on the member's machine ----
 
     [Theory]
-    [InlineData("crew-abc123", "mercury-board-crew-abc123", "mercury-board-crew-abc123.py", "MERCURY_BOARD_CREW_ABC123_TOKEN")]
-    [InlineData("Crew Team_1", "mercury-board-crew-team-1", "mercury-board-crew-team-1.py", "MERCURY_BOARD_CREW_TEAM_1_TOKEN")]
-    [InlineData("--Crew  Team--", "mercury-board-crew-team", "mercury-board-crew-team.py", "MERCURY_BOARD_CREW_TEAM_TOKEN")]
-    public void Given_a_group_id_When_naming_the_job_script_and_token_Then_they_are_namespaced_by_the_group(string id, string job, string script, string token)
+    [InlineData("crew-abc123", "MERCURY_BOARD_CREW_ABC123_TOKEN")]
+    [InlineData("Crew Team_1", "MERCURY_BOARD_CREW_TEAM_1_TOKEN")]
+    [InlineData("--Crew  Team--", "MERCURY_BOARD_CREW_TEAM_TOKEN")]
+    public void Given_a_group_id_When_naming_the_token_and_its_env_names_Then_they_are_namespaced_by_the_group(string id, string token)
     {
-        Assert.Equal(job, BoardNames.JobName(id));
-        Assert.Equal(script, BoardNames.ScriptFile(id));
         Assert.Equal(token, BoardNames.TokenEnv(id));
         Assert.Equal(["MERCURY_BOARD_" + token[14..^6] + "_TOKEN", "MERCURY_BOARD_" + token[14..^6] + "_URL", "MERCURY_BOARD_" + token[14..^6] + "_USER"], BoardNames.EnvNames(id));
     }

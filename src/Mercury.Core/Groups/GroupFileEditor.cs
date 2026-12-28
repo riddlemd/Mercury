@@ -19,8 +19,10 @@ public static partial class GroupFileEditor
     public static string AddMember(string text, GroupMember member, bool addBoardSection = true, bool leaderIfFirst = false)
     {
         // What the file can hold: one line per value, no padding.
-        member = new GroupMember(SingleLine(member.Name), SingleLine(member.Profile), SingleLine(member.Machine),
-            MemberTags.NormalizeAll(member.Tags), SingleLine(member.Reach));
+        member = new GroupMember(SingleLine(member.Profile), SingleLine(member.Machine), MemberTags.NormalizeAll(member.Tags), SingleLine(member.Reach))
+        {
+            AgentId = member.AgentId is { } id && SingleLine(id) is { Length: > 0 } clean ? clean : null,
+        };
         var before = Parse(text);
         if (before.Members.Any(m => Same(m, member.Profile, member.Machine)))
             throw new GroupEditException($"“{member.Profile}” on {member.Machine} is already in the group.");
@@ -31,15 +33,16 @@ public static partial class GroupFileEditor
         var entry = new List<string>();
         var dash = new string(' ', list.DashIndent);
         var field = new string(' ', list.FieldIndent);
-        // The first entry's own spacing is reused ("-   name:"): its dash column and its gap give the field column.
-        entry.Add($"{dash}- {new string(' ', list.FieldIndent - list.DashIndent - 2)}name: {Scalar(member.Name)}{eol}");
-        entry.Add($"{field}profile: {Scalar(member.Profile)}{eol}");
+        // The first entry's own spacing is reused ("-   profile:"): its dash column and its gap give the field column. A member has
+        // no display name: it is shown by its reach.
+        entry.Add($"{dash}- {new string(' ', list.FieldIndent - list.DashIndent - 2)}profile: {Scalar(member.Profile)}{eol}");
         entry.Add($"{field}machine: {Scalar(member.Machine)}{eol}");
         entry.Add($"{field}tags: [{string.Join(", ", member.Tags.Select(Flow))}]{eol}");
         entry.Add($"{field}reach: {Scalar(member.Reach)}{eol}");
+        if (member.AgentId is { } agentId) entry.Add($"{field}agent_id: {Scalar(agentId)}{eol}");
         doc.Lines.InsertRange(list.LastContent + 1, entry);
 
-        if (addBoardSection && !ReadFile(text).Board.IsSet) doc.AddBoardHeading(member.Name); // a task board keeps the work, not the file
+        if (addBoardSection && !ReadFile(text).Board.IsSet) doc.AddBoardHeading(member.Label); // a task board keeps the work, not the file
         var result = doc.Text();
 
         var parsed = Parse(result);
@@ -47,7 +50,7 @@ public static partial class GroupFileEditor
             throw new GroupEditException("The group file couldn't be updated safely; edit it by hand.");
         // The first member of a group that has no leader leads it, when the person's defaults say so.
         if (leaderIfFirst && before.Members.Count == 0 && string.IsNullOrWhiteSpace(ReadFile(text).Options.Leader))
-            result = SetOptions(result, ReadFile(result).Options with { Leader = member.Name });
+            result = SetOptions(result, ReadFile(result).Options with { Leader = member.Label });
         return result;
     }
 
@@ -73,9 +76,9 @@ public static partial class GroupFileEditor
         return result;
     }
 
-    /// <summary>The text with one member's tags set: its <c>tags</c> line is written (a <c>platforms</c> line, or both, becomes
-    /// that one line, in the place of the first) and nothing else changes, not even the other members' <c>platforms</c> lines.
-    /// Tags that already read the same leave the text as it was. The member is matched by profile and machine.</summary>
+    /// <summary>The text with one member's tags set: its <c>tags</c> line is written (in the place of the
+    /// first one, or after the entry's last line when it has none) and nothing else changes. Tags that already read the same leave
+    /// the text as it was. The member is matched by profile and machine.</summary>
     public static string SetMemberTags(string text, string profile, string machine, IEnumerable<string> tags)
     {
         var wanted = MemberTags.NormalizeAll(tags);
@@ -100,7 +103,7 @@ public static partial class GroupFileEditor
     }
 
     private static bool Equal(GroupMember a, GroupMember b) =>
-        (a.Name, a.Profile, a.Machine, a.Reach) == (b.Name, b.Profile, b.Machine, b.Reach) && a.Tags.SequenceEqual(b.Tags);
+        (a.Profile, a.Machine, a.Reach, a.AgentId) == (b.Profile, b.Machine, b.Reach, b.AgentId) && a.Tags.SequenceEqual(b.Tags);
 
     private static bool Same(GroupMember m, string profile, string machine) =>
         m.Profile.Equals(profile, StringComparison.OrdinalIgnoreCase) && m.Machine.Trim().Equals(machine.Trim(), StringComparison.OrdinalIgnoreCase);
@@ -140,27 +143,25 @@ public static partial class GroupFileEditor
 
     private static string? Blank(string? v) => string.IsNullOrWhiteSpace(v) ? null : SingleLine(v);
 
-    /// <summary>The text with the group's options set in the front matter (unset ones removed) and the generated
-    /// options block in the rules rewritten to match.</summary>
+    /// <summary>The text with the group's options set in the front matter (unset ones removed).</summary>
     public static string SetOptions(string text, GroupOptions options)
     {
         var before = ReadFile(text);
-        var o = Normalize(options);
+        var o = GroupFileParser.LeaderAsReach(Normalize(options), before.Members);
         var doc = new Doc(text);
         foreach (var (key, value) in OptionValues(o)) doc.SetKey(key, value);
-        var result = ReplaceRules(doc.Text(), GroupRules.Compose(GroupRules.Editable(before.Body), o));
+        var result = doc.Text();
         var after = ReadFile(result);
         if (!after.Options.Same(o) || after.Members.Count != before.Members.Count)
             throw new GroupEditException("The group file couldn't be updated safely; edit it by hand.");
         return result;
     }
 
-    /// <summary>The text with the rules (the body above <c>## Board</c>) replaced by <paramref name="editable"/> followed by the
-    /// generated options block for the file's own options. The board and hand-offs stay.</summary>
+    /// <summary>The text with the rules (the body above <c>## Board</c>) replaced by <paramref name="editable"/>. The board and hand-offs stay.</summary>
     public static string SetRules(string text, string editable)
     {
         var before = ReadFile(text);
-        var result = ReplaceRules(text, GroupRules.Compose(editable, before.Options));
+        var result = ReplaceRules(text, editable);
         var after = ReadFile(result);
         if (!after.Options.Same(before.Options) || after.Members.Count != before.Members.Count)
             throw new GroupEditException("The group file couldn't be updated safely; edit it by hand.");
@@ -360,14 +361,14 @@ public static partial class GroupFileEditor
             return new MemberList(dashIndent, fieldIndent, lastContent, entries);
         }
 
-        // The "tags:"/"platforms:" keys of one member entry (lines from..to), each with the line it starts on, whether it is the
-        // tags key, and the last line of its own value (a block list under it); column is where the entry's keys start.
-        public List<(int Line, bool IsTags, int End)> TagKeys(int from, int to, out int column)
+        // The "tags:" keys of one member entry (lines from..to), each with the line it starts on and the last line of its own value
+        // (a block list under it); column is where the entry's keys start.
+        public List<(int Line, int End)> TagKeys(int from, int to, out int column)
         {
             var first = Content(Lines[from]);
             var after = first.TrimStart()[1..];
             column = Indent(Lines[from]) + 1 + (after.Length - after.TrimStart().Length);
-            var keys = new List<(int, bool, int)>();
+            var keys = new List<(int, int)>();
             for (var i = from; i <= to; i++)
             {
                 var m = TagKey().Match(Content(Lines[i]));
@@ -378,14 +379,14 @@ public static partial class GroupFileEditor
                     if (Blank(Lines[j]) || CommentOnly(Lines[j])) continue;
                     if (Indent(Lines[j]) > column || Dash(Lines[j])) end = j; else break;
                 }
-                keys.Add((i, m.Groups[2].Value.Equals("tags", StringComparison.OrdinalIgnoreCase), end));
+                keys.Add((i, end));
             }
             return keys;
         }
 
-        // Puts one "tags: [...]" line where the entry's first tags/platforms key was (after its last line when it had none)
-        // and drops the other key and any lines of a block list under either.
-        public void WriteTags(int from, int to, int column, List<(int Line, bool IsTags, int End)> keys, string value)
+        // Puts one "tags: [...]" line where the entry's first tags key was (after its last line when it had none) and drops any
+        // repeated key and the lines of a block list under either.
+        public void WriteTags(int from, int to, int column, List<(int Line, int End)> keys, string value)
         {
             if (keys.Count == 0)
             {
@@ -406,7 +407,7 @@ public static partial class GroupFileEditor
             }
         }
 
-        [GeneratedRegex(@"^(\s*(?:-\s+)?)(tags|platforms)\s*:", RegexOptions.IgnoreCase)]
+        [GeneratedRegex(@"^(\s*(?:-\s+)?)(tags)\s*:", RegexOptions.IgnoreCase)]
         private static partial Regex TagKey();
 
         // An empty "### name" at the end of the "## Board" section: after its last line with text, a blank line, then the heading.
@@ -451,7 +452,7 @@ public static partial class GroupFileEditor
         private static partial Regex MembersEmpty();
 
         [GeneratedRegex(@"^##\s+Board\s*$", RegexOptions.IgnoreCase)]
-        private static partial Regex BoardHeading();
+        internal static partial Regex BoardHeading();
 
         [GeneratedRegex(@"^#{1,2}\s")]
         private static partial Regex Heading();

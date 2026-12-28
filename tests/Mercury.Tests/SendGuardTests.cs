@@ -14,7 +14,7 @@ public class SendGuardTests
 {
     private static readonly DateTimeOffset Now = DateTimeOffset.UnixEpoch.AddDays(20000);
 
-    private static SessionRow MatrixRow(string id = "20260101_000000_mx", string gateway = GatewayRegistry.LocalId) =>
+    private static SessionRow MatrixRow(string id = "20260101_000000_mx", string gateway = GatewayPool.LocalId) =>
         new("default", id, "Room thread", "[bot1] hi", "matrix", Now, 4, false, false)
         {
             Gateway = gateway, Origin = new ChatOrigin("Agents", "group", "bot1", true), Model = "claude-x",
@@ -261,7 +261,7 @@ public class SendGuardTests
         hub.Listing = r => rows.GetValueOrDefault(r);
         var remoteTab = tabs.OpenSession(new SessionRef("default", "old-mx", "studio"), "old");
         await hub.Get(remoteTab.Id)!.OpenAsync();
-        hub.ListingChanged(GatewayRegistry.LocalId);
+        hub.ListingChanged(GatewayPool.LocalId);
         hub.ListingChanged("studio");
 
         // When

@@ -72,7 +72,7 @@ else
     {
         var before = _servers;
         _servers = [.. _servers!.Select(x => x.Name == s.Name ? x with { Enabled = on } : x)];
-        _ = Page.SaveAsync($"mcp:{s.Name}", () => Client.SetMcpEnabledAsync(Agent, s.Name, on), () => _servers = before);
+        _ = Page.SaveAsync($"mcp:{s.Name}", () => Client.SetMcpEnabledAsync(Agent, s.Name, on), () => _servers = OptimisticRevert.Item(_servers, before, x => x.Name == s.Name));
     }
 
     private void Remove(McpServer s)

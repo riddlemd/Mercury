@@ -138,6 +138,57 @@ class RulesFilesTests(unittest.TestCase):
         self.assertIn("Be kind.", text)
 
 
+class RenamedProfileTests(unittest.TestCase):
+    """A renamed profile keeps its rules: its home (and permanent id) moved, its rules file still carries the old name until Mercury
+    rewrites it, so the file whose details name the profile's agent id is served."""
+
+    ID = "0f8e4b2a-1111-4222-8333-944455556666"
+
+    def setUp(self):
+        self.store = Store()
+
+    def tearDown(self):
+        self.store.close()
+
+    def _give_id(self, profile, agent_id):
+        folder = os.path.join(self.store.root, "profiles", profile, "mercury")
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "agent-id.json"), "w", encoding="utf-8") as f:
+            f.write('{"id": "%s"}' % agent_id)
+
+    def section(self, profile):
+        render = rules.section_renderer(0, lambda: self.store.root, lambda: "fallback")
+        return render(MappingProxyType({"profile_name": profile, "session_id": "s1"}))
+
+    def test_given_a_renamed_profile_whose_id_matches_an_old_rules_file_when_rendered_then_those_rules_are_served(self):
+        # Given: scribe was renamed scribe-mac
+        self.store.add("studio-1a2b3c", "scribe", rules="Be kind.", name="Studio", agent_id=self.ID)
+        self._give_id("scribe-mac", self.ID)
+        # When
+        text = self.section("scribe-mac")
+        # Then
+        self.assertIn("### Studio", text)
+        self.assertIn("Be kind.", text)
+
+    def test_given_a_profile_whose_id_matches_no_rules_file_when_rendered_then_nothing_is_served(self):
+        # Given
+        self.store.add("studio-1a2b3c", "scribe", rules="Be kind.", name="Studio", agent_id=self.ID)
+        self._give_id("newcomer", "aaaaaaaa-0000-4000-8000-000000000001")
+        # When / Then
+        self.assertEqual(self.section("newcomer"), "")
+
+    def test_given_a_file_under_the_profiles_own_name_when_rendered_then_it_wins_over_the_id(self):
+        # Given: Mercury already rewrote the files under the new name
+        self.store.add("studio-1a2b3c", "scribe", rules="Old copy.", name="Studio", agent_id=self.ID)
+        self.store.add("studio-1a2b3c", "scribe-mac", rules="New copy.", name="Studio", agent_id=self.ID)
+        self._give_id("scribe-mac", self.ID)
+        # When
+        text = self.section("scribe-mac")
+        # Then
+        self.assertIn("New copy.", text)
+        self.assertNotIn("Old copy.", text)
+
+
 class BudgetTests(unittest.TestCase):
     def setUp(self):
         self.store = Store()
@@ -184,7 +235,7 @@ class BudgetTests(unittest.TestCase):
     def test_given_groups_with_no_room_left_when_rendered_then_the_last_section_names_them(self):
         # Given
         self.store.add("alpha-000001", "scribe", rules="A" * 3800, name="Alpha")
-        self.store.add("beta-000002", "scribe", rules="B" * 3500, name="Beta")
+        self.store.add("beta-000002", "scribe", rules="B" * 1500, name="Beta")
         self.store.add("gamma-000003", "scribe", rules="C" * 3000, name="Gamma")
         # When
         first, second = self.sections()
@@ -211,66 +262,6 @@ class BudgetTests(unittest.TestCase):
         # Then
         self.assertIn(rules.CUT_NOTE, second)
         self.assertLessEqual(len(first) + len(second), rules.TOTAL_CHARS)
-
-
-class SoulGuardTests(unittest.TestCase):
-    MARKER = "<!-- collab-group:studio -->"
-
-    def setUp(self):
-        self.store = Store()
-
-    def tearDown(self):
-        self.store.close()
-
-    def section(self, profile):
-        return rules.section_renderer(0, lambda: self.store.root, lambda: "x")(MappingProxyType({"profile_name": profile}))
-
-    def test_given_the_profiles_soul_still_holds_the_groups_block_when_rendered_then_that_group_is_skipped(self):
-        # Given
-        self.store.add("studio-1a2b3c", "scribe", rules="Studio rules.", name="Studio", marker=self.MARKER)
-        self.store.add("lab-000009", "scribe", rules="Lab rules.", name="Lab", marker="<!-- collab-group:lab -->")
-        self.store.soul("scribe", "I am Scribe.\n\n" + self.MARKER + "\nOld rules.\n<!-- /collab-group:studio -->\n")
-        # When
-        text = self.section("scribe")
-        # Then
-        self.assertNotIn("Studio rules.", text)
-        self.assertIn("Lab rules.", text)
-
-    def test_given_a_soul_without_the_block_when_rendered_then_the_group_is_served(self):
-        # Given
-        self.store.add("studio-1a2b3c", "scribe", rules="Studio rules.", name="Studio", marker=self.MARKER)
-        self.store.soul("scribe", "I am Scribe.\n")
-        # When
-        text = self.section("scribe")
-        # Then
-        self.assertIn("Studio rules.", text)
-
-    def test_given_the_default_profile_when_rendered_then_its_soul_is_read_from_the_root_home(self):
-        # Given
-        self.store.add("studio-1a2b3c", "default", rules="Studio rules.", name="Studio", marker=self.MARKER)
-        self.store.soul("default", self.MARKER + "\nOld.\n<!-- /collab-group:studio -->\n")
-        # When
-        text = self.section("default")
-        # Then
-        self.assertEqual(text, "")
-
-    def test_given_a_details_file_without_a_marker_when_rendered_then_the_soul_is_not_consulted(self):
-        # Given: an older Mercury wrote the details without the marker
-        self.store.add("studio-1a2b3c", "scribe", rules="Studio rules.", name="Studio")
-        self.store.soul("scribe", self.MARKER + "\nOld.\n<!-- /collab-group:studio -->\n")
-        # When
-        text = self.section("scribe")
-        # Then
-        self.assertIn("Studio rules.", text)
-
-    def test_given_another_profiles_soul_holds_the_block_when_rendered_then_this_profile_still_gets_its_rules(self):
-        # Given
-        self.store.add("studio-1a2b3c", "scribe", rules="Studio rules.", name="Studio", marker=self.MARKER)
-        self.store.soul("other", self.MARKER + "\nOld.\n<!-- /collab-group:studio -->\n")
-        # When
-        text = self.section("scribe")
-        # Then
-        self.assertIn("Studio rules.", text)
 
 
 class RootHomeTests(unittest.TestCase):

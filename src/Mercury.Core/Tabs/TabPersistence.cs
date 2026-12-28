@@ -1,3 +1,4 @@
+using Mercury.Core.Peers;
 using System.Text.Json;
 
 namespace Mercury.Core.Tabs;
@@ -13,11 +14,13 @@ public sealed class TabPersistence : IAsyncDisposable
     private readonly string _path;
     private readonly TimeSpan _delay;
     private readonly Lock _lock = new();
+    private readonly Action<string> _log;
     private CancellationTokenSource? _pending;
     private Task _writing = Task.CompletedTask;
 
-    public TabPersistence(TabStore store, string path, TimeSpan? delay = null)
+    public TabPersistence(TabStore store, string path, TimeSpan? delay = null, Action<string>? log = null)
     {
+        _log = log ?? (m => PeerLog.Write("tabs", m));
         _store = store;
         _path = path;
         _delay = delay ?? TimeSpan.FromMilliseconds(500);
@@ -69,7 +72,10 @@ public sealed class TabPersistence : IAsyncDisposable
             File.WriteAllText(temp, JsonSerializer.Serialize(_store.Snapshot()));
             File.Move(temp, _path, overwrite: true);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _log($"tabs write failed: {e.GetType().Name}: {e.Message}");
+        }
     }
 
     public ValueTask DisposeAsync()

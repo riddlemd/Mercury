@@ -17,7 +17,7 @@ public sealed record GroupRequest(string Section, bool AddMember = false, bool L
 public sealed record BroadcastResult(string? Refusal, BroadcastRecord? Record);
 
 /// <summary>A group as the panel and the group view draw it.</summary>
-public sealed record GroupState(GroupEntry Entry, IReadOnlyList<MemberView> Members, IReadOnlyList<TimelineItem> Timeline, bool Loading, string? Problem, DateTimeOffset? Newest)
+public sealed record GroupState(GroupEntry Entry, IReadOnlyList<MemberView> Members, IReadOnlyList<TimelineItem> Timeline, bool Loading, string? Problem, DateTimeOffset? Newest, IReadOnlySet<string>? Read = null)
 {
     public string Key => Entry.Key;
 }
@@ -45,7 +45,7 @@ public sealed partial class GroupsService : IDisposable
     private readonly Lock _lock = new();
     private readonly Dictionary<string, string> _signatures = [];
     private readonly Dictionary<string, CancellationTokenSource> _pending = [];
-    private readonly Dictionary<string, (IReadOnlyList<TimelineItem> Items, string? Problem, DateTimeOffset? Newest)> _loaded = [];
+    private readonly Dictionary<string, (IReadOnlyList<TimelineItem> Items, string? Problem, DateTimeOffset? Newest, IReadOnlySet<string> Read)> _loaded = [];
     private readonly HashSet<string> _loading = [];
     private readonly Dictionary<string, IReadOnlyList<IReadOnlyList<ChatMessage>?>> _transcripts = [];
     private readonly Dictionary<string, List<BroadcastRecord>> _broadcasts = [];
@@ -59,8 +59,9 @@ public sealed partial class GroupsService : IDisposable
         (_pool, _layout, _tabs, _hub, _windows) = (pool, layout, tabs, hub, windows);
         layout.Changed += OnLayout;
         pool.Changed += Rebuild;
+        // A remote's chat changes already reach pool.Changed; only this device's don't.
         foreach (var host in pool.Hosts)
-            if (host.Chats is { } chats) chats.Changed += Rebuild;
+            if (host.IsLocal && host.Chats is { } chats) chats.Changed += Rebuild;
         InitStore();
         Rebuild();
     }
@@ -105,11 +106,16 @@ public sealed partial class GroupsService : IDisposable
             IReadOnlyList<AgentFacts> agents = catalog is null ? [] :
             [
                 .. catalog.Profiles.Select(p => new AgentFacts(p.Profile.Name, p.Profile.Label,
-                    p.Profile.Color is { Length: > 0 } color ? color : ProfileInfo.FallbackColor(p.Profile.Name), p.WorkingCount > 0, p.Profile.BotChat)),
+                    p.Profile.Color is { Length: > 0 } color ? color : ProfileInfo.FallbackColor(p.Profile.Name), p.WorkingCount > 0, p.Profile.BotChat, p.Profile.Glyph)),
             ];
             return new HostFacts(h.Id, h.Label, h.IsLocal, connected, agents) { PluginMissing = connected && _plugins?.Blocks(h.Id) == true };
         }),
     ];
+
+    /// <summary>The machine names the groups' files give the members Mercury resolved to this machine (its own spelling, one per name): what
+    /// the machine must call itself for those agents to know they are members.</summary>
+    public IReadOnlyList<string> MemberMachinesOn(string hostId) =>
+        [.. Groups.SelectMany(g => g.Members).Where(v => v.HostId == hostId).Select(v => v.Member.Machine).Where(m => !string.IsNullOrWhiteSpace(m)).Distinct(StringComparer.OrdinalIgnoreCase)];
 
     private void Rebuild()
     {
@@ -122,12 +128,13 @@ public sealed partial class GroupsService : IDisposable
             var next = new List<GroupState>();
             foreach (var entry in AllEntries())
             {
-                var views = entry.Group is null ? [] : entry.Group.Members.Select(m => GroupResolver.Resolve(m, hosts, LocalNames)).ToList();
+                var views = entry.Group is null ? [] : entry.Group.Members.Select(m => GroupResolver.Resolve(m, hosts, LocalNames))
+                    .Select(v => MemberMissing(entry.Key, v.Member) ? GroupResolver.NotFound(v) : v).ToList();
                 var signature = string.Join('|', views.Select(v => $"{v.HostId}/{v.ProfileName}/{v.BotChat?.OpenId}/{v.BotChat?.LastActive.ToUnixTimeMilliseconds()}/{v.BotChat?.MessageCount}"));
                 if (entry.Group is not null && (!_signatures.TryGetValue(entry.Key, out var old) || old != signature)) reload.Add(entry.Key);
                 _signatures[entry.Key] = signature;
-                var (items, problem, newest) = _loaded.TryGetValue(entry.Key, out var done) ? done : ([], null, null);
-                next.Add(new GroupState(entry, views, items, _loading.Contains(entry.Key), problem, newest));
+                var (items, problem, newest, read) = _loaded.TryGetValue(entry.Key, out var done) ? done : ([], null, null, new HashSet<string>());
+                next.Add(new GroupState(entry, views, items, _loading.Contains(entry.Key), problem, newest, read));
             }
             foreach (var gone in _signatures.Keys.Except(next.Select(g => g.Key)).ToList()) { _signatures.Remove(gone); _loaded.Remove(gone); _transcripts.Remove(gone); _broadcasts.Remove(gone); }
             changed = _groups.Count != next.Count || _groups.Zip(next).Any(p => !SameState(p.First, p.Second));
@@ -182,7 +189,8 @@ public sealed partial class GroupsService : IDisposable
             IReadOnlyList<IReadOnlyList<ChatMessage>?> messages = [.. transcripts.Select(t => t.Messages)];
             var items = BuildTimeline(key, group, state.Members, messages);
             var problem = transcripts.Select(t => t.Problem).FirstOrDefault(p => p is not null);
-            lock (_lock) { _transcripts[key] = messages; _loaded[key] = (items, problem, items.Select(i => i.At).Max()); _lastRead[key] = DateTimeOffset.UtcNow; }
+            var read = ReadMembers(group, messages);
+            lock (_lock) { _transcripts[key] = messages; _loaded[key] = (items, problem, items.Select(i => i.At).Max(), read); _lastRead[key] = DateTimeOffset.UtcNow; }
         }
         finally
         {
@@ -190,6 +198,10 @@ public sealed partial class GroupsService : IDisposable
             Rebuild();
         }
     }
+
+    // The members whose Bot Chat made it into this read; one on a machine not connected yet comes back null.
+    private static HashSet<string> ReadMembers(GroupFile group, IReadOnlyList<IReadOnlyList<ChatMessage>?> messages) =>
+        [.. group.Members.Select((m, i) => (Name: m.Label, Read: i < messages.Count && messages[i] is not null)).Where(p => p.Read).Select(p => p.Name)];
 
     private IReadOnlyList<TimelineItem> BuildTimeline(string key, GroupFile group, IReadOnlyList<MemberView> members, IReadOnlyList<IReadOnlyList<ChatMessage>?> messages)
     {
@@ -210,8 +222,8 @@ public sealed partial class GroupsService : IDisposable
         var items = BuildTimeline(key, group, state.Members, messages);
         lock (_lock)
         {
-            var (_, problem, _) = _loaded.TryGetValue(key, out var done) ? done : ([], null, null);
-            _loaded[key] = (items, problem, items.Select(i => i.At).Max());
+            var (_, problem, _, _) = _loaded.TryGetValue(key, out var done) ? done : ([], null, null, new HashSet<string>());
+            _loaded[key] = (items, problem, items.Select(i => i.At).Max(), ReadMembers(group, messages));
         }
         Rebuild();
     }
@@ -222,9 +234,9 @@ public sealed partial class GroupsService : IDisposable
         if (view.HostId is not { } hostId || view.ProfileName is not { } profile || view.BotChat?.OpenId is not { } chat) return (null, null);
         if (_pool.Find(hostId)?.Service?.Channel is not { } channel) return (null, null);
         try { return (await BotChatTranscript.ReadAsync(channel, profile, chat, TranscriptPages).ConfigureAwait(false), null); }
-        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or TimeoutException)
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
         {
-            return (null, $"Couldn't read {view.Member.Name}'s Bot Chat: {e.Message}");
+            return (null, $"Couldn't read {view.Member.Label}'s Bot Chat: {e.Message}");
         }
     }
 
@@ -233,7 +245,7 @@ public sealed partial class GroupsService : IDisposable
     public async Task<ChatTab?> OpenBotChatAsync(MemberView view, CancellationToken ct = default, bool activate = true)
     {
         if (view.HostId is not { } hostId || view.ProfileName is not { } profile || _pool.Find(hostId)?.Chats is not { BotChats: { } client } chats)
-            throw new BotChatException($"{view.Member.Name} isn't connected.");
+            throw new BotChatException($"{view.Member.Label} isn't connected.");
         var opener = new BotChatOpener(client, _tabs, _windows.TryFocus, _hub.ReloadAsync);
         return await opener.OpenAsync(hostId, profile, chats.Catalog?.Find(profile)?.Profile.BotChat, ct, activate).ConfigureAwait(false);
     }
@@ -256,7 +268,7 @@ public sealed partial class GroupsService : IDisposable
             Put(groupKey, record);
             RefreshTimeline(groupKey);
             ScheduleReload(groupKey);
-            LogSend(groupKey, view.Member.Name, text);
+            LogSend(groupKey, view.Member.Label, text);
             return record.Outcomes[index] is { Kind: OutcomeKind.Failed } failed ? failed.Reason : null;
         }
         finally
@@ -314,15 +326,15 @@ public sealed partial class GroupsService : IDisposable
         try
         {
             var tab = await OpenBotChatAsync(view, activate: activate).ConfigureAwait(false);
-            if (tab is null) return $"{view.Member.Name}'s Bot Chat is open in its own window: send from there.";
+            if (tab is null) return $"{view.Member.Label}'s Bot Chat is open in its own window: send from there.";
             var session = _hub.Get(tab.Id);
             if (session is null) return $"{view.HostLabel} isn't connected.";
             await session.OpenAsync().ConfigureAwait(false);
-            if (session.State == ChatLoadState.Failed) return $"Couldn't open {view.Member.Name}'s Bot Chat: {session.Error}";
+            if (session.State == ChatLoadState.Failed) return $"Couldn't open {view.Member.Label}'s Bot Chat: {session.Error}";
             await session.SendAsync(text.Trim()).ConfigureAwait(false);
             return null;
         }
-        catch (Exception e) when (e is BotChatException or GatewayRpcException or GatewayDisconnectedException or TimeoutException)
+        catch (Exception e) when (e is BotChatException or GatewayRpcException or GatewayDisconnectedException)
         {
             return e.Message;
         }
@@ -407,7 +419,7 @@ public sealed partial class GroupsService : IDisposable
         {
             _ = host.Chats?.ReloadAgentsAsync();
             return Task.CompletedTask;
-        }, text, ct => WriteRulesAfterAddAsync(request, ct));
+        }, text, ct => WriteRulesAfterAddAsync(request, ct), ct => AgentIdOfAsync(request.HostId, request.Profile, ct));
         lock (_lock)
         {
             if (_additions.Any(a => a.State == CreationState.Running && a.Request.GroupKey == request.GroupKey && a.Request.HostId == request.HostId
@@ -459,64 +471,10 @@ public sealed partial class GroupsService : IDisposable
 
     // ---- the group's page: header, rules, options, instructions; new groups (rules in docs/collab-groups.md) ----
 
-    /// <summary>The self-check's recording souls (it never writes a real agent); null uses each machine's own soul route.</summary>
-    internal static ISoulStore? CheckSouls { get; set; }
-
     /// <summary>The person's defaults (Settings › Collab Groups).</summary>
     public CollabDefaults Defaults => _layout.Layout.Collab;
 
-    private ISoulStore Souls => CheckSouls ?? new PoolSouls(_pool);
-
-    /// <summary>The agents the move out of SOUL.md would reach: members on machines that are connected and plugin-ready.</summary>
-    public static IReadOnlyList<SoulTarget> SoulTargets(GroupState state) =>
-        [.. state.Members.Select(v => new SoulTarget($"{v.Member.Profile}@{v.Member.Machine}", v.Member.Name, v.ProfileName ?? v.Member.Profile, v.HostId ?? "", v.HostLabel ?? v.Member.Machine, v.Online && v.HostId is not null))];
-
-    public static string RulesOf(GroupState state) => GroupMembership.Rules(state.Entry.Group?.Body ?? "");
-
-    // ---- the one-time move of rules out of SOUL.md (docs/mercury-plugin.md § Migration) ----
-
-    private readonly Dictionary<string, IReadOnlyList<SoulTarget>> _leftovers = [];
-
-    /// <summary>Members whose SOUL.md still carries this group's block (found on first contact with their plugin-ready machine).</summary>
-    public IReadOnlyList<SoulTarget> SoulLeftovers(string key) { lock (_lock) return _leftovers.GetValueOrDefault(key) ?? []; }
-
-    /// <summary>Reads the members' instructions (read only) and lists those still carrying the group's block.</summary>
-    public async Task ScanLeftoversAsync(string key, CancellationToken ct = default)
-    {
-        if (Find(key) is not { } state) return;
-        var found = await SoulMigration.FindAsync(SoulTargets(state), Souls, key, ct).ConfigureAwait(false);
-        bool moved;
-        lock (_lock)
-        {
-            moved = !(_leftovers.GetValueOrDefault(key) ?? []).SequenceEqual(found);
-            _leftovers[key] = found;
-        }
-        if (moved) Changed?.Invoke();
-    }
-
-    /// <summary>The confirm's Move: each listed member's rules file first, then its SOUL.md block out; the list is read again after.</summary>
-    public async Task<IReadOnlyList<MoveResult>> MoveLeftoversAsync(string key, CancellationToken ct = default)
-    {
-        if (Find(key) is not { } state || RulesFiles(state) is not { } files) return [];
-        var results = await SoulMigration.MoveAsync(SoulLeftovers(key), Souls, key, t => RulesFor(state, t), files,
-            r => PeerLog.Write(r.Target.HostLabel, $"rules-move {key} {r.Target.Profile} {r.Outcome}{(r.Note is { } n ? ": " + n : "")}"), ct).ConfigureAwait(false);
-        var moved = results.Where(r => r.Outcome == MoveOutcome.Moved).Select(r => $"{r.Target.MemberName} on {r.Target.HostLabel}").ToList();
-        var missed = results.Where(r => r.Outcome != MoveOutcome.Moved).Select(r => r.Target.MemberName).ToList();
-        Log(key, "rules-move", (moved.Count == 0 ? "Rules moved to the plugin: nobody" : $"Rules moved from SOUL.md to the plugin for {string.Join(", ", moved)}")
-            + (missed.Count > 0 ? $"; not moved: {string.Join(", ", missed)}" : ""));
-        await ScanLeftoversAsync(key, ct).ConfigureAwait(false);
-        return results;
-    }
-
-    private sealed class PoolSouls(GatewayPool pool) : ISoulStore
-    {
-        private AgentsClient Agents(string hostId) =>
-            pool.Find(hostId)?.Chats?.Agents ?? throw new InvalidOperationException("that machine isn't connected");
-
-        public async Task<string> ReadAsync(string hostId, string profile, CancellationToken ct) => (await Agents(hostId).GetSoulAsync(profile, ct).ConfigureAwait(false)).Content;
-
-        public Task WriteAsync(string hostId, string profile, string text, CancellationToken ct) => Agents(hostId).SaveSoulAsync(profile, text, ct);
-    }
+    public static string RulesOf(GroupState state) => GroupRules.WithOptions(GroupMembership.Rules(state.Entry.Group?.Body ?? ""), state.Entry.Group?.Options);
 
     // ---- going to a part of a group's page from outside it (the panel's menu, the composer's hint) ----
 
@@ -542,7 +500,7 @@ public sealed partial class GroupsService : IDisposable
         _layout.Changed -= OnLayout;
         _pool.Changed -= Rebuild;
         foreach (var host in _pool.Hosts)
-            if (host.Chats is { } chats) chats.Changed -= Rebuild;
+            if (host.IsLocal && host.Chats is { } chats) chats.Changed -= Rebuild;
         lock (_lock) foreach (var cts in _pending.Values) cts.Cancel();
         DisposeStore();
     }

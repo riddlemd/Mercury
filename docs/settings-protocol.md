@@ -34,7 +34,8 @@ Each area reads what its rows need the first time it shows (picked, or found by 
 | Area | Panel | Row | Backing | Write |
 |---|---|---|---|---|
 | Who it is | Name & color | Name | `PATCH /api/profiles/<name> {new_name}` (registry ticket); the default agent's display name | on blur/Enter |
-| | | Color | `profiles.configure` `ui_meta['hermes-bots'].color` (revision-checked) | immediate |
+| | | Color | `profiles.configure` `ui_meta['hermes-bots'].color` (revision-checked); the 8 presets, a native colour picker and a hex box (`#rgb` or `#rrggbb`, stored as lower-case `#rrggbb`; anything else is refused on the row) | immediate |
+| | | Letter | `profiles.configure` `ui_meta['hermes-bots'].glyph` (revision-checked, other keys kept): the letter or emoji on the agent's orb, at most 2 characters (one emoji counts as 1), kept as typed; blank removes the key and the orb shows the first letter of its name. Mercury-only key: the reference client ignores it and keeps it | on blur/Enter |
 | | Instructions | SOUL.md | `GET/PUT /api/profiles/<name>/soul` | explicit Save / Discard; leaving with a draft asks |
 | | Conversation style | Personality | `display.personality` | on blur/Enter |
 | | | Voice | `tts.provider` | immediate |

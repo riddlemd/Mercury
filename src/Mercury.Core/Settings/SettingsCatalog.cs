@@ -82,6 +82,16 @@ public static class SettingsCatalog
                 new("collab-peer-restart", "Restart gateways automatically", "Off asks in Link machines' confirm, with a box to leave the restart out. On restarts a gateway when linking needs it. Running work on that machine is interrupted.", Keywords: "collaboration group peer link restart gateway"),
             ]),
         ]),
+        new("boards", "Boards", "layers", SettingsScope.App,
+            "Your defaults for group task boards. New group boards start from these, and your token is used for boards at the default address. Kept on this Mac: the token never leaves this computer.",
+        [
+            new("boards-vikunja", "Vikunja defaults", "layers",
+            [
+                new("boards-address", "Address", "The default board web address, e.g. https://tasks.example.com. Empty means no default.", Keywords: "vikunja board url server kanban tasks"),
+                new("boards-every", "Check every", "Minutes between board checks for a new group's board, from 1 to 1440.", Keywords: "vikunja board kanban interval minutes schedule"),
+                new("boards-token", "Your Vikunja token", "Create it in Vikunja under Settings › API tokens, for your own account (read access to tasks and your user). Used for any group's board at the default address that has no token of its own. Checked with the board before it is kept; never sent anywhere else.", Keywords: "vikunja board kanban api access token secret password account", Below: true),
+            ]),
+        ]),
         new("appearance", "Appearance", "palette", SettingsScope.App,
             "How Mercury looks. Kept on this Mac.",
         [
@@ -166,7 +176,8 @@ public static class AgentSettingsCatalog
             [
                 new("agent-name", "Name", "What the agent is called across the app. Any text; blank shows its id.", Keywords: "rename display title"),
                 new("agent-id", "ID", "The agent's folder and command name (lowercase letters, digits, - and _). Changing it renames the folder and any wrapper scripts.", Keywords: "rename id folder alias profile"),
-                new("agent-color", "Color", "The colour of its orb across the app.", Keywords: "colour appearance orb"),
+                new("agent-color", "Color", "The colour of its orb across the app.", Keywords: "colour appearance orb custom hex"),
+                new("agent-glyph", "Letter", "The letter or emoji on its orb. Empty uses the first letter of its name.", Keywords: "glyph emoji initial icon orb"),
             ]),
             new("instructions", "Instructions", "doc",
             [
@@ -254,7 +265,7 @@ public static class AgentSettingsCatalog
             ]),
             new("routines", "Routines", "clock",
             [
-                new("routines", "Routines", "Tasks it runs on a schedule. Ask the agent in a chat to schedule one.", Keywords: "cron schedule jobs", Below: true),
+                new("routines", "Routines", "Tasks it runs on a schedule. Manage them on the Scheduled jobs page.", Keywords: "cron schedule jobs", Below: true),
             ]),
             new("approvals", "Ask before acting", "shield",
             [

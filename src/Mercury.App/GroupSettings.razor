@@ -58,21 +58,20 @@
               <div class="setting-row gs-member" data-gs-member="@view.Member.Profile" data-state="@view.Dot">
                 <div class="setting-main">
                   <div class="setting-text">
-                    <span class="setting-label">@view.Member.Name <span class="gs-state @view.Dot">@view.StateText</span></span>
+                    <span class="setting-label">@view.Member.Label <span class="gs-state @view.Dot">@view.StateText</span><AgentProblemMark HostId="@view.HostId" Profile="@view.ProfileName" AgentLabel="@view.Member.Label" /></span>
                     <span class="setting-note">@view.Member.Machine · reach <code>@view.Member.Reach</code></span>
                     <span class="setting-note gs-linked" data-linked="@LinkedText(view)">@LinkedText(view)</span>
                     <span class="gs-tags">
-                      <TagEditor @key="@($"{MemberKey(view)}#{_tagNonce}")" Name="@view.Member.Profile" Tags="view.Member.Tags" Suggested="SuggestedFor(view)" TagsChanged="t => SaveTags(view, t)" />
-                      @if (_tagProblem is { } tagWhy && _tagMember == MemberKey(view)) { <span class="gs-msg bad" role="alert" data-gs-msg="tags">@tagWhy</span> }
+                      <MemberTagBox Name="@view.Member.Profile" HostId="@view.HostId" Tags="view.Member.Tags" Save="t => Groups.SetMemberTagsAsync(State.Key, view, t)" />
                     </span>
                   </div>
                   <div class="setting-control">
                     @if (_removing == MemberKey(view))
                     {
-                      <span class="group-remove-confirm" role="group" aria-label="Remove @view.Member.Name from the group" data-role="remove-confirm">
+                      <span class="group-remove-confirm" role="group" aria-label="Remove @view.Member.Label from the group" data-role="remove-confirm">
                         <span>Remove from this group? Only the group's file changes: the agent is not deleted and keeps its chats.</span>
                         <span class="group-remove-actions">
-                          <button class="btn danger" type="button" data-action="confirm-remove" @onclick="() => Remove(view)">Remove</button>
+                          <button class="btn danger" type="button" data-action="confirm-remove" disabled="@_working" @onclick="() => Remove(view)">Remove</button>
                           <button class="btn quiet" type="button" data-action="cancel-remove" @onclick="() => _removing = null">Cancel</button>
                         </span>
                       </span>
@@ -97,31 +96,26 @@
         <section class="settings-card" data-gs-panel="rules">
           <header class="settings-card-head"><h3>Rules for the members</h3></header>
           <div class="settings-card-body">
-            <p class="setting-note gs-note">The markdown above <code>## Board</code> in the group's file. Mercury writes it into each member's rules file on its own machine, and the Mercury plugin serves it. The Group options block is added after it when you save.</p>
+            <p class="setting-note gs-note">The markdown above <code>## Board</code> in the group's file. Mercury writes it into each member's rules file on its own machine, and the Mercury plugin serves it. The “Group options” paragraph is added to each member's rules file after it.</p>
             <div class="gs-rules-edit">
               <textarea data-field="rules" rows="14" spellcheck="false" aria-label="Rules" @bind="_rules" @bind:event="oninput"></textarea>
             </div>
             <div class="gs-actions">
-              <button class="btn primary" type="button" data-action="save-rules" disabled="@(!RulesDirty(group))" @onclick="SaveRules">Save rules</button>
+              <button class="btn primary" type="button" data-action="save-rules" disabled="@(!RulesDirty(group) || _working)" @onclick="SaveRules">Save rules</button>
               <button class="btn" type="button" data-action="reset-rules" title="Fills the box from Settings › Collab Groups › Rules template; Save to keep it" @onclick="() => ResetRules(group)">Reset to default</button>
               @if (_rulesMsg is { } m) { <span class="gs-msg @(_rulesFailed ? "bad" : "ok")" role="status" data-gs-msg="rules">@m</span> }
             </div>
           </div>
         </section>
-        <section class="settings-card" data-gs-panel="member-rules">
-          <header class="settings-card-head"><h3>Members' rules</h3></header>
-          <div class="settings-card-body">
-            <p class="setting-note gs-note" data-rules-follow>Every save writes each member's rules file on its own machine; bots get the new rules in their next sessions. Nothing to push.</p>
-            @foreach (var w in Groups.RulesWarnings(State))
-            {
-              <p class="conn-warn gs-rules-warn" data-rules-warning="@w.Member" role="alert">@w.Text</p>
-            }
-            @foreach (var v in State.Members.Where(v => v.State == MemberState.PluginMissing))
-            {
-              <p class="conn-warn" data-rules-missing="@v.Member.Profile">@v.Member.Name on @v.HostLabel: no rules: plugin missing. Install it from that machine's card in the chats panel.</p>
-            }
-          </div>
-        </section>
+        @* Only what needs the person acting stays: a member whose rules would be cut, or whose machine lacks the plugin. *@
+        @foreach (var w in Groups.RulesWarnings(State))
+        {
+          <p class="conn-warn gs-rules-warn" data-rules-warning="@w.Member" role="alert">@w.Text</p>
+        }
+        @foreach (var v in State.Members.Where(v => v.State == MemberState.PluginMissing))
+        {
+          <p class="conn-warn" data-rules-missing="@v.Member.Profile">@v.Member.Label on @v.HostLabel: no rules: plugin missing. Install it from that machine's card in the chats panel.</p>
+        }
       }
       else if (Section == "options")
       {
@@ -129,14 +123,14 @@
         <section class="settings-card" data-gs-panel="options">
           <header class="settings-card-head"><h3>How members work</h3></header>
           <div class="settings-card-body">
-            <p class="setting-note gs-note">Saved in the file's front matter and written into the rules as a short “Group options” block the bots read. Members' rules files follow on save.</p>
+            <p class="setting-note gs-note">Saved in the file's front matter and added to each member's rules file as a short “Group options” paragraph the bots read. Members' rules files follow on save.</p>
             <div class="setting-row"><div class="setting-main">
               <div class="setting-text"><span class="setting-label">Leader</span><span class="setting-note">One member the others ask first about priorities. None leaves it open.</span></div>
               <div class="setting-control">
                 <select data-field="leader" aria-label="Leader" @onchange="e => SetOpts(_opts with { Leader = string.IsNullOrEmpty(e.Value?.ToString()) ? null : e.Value!.ToString() })">
                   <option value="" selected="@string.IsNullOrEmpty(_opts.Leader)">None</option>
-                  @foreach (var mem in group.Members) { <option value="@mem.Name" selected="@(mem.Name == _opts.Leader)">@mem.Name</option> }
-                  @if (!string.IsNullOrEmpty(_opts.Leader) && group.Members.All(mem => mem.Name != _opts.Leader)) { <option value="@_opts.Leader" selected>@_opts.Leader (not a member)</option> }
+                  @foreach (var mem in group.Members) { <option value="@mem.Label" data-leader-option="@mem.Label" selected="@(GroupOptions.SameLeader(mem.Label, _opts.Leader))">@mem.Label</option> }
+                  @if (!string.IsNullOrEmpty(_opts.Leader) && !group.Members.Any(mem => GroupOptions.SameLeader(mem.Label, _opts.Leader))) { <option value="@_opts.Leader" data-leader-unknown selected>@_opts.Leader (not a member)</option> }
                 </select>
               </div></div></div>
             <div class="setting-row"><div class="setting-main">
@@ -154,11 +148,9 @@
               <div class="setting-below"><ApprovalPicker Value="_opts.NeedsApproval" ValueChanged="a => SetOpts(_opts with { NeedsApproval = a })" /></div>
             </div>
             <div class="gs-actions">
-              <button class="btn primary" type="button" data-action="save-options" disabled="@_opts.Same(group.Options)" @onclick="SaveOptions">Save options</button>
+              <button class="btn primary" type="button" data-action="save-options" disabled="@(_opts.Same(group.Options) || _working)" @onclick="SaveOptions">Save options</button>
               @if (_optionsMsg is { } m) { <span class="gs-msg @(_optionsFailed ? "bad" : "ok")" role="status" data-gs-msg="options">@m</span> }
             </div>
-            <p class="setting-note gs-note">What the members will read:</p>
-            <pre class="gs-block" data-options-block>@(GroupRules.Block(_opts) is { Length: > 0 } block ? block : "(no options set: nothing is added to the rules)")</pre>
           </div>
         </section>
       }
@@ -181,7 +173,7 @@
               <div class="setting-control"><input class="setting-text-input wide" data-field="repo" aria-label="Repo" @bind="_repo" @bind:event="oninput" /></div>
             </div></div>
             <div class="gs-actions">
-              <button class="btn primary" type="button" data-action="save-general" disabled="@(!GeneralDirty(group))" @onclick="SaveGeneral">Save</button>
+              <button class="btn primary" type="button" data-action="save-general" disabled="@(!GeneralDirty(group) || _working)" @onclick="SaveGeneral">Save</button>
               @if (_generalMsg is { } m) { <span class="gs-msg @(_generalFailed ? "bad" : "ok")" role="status" data-gs-msg="general">@m</span> }
             </div>
           </div>
@@ -214,40 +206,22 @@
     private GroupFile? _seenGroup;
     private string? _generalMsg, _rulesMsg, _optionsMsg, _removeProblem, _removing;
     private bool _generalFailed, _rulesFailed, _optionsFailed;
+    // A second click while a write is in flight would send it twice; one write runs at a time.
+    private bool _working;
+
+    private async Task Once(Func<Task> write)
+    {
+        if (_working) return;
+        _working = true;
+        try { await write(); }
+        finally { _working = false; }
+    }
 
     private static bool On(ChangeEventArgs e) => e.Value is true || (e.Value is string s && bool.TryParse(s, out var b) && b);
 
     private bool GeneralDirty(GroupFile g) => _name.Trim() != g.Name || _goal.Trim() != (g.Goal ?? "") || _repo.Trim() != (g.Repo ?? "");
 
     private bool RulesDirty(GroupFile g) => _rules.Trim() != GroupRules.Editable(g.Body);
-
-    // Tags a member's machine suggests, read once per machine and kept (a GET of its system stats).
-    private readonly Dictionary<string, IReadOnlyList<string>> _suggestedByHost = [];
-    private readonly HashSet<string> _suggesting = [];
-    private int _tagNonce;
-    private string? _tagProblem, _tagMember;
-
-    private IReadOnlyList<string> SuggestedFor(MemberView view)
-    {
-        if (view.HostId is not { } host) return [];
-        if (_suggestedByHost.TryGetValue(host, out var known)) return known;
-        if (_suggesting.Add(host))
-            _ = Task.Run(async () =>
-            {
-                var tags = await Groups.SuggestTagsAsync(host);
-                _suggestedByHost[host] = tags;
-                await InvokeAsync(StateHasChanged);
-            });
-        return [];
-    }
-
-    // Writes the member's tags into the group at once: its own lines only (a store group through its home).
-    private async Task SaveTags(MemberView view, IReadOnlyList<string> tags)
-    {
-        var err = await Groups.SetMemberTagsAsync(State.Key, view, tags);
-        (_tagProblem, _tagMember) = (err, err is null ? null : MemberKey(view));
-        if (err is not null) _tagNonce++;
-    }
 
     private static string MemberKey(MemberView view) => $"{view.Member.Profile}@{view.Member.Machine}";
 
@@ -286,21 +260,21 @@
         return Connections.MemberLinked(State.Key, view) ? "Linked to the other machines" : "Not linked to every other machine";
     }
 
-    private async Task SaveGeneral()
+    private Task SaveGeneral() => Once(async () =>
     {
         var err = await Groups.SaveHeaderAsync(State.Key, _name, _goal, _repo);
         (_generalMsg, _generalFailed) = (err ?? "Saved.", err is not null);
-    }
+    });
 
-    private async Task SaveRules()
+    private Task SaveRules() => Once(async () =>
     {
         var err = await Groups.SaveRulesAsync(State.Key, _rules);
         (_rulesMsg, _rulesFailed) = (err ?? "Saved. Each member's rules file follows; bots get the new rules in their next sessions.", err is not null);
-    }
+    });
 
     private void ResetRules(GroupFile g)
     {
-        _rules = GroupTemplates.Render(Groups.Defaults.Template, g.Name, g.Goal, g.Repo, [.. g.Members.Select(m => m.Name)]);
+        _rules = GroupTemplates.Render(Groups.Defaults.Template, g.Name, g.Goal, g.Repo, [.. g.Members.Select(m => m.Label)]);
         _rulesMsg = "Reset to the default rules; Save keeps them.";
         _rulesFailed = false;
     }
@@ -311,17 +285,17 @@
         _optionsMsg = null;
     }
 
-    private async Task SaveOptions()
+    private Task SaveOptions() => Once(async () =>
     {
         var err = await Groups.SaveOptionsAsync(State.Key, _opts);
         (_optionsMsg, _optionsFailed) = (err ?? "Saved.", err is not null);
-    }
+    });
 
-    private async Task Remove(MemberView view)
+    private Task Remove(MemberView view) => Once(async () =>
     {
         _removeProblem = await Groups.RemoveMemberAsync(State.Key, view);
         _removing = null;
-    }
+    });
 
     public void Dispose()
     {

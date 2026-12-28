@@ -1,0 +1,275 @@
+@implements IDisposable
+@using Mercury.Core.ChatItems
+@using Mercury.Core.Library
+@inject LibraryService Library
+@inject GatewayPool Pool
+@inject ShellLayoutStore Layout
+@inject TabStore Tabs
+@inject ChatWindows Windows
+@inject PreviewHost PreviewHost
+
+@* The Library: every artifact, file and link the agents made in their recent chats, on every connected machine, newest first.
+   It covers the chats panel and the chat like the Agents page; the chats stay mounted underneath. *@
+<section class="agents-page library-page" aria-label="Library" data-reading="@(_reading ? "true" : "false")">
+  <div class="titlebar-drag"></div>
+  @if (_viewing is { } viewing)
+  {
+    <div class="library-viewer">
+      <ChatArtifactViewer Artifact="viewing.Artifact!" IsLocal="@(viewing.Chat.Machine == GatewayPool.LocalId)" BackLabel="Library" OnBack="() => _viewing = null" />
+    </div>
+  }
+  else
+  {
+    <header class="agents-header">
+      <div>
+        <h1>Library</h1>
+        <p class="muted">Pages, files and links your agents made or found in their recent chats, on every machine you connect, newest first.</p>
+      </div>
+      <span class="spacer"></span>
+      <button class="btn" id="library-refresh" disabled="@_reading" @onclick="Library.RefreshAsync">
+        <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg> Refresh
+      </button>
+    </header>
+    <div class="library-controls">
+      <div class="ci-tabs library-tabs" role="tablist" aria-label="Library">
+        @foreach (var tab in s_tabs)
+        {
+          var t = tab;
+          <button type="button" role="tab" class="ci-tab @(t == _tab ? "active" : "")" data-tab="@t" aria-selected="@(t == _tab ? "true" : "false")" @onclick="() => Pick(t)">
+            @Label(t)<span class="ci-count">@_view.Count(t)</span>
+          </button>
+        }
+      </div>
+      <span class="spacer"></span>
+      <select id="library-agent" class="library-agent" aria-label="Agent" value="@_agent" @onchange="SetAgent">
+        <option value="">All agents</option>
+        @foreach (var agent in Agents())
+        {
+          <option value="@agent.Key">@agent.Label</option>
+        }
+      </select>
+      <div class="settings-search library-search">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="library-search" type="search" placeholder="Search title, path, link or chat" autocomplete="off" value="@_query" @oninput="SetQuery" />
+      </div>
+    </div>
+    <div class="agents-body library-body" id="library-body">
+      @if (_reading)
+      {
+        <p class="muted library-note" id="library-progress" role="status">@ProgressText()</p>
+      }
+      @foreach (var machine in _machines.Where(m => !m.Online))
+      {
+        <p class="muted library-note" data-offline="@machine.Id">@OfflineText(machine)</p>
+      }
+      @foreach (var machine in _machines.Where(m => m.Online && (m.Error is not null || m.Failed > 0)))
+      {
+        <p class="muted library-note" data-problem="@machine.Id">@(machine.Error ?? $"{machine.Failed} chat{(machine.Failed == 1 ? "" : "s")} on {machine.Name} couldn't be read; the next refresh tries again.")</p>
+      }
+      @if (_rows.Count == 0)
+      {
+        <div class="ci-empty library-empty">
+          <svg class="ci-empty-icon" viewBox="0 0 24 24"><path d="m21 12-8.5 8.5a5 5 0 0 1-7-7L14 5a3.3 3.3 0 0 1 4.7 4.7L10 18.4a1.7 1.7 0 0 1-2.4-2.4L15 8.6"/></svg>
+          <p class="ci-empty-title">@(_reading ? "Reading chats…" : ChatItemsCopy.EmptyTitle)</p>
+          @if (!_reading)
+          {
+            <p class="ci-empty-text">@(_query.Length > 0 || _agent.Length > 0 ? "Nothing matches. Clear the search or pick All agents." : "Pages, files and links the agents make or find in their chats show up here.")</p>
+          }
+        </div>
+      }
+      else
+      {
+        var now = DateTimeOffset.Now;
+        <div class="ci-list library-list">
+          @foreach (var item in _rows.Take(_shown))
+          {
+            var row = item;
+            var why = row.Kind == LibraryKind.File && row.File is { } file ? ChatItemFiles.Problem(file, null, row.Chat.Machine == GatewayPool.LocalId ? null : row.Chat.Machine) : null;
+            <div @key="(row.Chat, row.Kind, row.Id)" class="lib-row" data-kind="@row.Kind.ToString().ToLowerInvariant()">
+              <button type="button" class="ci-row lib-open @(why is null ? "" : "unavailable")" title="@(why ?? row.Value)" disabled="@(why is not null)" @onclick="() => OpenItem(row)">
+                <span class="ci-icon"><svg viewBox="0 0 24 24">@((MarkupString)IconOf(row))</svg></span>
+                <span class="ci-text">
+                  <span class="ci-title">@row.Title</span>
+                  <span class="ci-meta lib-meta">
+                    @Kind(row) · @row.ChatTitle
+                    @if (AgentOf(row) is { } agent)
+                    {
+                      <span class="agent-orb lib-orb" style="--orb: @agent.Color; --orb-size: 14px" aria-hidden="true">@agent.Initial</span><span class="lib-agent">@agent.Label</span>
+                    }
+                  </span>
+                </span>
+                <span class="lib-time" title="@row.Time.ToLocalTime().ToString("f")">@Mercury.Core.Sessions.RelativeTime.Format(row.Time, now)</span>
+              </button>
+              <button type="button" class="link lib-chat" data-action="open-chat" title="Open the chat this came from" @onclick="() => OpenChat(row)">Open chat</button>
+            </div>
+          }
+        </div>
+        @if (_rows.Count > _shown)
+        {
+          <button type="button" class="btn lib-more" id="library-more" @onclick="() => _shown += PageSize">Show @Math.Min(PageSize, _rows.Count - _shown) more</button>
+        }
+      }
+    </div>
+  }
+</section>
+
+@code {
+    private const int PageSize = 200;
+    private static readonly ChatItemsTab[] s_tabs = [ChatItemsTab.All, ChatItemsTab.Artifacts, ChatItemsTab.Files, ChatItemsTab.Web];
+
+    private sealed record AgentFace(string Label, string Color, string Initial);
+
+    private ChatItemsTab _tab = ChatItemsTab.All;
+    private string _query = "";
+    private string _agent = "";
+    private int _shown = PageSize;
+    private LibraryItem? _viewing;
+    private bool _reading;
+    private bool _dirty, _disposed;
+    private IReadOnlyList<LibraryMachineState> _machines = [];
+    private LibraryView _view = LibraryView.Of([], "", null);
+    private IReadOnlyList<LibraryItem> _rows = [];
+    private (long Version, string Query, string Agent) _viewKey = (-1, "", "");
+
+    private static string Label(ChatItemsTab tab) => tab switch
+    {
+        ChatItemsTab.Artifacts => "Artifacts",
+        ChatItemsTab.Files => "Files",
+        ChatItemsTab.Web => "Links",
+        _ => "All",
+    };
+
+    protected override void OnInitialized()
+    {
+        Library.Changed += OnChanged;
+        Pool.Changed += OnChanged;
+        Library.PageOpened();
+        Update();
+    }
+
+    // Chats arrive several at a time while reading: one repaint per short while keeps the list calm.
+    private void OnChanged()
+    {
+        if (_dirty) return;
+        _dirty = true;
+        // The page may close during the wait; a repaint then would touch a disposed component.
+        _ = Task.Delay(120).ContinueWith(_ => InvokeAsync(() => { _dirty = false; if (_disposed) return; Update(); StateHasChanged(); }), TaskScheduler.Default);
+    }
+
+    private void SetAgent(ChangeEventArgs e) => Narrow(() => _agent = e.Value?.ToString() ?? "");
+
+    private void SetQuery(ChangeEventArgs e) => Narrow(() => _query = e.Value?.ToString() ?? "");
+
+    private void Narrow(Action change)
+    {
+        change();
+        _shown = PageSize;
+        Update();
+    }
+
+    private LibraryAgentKey? AgentKey => _agent.Split('\t') is [{ Length: > 0 } machine, var profile] ? new LibraryAgentKey(machine, profile) : null;
+
+    private void Update()
+    {
+        _machines = Library.Machines();
+        _reading = _machines.Any(m => m.Reading is not null);
+        var key = (Library.Index.Version, _query, _agent);
+        if (key != _viewKey)
+        {
+            _viewKey = key;
+            _view = LibraryView.Of(Library.Index.Items(), _query, AgentKey);
+        }
+        _rows = _view.Rows(_tab);
+    }
+
+    private void Pick(ChatItemsTab tab)
+    {
+        _tab = tab;
+        _shown = PageSize;
+        Update();
+    }
+
+    private string ProgressText()
+    {
+        var running = _machines.Where(m => m.Reading is { Total: > 0 }).Select(m => m.Reading!).ToList();
+        return running.Count == 0 ? "Checking chats…" : $"Reading {running.Sum(p => p.Done)} of {running.Sum(p => p.Total)} chats…";
+    }
+
+    private string OfflineText(LibraryMachineState machine) =>
+        Pool.Find(machine.Id)?.Problem is { } problem ? $"{machine.Name}: {problem}" : $"{machine.Name} is offline. Chats read earlier still show.";
+
+    private IEnumerable<(string Key, string Label)> Agents()
+    {
+        var places = Pool.AgentPlaces();
+        return places.Select(p => (p.MachineId + "\t" + p.Profile, AgentLabels.Distinct(p.MachineId, p.Profile, places)))
+            .OrderBy(p => p.Item2, StringComparer.CurrentCultureIgnoreCase);
+    }
+
+    private AgentFace? AgentOf(LibraryItem item)
+    {
+        if (Pool.Find(item.Chat.Machine)?.Chats?.Catalog?.Find(item.Chat.Profile)?.Profile is not { } profile) return null;
+        var label = AgentLabels.Distinct(item.Chat.Machine, item.Chat.Profile, Pool.AgentPlaces());
+        return new AgentFace(label, profile.Color is { Length: > 0 } c ? c : ProfileInfo.FallbackColor(profile.Name), Mercury.Core.Agents.AgentAppearance.Letter(profile.Glyph, profile.Label));
+    }
+
+    private static string IconOf(LibraryItem item) => item.Kind switch
+    {
+        LibraryKind.Artifact => ChatItemIcons.Artifact(item.Artifact!.Kind),
+        LibraryKind.Link => ChatItemIcons.Link,
+        _ => ChatItemIcons.File,
+    };
+
+    private static string Kind(LibraryItem item) => item.Kind switch
+    {
+        LibraryKind.Artifact => $"{ChatItemsCopy.Kind(item.Artifact!.Kind)} {ChatItemsCopy.Version(item.Artifact.Versions.Count)}",
+        LibraryKind.Link => ChatItemLabels.HostPath(item.Value).Split('/')[0],
+        _ => ChatItemLabels.TypeTag(item.File!).ToUpperInvariant(),
+    };
+
+    private void ShowChats() => Layout.Update(l => l with { Section = ShellSection.Chats, ChatsCollapsed = false });
+
+    // The chat opens as the chats panel's row does; the tab, or null when a window of its own took it.
+    private ChatTab? OpenChat(LibraryItem item)
+    {
+        var tab = Mercury.Core.CommandCenter.ChatOpening.Open(Tabs, Windows.TryFocus, new SessionRef(item.Chat.Profile, item.Chat.SessionId, item.Chat.Machine), item.ChatTitle);
+        ShowChats();
+        return tab;
+    }
+
+    private async Task OpenItem(LibraryItem item)
+    {
+        switch (item.Kind)
+        {
+            case LibraryKind.Artifact:
+                _viewing = item;
+                break;
+            case LibraryKind.Link:
+                await ChatItemFiles.OpenLinkAsync(item.File!);
+                break;
+            default:
+                await OpenFile(item);
+                break;
+        }
+    }
+
+    // As the chat items pane does: a page, image or PDF shows in the preview pane beside its chat, anything else opens in its app.
+    private async Task OpenFile(LibraryItem item)
+    {
+        var local = item.Chat.Machine == GatewayPool.LocalId;
+        if (item.File is not { } file || file.Value.StartsWith("data:", StringComparison.Ordinal) || ChatItemFiles.LocalPath(file, null) is not { } path) return;
+        if (Mercury.Core.Preview.PreviewTargets.OpensInPane(path))
+        {
+            if (OpenChat(item) is { } tab) PreviewHost.OpenFromPage(path, tab.Id);
+            return;
+        }
+        if (local) await Riftway.Shell.OpenPathAsync(path);
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Library.Changed -= OnChanged;
+        Pool.Changed -= OnChanged;
+        Library.PageClosed();
+    }
+}

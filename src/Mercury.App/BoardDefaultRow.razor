@@ -1,0 +1,86 @@
+@implements IDisposable
+@using Mercury.Core.Groups
+@using Mercury.Core.Groups.Board
+@using Mercury.Core.Settings
+@inject ShellLayoutStore Layout
+@inject SettingsPageState Page
+@inject BoardTabService Tab
+
+@* One control of Settings › Boards. Address and Check every save at once into the Collab defaults (the same file the other
+   collab defaults live in); a value that isn't valid is refused on its row and the box goes back. The token is checked with the
+   default address, then kept on this computer only (BoardTokenStore, under its reserved key) and never in the layout. *@
+@switch (Key)
+{
+  case "boards-address":
+    <input @key="@($"{Key}:{_rev}")" class="setting-text-input wide" value="@Layout.Layout.Collab.BoardUrl" placeholder="https://tasks.example.com" spellcheck="false" autocomplete="off"
+           aria-label="Default board address" data-field="boards-address" @onchange="e => SaveAsync(c => c with { BoardUrl = BoardConfig.CleanUrl(Text(e)) }, Text(e), BoardDefaults.EveryText(Layout.Layout.Collab))" />
+    break;
+  case "boards-every":
+    <span class="board-every">
+      <input @key="@($"{Key}:{_rev}")" class="setting-text-input narrow" inputmode="numeric" value="@BoardDefaults.EveryText(Layout.Layout.Collab)"
+             aria-label="Default check interval (minutes)" data-field="boards-every" @onchange="e => SaveAsync(c => c with { BoardEvery = BoardConfig.ParseEvery(Text(e)) ?? c.BoardEvery }, Layout.Layout.Collab.BoardUrl, Text(e))" />
+      <span class="muted">min</span>
+    </span>
+    break;
+  case "boards-token":
+    <div class="board-default-token" data-board-default-token>
+      <div class="board-member-controls">
+        <input class="setting-text-input" type="password" autocomplete="off" spellcheck="false" data-field="boards-token" aria-label="Your Vikunja token"
+               placeholder="@(Tab.HasDefaultToken ? "Paste to replace" : "Paste your token")" value="@_token" @oninput="e => _token = Text(e) ?? string.Empty" />
+        <span class="board-token-chip @(Tab.HasDefaultToken ? "set" : "")" data-boards-token-state="@(Tab.HasDefaultToken ? "set" : "not set")">@(Tab.HasDefaultToken ? "set" : "not set")</span>
+        <button class="btn primary" type="button" data-action="save-default-token" disabled="@(_busy || _token.Trim().Length == 0)" @onclick="SaveTokenAsync">Check and save</button>
+        @if (Tab.HasDefaultToken) { <button class="btn" type="button" data-action="remove-default-token" disabled="@_busy" @onclick="RemoveToken">Remove</button> }
+      </div>
+      @if (_msg is { } msg) { <p class="setting-note board-account @(_failed ? "warn" : "")" role="status" data-boards-token-msg>@msg</p> }
+    </div>
+    break;
+}
+
+@code {
+    [Parameter, EditorRequired] public string Key { get; set; } = "";
+
+    private int _rev;
+    private string _token = "";
+    private string? _msg;
+    private bool _failed, _busy;
+
+    protected override void OnInitialized() => Tab.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    private static string? Text(ChangeEventArgs e) => e.Value?.ToString();
+
+    // The three boxes check as the group's Board form does (a blank address is fine here: no default), then save at once.
+    private void SaveAsync(Func<CollabDefaults, CollabDefaults> change, string? url, string? every) =>
+        _ = Page.SaveAsync(Key, () =>
+        {
+            var errors = BoardDefaults.Check(url, every);
+            if ((errors.Url ?? errors.Every) is { } problem) throw new SettingInputException(problem);
+            Layout.Update(l => l with { Collab = change(l.Collab) });
+            Tab.DefaultsChanged();
+            return Task.CompletedTask;
+        }, () => _rev++);
+
+    // Checked against the default address with the same probe a group's board uses; the token leaves the page as soon as it is sent.
+    private async Task SaveTokenAsync()
+    {
+        _busy = true;
+        (_msg, _failed) = ("Checking with the board…", false);
+        await InvokeAsync(StateHasChanged);
+        try
+        {
+            var verdict = await Tab.SaveDefaultTokenAsync(_token);
+            (_msg, _failed) = (verdict.Message, !verdict.Accept);
+            if (verdict.Accept) _token = "";
+        }
+        finally { _busy = false; }
+    }
+
+    private void RemoveToken()
+    {
+        Tab.RemoveDefaultToken();
+        (_msg, _failed) = ("Default token removed. Groups that relied on it ask for their own.", false);
+    }
+
+    public void Dispose() => Tab.Changed -= OnChanged;
+}

@@ -49,7 +49,7 @@
     private string? _problem;
     private ToolFile? _loaded;
 
-    private bool OnThisMac => Tab is null || Tab.Gateway == GatewayRegistry.LocalId;
+    private bool OnThisMac => Tab is null || Tab.Gateway == GatewayPool.LocalId;
 
     // The path as a person reads it: the home folder as "~".
     private string Shown => _local is { } p && p.StartsWith(s_home + "/", StringComparison.Ordinal) ? "~" + p[s_home.Length..] : File.Path;

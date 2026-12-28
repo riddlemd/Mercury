@@ -110,7 +110,9 @@ all of their running work (the count includes other agents' chats, subagents and
 `Updating…`, `Update <machine>?`, confirm text), `machine-version.tsx` (badge/line rules), `store/machine-versions.ts` (`machineVersionFrom`: what counts as behind),
 `i18n/en_update_wait.ts` (waiting/cancel wording), `i18n/en.ts` `updates.applyStatus` (restarting, failed, no return, owed steps), `i18n/en_update_channel.ts` and
 `app/settings/update-channel-row.tsx` (channels), `store/updates.ts` `followBackendUpdate` / `receiptProvesOutcome` (the follow loop and receipt rules).
-Also copied: `app/backend-update-wait-panel.tsx` (unit titles / kind labels), `store/backend-update-wait.ts` (`formatWaitDuration`, `pillHint`, `pillTooltip`), `store/updates.ts` `forceBackendUpdate` (escalate body) and `i18n/en_update_wait.ts` (`forceConfirm*`, `keepWaiting`, `forcing`, `waitingCountdown`), `store/updates.ts` `owedMessage`.\nNot copied: Update all, the preflight list before starting (Mercury starts at once, as Hermes desktop does), Hermes Cloud rules, the About overlay's changelog.
+Also copied: `app/backend-update-wait-panel.tsx` (unit titles / kind labels), `store/backend-update-wait.ts` (`formatWaitDuration`, `pillHint`, `pillTooltip`), `store/updates.ts` `forceBackendUpdate` (escalate body) and `i18n/en_update_wait.ts` (`forceConfirm*`, `keepWaiting`, `forcing`, `waitingCountdown`), `store/updates.ts` `owedMessage`.
+
+Not copied: Update all, the preflight list before starting (Mercury starts at once, as Hermes desktop does), Hermes Cloud rules, the About overlay's changelog.
 
 ## Verified and not
 

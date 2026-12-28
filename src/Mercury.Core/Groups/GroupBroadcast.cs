@@ -22,7 +22,7 @@ public sealed record BroadcastRecord(string Id, DateTimeOffset At, string Sent, 
     /// <summary>One line for the composer after a send: who was skipped (and why) and whose send failed. Null when all went.</summary>
     public string? Note(IReadOnlyList<MemberView> members)
     {
-        string Who(int i) => i < members.Count ? members[i].Member.Name : "?";
+        string Who(int i) => i < members.Count ? members[i].Member.Label : "?";
         var skipped = Outcomes.Select((o, i) => (o, i)).Where(p => p.o.Kind == OutcomeKind.Skipped).Select(p => $"{Who(p.i)} ({p.o.Reason})").ToList();
         var failed = Outcomes.Select((o, i) => (o, i)).Where(p => p.o.Kind == OutcomeKind.Failed).Select(p => $"{Who(p.i)} ({p.o.Reason})").ToList();
         var parts = new List<string>();
@@ -33,7 +33,7 @@ public sealed record BroadcastRecord(string Id, DateTimeOffset At, string Sent, 
 
     /// <summary>Names of the members that were skipped.</summary>
     public IReadOnlyList<string> SkippedNames(IReadOnlyList<MemberView> members) =>
-        [.. Outcomes.Select((o, i) => (o, i)).Where(p => p.o.Kind == OutcomeKind.Skipped && p.i < members.Count).Select(p => members[p.i].Member.Name)];
+        [.. Outcomes.Select((o, i) => (o, i)).Where(p => p.o.Kind == OutcomeKind.Skipped && p.i < members.Count).Select(p => members[p.i].Member.Label)];
 }
 
 /// <summary>A choice in the composer's "Message" list.</summary>

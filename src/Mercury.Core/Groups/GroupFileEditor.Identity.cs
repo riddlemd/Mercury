@@ -1,0 +1,177 @@
+using System.Text.RegularExpressions;
+using Mercury.Core.Groups.Board;
+
+namespace Mercury.Core.Groups;
+
+public static partial class GroupFileEditor
+{
+    /// <summary>
+    /// The text with one member (matched by its current profile and machine) given its permanent agent id and, when
+    /// <paramref name="newProfile"/> differs, followed to the profile its agent lives under now (a Hermes profile rename): its
+    /// <c>profile</c> and <c>reach</c>, the board <c>users</c> key (<c>profile@machine</c>), a leader that named it, and a file-mode
+    /// board heading move to the new name. Every other byte stays; nothing changes when there is nothing to change.
+    /// </summary>
+    public static string SetMemberIdentity(string text, string profile, string machine, string newProfile, string? agentId)
+    {
+        var before = ReadFile(text);
+        var index = before.Members.ToList().FindIndex(m => Same(m, profile, machine));
+        if (index < 0) throw new GroupEditException($"“{profile}” on {machine} isn't in the group.");
+        var old = before.Members[index];
+        var target = SingleLine(newProfile);
+        if (target.Length == 0) throw new GroupEditException("A member needs a profile.");
+        var renamed = !target.Equals(old.Profile, StringComparison.Ordinal);
+        if (renamed && before.Members.Where((_, i) => i != index).Any(m => Same(m, target, old.Machine)))
+            throw new GroupEditException($"“{target}” on {old.Machine} is already in the group.");
+        var newReach = renamed ? GroupMembership.Reach(old.Machine, target) : old.Reach;
+        var id = agentId is { } a && SingleLine(a) is { Length: > 0 } clean ? clean : old.AgentId;
+
+        var result = text;
+        if (renamed)
+        {
+            result = SetEntryKey(result, index, "profile", Scalar(target), keep: true);
+            result = SetEntryKey(result, index, "reach", Scalar(newReach), keep: true);
+        }
+        result = SetEntryKey(result, index, "agent_id", id is null ? null : Scalar(id), keep: true);
+
+        var after = ReadFile(result);
+        if (renamed)
+        {
+            // Everything keyed by the old profile or reach follows: the board account map, a leader that named the member, its board section.
+            if (after.Board.IsSet && after.Board.UserFor(old.Profile, old.Machine) is { } user)
+            {
+                var users = new Dictionary<string, string>(after.Board.Users.Where(kv => !kv.Key.Equals(BoardNames.MemberKey(old.Profile, old.Machine), StringComparison.OrdinalIgnoreCase)), StringComparer.OrdinalIgnoreCase)
+                {
+                    [BoardNames.MemberKey(target, old.Machine)] = user,
+                };
+                result = SetBoard(result, after.Board with { Users = users });
+            }
+            if (!after.Board.IsSet)
+            {
+                var heading = old.Label;
+                if (Store.BoardSections.Section(result, heading) is not null && Store.BoardSections.Section(result, newReach) is null)
+                    result = RenameBoardHeading(result, heading, newReach);
+            }
+        }
+        // A leader that meant this member is written as its reach, the new one after a rename.
+        if (GroupOptions.SameLeader(old.Label, before.Options.Leader))
+        {
+            var lead = ReadFile(result).Options with { Leader = renamed ? newReach : old.Label };
+            if (LeaderNeedsWrite(result, lead)) result = WriteLeader(result, lead);
+        }
+
+        var check = ReadFile(result);
+        var now = check.Members.Count == before.Members.Count ? check.Members[index] : null;
+        if (now is null || !now.Profile.Equals(target, StringComparison.Ordinal) || now.AgentId != id || now.Reach != SingleLine(newReach)
+            || check.Members.Where((_, i) => i != index).Zip(before.Members.Where((_, i) => i != index)).Any(p => !Equal(p.First, p.Second)))
+            throw new GroupEditException("The group file couldn't be updated safely; edit it by hand.");
+        return result;
+    }
+
+    private static string WriteLeader(string text, GroupOptions options)
+    {
+        var doc = new Doc(text);
+        doc.SetKey("leader", options.Leader is null ? null : Scalar(options.Leader));
+        return doc.Text();
+    }
+
+    // Does the file still write the leader other than as read (another spelling of the reach)?
+    private static bool LeaderNeedsWrite(string text, GroupOptions options) => options.Leader is not null && RawLeader(text) != options.Leader;
+
+    // The leader exactly as the front matter writes it (before it is read as a member's reach).
+    private static string? RawLeader(string text)
+    {
+        foreach (var line in text.Replace("\r\n", "\n").Split('\n').Skip(1))
+        {
+            if (line.TrimEnd() == "---") break;
+            if (Regex.Match(line, @"^leader\s*:\s*(.*)$") is { Success: true } m)
+            {
+                var v = m.Groups[1].Value.Trim();
+                return v.Length >= 2 && v[0] == v[^1] && v[0] is '"' or '\'' ? v[1..^1] : v;
+            }
+        }
+        return null;
+    }
+
+    // Sets (or with a null value removes) one key of one member's entry. A new key goes after the entry's last line, in its key
+    // column. Removing the key the entry's dash stands on hands the dash to the entry's next key. With keep, a key already holding
+    // that value is left as it is.
+    private static string SetEntryKey(string text, int index, string key, string? value, bool keep)
+    {
+        var doc = new Doc(text);
+        var list = doc.MembersList();
+        if (list.Entries.Count <= index) throw new GroupEditException("The group file couldn't be updated safely; edit it by hand.");
+        var (from, to) = list.Entries[index];
+        var keys = doc.EntryKeys(from, to, out var column);
+        var at = keys.FindIndex(k => k.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+        if (at < 0)
+        {
+            if (value is null) return text;
+            doc.Lines.Insert(to + 1, new string(' ', column) + $"{key}: {value}" + doc.Eol);
+            return doc.Text();
+        }
+        var (_, line, end) = keys[at];
+        if (value is not null)
+        {
+            var content = doc.Lines[line].TrimEnd('\r', '\n');
+            var prefix = EntryKeyPattern().Match(content).Groups[1].Value;
+            var current = content[(prefix.Length + key.Length)..].TrimStart().TrimStart(':').Trim();
+            if (keep && end == line && current == value) return text;
+            doc.Lines.RemoveRange(line + 1, end - line);
+            doc.Lines[line] = prefix + $"{key}: {value}" + doc.Lines[line][content.Length..];
+            return doc.Text();
+        }
+        var dashLine = line == from;
+        var nextKey = at + 1 < keys.Count ? keys[at + 1] : default;
+        doc.Lines.RemoveRange(line, end - line + 1);
+        if (dashLine)
+        {
+            // The dash moves onto the next key, keeping the entry's spacing ("- " + gap); an entry left with no key is refused.
+            if (nextKey.Key is null) throw new GroupEditException("The group file couldn't be updated safely; edit it by hand.");
+            var shift = end - line + 1;
+            var next = nextKey.Line - shift;
+            var original = text.Replace("\r\n", "\n").Split('\n')[from];
+            var dashPrefix = EntryKeyPattern().Match(original).Groups[1].Value;
+            var nextContent = doc.Lines[next].TrimEnd('\r', '\n');
+            doc.Lines[next] = dashPrefix + nextContent.TrimStart() + doc.Lines[next][nextContent.Length..];
+        }
+        return doc.Text();
+    }
+
+    private static string RenameBoardHeading(string text, string from, string to)
+    {
+        var section = Store.BoardSections.Section(text, from)!;
+        var lines = section.Replace("\r\n", "\n").Split('\n');
+        lines[0] = $"### {SingleLine(to)}";
+        return Store.BoardSections.Replace(text, from, string.Join("\n", lines));
+    }
+
+    [GeneratedRegex(@"^(\s*(?:-\s+)?)[A-Za-z_][A-Za-z0-9_-]*\s*:")]
+    private static partial Regex EntryKeyPattern();
+
+    private sealed partial class Doc
+    {
+        // The keys of one member entry (lines from..to): each key's name, its line and the last line of its own value (a block under
+        // it); column is where the entry's keys start.
+        public List<(string Key, int Line, int End)> EntryKeys(int from, int to, out int column)
+        {
+            var first = Content(Lines[from]);
+            var after = first.TrimStart()[1..];
+            column = Indent(Lines[from]) + 1 + (after.Length - after.TrimStart().Length);
+            var keys = new List<(string, int, int)>();
+            for (var i = from; i <= to; i++)
+            {
+                if (Blank(Lines[i]) || CommentOnly(Lines[i])) continue;
+                var m = Regex.Match(Content(Lines[i]), @"^\s*(?:-\s+)?([A-Za-z_][A-Za-z0-9_-]*)\s*:");
+                if (!m.Success || (i != from && Indent(Lines[i]) != column)) continue;
+                var end = i;
+                for (var j = i + 1; j <= to; j++)
+                {
+                    if (Blank(Lines[j]) || CommentOnly(Lines[j])) continue;
+                    if (Indent(Lines[j]) > column || (Dash(Lines[j]) && Indent(Lines[j]) >= column)) end = j; else break;
+                }
+                keys.Add((m.Groups[1].Value, i, end));
+            }
+            return keys;
+        }
+    }
+}

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Mercury.Core.Gateway;
 
 namespace Mercury.Core.Updates;
@@ -59,6 +60,7 @@ public sealed record MachineVersionStatus(
                 new(VersionState.TooOld, current, Feature: HermesRequirement.Updating.Feature, Required: HermesRequirement.Updating.MinVersion),
             GatewayAuthException => new(VersionState.Failed, current, Reason: "sign-in refused"),
             GatewayRpcException r => new(VersionState.Failed, current, Reason: r.Reason),
+            OperationCanceledException => new(VersionState.Failed, current, Reason: UpdateWording.TimedOut),
             _ => new(VersionState.Failed, current, Reason: Oneline(error.Message)),
         };
     }
@@ -203,7 +205,8 @@ public sealed class MachineUpdate(string id, string label, Func<HermesUpdateClie
         Set(Version with { State = VersionState.Checking, Reason = null });
         MachineVersionStatus status;
         try { status = MachineVersionStatus.From(await http.CheckAsync(force).ConfigureAwait(false)); }
-        catch (Exception e) when (e is not OperationCanceledException)
+        // No call here takes a token, so a cancellation is an HTTP timeout and must leave Checking like any failure.
+        catch (Exception e)
         {
             string? version = null;
             if (e is not GatewayAuthException)
@@ -258,6 +261,7 @@ public sealed class MachineUpdate(string id, string label, Func<HermesUpdateClie
     {
         GatewayRpcException r => r.Reason,
         GatewayDisconnectedException or GatewayConnectException => "lost the connection",
+        OperationCanceledException => UpdateWording.TimedOut,
         _ => e.Message.ReplaceLineEndings(" ").Trim(),
     };
 
@@ -421,8 +425,12 @@ public sealed class MachineUpdate(string id, string label, Func<HermesUpdateClie
         string? actionId;
         lock (_gate) actionId = _actionId;
         if (receipt.ActionId is not null) return actionId is not null && receipt.ActionId == actionId;
-        return DateTimeOffset.TryParse(receipt.StartedAt, out var at) && at >= _startedAt - TimeSpan.FromMinutes(2);
+        return StartedAtOrAfter(receipt.StartedAt, _startedAt - TimeSpan.FromMinutes(2));
     }
+
+    // Invariant culture and UTC for a time with no offset: the machine's receipt does not follow this PC's locale or zone.
+    internal static bool StartedAtOrAfter(string? startedAt, DateTimeOffset floor) =>
+        DateTimeOffset.TryParse(startedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at) && at >= floor;
 
     /// <summary>Steps a finished, committed run still owes (follow-ups, the user's own action): only this action's receipt counts.</summary>
     internal static string? Owed(UpdateReceipt? receipt, string? actionId)
@@ -477,7 +485,7 @@ public sealed class MachineUpdate(string id, string label, Func<HermesUpdateClie
             lock (_gate) { _cancelAsked = false; }
             Set(flow: Flow with { CanCancel = false, Cancelling = false, Error = UpdateWording.CancelUnavailable });
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        catch (Exception e)
         {
             Log("cancel", $"failed {Reason(e)}");
             lock (_gate) { _cancelAsked = false; }
@@ -530,7 +538,7 @@ public sealed class MachineUpdate(string id, string label, Func<HermesUpdateClie
             Log("escalate", $"ok={answer.Ok}");
             if (!answer.Ok) throw new InvalidOperationException(UpdateWording.ForceFailed);
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        catch (Exception e)
         {
             // 409: it stopped waiting by itself in the meantime, which is what was asked.
             var stale = e is GatewayRpcException { Code: 409 };
@@ -551,7 +559,7 @@ public sealed class MachineUpdate(string id, string label, Func<HermesUpdateClie
         }
         Changed?.Invoke();
         try { Set(MachineVersionStatus.From(await Client().SetChannelAsync(channel).ConfigureAwait(false))); }
-        catch (Exception e) when (e is not OperationCanceledException)
+        catch (Exception e)
         {
             lock (_gate) { ChannelError = $"{UpdateWording.ChannelFailed}: {Reason(e)}"; }
         }

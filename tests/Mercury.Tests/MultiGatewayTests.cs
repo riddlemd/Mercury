@@ -9,6 +9,26 @@ namespace Mercury.Tests;
 
 public class HermesConnectionsTests
 {
+    [Theory]
+    [InlineData("gpubox:9119", "http://gpubox:9119")]
+    [InlineData("  https://gpubox:9119/hermes/  ", "https://gpubox:9119/hermes")]
+    [InlineData("http://gpubox:9119/?x=1#top", "http://gpubox:9119")]
+    public void Given_a_pasted_address_When_normalized_Then_it_becomes_a_base_url(string raw, string url)
+    {
+        // Given / When / Then
+        Assert.Equal(url, HermesConnections.NormalizeUrl(raw));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("ftp://gpubox")]
+    [InlineData("http://user:pw@gpubox:9119")]
+    public void Given_an_address_that_is_not_an_http_url_When_normalized_Then_there_is_none(string raw)
+    {
+        // Given / When / Then
+        Assert.Null(HermesConnections.NormalizeUrl(raw));
+    }
+
     private static JsonNode Registry(params JsonObject[] connections) =>
         new JsonObject { ["version"] = 2, ["connections"] = new JsonArray([.. connections]) };
 

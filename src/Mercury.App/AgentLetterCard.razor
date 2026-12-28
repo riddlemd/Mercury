@@ -88,20 +88,20 @@ else
 
     private AgentLetter? Letter => AgentDelivery.Letter(Tool);
 
-    private sealed record Teammate(string Handle, string Label, string Color)
+    private sealed record Teammate(string Handle, string Label, string Color, string? Glyph = null)
     {
-        public string Initial => Label.Length > 0 ? char.ToUpperInvariant(Label[0]).ToString() : "?";
+        public string Initial => Mercury.Core.Agents.AgentAppearance.Letter(Glyph, Label);
     }
 
     private Teammate Who(string handle)
     {
         // A teammate is addressed by profile name or by display name ("hermes" is the default agent's).
-        var catalog = Pool.ChatsFor(Tab?.Gateway ?? GatewayRegistry.LocalId)?.Catalog;
+        var catalog = Pool.ChatsFor(Tab?.Gateway ?? GatewayPool.LocalId)?.Catalog;
         var info = catalog?.Find(handle)?.Profile
             ?? catalog?.Profiles.Select(p => p.Profile).FirstOrDefault(p => string.Equals(p.Label, handle, StringComparison.OrdinalIgnoreCase));
         var label = info?.Label is { Length: > 0 } l ? l : handle;
         var color = info?.Color is { Length: > 0 } c ? c : ProfileInfo.FallbackColor(handle);
-        return new Teammate(handle, label, color);
+        return new Teammate(handle, label, color, info?.Glyph);
     }
 
     // The clamp shows about four lines; a message past that offers the whole text.

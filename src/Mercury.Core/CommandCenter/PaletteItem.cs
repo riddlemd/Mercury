@@ -21,13 +21,16 @@ public sealed record PaletteItem(string Id, PaletteKind Kind, string Title)
     /// <summary>Second line or trailing text: the agent and machine of a chat, an action's shortcut.</summary>
     public string? Detail { get; init; }
 
-    public string Gateway { get; init; } = Mercury.Core.Gateway.GatewayRegistry.LocalId;
+    public string Gateway { get; init; } = Mercury.Core.Gateway.GatewayPool.LocalId;
     public string MachineLabel { get; init; } = "";
     public string? Agent { get; init; }
     public string? AgentLabel { get; init; }
 
     /// <summary>An agent row's colour, as its orb in the chats panel.</summary>
     public string? Color { get; init; }
+
+    /// <summary>An agent row's own letter or emoji; null shows the first letter of its title.</summary>
+    public string? Glyph { get; init; }
 
     /// <summary>The chat's source (matrix, telegram, cron…) when it didn't start in the app; shown as its badge.</summary>
     public string? Source { get; init; }

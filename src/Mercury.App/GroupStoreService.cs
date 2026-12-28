@@ -1,3 +1,4 @@
+using Mercury.Core;
 using Mercury.Core.Gateway;
 using Mercury.Core.Groups;
 using Mercury.Core.Groups.Store;
@@ -25,6 +26,14 @@ public sealed class GroupStoreService : IDisposable
     private CollabDefaults _syncedCollab;
     private bool _applyingSettings;
 
+    private readonly GroupsLoadState _load = new(DateTimeOffset.Now, LoadGiveUp);
+
+    /// <summary>How long the list may say "Loading…" when no machine comes online.</summary>
+    public static TimeSpan LoadGiveUp { get; set; } = TimeSpan.FromSeconds(90);
+
+    /// <summary>True until the first read with a machine online (or the give-up time), while no group is shown yet.</summary>
+    public bool Loading(bool anyGroups) { lock (_lock) return _load.Loading(DateTimeOffset.Now, anyGroups); }
+
     /// <summary>How often the store is read again.</summary>
     public static TimeSpan Interval { get; set; } = TimeSpan.FromMinutes(2);
 
@@ -45,8 +54,16 @@ public sealed class GroupStoreService : IDisposable
         Engine = new HermesGroupStore(Machines, () => Identity);
         Engine.Changed += () => Changed?.Invoke();
         layout.Changed += OnLayout;
-        pool.Changed += Nudge;
-        _ = Task.Run(LoopAsync);
+        // The pool reports remotes only; This device's own connection must reach the watch too, or a Mercury with no remote
+        // (or a fresh start) waits a whole Interval before its first real read.
+        pool.Changed += OnMachines;
+        foreach (var host in pool.Hosts)
+            if (host.IsLocal && host.Service is { } local) local.Changed += OnMachines;
+        _loop = new SupervisedLoop(NewLoop, _stop.Token);
+        _loop.Start();
+        // Repaint once the give-up time passes, so a list whose machines never came online stops saying "Loading…".
+        _ = Task.Delay(LoadGiveUp, _stop.Token).ContinueWith(_ => Changed?.Invoke(), TaskContinuationOptions.OnlyOnRanToCompletion);
+        _watchdog = new Timer(_ => Watch(), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
     }
 
     public HermesGroupStore Engine { get; }
@@ -64,6 +81,10 @@ public sealed class GroupStoreService : IDisposable
         }
     }
 
+    /// <summary>Does the machine hold a read-only copy of every group? Set from the plugin gate: a machine whose agents have the Mercury plugin
+    /// reads the copy to tell them the groups exist; without the plugin nothing there would read it.</summary>
+    public Func<string, bool> CopiesWanted { get; set; } = _ => false;
+
     public IReadOnlyList<StoreMachine> Machines()
     {
         if (CheckMachines is { } check) return check();
@@ -73,7 +94,7 @@ public sealed class GroupStoreService : IDisposable
             var rest = host.Chats?.Rest;
             var online = rest is not null && host.Service?.State == GatewayState.Connected;
             IMachineFiles files = rest is null ? new MemoryMachineFiles("/") { Offline = true } : FilesFor(host.Id, rest);
-            list.Add(new StoreMachine(host.Id, host.Label, GroupsService.FileMachine(host), host.IsLocal, online, files, host.IsLocal ? GroupsService.LocalNames : null));
+            list.Add(new StoreMachine(host.Id, host.Label, GroupsService.FileMachine(host), host.IsLocal, online, files, host.IsLocal ? GroupsService.LocalNames : null) { WantsCopies = CopiesWanted(host.Id) });
         }
         return list;
     }
@@ -93,15 +114,44 @@ public sealed class GroupStoreService : IDisposable
     /// <summary>Reads the store now (and the shared settings).</summary>
     public async Task RefreshAsync()
     {
+        // A dropped request can hang a read or surface as a "cancelled" error; only Mercury closing may cut a read short silently.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+        deadline.CancelAfter(ReadTimeout);
         try
         {
-            await Engine.RefreshAsync(_stop.Token).ConfigureAwait(false);
-            await SyncSettingsAsync().ConfigureAwait(false);
+            await Engine.RefreshAsync(deadline.Token).ConfigureAwait(false);
+            // Members are followed by their permanent agent ids: ids given where missing, renamed agents re-linked (one write per group).
+            await Engine.ReconcileMembersAsync(deadline.Token).ConfigureAwait(false);
+            await SyncSettingsAsync(deadline.Token).ConfigureAwait(false);
+            var online = Machines().Any(m => m.Online);
+            bool flipped;
+            lock (_lock) flipped = _load.ReadFinished(online);
+            // An empty first read changes no group, so Engine.Changed stays quiet: repaint here to drop "Loading…".
+            if (flipped) Changed?.Invoke();
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        catch (Exception e) when (!_stop.IsCancellationRequested)
         {
-            PeerLog.Write("group-store", $"refresh failed: {e.GetType().Name}: {e.Message}");
+            PeerLog.Write("group-store", deadline.IsCancellationRequested
+                ? $"refresh timed out after {ReadTimeout.TotalSeconds:0} s"
+                : $"refresh failed: {e.GetType().Name}: {e.Message}");
         }
+    }
+
+    /// <summary>How long one read of the store may take.</summary>
+    public static TimeSpan ReadTimeout { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>The sync loop stopped coming round even after one restart: the groups shown may be stale until Mercury restarts.</summary>
+    public bool Stalled { get; private set; }
+
+    /// <summary>Raised when <see cref="Stalled"/> changes.</summary>
+    public event Action? HealthChanged;
+
+    private readonly StoreConnectWatch _connects = new();
+
+    // Only a machine coming online reads the store early; a connected machine's chat-list churn waits for the next Interval.
+    private void OnMachines()
+    {
+        if (_connects.Update(_pool.Hosts.Where(h => h.Service?.State == GatewayState.Connected).Select(h => h.Id))) Nudge();
     }
 
     private void Nudge()
@@ -109,19 +159,53 @@ public sealed class GroupStoreService : IDisposable
         try { _nudge.Release(); } catch (SemaphoreFullException) { }
     }
 
-    private async Task LoopAsync()
+    private BackgroundLoop NewLoop()
     {
-        while (!_stop.IsCancellationRequested)
+        var loop = new BackgroundLoop(async _ =>
         {
+            if (Stalled) SetStalled(false);
             if (!Paused) await RefreshAsync().ConfigureAwait(false);
-            try
-            {
-                // A machine connecting reads the store a moment later; otherwise every Interval.
-                if (await _nudge.WaitAsync(Interval, _stop.Token).ConfigureAwait(false)) await Task.Delay(1500, _stop.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) { return; }
+        }, WaitAsync);
+        loop.Failed += e => PeerLog.Write("group-store", $"sync loop step failed: {e.GetType().Name}: {e.Message}");
+        return loop;
+    }
+
+    // A machine connecting reads the store a moment later; otherwise every Interval.
+    private async Task WaitAsync(CancellationToken ct)
+    {
+        if (await _nudge.WaitAsync(Interval, ct).ConfigureAwait(false)) await Task.Delay(1500, ct).ConfigureAwait(false);
+    }
+
+    private readonly SupervisedLoop _loop;
+    private Timer? _watchdog;
+
+    // The loop beats every pass; one that hasn't come round in two intervals plus a read's deadline is stuck. Start a fresh loop
+    // once; if that one stalls too, say so rather than show stale groups as current.
+    private void Watch()
+    {
+        if (_stop.IsCancellationRequested) return;
+        var (action, lastBeat) = _loop.Watch(DateTimeOffset.Now, Interval * 2 + ReadTimeout + TimeSpan.FromSeconds(30), Stalled);
+        switch (action)
+        {
+            case WatchAction.Restart:
+                PeerLog.Write("group-store", $"sync loop stalled since {lastBeat.ToLocalTime():HH:mm:ss}; starting a new one");
+                break;
+            case WatchAction.Tell:
+                PeerLog.Write("group-store", "sync loop stalled again after a restart; asking for a Mercury restart");
+                SetStalled(true);
+                break;
         }
     }
+
+    private void SetStalled(bool stalled)
+    {
+        Stalled = stalled;
+        if (!stalled) _loop.ClearRestarted();
+        HealthChanged?.Invoke();
+    }
+
+    /// <summary>Self-check only: show or clear the stuck-loop notice without waiting minutes for a real stall.</summary>
+    internal void SetStalledForCheck(bool stalled) => SetStalled(stalled);
 
     // ---- what the rest of the app sees ----
 
@@ -214,10 +298,11 @@ public sealed class GroupStoreService : IDisposable
 
     // ---- shared Collab settings ----
 
-    private async Task SyncSettingsAsync()
+    private async Task SyncSettingsAsync(CancellationToken ct)
     {
         if (SettingsSyncOff) return;
-        var read = await SharedSettings.LoadAsync(Machines(), _stop.Token).ConfigureAwait(false);
+        // The caller's read deadline, so a hung machine can't hold the settings read past the watchdog.
+        var read = await SharedSettings.LoadAsync(Machines(), ct).ConfigureAwait(false);
         if (read.Best is not { } best || best.Rev <= _settingsRev) return;
         _settingsRev = best.Rev;
         if (best.Collab == _layout.Layout.Collab) { _syncedCollab = best.Collab; return; }
@@ -252,7 +337,10 @@ public sealed class GroupStoreService : IDisposable
     public void Dispose()
     {
         _layout.Changed -= OnLayout;
-        _pool.Changed -= Nudge;
+        _pool.Changed -= OnMachines;
+        foreach (var host in _pool.Hosts)
+            if (host.IsLocal && host.Service is { } local) local.Changed -= OnMachines;
+        _watchdog?.Dispose();
         _stop.Cancel();
     }
 }

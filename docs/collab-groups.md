@@ -29,16 +29,16 @@ group: Studio
 goal: Ship the Studio app on every platform.
 repo: acme/studio
 members:
-  - name: Scribe (mac)
-    profile: scribe-mac
+  - profile: scribe-mac
     machine: Laptop
     tags: [macos, arm64, metal, docker]
     reach: laptop/scribe-mac
-  - name: Scribe Bot
-    profile: scribe-bot
+    agent_id: 6f1c2d3e-0000-4000-8000-00000000aa01
+  - profile: scribe-bot
     machine: Tower
     tags: [windows, x64, gpu, cuda]
     reach: tower/scribe-bot
+    agent_id: 6f1c2d3e-0000-4000-8000-00000000aa02
 ---
 
 # Collaboration group: Studio
@@ -46,11 +46,11 @@ members:
 Rules for the members…
 
 ## Board
-### Scribe (mac)
+### laptop/scribe-mac
 - Now: drafting the release notes
 - Blocked: —
 
-### Scribe Bot
+### tower/scribe-bot
 - Now: —
 
 ## Hand-offs
@@ -61,17 +61,45 @@ Rules for the members…
 |---|---|
 | `group` | The group's name. Missing: the file's name without `.md`. |
 | `goal`, `repo` | Shown in the group's header. `repo` as `owner/name` links to GitHub. |
-| `members[].name` | The member's name (required). |
-| `members[].profile` | The agent's profile name on its machine (required). Matched case-insensitively. |
+| `members[].profile` | The agent's profile name on its machine (required). Matched case-insensitively. Follows a profile rename (see Agent ids). |
 | `members[].machine` | The machine's label (see below). |
 | `members[].tags` | What the member covers, shown as pills under its name (see Member tags). `[a, b]` or a `- a` list. |
-| `members[].platforms` | The older free-text form of `tags`: still read (converted to tags) when a member has no `tags`; Mercury drops it from a member only when it edits that member's tags. |
-| `members[].reach` | The `message_agent` target other members use (`machine/profile`). Used to recognise exchanges. |
+| `members[].reach` | The `message_agent` target other members use (`machine/profile`). Used to recognise exchanges, and how Mercury shows the member everywhere (members have no display name). Missing: worked out as `<machine lower-case>/<profile>`. |
+| `members[].agent_id` | The agent's permanent id, the same as in its home's `mercury/agent-id.json` (see Agent ids). Written by Mercury. |
 
 Unknown keys are ignored, so the file can carry whatever the members need. Supported YAML is the small subset above:
 mappings, `- ` lists, `[a, b]` lists, `"…"`/`'…'` text, `>` and `|` blocks, `#` comments. A file Mercury can't read still
 lists in the panel (marked "can't read this file") and its tab says why, with the line number: no front matter, a front
-matter that is never closed, a member with no name or profile, no members, a bad indent.
+matter that is never closed, a member with no profile, no members, a bad indent.
+
+## Agent ids (members follow renames)
+
+A member has no display name: it is shown everywhere (member cards, threads, the composer's list, tooltips, Group settings, board
+rows, the rules' member lists, activity lines, request cards) by its **reach**, e.g. `tower/scribe-bot`, and its face shows the
+profile's first letter. Matching a sender or a `message_agent` target to a member uses the reach and the profile only.
+
+Each member agent carries a **permanent id** in its own Hermes home: `<profile home>/mercury/agent-id.json` = `{"id": "<guid>"}`, one
+id per agent whatever groups it is in. Mercury writes it through the machine's file API (`fs/read-text`, `files/mkdir`,
+`fs/write-text`) only when the file is absent, and never overwrites an existing file (one Mercury can't read is left alone, and the
+member keeps going by its profile). The group file member gets `agent_id:`.
+
+* **Add member** reads (or makes) the agent's id before the member is written, so a new member is written with its `agent_id`. When
+  the id can't be read or made (its machine can't say where the agent lives, or its id file isn't one Mercury can read) the add
+  fails with that reason and the group file is not changed; a new agent that was created for the add stays, and the message says
+  to add it again with "Existing agent".
+* A member written without an `agent_id` (a hand-written file) is checked for its profile only; Mercury never writes an id into
+  it on a sync.
+* **Renames.** `hermes profile rename` moves the whole home (`profiles/<old>` → `profiles/<new>`), so the id moves with it. On each
+  sync, a member whose profile is missing, or whose profile holds another id, is looked for by its id among that machine's agents.
+  Found: the member is re-linked in one write: `profile`, `reach`, the board `users` key (`profile@machine`), a `leader` that named
+  it, and its file-mode `### reach` board heading; its rules file is written under the new name and the old one removed on the
+  same pass, so its Bot Chat, board check and claims (all in its home) follow. Activity: "tower/desk was renamed
+  tower/studio-desk; group updated". The rewritten group file reaches every member's rules, so the others message the new reach.
+* **Not found.** No agent on the machine carries the id (or, for a member without one, its profile is gone): the member card reads
+  "agent not found on <machine>" and offers **Re-link**: pick an agent on that machine; its id is read or made in its home and the
+  member follows it (same write as a rename; Activity "… re-linked to …").
+* An **offline** machine (or one that lists no agents) is never concluded about: absence of data is not a missing agent. A group
+  whose home is offline is checked but never written; the write waits for the home.
 
 ## Member tags
 
@@ -98,10 +126,9 @@ is dropped); `Ubuntu 22.04` → `linux`. Aliases: `osx`/`darwin`/`mac`/`Mac OS X
 word is one custom tag (`build farm` → `build-farm`); unknown words beside known ones are a tag each. Typed text is split
 at commas first.
 
-**In the file.** Reading: a member's `tags` wins (even `tags: []`); otherwise its `platforms` is converted through the
-normalizer, so older files keep working untouched. Writing: Mercury writes `tags` when it adds a member and when it edits
-one member's tags (Group settings › Members). An edit replaces that member's `tags` or `platforms` line (the first of the two,
-in place; a block list under it goes too; the other key is removed) and nothing else: no other member is rewritten, and
+**In the file.** Reading: a member's `tags` (free text is converted through the normalizer). Writing: Mercury writes `tags` when
+it adds a member and when it edits one member's tags (Group settings › Members). An edit replaces that member's `tags` line (in
+place; a block list under it goes too) and nothing else: no other member is rewritten, and
 everything else stays byte for byte (line endings, BOM, comments, unknown keys). A member with neither key gets a `tags:` line after
 its last line. Setting the tags a member already reads as is a no-op. `GroupFileEditor.SetMemberTags` re-parses its result and
 refuses a change that would alter any other member.
@@ -136,8 +163,8 @@ agent of that profile shows *no agent … on …*.
   member-to-member exchange arrived since the group was last shown. Absent while no machine can hold the store and the store
   has no group. The panel's search matches group and member names.
 * **The group's tab** (one tab per group, a page, not a chat): header (name, goal, repo), a member strip (name, machine,
-  tags as pills, status, **Open Bot Chat**), the **Board** (the file's body; **Edit file** opens it in the default app, and
-  Mercury re-reads it when the file changes), the **Conversation**, and a composer.
+  tags as pills, status, **Open Bot Chat**), the **Board** (the file's body, shown read-only: a long board is clamped with
+  **Show all** / **Show less**; Mercury reads the store every two minutes and soon after a machine connects), the **Conversation**, and a composer.
 * **Conversation**: **threads**, oldest first, merged from each member's Bot Chat (details in § Threads below). Every message
   you send from the group (to one member or to all) is a thread root, and the bot-to-bot messages and answers that followed
   from it sit under it, so the cause is always right above the effect. Exchanges between members that none of your sends
@@ -280,12 +307,11 @@ style:
 
 The group's rules reach every member through its **rules file** in the group store on its own machine, served by the Mercury
 plugin (`docs/mercury-plugin.md`): the rules are the body up to its `## Board` heading (the board is the members' own notes) plus
-the member's board lines. Mercury no longer writes `<!-- collab-group:<slug> -->` blocks into SOUL.md; it reads them only to move
-an old block to the rules file (the group view's one confirm, below).
+the member's board lines. Mercury never writes group blocks into SOUL.md.
 
 When the agent is ready (or at once for an existing one), the member is **written into the
-file**, then its rules file is written on its machine: `name` (the agent's display name; a new agent's profile name), `profile`, `machine`, `tags`, `reach`
-(`<machine lower-case>/<profile>`), at the end of `members:`, plus an empty `### <name>` at the end of the `## Board`
+file**, then its rules file is written on its machine: `profile`, `machine`, `tags`, `reach` (`<machine lower-case>/<profile>`) and
+`agent_id` (no display name), at the end of `members:`, plus an empty `### <reach>` at the end of the `## Board`
 section when the file has one. `machine` is the machine's label as the chats panel shows it, except for this Mac, which is
 written as its short host name: the label "This device" would mean a different machine to every other reader of the file
 (the resolver matches this Mac by host name). The write is atomic (a temp file beside it, then a rename); the rest of the
@@ -295,25 +321,32 @@ machine). The file is checked before an agent is created, so nothing is made for
 create succeeds but the write fails, the agent exists and the message says to add it with *Existing agent*.
 
 **Remove from group** is on each member chip. It asks inline (no modal): "Only the group's file changes: the agent is not
-deleted and keeps its chats." Confirming deletes that member's lines from `members:` and nothing else: its `### name` board
+deleted and keeps its chats." Confirming deletes that member's lines from `members:` and nothing else: its `### reach` board
 section stays for the people to tidy, and the agent, its SOUL (and any group block in it) are untouched. The last member
 can't be removed (a group needs one).
 
 * **Connections** (under the member strip): whether bots on each member machine can message the bots on every other one
-  over a Hermes peer link (`hermes peer`, what `message_agent` uses for a `<peer>/<agent>` target). One row per direction
-  (`Laptop → Tower`) with a plain status (Linked, Not linked, Wrong address, Key missing, Key refused, Not ready, Offline)
-  and its reasons (the first shown, all in the tooltip). Members on a machine Mercury doesn't know are listed apart.
+  over a Hermes peer link (`hermes peer`, what `message_agent` uses for a `<peer>/<agent>` target). One collapsible card per
+  machine (`Core/Peers/ConnectionCards`): the header shows the machine name and a status pill (Ready, Needs links, Others
+  can't reach it, Limited mode, Gateway not running, API server down, Offline); a folded card also says "N of M send · K of M
+  receive". Inside, the first line says whether the others can reach this machine (API server, key, agents' keys) with its fix
+  (Set up, Restart gateway, Show fix), then one row per other machine: ✓/!/✕ sends (this machine has a working link to it) and
+  receives (it has one to this machine), a short reason ("waits for Tower's API server" when the other side is the cause) and
+  an Add link / Fix link button when the plan has a step for the pair. A card with a problem starts open, a healthy one
+  folded; opening or folding one by hand is remembered per group and machine (`layout.json`, `ConnectionCardChoices`).
+  Members on a machine Mercury doesn't know are listed apart.
   Each machine is read when the section shows and when a machine connects or drops, never on a timer.
-  * **Link machines** opens an in-page confirm listing every change per machine (no key value is ever shown), then runs
+  * **Fix all (N steps)** opens an in-page confirm listing every change per machine (no key value is ever shown), then runs
     them with progress and re-reads every machine to show the checked result. A target machine that has no API server key
     gets one, one that listens only on itself is opened (`API_SERVER_HOST=0.0.0.0`), member agents get the machine's key in
     their own `.env`, and that machine's gateway is restarted (the confirm warns that running work is interrupted); each
     sender gets `bot_peers.<peer>` and `HERMES_PEER_<PEER>_KEY` in its root profile. A target that is set to listen but
     doesn't answer, or whose address Mercury can't tell, is listed as blocked instead of guessed at.
-  * **Test** (per direction) does, from this Mac, the read `hermes peer` does first: the stored address's `/health`, then
+  * **Test** (in a row's ⋯ menu, this machine's direction to that machine) does, from this Mac, the read `hermes peer` does
+    first: the stored address's `/health`, then
     the Bot Chat lookup with the stored key for each member agent. Nothing is sent. A refused key marks the direction
     *Key refused* so the next Link stores the key again.
-  * **Unlink** (per direction, confirmed in place) removes the sender's `bot_peers` entry and stored key; nothing on the
+  * **Unlink** (the same ⋯ menu, confirmed in place) removes the sender's `bot_peers` entry and stored key; nothing on the
     target changes and nothing restarts.
   * The peer name is the peer part of the members' `reach` (`tower/scribe-bot` → `tower`), else the machine label in lower
     case. Protocol, routes and why: `docs/peer-links-protocol.md`. Each step is logged (machine, step, outcome; never a
@@ -321,48 +354,61 @@ can't be removed (a group needs one).
 * **Composer hint**: when the chosen member's machine isn't linked to every other machine, a small **Not linked — Set up
   connections** link under the box brings the Connections section into view.
 
+## Changes agents ask for
+
+Any agent, in a group or not, can ask Mercury to add a member (new or existing agent), remove one or create a group with the plugin's
+`collab_groups` tool. Mercury shows a confirm card, names who asked and what will happen, and runs the same flows as the Add member,
+Remove from group and New group controls only after the person approves (`docs/mercury-plugin.md` § collab_groups). The default rules
+tell members to use the tool rather than edit the group's file; a group's own rules text keeps whatever it was written with.
+
 ## Group settings (the gear)
 
 The gear in a group's header opens **Group settings** in the same tab (a view with *Back to <group>*, not a modal),
 laid out like Mercury's Settings: sections on the left, grouped rows on the right.
 
 * **General**: name (`group`), `goal`, `repo`, saved into the front matter by `GroupFileEditor.SetHeader` (written through the group's home; every other byte stays; a value that already reads the same is left as written).
-* **Members**: machine, reach, state and linked state per member, and a tag box per member (edit in place; each change is
+* **Members**: reach, state and linked state per member, and a tag box per member (edit in place; each change is
   written at once to that member's `tags` line only); Add member and Remove from group (the same dialog and confirm as before).
 * **Connections**: the peer-link section (`GroupConnections`), moved here. The composer hint and the chips' **Not linked
   — Set up connections** button (new on every member chip whose machine isn't linked to all the others) open it.
 * **Rules**: the markdown above `## Board`, in a box. **Save rules** writes the file
-  (`SetRules`; the generated options block is re-appended). **Reset to default** fills the box from the default
+  (`SetRules`). **Reset to default** fills the box from the default
   template. **Members' rules** says that every save writes each member's rules file on its own machine (new sessions read it;
   there is no push and no Update members' instructions any more), warns **"Would be cut for <member>"** when a member's rendered
   rules exceed 3,800 characters and when one profile's groups together exceed what the plugin serves, and names members on a
   machine without the plugin ("no rules: plugin missing"). The same warnings show in the group view under the member strip.
-* **Group view: rules left in SOUL.md**: on first contact with a plugin-ready machine Mercury reads its members' SOUL.md; members
-  still carrying the group's `<!-- collab-group:<slug> -->` block are listed in one confirm in the group view (per machine).
-  **Move** writes each one's rules file, then removes only that block from its SOUL.md; nothing is written before Move
-  (`docs/mercury-plugin.md` § Migration). A member chip on a gated machine reads **no rules: plugin missing**.
+* A member chip on a gated machine reads **no rules: plugin missing**.
 * **Group options**: new front-matter keys, all optional, unknown keys are kept:
 
 | Key | Values | Meaning |
 |---|---|---|
-| `leader` | a member's name | the others ask them first about priorities |
+| `leader` | a member's reach (Group settings lists the members by reach; a value naming no member shows as "<value> (not a member)") | the others ask them first about priorities |
 | `handoff` | `on`/`true`/`yes`/`1`, else off | work that needs another member's tags (another OS, architecture or hardware) goes to that member |
 | `max_exchanges` | positive whole number, blank = none | messages traded before checking with the user |
 | `needs_approval` | `[merge, push]`, a dash list or `merge, push` | waits for the user's say-so (merge, push, release, issue, delete, free text) |
 
-On save they are also written into the rules as a short `## Group options` paragraph between
-`<!-- collab-options -->` and `<!-- /collab-options -->` (regenerated each time; removed when no option is set), so the
-bots read them. `members: []` is allowed: a new group has no members until one is added.
+The options are added to each member's rules file as a short `## Group options` paragraph (after the rules, before the
+board lines; nothing when no option is set); `group.md` keeps only the front-matter keys.
+Each member's rules file also gets a generated `## Members` section (after Group options, before the board lines): "You are `<own reach>`", one line per OTHER member (`- \`machine/profile\`: tags`), and the fixed rule to message a member with `agent_message` (`message_agent` in a Bot Chat) using their reach exactly as listed, never a bare name or the @handle a message was signed with. Nothing is added when the group has no other member. It is generated, not editable text, and counts toward the rules-length warnings. The paragraph counts toward the
+rules-length warnings. `members: []` is allowed: a new group has no members until one is added.
 * **Board**: the group's external task board and each member's board watch (below, *Task board and board watch*).
 
 ## Task board and board watch
 
-A group can use an external task board (first: **Vikunja**) as its shared work queue. Each member bot gets a Hermes
-**scheduled job on its own machine** that runs a small stdlib Python check script with no agent: the script prints nothing
-when the board has no new work for that member (no model tokens), and otherwise prints the new or changed tasks, which Hermes
-delivers into the member's own **Bot Chat**, where the bot takes a normal turn. Only built-in Hermes pieces (dashboard routes,
+A group can use an external task board (first: **Vikunja**) as its shared work queue. Each member **agent** gets ONE Hermes
+**scheduled job on its own machine** ("Board check" on the Schedules page) that runs a small stdlib Python check script with no
+agent and covers **every group with a board that the agent is in**: the script prints nothing when no board has new work for that
+agent (no model tokens), and otherwise prints one combined notice with the new or changed tasks of each group, which Hermes
+delivers into the agent's own **Bot Chat**, where the bot takes a normal turn. The job runs at the shortest interval among the agent's
+groups. Only built-in Hermes pieces (dashboard routes,
 cron, `.env`, `terminal.env_passthrough`); no relay, no Hermes patch; it keeps running with Mercury closed. Protocol, Hermes
 facts with file:line, the script contract and what is unverified live: `docs/board-watch-protocol.md`.
+
+**One chat per card.** A card that another chat of the same agent touched within the last two hours (a board tool on it, or its
+address in a tool call: the Mercury plugin's **card claims**, `docs/mercury-plugin.md` § Card claims) is never handed to the Bot Chat as
+new or changed work, so the Bot Chat doesn't start work an ordinary chat is already doing; a comment someone else leaves on it is marked
+in the notice and passed to the working chat on its next turn (`docs/board-watch-protocol.md` § Card claims). The notice's
+footer also tells the bot not to start a card it is already working on in another chat.
 
 **In the group** (front matter, synced by the store like every other setting; never a token):
 
@@ -416,12 +462,12 @@ track its work. The texts live in `BoardModeText` (`Mercury.Core/Groups/`), each
 | Track-your-work rule (in the rules) | `- Keep your Board section below current: update it when you start, finish or get blocked.` | `- Track your work on the task board, not in the group file: move your card when you start, finish or get blocked, and post results as comments on it.` |
 | Mercury's board line (end of the pushed rules) | `Your board is <path> … Edit only your own section there (### <name>)` | The group file holds rules and members only, then the column workflow (below), then the `- Board:` line with the board's address, the member's account and the accounts to hand work to |
 | The column workflow | none | The group file's `## Board` section is **not** part of the rules pushed into a bot, so the same generic workflow travels in the pushed rules (after the group-file note, before the `- Board:` line) and is the text of `## Board` in the file |
-| `## Board` section text in the file | Each member keeps its own section current; keep it short | The generic column workflow: to-do → in-progress, a stalled card goes back to to-do with a comment, never pull from Backlog (if the board has one), Review (if it has one) before Done, hand work over by assigning the card, results as comments |
+| `## Board` section text in the file | Each member keeps its own section current; keep it short | The generic column workflow: to-do → in-progress (after checking the bot isn't already working on the card in another chat), a stalled card goes back to to-do with a comment, never pull from Backlog (if the board has one), Review (if it has one) before Done, hand work over by assigning the card, results as comments. A group already on a board keeps its own `## Board` text, so the check-another-chat line reaches it only if the person adds it (the board check's footer says the same either way) |
 | Which cards a bot takes | Whatever it is asked to do | Only cards **assigned to it** in the to-do column; unassigned cards are left for the user to assign; never Backlog |
 | Who moves Review → Done | n/a | A person, after checking the card, never the bot. Without a Review column the bot moves its own finished card to Done |
 | `### <member>` sections | One per member, created when a member is added | None: Mercury never creates them (adding a member, the template, the board merge all skip them); leftover ones are handled when the mode switches |
 | `## Hand-offs` log | In the template | Not in a new group's file |
-| Board check script | n/a | Reports only cards assigned to the member that are not in a column titled Backlog and not in the done column; each item carries its `column` (script v3, see `docs/board-watch-protocol.md`) |
+| Board check script | n/a | Reports only cards assigned to the member that are not in a column titled Backlog and not in the done column; each item carries its `column` (see `docs/board-watch-protocol.md`). A card another chat of the same agent is working on (the plugin's card claims) is never reported as new or changed; a comment on it is marked `claimed_by` and passed to that chat |
 | New groups | Template as before | A group made with a board starts with the task-board bullet and text and no Hand-offs log |
 | Switching modes | n/a | Save board lists the changes in a confirm, then rewrites the group file (below); refused if the file can't be edited safely |
 
@@ -438,6 +484,42 @@ project or interval rewrites nothing). The confirm lists exactly what applies:
 
 Nothing with content is ever deleted. A code fence that never closes inside the Board text makes the edit refuse (its end
 can't be found without eating the notes below). Members get the new rules in their next sessions (their rules files follow the save).
+
+## Board tab
+
+A group with a task board gets a **Board** tab beside Conversation (the Conversation tab and the gear are unchanged). It draws the
+board's own kanban, read from the board by Mercury itself (never through a member's machine) with the **person's own Vikunja
+token**:
+
+- **Columns** are whatever the project's kanban view holds, in its order: a board without Backlog or Review shows fewer. Backlog is
+  dimmed; the done column folds to its newest three (by the time they were finished) with "Show all N"; Review cards carry
+  "waiting for you" (by the workflow only a person moves them on).
+- **Cards** show the title, who holds it (the group member's plain name, `Name (machine)` read as `Name · machine`; an account that
+  is nobody in the group shows its username), and the comment count. The member filter lists the group's members and
+  "Unassigned". "Open in Vikunja ↗" opens the project.
+- **Moving and adding**: drag a card onto another column (it shows there at once; if the board refuses it goes back and the reason
+  shows in one line). "+ Add card" under a column (and "+ New card" in the header, which fills the board's default column) makes an
+  unassigned card. Moving a card into the done column marks it done on the board, and moving it out reopens it (that is how
+  Vikunja's done bucket works), so dragging is also how a card is finished or reopened.
+- **The drawer** (click a card): edit the title and description (plain text, blank line = new paragraph; a description left
+  untouched is never rewritten, so rich text isn't flattened), the assignee picker (the group's members, one account replaces the
+  set), the column picker, the comments (oldest first; a new one posts as the person) and two actions: **Hand to…** assigns the card
+  to a member and comments in one step (the note, or "Handed to <name>."), and **Archive** moves the card to the done column (or marks it
+  done on a board without one). Assigning and commenting are what wake a member through its board check; Mercury sends nothing else.
+- **Refresh**: on open, after every change the person makes, when the group's tab comes to the front, and every 30 s while the Board tab is on screen (not while a card is being dragged). A read that
+  fails after a good one keeps the old board and says so in one line ("Couldn't reach the board. Showing the board as of 10:16."):
+  never a raw error. A first read that fails shows the same plain line with Try again.
+- **The token** is set in Group settings › Board › *Your Vikunja token* and is checked with the board before it is kept (it must be
+  a person's account, not a bot, and see the group's project). It lives in `board-tokens.json` in this Mercury's data folder with
+  owner-only permissions: never in the group store (which syncs to other machines), `layout.json`, a log or a member's machine. Mercury has no keychain-backed secret store, so this is
+  the same footing as an agent's `.env`. Without it the tab says "Add your Vikunja token in Board settings to see the board" and
+  reads nothing: the members' bot tokens are never borrowed, so an edit the person makes can never pose as a bot's.
+
+Code: `Mercury.Core/Groups/Board/` — `BoardClient` (the routes of `plugins/mercury/board.py`, plus `expand=comment_count` and the
+edits in `BoardClient.Write.cs`; no redirect followed), `BoardLayout`/`BoardPeople` (fold, filter, names), `BoardSession` (last
+good read, stale state, optimistic moves, `BoardSession.Write.cs`), `BoardText` (HTML ↔ typed text), `BoardTokenStore`,
+`BoardTokenCheck`, `MemoryVikunja` (the in-memory board for tests and the self-check, with Vikunja's replace-on-update and
+done-bucket behaviour); App: `BoardTab.razor`, `BoardCardDrawer.razor`, `BoardTabService.cs`, `GroupBoardSettings.razor`.
 
 ## Settings › Collab Groups
 
@@ -492,7 +574,11 @@ home outside Mercury says so instead) and nothing is overwritten; the group's he
 Otherwise `group.md` is written, every other member machine that answers gets the same `group.md` + `meta.json` (a
 mirror; the folder is made first, `mkdir` makes parents), and the home's `meta.json` is written last with `rev + 1`. Hermes
 has no atomic compare-and-swap: the window between the stat and the write is small but real (documented, not hidden).
-A mirror whose `rev` is below the home's is stale and is brought up to date on the next sync (no new revision). An edit
+A mirror whose `rev` is below the home's is stale and is brought up to date on the next sync (no new revision). **Read-only copies:** a
+machine whose agents have the current Mercury plugin also gets a mirror of every group, member there or not (`StoreMachine.WantsCopies`,
+set from the plugin gate), so its agents know the group exists. On a machine with no member of the group the copy's `meta.json` carries
+`"mirror": "read-only"`; an edit made there is overwritten (never merged, never waited for), and such a copy is never a home or a
+rival (`docs/mercury-plugin.md` § Read-only copies of groups). An edit
 made straight in the home's `group.md` (the home member's bot updating its section) shows as a stamp that no longer
 matches `stamp_of_group_md`; the next sync copies it to the mirrors as a new revision.
 
@@ -535,9 +621,8 @@ imported group keeps its file's key, so a tab, panel order or `collab-group:<key
 
 ## Where the code is
 
-New: `GroupOptions.cs` (options, rules block), `GroupTemplates.cs`, `CollabDefaults.cs`, `SoulMigration.cs` (reading and moving
-old SOUL blocks), `RulesBudget.cs` (rules length warnings), `GroupMenu.cs` (menu items, order); App: `GroupSettings.razor`, `GroupActionsMenu.razor`,
-`NewGroupDialog.razor`, `ApprovalPicker.razor`, `GroupRulesMove.razor`, `SelfCheckCollab.cs`.
+New: `GroupOptions.cs` (options, rules block), `GroupTemplates.cs`, `CollabDefaults.cs`, `RulesBudget.cs` (rules length warnings), `GroupMenu.cs` (menu items, order); App: `GroupSettings.razor`, `GroupActionsMenu.razor`,
+`NewGroupDialog.razor`, `ApprovalPicker.razor`, `SelfCheckCollab.cs`.
 
 `MemberTags.cs` (vocabulary, normalizer, completions, suggestions, `HostSystem`, `TagEditorState`), `HostInfoClient.cs` (the
 `GET /api/system/stats` read); App: `TagEditor.razor`, `TagPills.razor`.
@@ -545,7 +630,7 @@ old SOUL blocks), `RulesBudget.cs` (rules length warnings), `GroupMenu.cs` (menu
 `Mercury.Core/Groups/`: `GroupFile.cs` (parser), `GroupEntry.cs` (a group as the app reads it), `GroupFileImport.cs` (reads the picked files),
 `GroupResolver.cs` (member ↔ machine/agent, composer rule, unread watch), `GroupTimeline.cs` (merge + transcript read), `GroupThreads.cs` (threads: roots, children, status, defaults), `MessageKinds.cs` (kind chips) / `ChatterWatch.cs` (runs, loops, meter, `LoopAlerts`, `LoopStop`), `BroadcastCards.cs` / `GroupBroadcast.cs` (your sends: markers, per-member rows, rebuild from the chats),
 `GroupFileEditor.cs` (add/remove a member in the group's text), `GroupMembership.cs` (names, clone source,
-identity line, SOUL markers, `MemberAddition` = create, write the member, then its rules file).
+identity line, `MemberAddition` = create, write the member, then its rules file).
 `Mercury.App`: `GroupsService.cs` (state, reads, sends), `GroupsSection.razor` (panel), `GroupView.razor`,
 `GroupConversation.razor`, `GroupThreadCard.razor` (one thread), `GroupComposerView.razor`, `GroupAddMember.razor` (the Add member dialog; its progress card is
 the shared `CreationProgress.razor` the Agents page also uses) (the tab). The tab is a `ChatTab` with `Group` set and no session
@@ -557,16 +642,18 @@ test, `PeerConfigText.cs` raw config edit, `MemoryPeerMachine.cs` memory machine
 Group store: `Mercury.Core/Groups/Store/` (`MachineFiles.cs` `IMachineFiles` + `RestMachineFiles`, `MemoryMachineFiles.cs`,
 `StorePaths.cs`, `StoreMeta.cs` meta + instance identity, `BoardMerge.cs`, `ActivityLog.cs`, `SharedSettings.cs`,
 `StoreRules.cs` board line, `HermesGroupStore.cs` discovery/resolution/CAS writes/make-home/import),
-`GroupFileEditor.Store.cs` (`id:`/`home:`); App: `GroupStoreService.cs` (machines, sync loop, shared settings),
+`GroupFileEditor.Store.cs` (`id:`/`home:`), `AgentIds.cs` (`AgentIdFile` the agent's permanent id file, `MemberLinks` the member check:
+ids, renames, not found), `GroupFileEditor.Identity.cs` (`SetMemberIdentity` re-link / id write); App: `GroupStoreService.cs` (machines, sync loop, member check, shared settings), `MemberRelink.razor` (the Re-link picker),
 `GroupsService.Store.cs` (the seam), `GroupStoreLine.razor`, `GroupStoreSettings.razor`, `GroupStoreStatus.razor`,
 `SelfCheckStore.cs`.
 Board watch: `Mercury.Core/Groups/Board/` (`BoardConfig.cs` board + names + rules line, `BoardScript.cs` + `board_watch.py`
 the embedded check-script template, `BoardWatchClient.cs` one machine's routes, `BoardWatch.cs` plan/apply/remove/status,
 `MemoryBoardRest.cs` an in-memory Hermes machine for tests and the self-check), `GroupFileEditor.Board.cs` (`task_board:`);
 App: `GroupsService.Board.cs`, `GroupBoardSettings.razor`, `SelfCheckBoard.cs`.
+Agent requests (`collab_groups`): `Mercury.Core/Groups/Requests/` (`CollabRequestFiles.cs` request and result files, wording; `CollabRequestEngine.cs` reading, approve, decline), App: `CollabRequestService.cs` (poll loop, `CollabRequestRunner`), `CollabRequestCards.razor`, `SelfCheckRequests.cs`.
 Mercury plugin (`docs/mercury-plugin.md`): `plugins/mercury/` (the Hermes plugin, with its own tests), `Mercury.Core/Plugin/`
 (`MercuryPlugin.cs` embedded files + version, `MachinePlugin.cs` per-machine check, gate, install flow and wording),
 `Mercury.Core/Groups/Store/MemberRules.cs` (rules files, details file, keep-in-step), `ChatHub.Blocked`/`Reopen` (no sessions
 on a gated machine), `GroupResolver` (`MemberState.PluginMissing`); App: `MercuryPluginService.cs`, `PluginGateCard.razor`,
-`PluginFlow.razor`, `MachinePluginRow.razor`, `GroupsService.Store.cs` (`StoreRulesFiles`, `ScheduleRulesFiles`, `RulesWarnings`),
+`PluginFlow.razor`, `MachinePluginRow.razor`, `GroupsService.Store.cs` (`ScheduleRulesFiles`, `RulesWarnings`),
 `SelfCheckPlugin.cs`.

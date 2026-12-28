@@ -1,17 +1,30 @@
 name: mercury
 label: Mercury
 kind: standalone
-version: "0.2.0"
+version: "0.5.3"
 author: Mercury
 homepage: https://github.com/riddlemd/Mercury/blob/main/docs/mercury-plugin.md
 description: >
   Mercury's companion plugin. Serves each bot its collaboration-group rules
   (written by Mercury into the group store on this machine) as part of every
-  new session's instructions, and gives bots in a group with a task board
-  three board tools (board_cards, board_move, board_comment). Installed and
-  updated from Mercury's machine menu. Standard library only.
+  new session's instructions, gives bots in a group with a task board
+  three board tools (board_cards, board_move, board_comment), and lets any
+  chat message a member of its groups with agent_message. Tells every agent
+  what Mercury's collaboration groups are and gives it collab_groups, to list
+  them and to ask Mercury for a change (Mercury asks the user to confirm).
+  Knows which collab member each machine is (its hostname, or the
+  mercury.machine_name setting) and which member each agent is (the permanent
+  id Mercury keeps in its home, so a renamed profile keeps its rules), shows machines with no member a read-only
+  copy of the groups, and tells a long-running chat once when its rules
+  changed. Records which chat is working on which board card, so the board
+  check never hands that card to a second chat. Installed and updated from
+  Mercury's machine menu. Standard library only.
 provides_tools:
   - board_cards
   - board_move
   - board_comment
-provides_hooks: []
+  - agent_message
+  - collab_groups
+provides_hooks:
+  - pre_llm_call
+  - post_tool_call

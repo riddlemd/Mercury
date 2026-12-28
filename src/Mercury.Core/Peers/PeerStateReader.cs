@@ -43,9 +43,9 @@ public static class PeerStateReader
         }
     }
 
-    /// <summary>The failures a dashboard call can end in (a refusal, a drop, a timeout, a rate limit that didn't clear).</summary>
+    /// <summary>The failures a dashboard call can end in (a refusal, a drop, an HTTP timeout, a rate limit that didn't clear).</summary>
     internal static bool IsTransient(Exception e) => e is Gateway.GatewayRpcException or Gateway.GatewayAuthException or Gateway.GatewayDisconnectedException
-        or Gateway.GatewayConnectException or HttpRequestException or TimeoutException or TaskCanceledException or PeerRateLimitedException
+        or Gateway.GatewayConnectException or HttpRequestException or TaskCanceledException or PeerRateLimitedException
         or System.Text.Json.JsonException;
 
     /// <summary>A reveal, waiting <see cref="RateLimitWait"/> between tries while the dashboard rate-limits; the last refusal is thrown.</summary>

@@ -2,6 +2,7 @@
 @using Mercury.Core.Groups
 @using Mercury.Core.Groups.Board
 @inject GroupsService Groups
+@inject BoardTabService Tab
 
 @* Group settings › Board: the group's external task board (saved in the group, synced like its other settings) and the board
    watch on each member's machine (a Hermes scheduled job running a silent check script). Tokens typed here go straight to that
@@ -13,7 +14,7 @@
     <div class="setting-row"><div class="setting-main">
       <div class="setting-text"><span class="setting-label">Board</span><span class="setting-note">None turns the board off (members' watches stay until you remove them below).</span></div>
       <div class="setting-control">
-        <select data-field="board-kind" aria-label="Board" @onchange="e => { _kind = BoardConfig.ParseKind(e.Value?.ToString()); _msg = null; _modeChanges = null; }">
+        <select data-field="board-kind" aria-label="Board" @onchange="e => PickKind(BoardConfig.ParseKind(e.Value?.ToString()))">
           <option value="none" selected="@(_kind == BoardKind.None)">None</option>
           <option value="vikunja" selected="@(_kind == BoardKind.Vikunja)">Vikunja</option>
         </select>
@@ -43,7 +44,7 @@
       </div>
     }
     <div class="gs-actions">
-      <button class="btn primary" type="button" data-action="save-board" disabled="@(!Dirty || Errors.Any)" title="@(Errors.Any ? "Fix the field marked in red first" : !Dirty ? "Nothing to save" : "Saves the board in the group")" @onclick="SaveClickAsync">Save board</button>
+      <button class="btn primary" type="button" data-action="save-board" disabled="@(!Dirty || Errors.Any || _saving)" title="@(Errors.Any ? "Fix the field marked in red first" : !Dirty ? "Nothing to save" : "Saves the board in the group")" @onclick="SaveClickAsync">Save board</button>
       @if (_msg is { } boardMsg) { <span class="gs-msg @(_failed ? "bad" : "ok")" role="status" data-gs-msg="board">@boardMsg</span> }
     </div>
     @if (_modeChanges is { } modeChanges)
@@ -54,12 +55,37 @@
         <p class="setting-note">Nothing with content is deleted: notes in member sections and the Hand-offs log stay in the file (under “Old notes”, read-only, once a board is set).</p>
         <div class="conn-buttons">
           <button class="btn" type="button" data-action="cancel-board-mode" @onclick="() => _modeChanges = null">Cancel</button>
-          <button class="btn primary" type="button" data-action="confirm-board-mode" @onclick="SaveAsync">Save board and rewrite</button>
+          <button class="btn primary" type="button" data-action="confirm-board-mode" disabled="@_saving" @onclick="SaveAsync">Save board and rewrite</button>
         </div>
       </div>
     }
   </div>
 </section>
+
+@if (Saved.IsSet)
+{
+  <section class="settings-card" data-gs-panel="board-token">
+    <header class="settings-card-head"><h3>Your Vikunja token</h3></header>
+    <div class="settings-card-body">
+      <p class="setting-note gs-note">Optional. The group's Board tab reads and edits the board as you with this token, so your changes show as your own account and not as a member's bot. It is kept on this computer only: never in the group, never sent to a member's machine.</p>
+      <div class="setting-row"><div class="setting-main">
+        <div class="setting-text">
+          <span class="setting-label">Token</span>
+          <span class="setting-note">Create it in Vikunja under Settings › API tokens, for your own account: read access to the project's tasks and your user.</span>
+          @if (!Tab.HasOwnToken(State.Key) && Tab.UsesDefaultToken(State.Key)) { <span class="setting-note board-account" data-board-default-token>Inherited: using your default token from Settings › Boards. A token set here replaces it for this group.</span> }
+          @if (_myMsg is { } myMsg) { <span class="setting-note board-account @(_myFailed ? "warn" : "")" role="status" data-board-my-msg>@myMsg</span> }
+        </div>
+        <div class="setting-control board-member-controls">
+          <input class="setting-text-input" type="password" autocomplete="off" data-field="board-my-token" aria-label="Your Vikunja token"
+                 placeholder="@(Tab.HasOwnToken(State.Key) ? "Paste to replace" : Tab.UsesDefaultToken(State.Key) ? "Using your default token · paste to replace" : "Paste your token")" value="@_myToken" @oninput="e => SetMyToken(e.Value?.ToString())" />
+          <span class="board-token-chip @MyTokenClass" data-board-my-token-state="@MyTokenState" title="@(MyTokenState == "inherited" ? "Inherited: your default token from Settings › Boards" : null)">@MyTokenState</span>
+          <button class="btn primary" type="button" data-action="save-my-token" disabled="@(_myBusy || _myToken.Trim().Length == 0)" @onclick="SaveMyTokenAsync">Check and save</button>
+          @if (Tab.HasOwnToken(State.Key)) { <button class="btn" type="button" data-action="remove-my-token" disabled="@_myBusy" @onclick="RemoveMyToken">Remove</button> }
+        </div>
+      </div></div>
+    </div>
+  </section>
+}
 
 @if (Saved.IsSet || Groups.BoardStatuses(State.Key).Any(s => s.Active))
 {
@@ -75,7 +101,7 @@
         <div class="setting-row board-member" data-board-member="@t.Key" data-board-state="@(status?.State.ToString().ToLowerInvariant() ?? "unread")">
           <div class="setting-main">
             <div class="setting-text">
-              <span class="setting-label">@t.MemberName <span class="muted">· @t.HostLabel</span></span>
+              <span class="setting-label">@t.MemberName</span>
               <span class="setting-note board-status @(status?.State.ToString().ToLowerInvariant())" data-board-status>@(status?.Text(DateTimeOffset.UtcNow) ?? (_busy ? "Reading…" : "Not checked yet"))</span>
               @if (AccountText(t) is { } account) { <span class="setting-note board-account @(AccountClass(t))" data-board-account>@account</span> }
               @if (status is { State: BoardWatchState.NotSetUp, TokenSet: false } && !_tokens.ContainsKey(t.Key)) { <span class="setting-note board-hint" data-board-hint>Paste this member's bot token</span> }
@@ -123,7 +149,7 @@
                 <b>@machine.Key</b>
                 @foreach (var m in machine)
                 {
-                  <div class="board-confirm-agent" data-confirm-agent="@m.Target.Profile">@m.Target.Profile (@m.Target.MemberName)</div>
+                  <div class="board-confirm-agent" data-confirm-agent="@m.Target.Profile">@m.Target.MemberName</div>
                   <ul>@foreach (var s in m.Steps) { <li data-confirm-step="@s.Kind">@s.Text</li> }</ul>
                 }
               </div>
@@ -151,7 +177,7 @@
       @if (_results is { } results)
       {
         <ul class="gs-results" data-board-results>
-          @foreach (var r in results) { <li data-board-result="@r.Target.Key" data-outcome="@r.Outcome.ToString().ToLowerInvariant()">@r.Target.MemberName on @r.Target.HostLabel: @OutcomeText(r)</li> }
+          @foreach (var r in results) { <li data-board-result="@r.Target.Key" data-outcome="@r.Outcome.ToString().ToLowerInvariant()">@r.Target.MemberName: @OutcomeText(r)</li> }
         </ul>
       }
     </div>
@@ -174,7 +200,47 @@
 
     private BoardConfig Saved => State.Entry.Group?.Board ?? BoardConfig.None;
 
-    private IReadOnlyList<BoardTarget> Targets => GroupsService.BoardTargets(State);
+    private string _myToken = "";
+    private string? _myMsg;
+    private bool _myFailed, _myBusy;
+
+    private void SetMyToken(string? value) => _myToken = value ?? "";
+
+    // Vikunja picked where there was none and the form is empty: it starts from the person's defaults (Settings › Boards).
+    private void PickKind(BoardKind kind)
+    {
+        var from = _kind;
+        _kind = kind;
+        _msg = null;
+        _modeChanges = null;
+        if (from != BoardKind.None || kind != BoardKind.Vikunja) return;
+        var fields = BoardDefaults.Prefill(_url, _project, _every, Groups.Defaults);
+        (_url, _project, _every) = (fields.Url, fields.Project, fields.Every);
+    }
+
+    // The person's token: checked with the board, then kept on this computer. It leaves the page as soon as it is sent.
+    private async Task SaveMyTokenAsync()
+    {
+        _myBusy = true;
+        _myMsg = "Checking with the board…";
+        _myFailed = false;
+        await InvokeAsync(StateHasChanged);
+        try
+        {
+            var verdict = await Tab.SaveTokenAsync(State, _myToken);
+            (_myMsg, _myFailed) = (verdict.Message, !verdict.Accept);
+            if (verdict.Accept) _myToken = "";
+        }
+        finally { _myBusy = false; }
+    }
+
+    private void RemoveMyToken()
+    {
+        Tab.RemoveToken(State.Key);
+        (_myMsg, _myFailed) = ("Token removed. The Board tab asks for one again.", false);
+    }
+
+    private IReadOnlyList<BoardTarget> Targets => Groups.BoardTargets(State);
 
     private BoardMemberStatus? StatusOf(string key) => Groups.BoardStatuses(State.Key).FirstOrDefault(s => s.Target.Key == key);
 
@@ -217,6 +283,8 @@
     }
 
     // A board set where there was none (or removed) also rewrites the group file's track-your-work rule and Board text: ask first.
+    private bool _saving;
+
     private async Task SaveClickAsync()
     {
         var changes = Groups.BoardModeChangesFor(State.Key, Draft.Normalized());
@@ -226,9 +294,16 @@
 
     private async Task SaveAsync()
     {
+        // A second click while the write is in flight would send it twice.
+        if (_saving) return;
         _modeChanges = null;
-        var err = await Groups.SaveBoardAsync(State.Key, Draft.Normalized());
-        (_msg, _failed) = (err ?? (Draft.IsSet ? "Saved. Set up board watch to apply it on the members' machines, and update members' instructions (Rules)." : "Saved."), err is not null);
+        _saving = true;
+        try
+        {
+            var err = await Groups.SaveBoardAsync(State.Key, Draft.Normalized());
+            (_msg, _failed) = (err ?? (Draft.IsSet ? "Saved. Set up board watch to apply it on the members' machines, and update members' instructions (Rules)." : "Saved."), err is not null);
+        }
+        finally { _saving = false; }
     }
 
     private async Task RefreshAsync()
@@ -286,4 +361,8 @@
     };
 
     public void Dispose() => Groups.Changed -= OnChanged;
+
+    // The group's own token wins; without one, a default token at the default address is inherited (Settings › Boards).
+    private string MyTokenState => Tab.HasOwnToken(State.Key) ? "set" : Tab.UsesDefaultToken(State.Key) ? "inherited" : "not set";
+    private string MyTokenClass => MyTokenState switch { "set" => "set", "inherited" => "set inherited", _ => "" };
 }

@@ -122,7 +122,7 @@ public sealed record BotChatOpen(SessionRef Ref, string RegistryId, bool Created
 /// create it only when absent, adopt the winner when another writer took the title first. Fails closed: a lookup
 /// that cannot be completed throws, it never reads as "no Bot Chat" (that is how a forever-chat gets forked).
 /// </summary>
-public sealed class BotChatClient(IGatewayRpc rpc, string gateway = GatewayRegistry.LocalId)
+public sealed class BotChatClient(IGatewayRpc rpc, string gateway = GatewayPool.LocalId)
 {
     private readonly ConcurrentDictionary<string, Task<BotChatOpen>> _creations = new();
 
@@ -224,7 +224,7 @@ public sealed class BotChatClient(IGatewayRpc rpc, string gateway = GatewayRegis
             var result = await rpc.RequestAsync("session.list", Scoped(profile, p), ct: ct).ConfigureAwait(false);
             return [.. (result?["sessions"] as JsonArray ?? []).OfType<JsonObject>()];
         }
-        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or TimeoutException)
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException)
         {
             throw new BotChatException($"Could not check {profile}'s Bot Chat registry ({e.Message}); not starting a new chat.", e);
         }
@@ -251,7 +251,7 @@ public sealed class BotChatClient(IGatewayRpc rpc, string gateway = GatewayRegis
         {
             return false;
         }
-        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or TimeoutException)
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException)
         {
             throw ConfirmFailed(profile, e);
         }

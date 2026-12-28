@@ -1,8 +1,9 @@
+using Mercury.Core.Peers;
 using System.Text.Json;
 
 namespace Mercury.Core.Shell;
 
-public enum ShellSection { Chats, Agents, Skills, Schedules, Settings }
+public enum ShellSection { Chats, Agents, Skills, Schedules, Settings, Library }
 
 /// <summary>The window's layout choices that survive a restart.</summary>
 public sealed record ShellLayout
@@ -77,6 +78,41 @@ public sealed record ShellLayout
         CollapsedModelVendors = CollapsedModelVendors.Contains(slug) ? CollapsedModelVendors.Remove(slug) : CollapsedModelVendors.Add(slug),
     };
 
+    /// <summary>Folded sections of the Scheduled jobs page: <c>m:&lt;machine&gt;</c> for a machine, <c>a:&lt;machine&gt;/&lt;agent&gt;</c> for an agent.</summary>
+    public System.Collections.Immutable.ImmutableHashSet<string> CollapsedScheduleSections { get; init; } =
+        System.Collections.Immutable.ImmutableHashSet<string>.Empty;
+
+    public ShellLayout ToggleScheduleSection(string key) => this with
+    {
+        CollapsedScheduleSections = CollapsedScheduleSections.Contains(key) ? CollapsedScheduleSections.Remove(key) : CollapsedScheduleSections.Add(key),
+    };
+
+    /// <summary>Connections cards the person opened or folded by hand (<see cref="Peers.ConnectionCards.ChoiceKey"/> → open); the rest follow their default.</summary>
+    public System.Collections.Immutable.ImmutableDictionary<string, bool> ConnectionCardChoices { get; init; } =
+        System.Collections.Immutable.ImmutableDictionary<string, bool>.Empty;
+
+    public ShellLayout SetConnectionCard(string key, bool open) => this with { ConnectionCardChoices = ConnectionCardChoices.SetItem(key, open) };
+
+    /// <summary>What the person dismissed from an agent's problem notice: failed delivery ids (unique, so no machine is needed) and sign-in keys (which carry machine, agent, provider and state).</summary>
+    public System.Collections.Immutable.ImmutableHashSet<string> DismissedDeliveries { get; init; } =
+        System.Collections.Immutable.ImmutableHashSet<string>.Empty;
+
+    public ShellLayout DismissDelivery(string deliveryId) => this with { DismissedDeliveries = DismissedDeliveries.Add(deliveryId) };
+
+    /// <summary>Machine warnings the person asked to be reminded of later, by key, with the Unix time (seconds) they come back.</summary>
+    public System.Collections.Immutable.ImmutableDictionary<string, long> SnoozedGatewayWarnings { get; init; } =
+        System.Collections.Immutable.ImmutableDictionary<string, long>.Empty;
+
+    /// <summary>Hides a machine warning for <paramref name="length"/> from <paramref name="now"/>; reminders already past are dropped so the file stays small.</summary>
+    public ShellLayout SnoozeGatewayWarning(string key, DateTimeOffset now, TimeSpan length)
+    {
+        var kept = SnoozedGatewayWarnings.Where(p => p.Value > now.ToUnixTimeSeconds());
+        return this with { SnoozedGatewayWarnings = System.Collections.Immutable.ImmutableDictionary.CreateRange(kept).SetItem(key, (now + length).ToUnixTimeSeconds()) };
+    }
+
+    public bool IsGatewayWarningSnoozed(string key, DateTimeOffset now) =>
+        SnoozedGatewayWarnings.TryGetValue(key, out var until) && now.ToUnixTimeSeconds() < until;
+
     /// <summary>The person's collaboration-group defaults (Settings › Collab Groups).</summary>
     public Groups.CollabDefaults Collab { get; init; } = new();
 
@@ -128,23 +164,6 @@ public sealed record ShellLayout
     public IReadOnlyList<string> FooterShown =>
         Footer is null ? FooterItems.Default : [.. Footer.Where(FooterItems.Known).Distinct(StringComparer.Ordinal)];
 
-    /// <summary>The introduced items (<see cref="FooterItems.Introduced"/>) this layout has already been offered.</summary>
-    public System.Collections.Immutable.ImmutableHashSet<string> FooterSeen { get; init; } =
-        System.Collections.Immutable.ImmutableHashSet<string>.Empty;
-
-    /// <summary>
-    /// Offers a saved footer the items introduced since it was saved: each goes in at the front, once, and is marked
-    /// seen, so one the person turns off afterwards stays off. A footer still on the defaults already shows them.
-    /// </summary>
-    public ShellLayout WithIntroducedFooterItems()
-    {
-        var unseen = FooterItems.Introduced.Where(i => !FooterSeen.Contains(i)).ToList();
-        if (unseen.Count == 0) return this;
-        var seen = FooterSeen.Union(unseen);
-        return Footer is null ? this with { FooterSeen = seen }
-            : this with { Footer = [.. unseen.Where(i => !Footer.Contains(i)), .. Footer], FooterSeen = seen };
-    }
-
     /// <summary>Shows a hidden item (at the right end) or hides a shown one.</summary>
     public ShellLayout ToggleFooterItem(string id)
     {
@@ -173,7 +192,7 @@ public sealed record ShellLayout
 
     /// <summary>A chat's colour key: the same session id on two machines is two chats.</summary>
     public static string ColorKey(Tabs.SessionRef session) =>
-        session.Gateway == Gateway.GatewayRegistry.LocalId ? $"{session.Profile}/{session.SessionId}" : $"{session.Gateway}/{session.Profile}/{session.SessionId}";
+        session.Gateway == Gateway.GatewayPool.LocalId ? $"{session.Profile}/{session.SessionId}" : $"{session.Gateway}/{session.Profile}/{session.SessionId}";
 
     public string? ColorOf(Tabs.SessionRef? session) =>
         session is not null && SessionColors.TryGetValue(ColorKey(session), out var color) ? color : null;
@@ -186,11 +205,12 @@ public sealed record ShellLayout
 }
 
 /// <summary>Holds the <see cref="ShellLayout"/> and writes it on change (rare: a drag's end, a toggle).</summary>
-public sealed class ShellLayoutStore(string? path = null)
+public sealed class ShellLayoutStore(string? path = null, Action<string>? log = null)
 {
     public static string DefaultPath => AppPaths.LayoutPath(null);
 
-    private ShellLayout _layout = Introduce(path, Load(path));
+    private readonly Lock _gate = new();
+    private ShellLayout _layout = Load(path);
 
     public event Action? Changed;
 
@@ -198,11 +218,15 @@ public sealed class ShellLayoutStore(string? path = null)
 
     public void Update(Func<ShellLayout, ShellLayout> change)
     {
-        var next = change(_layout);
-        next = next.WithChatsWidth(next.ChatsWidth);
-        if (next == _layout) return;
-        _layout = next;
-        Save();
+        // Two callers read-modify-write the same layout, so one change must not overwrite the other.
+        lock (_gate)
+        {
+            var next = change(_layout);
+            next = next.WithChatsWidth(next.ChatsWidth);
+            if (next == _layout) return;
+            _layout = next;
+            Save();
+        }
         Changed?.Invoke();
     }
 
@@ -217,17 +241,9 @@ public sealed class ShellLayoutStore(string? path = null)
         return new ShellLayout();
     }
 
-    // Newly introduced footer items join a saved footer once; the offer is written straight away so it is never repeated.
-    private static ShellLayout Introduce(string? path, ShellLayout loaded)
-    {
-        var next = loaded.WithIntroducedFooterItems();
-        if (next != loaded && path is not null && File.Exists(path)) Write(path, next);
-        return next;
-    }
+    private void Save() => Write(path, _layout, log);
 
-    private void Save() => Write(path, _layout);
-
-    private static void Write(string? path, ShellLayout layout)
+    private static void Write(string? path, ShellLayout layout, Action<string>? log)
     {
         if (path is null) return;
         try
@@ -236,6 +252,9 @@ public sealed class ShellLayoutStore(string? path = null)
             File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(layout));
             File.Move(path + ".tmp", path, overwrite: true);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            (log ?? (m => PeerLog.Write("layout", m)))($"layout write failed: {e.GetType().Name}: {e.Message}");
+        }
     }
 }

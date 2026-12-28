@@ -36,7 +36,7 @@ public sealed class ChatHub : IDisposable
         _stores = [tabs];
         _hiddenSessions = hiddenSessions;
         _tabs.Changed += OnTabsChanged;
-        AddGateway(GatewayRegistry.LocalId, gateway);
+        AddGateway(GatewayPool.LocalId, gateway);
     }
 
     /// <summary>Serves tabs of another gateway (a remote) from <paramref name="gateway"/>'s connection.</summary>
@@ -79,7 +79,7 @@ public sealed class ChatHub : IDisposable
     }
 
     /// <summary>This device's gateway is connected.</summary>
-    public bool Connected => IsConnected(GatewayRegistry.LocalId);
+    public bool Connected => IsConnected(GatewayPool.LocalId);
 
     public bool IsConnected(string gateway) =>
         _channels.ContainsKey(gateway) && _gateways.TryGetValue(gateway, out var g) && g.State == GatewayState.Connected;
@@ -117,7 +117,7 @@ public sealed class ChatHub : IDisposable
         if (FindTab(tabId) is not var (store, tab) || tab.Group is not null || Blocked?.Invoke(tab.Gateway) == true || !_channels.TryGetValue(tab.Gateway, out var channel)) return null;
         var session = new ChatSession(channel, tab.Profile, tab.Session?.SessionId, tab.Profile == LaunchProfile, _hiddenSessions)
         {
-            GatewayReadsLocalFiles = tab.Gateway == GatewayRegistry.LocalId,
+            GatewayReadsLocalFiles = tab.Gateway == GatewayPool.LocalId,
             TraceTag = $"{tabId}@{tab.Gateway}",
         };
         if (!_byTab.TryAdd(tabId, (session, tab.Gateway))) return _byTab[tabId].Session;

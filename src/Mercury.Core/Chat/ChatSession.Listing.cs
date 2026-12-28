@@ -136,7 +136,7 @@ public sealed partial class ChatSession
             var answer = await _rpc.RequestAsync("config.get", Scoped(new JsonObject { ["key"] = "reasoning" }), TimeSpan.FromSeconds(10)).ConfigureAwait(false);
             if (Str(answer as JsonObject, "value") is { } value) Set(() => DefaultEffort = value);
         }
-        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or TimeoutException)
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
         {
             lock (_lock) _defaultEffortAsked = false; // Asked again next time the chat is shown.
         }

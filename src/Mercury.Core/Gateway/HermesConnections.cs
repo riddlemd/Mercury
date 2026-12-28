@@ -28,6 +28,18 @@ public static class HermesConnections
             : Path.Combine(full, file);
     }
 
+    /// <summary>A pasted address made a base URL: http:// added when no scheme is given, query and fragment dropped, trailing
+    /// slashes trimmed, any path prefix kept. Null when it is not an http(s) URL.</summary>
+    public static string? NormalizeUrl(string raw)
+    {
+        var text = raw.Trim();
+        if (text.Length == 0) return null;
+        if (!text.Contains("://", StringComparison.Ordinal)) text = "http://" + text;
+        if (!Uri.TryCreate(text, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || uri.UserInfo.Length > 0 || uri.Host.Length == 0)
+            return null;
+        return $"{uri.Scheme}://{uri.Authority}{uri.AbsolutePath.TrimEnd('/')}";
+    }
+
     public static IReadOnlyList<RemoteEndpoint> Load(string path)
     {
         try { return File.Exists(path) ? Parse(JsonNode.Parse(File.ReadAllText(path))) : []; }
@@ -40,9 +52,9 @@ public static class HermesConnections
         foreach (var node in root?["connections"] as JsonArray ?? [])
         {
             if (node is not JsonObject c || Str(c, "kind") != "remote") continue;
-            if (Str(c, "id") is not { Length: > 0 } id || id == GatewayRegistry.LocalId) continue;
+            if (Str(c, "id") is not { Length: > 0 } id || id == GatewayPool.LocalId) continue;
             var label = Str(c, "label") is { Length: > 0 } l ? l : id;
-            if (GatewayRegistry.NormalizeUrl(Str(c, "url") ?? "") is not { } url)
+            if (HermesConnections.NormalizeUrl(Str(c, "url") ?? "") is not { } url)
             {
                 list.Add(new RemoteEndpoint(id, label, null, "Its address is not an http(s) URL."));
                 continue;

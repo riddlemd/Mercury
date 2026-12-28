@@ -1,4 +1,5 @@
 @implements IDisposable
+@inject GatewayPool Pool
 
 <div class="message @RoleClass @(Message.Pending ? "pending" : "") @(Message.Unconfirmed ? "unconfirmed" : "") @(Message.Error is not null ? "failed" : "")"
      data-message="@Message.Id">
@@ -8,7 +9,7 @@
     {
       @* Hermes desktop's agent relay note: a quiet centred line, the delivered text one click away. *@
       <div class="agent-note" data-attribution="agent">
-        <span class="agent-note-line"><span class="agent-note-glyph" aria-hidden="true">🤖</span><span>Message from @att.Sender</span></span>
+        <span class="agent-note-line"><span class="agent-note-glyph" aria-hidden="true">🤖</span><span>Message from @AgentLabels.Sender(att.Sender, att.Handle, Pool.AgentPlaces())</span></span>
         @if (att.Body.Length > 0)
         {
           <details class="agent-note-body">
@@ -372,11 +373,18 @@
         _busy = true;
         _problem = null;
         Repaint();
-        var problem = await rewind();
-        _busy = false;
-        _problem = problem;
-        if (problem is null && closeEditor) _editing = false;
-        Repaint();
+        try
+        {
+            var problem = await rewind();
+            _problem = problem;
+            if (problem is null && closeEditor) _editing = false;
+        }
+        finally
+        {
+            // An escaped exception must not leave the spinner on.
+            _busy = false;
+            Repaint();
+        }
     }
 
     // The reference client's "Branch in new chat": the copy opens in its own tab and takes focus; this chat stays.
@@ -386,10 +394,18 @@
         _busy = true;
         _problem = null;
         Repaint();
-        var (child, problem) = await Session!.BranchAsync(Message);
-        _busy = false;
-        _problem = problem;
-        Repaint();
+        string? child, problem;
+        try
+        {
+            (child, problem) = await Session!.BranchAsync(Message);
+            _problem = problem;
+        }
+        finally
+        {
+            // An escaped exception must not leave the spinner on.
+            _busy = false;
+            Repaint();
+        }
         if (child is null) return;
         var title = Tabs.Find(tab.Id)?.Title ?? tab.Title;
         Tabs.OpenSession(new SessionRef(tab.Profile, child, tab.Gateway), $"{title} (branch)");

@@ -1,14 +1,14 @@
 namespace Mercury.Core.Tabs;
 
 /// <summary>A stored session: the gateway holding it (<c>local</c> is this device), the profile that owns it, its id.</summary>
-public sealed record SessionRef(string Profile, string SessionId, string Gateway = Mercury.Core.Gateway.GatewayRegistry.LocalId);
+public sealed record SessionRef(string Profile, string SessionId, string Gateway = Mercury.Core.Gateway.GatewayPool.LocalId);
 
 /// <summary>
 /// One chat tab. <see cref="Id"/> is the tab's identity for its whole life; <see cref="Session"/> is null
 /// for a new chat until its first prompt mints a session, so a tab never changes identity when that happens.
 /// </summary>
 public sealed record ChatTab(Guid Id, string Profile, SessionRef? Session, string Title, string Draft,
-    string Gateway = Mercury.Core.Gateway.GatewayRegistry.LocalId)
+    string Gateway = Mercury.Core.Gateway.GatewayPool.LocalId)
 {
     /// <summary>The unsent message this new chat took over from a chat that was archived or deleted, while its
     /// "Restored your unsent message" notice shows; null once dismissed.</summary>
@@ -99,7 +99,7 @@ public sealed class TabStore
     });
 
     /// <summary>Opens a new, session-less chat for <paramref name="profile"/> on <paramref name="gateway"/>.</summary>
-    public ChatTab NewChat(string profile, string title = "New chat", string gateway = Mercury.Core.Gateway.GatewayRegistry.LocalId) =>
+    public ChatTab NewChat(string profile, string title = "New chat", string gateway = Mercury.Core.Gateway.GatewayPool.LocalId) =>
         Mutate(() => InsertAndActivate(new ChatTab(Guid.NewGuid(), profile, null, title, "", gateway)));
 
     /// <summary>
@@ -305,19 +305,28 @@ public sealed class TabStore
         {
             for (var i = 0; i < _tabs.Count; i++)
             {
-                var t = _tabs[i];
-                if (!Belongs(t, gateway, from)) continue;
-                _tabs[i] = t with
-                {
-                    Profile = t.Profile == from && t.Gateway == gateway ? to : t.Profile,
-                    Session = t.Session is { } s && s.Gateway == gateway && s.Profile == from ? s with { Profile = to } : t.Session,
-                };
-                changed.Add(t.Id);
+                if (!Belongs(_tabs[i], gateway, from)) continue;
+                _tabs[i] = Renamed(_tabs[i], gateway, from, to);
+                changed.Add(_tabs[i].Id);
             }
-            return changed.Count > 0;
+            // The reopen history is renamed too, so a reopened tab opens in the agent's folder under its new name.
+            var history = _closed.Reverse().ToList();
+            var historyChanged = history.Any(e => Belongs(e.Tab, gateway, from));
+            if (historyChanged)
+            {
+                _closed.Clear();
+                foreach (var e in history) _closed.Push((Renamed(e.Tab, gateway, from, to), e.Index));
+            }
+            return changed.Count > 0 || historyChanged;
         });
         return changed;
     }
+
+    private static ChatTab Renamed(ChatTab t, string gateway, string from, string to) => t with
+    {
+        Profile = t.Profile == from && t.Gateway == gateway ? to : t.Profile,
+        Session = t.Session is { } s && s.Gateway == gateway && s.Profile == from ? s with { Profile = to } : t.Session,
+    };
 
     public TabSnapshot Snapshot() { lock (_lock) return new TabSnapshot([.. _tabs], _activeId); }
 

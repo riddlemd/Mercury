@@ -6,6 +6,7 @@
 @inject ChatWindows Windows
 @inject ChatHub Hub
 @inject MercuryPluginService Plugins
+@inject GatewayHealthService Health
 
 <aside class="chats-panel" aria-label="Chats">
   <header class="panel-header">
@@ -40,10 +41,22 @@
            aria-haspopup="menu" data-context-menu data-device="@host.Id" data-sort-handle title="@(statusText ?? (open ? "Minimize" : "Expand"))"
            @onclick="() => Layout.Update(l => l.ToggleDevice(host.Id))" @oncontextmenu="e => ShowMachineMenu(host, e.ClientX, e.ClientY)" @oncontextmenu:preventDefault>
         <span class="device-dot"></span><span class="device-name">@host.Label</span>
+        @* The gateway warning sits before the update arrow; it draws nothing while the gateway is fine. *@
+        <MachineHealthMark HostId="@host.Id" Label="@host.Label" />
         @{ var update = Pool.Updates.Find(host.Id); var dot = update is null ? null : DotOf(update); }
         @if (dot is { } d)
         {
-          <span class="update-dot @d.Class" data-update-dot="@host.Id" title="@d.Tooltip" role="img" aria-label="@d.Tooltip"></span>
+          @* An arrow, not a dot: a dot here read as a collab member's "working" dot. *@
+          <span class="update-mark @d.Class" data-update-dot="@host.Id" title="@d.Tooltip" role="img" aria-label="@d.Tooltip">
+            @if (d.Class == "updating")
+            {
+              <span class="update-spin"></span>
+            }
+            else
+            {
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 16V8m-4 4 4-4 4 4" /></svg>
+            }
+          </span>
         }
         @* The state text and the ⋯ share one slot: the ⋯ takes its place while the header is hovered, focused or its menu is open. *@
         <span class="row-end device-end">
@@ -89,7 +102,7 @@
         }
         else
         {
-          @if (Plugins.Find(host.Id) is { Phase: Mercury.Core.Plugin.PluginPhase.Done or Mercury.Core.Plugin.PluginPhase.ConfirmRestart or Mercury.Core.Plugin.PluginPhase.Restarting } after && (after.RestartNeeded || after.Phase != Mercury.Core.Plugin.PluginPhase.Done))
+          @if (Plugins.Find(host.Id) is { Phase: Mercury.Core.Plugin.PluginPhase.Done or Mercury.Core.Plugin.PluginPhase.ConfirmRestart or Mercury.Core.Plugin.PluginPhase.Restarting or Mercury.Core.Plugin.PluginPhase.Failed } after && (after.RestartNeeded || after.Phase != Mercury.Core.Plugin.PluginPhase.Done))
           {
             <div class="plugin-gate plugin-gate-after" data-plugin-after="@host.Id"><PluginFlow Plugin="after" /></div>
           }
@@ -100,7 +113,7 @@
             var chats = ShellLayout.ChatsList(host.Id, state.Profile.Name);
             var bot = BotChat.RowFor(state, host.Id);
             var botActive = bot is not null && IsOnBotChat(bot);
-            <ProfileCard @key="key" State="state" Expanded="IsExpanded(key, state)" Filter="@_filter"
+            <ProfileCard @key="key" State="state" HostId="@host.Id" Expanded="IsExpanded(key, state)" Filter="@_filter"
                          ActiveSession="_activeSession" Minute="_minute" MenuFor="@_menuRow?.Ref" OnActions="ShowActions"
                          AgentMenuOpen="@(_agentMenu?.Key == key)" OnAgentMenu="p => ShowAgentMenu(host, catalog, state, key, p.X, p.Y)"
                          OnToggle="() => Toggle(key, state)" OnOpen="Open" OnNewChat="() => Tabs.NewChat(state.Profile.Name, gateway: host.Id)"
@@ -142,7 +155,7 @@
         host.IsLocal ? state.Profile.Name : $"{host.Id}/{state.Profile.Name}";
 
     // The header's state class and its reason: connecting, offline (with why), or nothing once the list is in.
-    // The dot on a machine's name: an update waiting, Hermes there too old for something Mercury relies on, or an update running.
+    // The mark on a machine's name: an update waiting, Hermes there too old for something Mercury relies on, or an update running.
     private static (string Class, string Tooltip)? DotOf(MachineUpdate update) =>
         update.Busy ? ("updating", "Updating Hermes…")
         : update.Version.Tooltip(update.Label) is { } tip ? (update.Version.State == VersionState.TooOld ? "too-old" : "available", tip)
@@ -194,6 +207,7 @@
         // Only the machine headers show update state; Pool.Changed would re-render every pane on each check.
         Pool.Updates.Changed += OnChanged;
         Plugins.Changed += OnChanged;
+        Health.Changed += OnChanged;
         Layout.Changed += OnChanged;
         Hub.SubagentsChanged += OnSubagents;
         _subagentBusy = Hub.WithSubagentsWorking();
@@ -276,8 +290,9 @@
 
     private SessionRow? _menuRow;
     private double _menuX, _menuY;
-    private (string Text, bool Failed)? _notice;
-    private CancellationTokenSource? _noticeTimer;
+    // A newer notice's timer is the only one that clears it.
+    private readonly NoticeSlot<(string Text, bool Failed)> _slot = new();
+    private (string Text, bool Failed)? _notice => _slot.Current;
 
     private void ShowActions((SessionRow Row, double X, double Y) at)
     {
@@ -316,14 +331,10 @@
 
     private async Task Notice((string Text, bool Failed) notice)
     {
-        _noticeTimer?.Cancel();
-        var timer = _noticeTimer = new CancellationTokenSource();
-        _notice = notice;
+        var ticket = _slot.Show(notice);
         await InvokeAsync(StateHasChanged);
-        try { await Task.Delay(notice.Failed ? 6000 : 2500, timer.Token); }
-        catch (TaskCanceledException) { return; }
-        _notice = null;
-        await InvokeAsync(StateHasChanged);
+        await Task.Delay(notice.Failed ? 6000 : 2500);
+        if (_slot.Expire(ticket)) await InvokeAsync(StateHasChanged);
     }
 
     private void OnTabsChanged()
@@ -351,6 +362,7 @@
         Pool.Changed -= OnChanged;
         Plugins.Changed -= OnChanged;
         Pool.Updates.Changed -= OnChanged;
+        Health.Changed -= OnChanged;
         Layout.Changed -= OnChanged;
         _clock?.Dispose();
     }

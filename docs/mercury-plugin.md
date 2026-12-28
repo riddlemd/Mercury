@@ -1,8 +1,9 @@
 # The Mercury plugin for Hermes
 
 Mercury ships a small Hermes plugin (`plugins/mercury/` in this repo) and **requires** it on every machine it connects to: it is the
-only way group rules reach the bots. It serves each bot its **collaboration-group rules** in every new session, and gives bots in a
-group with a task board three **board tools**. Python, standard library only; macOS, Linux and Windows.
+only way group rules reach the bots. It serves each bot its **collaboration-group rules** in every new session, tells **every** agent what collab groups are and gives it the
+**`collab_groups` tool** (list them, ask Mercury to change one), and gives bots in a group with a task board three **board tools**. It also
+records which chat is working on which board card (**card claims**), so the board check never hands that card to a second chat. Python, standard library only; macOS, Linux and Windows.
 
 Everything here runs inside each machine's Hermes gateway, so it holds while Mercury is closed. It is a plugin through Hermes's own
 extension point, not a Hermes patch, and any Mercury user can install it.
@@ -50,8 +51,30 @@ version from that agent's installed `plugin.yaml`.
 
 **Restart:** a fresh install or turn-on needs none (tools and prompt sections apply to sessions started afterwards;
 `hermes_cli/plugins_activation.py`). Mercury says a gateway restart is needed when Hermes answers `restart_required`, and after every
-**update** (a running gateway keeps the old module loaded). The result offers **Restart gateway…** in the panel and in Settings, which
-asks again (it interrupts running chats) and uses Mercury's existing gateway restart (`POST /api/gateway/restart`).
+**update** (a running gateway keeps the old module loaded). Mercury restarts a gateway only when it can come back by itself and
+nothing is running on it (`Mercury.Core/Gateway/Health/SafeGatewayRestart.cs`):
+
+- The machine must have a gateway **service** (launchd plist, systemd unit, Windows scheduled task): read from
+  `GET /api/gateway/migrate/plan`, the default profile's `services[]` (`hermes_cli/gateway_migrate.py` `_installed_services`).
+  No route reports the running gateway's own supervisor (`identify`'s `supervisor` is on its local control socket only), so
+  "a service is installed" stands for it: `hermes gateway restart` goes through an installed service
+  (`hermes_cli/gateway.py` `_cmd_restart`). Without one a restart stops the gateway and nothing starts it again; Hermes's session
+  relay then starts a sessions-only stand-in (no platforms, no cron ticker). So Mercury leaves it running, the result card names the
+  fix (`hermes gateway install`, then `hermes gateway start`, run on that machine), and the machine stays "restart needed".
+  A machine whose plan can't be read (older Hermes, an error) is treated the same way ("unknown": Mercury doesn't restart, it says so).
+- No chat may run: `GET /api/status` `gateway_busy` / `active_agents`. `POST /api/gateway/restart` always passes `--interrupt`
+  (`hermes_cli/web_routers/actions.py`) and Hermes has no gentler route (`POST /api/gateway/drain` only marks the gateway as
+  draining), so Mercury waits (looking every 5 s, up to 10 min) and reads again right before the call. A turn that starts in
+  that last gap is still interrupted; Hermes offers no way to close it.
+- A new gateway must come back: the call only starts the restart, and the old gateway keeps answering while it winds down (on
+  Windows for about two minutes) before nothing may start another. Mercury remembers `gateway_pid` from `GET /api/status` just before
+  the call and looks every 5 s for up to 3 min ("Waiting for the gateway to come back…") until the gateway runs with a different pid
+  (reads that fail count as "not back yet"; with no pid to compare, a gateway that answers on a later look counts). If none
+  does, the card fails in plain words naming the machine and the command to run on it: `schtasks /Run /TN Hermes_Gateway` for a
+  Windows service, `hermes gateway start` otherwise. The machine stays "restart needed".
+
+The result offers **Restart gateway…** in the panel and in Settings only when a service exists; it asks once ("Waits for running chats
+to finish first.") and shows the waiting in its progress line.
 
 ## Group rules
 
@@ -60,12 +83,14 @@ machine, Mercury renders `GroupsService.RulesForMember` and writes it to the gro
 
 ```
 <root Hermes home>/mercury/groups/<group id>/members/<profile>.md     the rules, as the bot reads them
-<root Hermes home>/mercury/groups/<group id>/members/<profile>.json   {version, group, group_id, profile, board, user?, soul_marker}
+<root Hermes home>/mercury/groups/<group id>/members/<profile>.json   {version, group, group_id, profile, board, user?, agent_id?}
 ```
 
+The rules file reads: the group's rules, the `## Group options` paragraph, a generated `## Members` section (the member's own reach, every other member's reach and tags, and the rule to message by reach only, never a bare name or a signing @handle), then the board lines.
+
 `board` is null without a task board, else `{kind, url, project, token_env, url_env, user_env}` (the env names of `BoardNames`;
-never a token). `user` is the member's board username when the group names it. `soul_marker` is the group's exact SOUL.md open marker
-(`GroupMembership.OpenMarker`, `<!-- collab-group:<slug> -->`).
+never a token). `user` is the member's board username when the group names it. `agent_id` is the member's permanent id (`docs/collab-groups.md` § Agent
+ids), when the group file has one.
 
 **When:** every save and every store sync (a machine connecting, the 2-minute loop, any edit) writes each reachable member's file when
 it is missing or its text or details changed; only a change to what would be written (or to which machines answer) starts a pass.
@@ -78,31 +103,59 @@ settings › Rules › **Members' rules** says so.
 session with a read-only session-info mapping whose `profile_name` names the session's profile (`agent/system_prompt.py`
 `_plugin_session_info`); the plugin's own profile is the fallback. The section reads every `members/<profile>.md` for that profile
 across all groups (matched without regard to case; a name with path pieces reads nothing) and returns them as `### <group name>`
-blocks ordered by name. **Guard:** before serving a group, the plugin reads that profile's `SOUL.md` (the root home for `default`,
-`profiles/<name>/SOUL.md` otherwise) and skips the group while the file still contains its `soul_marker`, so a block not moved yet (or
-re-added by an older Mercury elsewhere) never doubles the rules.
+blocks ordered by name. **Renamed profile:** a group with no file under the session's profile
+name serves the member file whose `.json` carries the profile's own permanent id (`<profile home>/mercury/agent-id.json`, which moved
+with the home), so a renamed agent keeps its rules until Mercury's next sync rewrites them under the new name.
 
 **Limits** (`hermes_cli/plugins_dispatch.py`): a section over its `max_chars` (at most 4000) is skipped whole, and all plugin sections
-together are capped at 8000 characters with their frames. The plugin packs whole groups into the first section, then the second
-(whose budget is what 7700 leaves after the first); one group too long for an empty section is cut with a note; a group with no room
+together are capped at 8000 characters with their frames. Hermes renders sections in id order and drops the one that overflows, so the
+rules keep 6000 characters (`TOTAL_CHARS`) and leave 1400 for the always-on `mercury.collab-groups` section below. The plugin packs whole groups into the first section, then the second
+(whose budget is what 6000 leaves after the first); one group too long for an empty section is cut with a note; a group with no room
 left is named at the end. Group settings › Rules and the group view **warn** when a member's rendered rules exceed 3,800 characters
 ("Would be cut for <member>") and when one profile's groups together exceed the two-section budget (`RulesBudget`, whose constants a
 test checks against `rules.py`).
 
-**New sessions only.** Hermes freezes the sections into a session's prompt when it starts. A rules change reaches a bot's next session.
+**New sessions only, and a one-time note for the others.** Hermes freezes the sections into a session's prompt when it starts. A rules change
+reaches a bot's next session: a Bot Chat that never restarts keeps the old text, because its prompt is rebuilt only when Hermes's own
+fingerprint changes (SOUL.md, skills, toolsets, roster), and plugin sections are not part of it. So the plugin tells the session itself:
+see § Rules-changed note.
 
-## Migration (from SOUL.md blocks)
+## Which member this machine is
 
-Before the plugin, Mercury wrote each member's rules between `<!-- collab-group:<slug> -->` markers in its SOUL.md. Mercury no longer
-writes those blocks; it only reads them once to move them:
+A group file names each member's machine in Mercury's words (`machine:`); Hermes has no such name. The plugin compares the computer's
+**hostname** (`platform.node()`) with the member's `machine`, case and any domain ignored (`Studio-Mac.local` = `studio-mac`). A Hermes
+setting **`mercury.machine_name`** in the machine's root `config.yaml` replaces the hostname when it is not blank; it is read on every
+call (no restart). Both sides keep to one rule: `plugins/mercury/identity.py` and `CollabMachineName` (C#). When this agent's home holds
+its permanent id (`mercury/agent-id.json`, written by Mercury) and a member carries an `agent_id`, the member is "me" exactly when the ids
+match (so a renamed profile is found before Mercury updates the group, and a new agent that took an old name is not). Otherwise a member
+is "me" when its profile matches this agent's (case-insensitive) and its machine matches; a member with no `machine:` uses the machine part
+of its `reach`. `collab_groups list` reports `this_machine` (`name`, `source` = `hostname` or `setting`) and, per group, `you` (the
+member's reach or null).
 
-- On first contact with a plugin-ready machine (the rules-files pass for a group runs when the set of reachable machines changes),
-  Mercury reads its members' SOUL.md (reads only) and lists the ones still carrying the group's block.
-- The **group view** shows one confirm listing those agents per machine; nothing is written before **Move N agents**.
-- Move writes each agent's rules file first, then removes the group's block (and the blank lines around it) from its SOUL.md, read
-  again just before; the agent's other text and other groups' blocks stay. A block without its closing marker is refused for that
-  agent. If the block can't be removed, the rules file stays: the plugin's guard keeps serving nothing for that group until the block
-  is gone, so the bot keeps its SOUL.md rules and never reads them twice. Results show per agent and go to the activity log.
+Mercury writes the setting from **Settings › Machines › Name in collab groups** (`PUT /api/config` on the machine's root profile, a sparse
+`{mercury:{machine_name}}`; a blank name writes an empty string, which the plugin reads as unset; no new per-machine file). It also reads the
+machine's hostname (`GET /api/system/stats`) and the setting (`GET /api/config`) with each gateway health pass. When a machine hosts a
+member Mercury resolved to it, and neither the setting nor the hostname matches any of those members' machine names, the machine's header
+shows an amber ⚠ ("<machine>: its name doesn't match the collab group", with the name the group uses and the fix); it clears by itself.
+
+## Read-only copies of groups
+
+A machine that holds no member of a group still gets a copy of it, so its agents know the group exists (the always-on section and
+`collab_groups list` read it). It rides the group store's existing mirror writes (`docs/collab-groups.md` § Group store): a machine whose
+agents have the current, turned-on plugin (`StoreMachine.WantsCopies`, from the plugin gate) is a mirror target of every group, and is
+refreshed by the same stale-copy sync, with no new revision. On a machine with no member of that group Mercury marks the copy's `meta.json`
+with `"mirror": "read-only"` (and a one-line `note`); an edit made to such a copy is overwritten at the next write and is never merged back,
+and a copy is never a home or a rival. The plugin treats a group as a read-only copy when the meta says so or when no member of it runs on
+this machine (`copy` in `list`: `read-only` or `mirror`), and the awareness line says `(read-only copy here)`.
+
+## Rules-changed note
+
+`mercury.group-rules` renders (once per new session) record, in `<root home>/mercury/rules-seen/<profile>.json`, a hash of each group's
+rules the session was given (session id → `{at, groups:{id: [name, hash]}}`; 30 days, newest 300 sessions). The plugin's second
+`pre_llm_call` hook compares that with the rules now on every turn: equal → nothing (the prompt cache is untouched); different → it returns
+`{"context": <note>}` once, adds the changed groups' current text (or "no longer applies" for a removed one; at most 1800 characters, then
+a pointer to a new chat), and records the new state, so each revision is announced once per session. A session the plugin never saw start
+(an old Bot Chat when 0.5.0 is installed) takes the current rules as its baseline silently and is told about later changes.
 
 ## Board tools
 
@@ -122,12 +175,136 @@ constants mirror `board_watch.py` (`api/v1`). Board watch setup, removal and sta
 saying so, and descriptions come back as plain-text excerpts (400 characters). Failures come back as `{"error": "…"}` in plain words,
 never a traceback.
 
+## Card claims
+
+A real run: an agent made a card in an ordinary chat, assigned it to its own board account and worked on it there; 11 minutes later its
+board check reported the card as `assigned` into its Bot Chat, which started the same work in parallel. The rule since: **no chat is ever
+handed a card that another chat of the same agent is working on**, whatever made the board check report it. The plugin records the
+claims (`plugins/mercury/claims.py`); the board check honours them (`docs/board-watch-protocol.md` § Card claims).
+
+- **What claims a card.** A `post_tool_call` hook (Hermes passes `tool_name`, `args`, `result`, `session_id`, …: `tools/calls.py`,
+  `agent/tool_executor.py`) runs in every session of the profile and notices a tool call that touches a card of one of the profile's
+  boards (its board groups' addresses, the `MERCURY_BOARD_<ID>_URL` override first): `board_move` / `board_comment` with a `card_id`
+  (the board is the group the call names, else the only board group; with several and none named the card isn't told apart, as the
+  tool itself refuses that call), and any tool whose arguments hold `<board>/tasks/<n>` or `<board>/api/v1/tasks/<n>`, or whose result
+  holds exactly one such card address (a result naming several is a listing). Calls through Hermes's `tool_call` bridge (tools behind
+  tool_search) are unwrapped. `board_cards` is a listing and claims nothing; neither does `#<n>` in text (too fuzzy).
+- **Where.** `<profile home>/mercury/board-claims.json`: `{"<board address>|<card id>": {"session", "at", "title"}}`; the address with
+  scheme and host lowercased and no trailing slash, the card id is the task id (as in its URL and `board_cards`), `title` the chat's title
+  from Hermes's own store (`sessions.get_title`, read-only) or empty. Most recent toucher wins; claims older than two hours are dropped
+  on each write. Owner-only, written to a temporary file and renamed over the old one. Never a token or card text.
+- **Notes to the working chat.** When the board check finds a comment by someone else on a card another chat claims, it leaves one small
+  file per comment in `<profile home>/mercury/board-notes/<first 32 hex of sha256(session id)>/` (card, its URL, the group, the author and
+  the comment's time; no comment text). The plugin's `pre_llm_call` hook hands that chat its notes on its next turn, once, and deletes them.
+  Hermes has no way to start a turn in an ordinary chat from outside it without a patch (`bot_relay.deliver` reaches only the Bot Chat,
+  `bots/live_delivery.py`), so a note waits for that turn; the Bot Chat's notice carries the same comment marked `claimed_by`, so it is
+  never lost.
+- **Unverified live:** that `post_tool_call`'s `session_id` is the one `pre_llm_call` later reports for the same chat after a context
+  compaction rotates the session (a note for a rotated chat is never taken and is removed after two days; the Bot Chat's marked copy
+  still has it); that the title lookup is cheap enough on a busy store (it runs only on a call that touches a card).
+
+## agent_message
+
+Hermes gives `message_agent` only to a bot's Bot Chat, so a bot asked something in an ordinary chat had no way to reach a teammate
+and fell back to other routes. The plugin's `agent_message` (toolset `mercury`, available while the profile is in a group) takes the
+same arguments (`target`, `message`, `expecting?`, `constraints?`, `expects_reply?`) and hands the message to Hermes's own delivery,
+`bots.dm_chain.send_gated`, the call `message_agent` makes: same signature line and author envelope, same hop count and repeated-ask
+guard (keyed by the asking chat's session id), same transports and background runner, whose completion wakes the asking chat. Nothing
+in Hermes is patched or replaced; if any piece it imports is missing the tool refuses ("isn't supported by this Hermes version").
+
+- **Who.** Only members of the groups the profile is in (its member files in the store): `target` is a member's `reach`
+  (a unique profile name also works; members have no display name). `reach` `<machine>/<profile>` goes to the peer route when `<machine>` is a registered peer, to the
+  local profile when that profile lives here; anything else is refused in plain words (not a member, no peer link, yourself, several
+  targets).
+- **Answers that come later.** Every message carries `(ref am-<8 hex>)` at the end of its text (not in the guard's digest). The plugin
+  keeps a ledger (`<root home>/mercury/agent-message/<profile>.json`, 3 days) of the runner each reply-expecting message started. Its
+  `pre_llm_call` hook reads the wake turn's notice: when a peer's runner says the reply can't come back on its call (the peer kept the
+  message in its Bot Chat: open in a client there and the turn outlasted the peer's 300 s wait, or `peer dm`'s 600 s timeout), or a local
+  runner gave up waiting with the receipt still pending, it starts `reply_keeper.py` with `terminal_tool(background, notify_on_complete)`
+  from that turn and tells the model the answer is on its way. The keeper reads the peer's Bot Chat over the same API and key `hermes
+  peer` uses (`GET /api/sessions/<id>/messages`), or the local receipt, for up to 6 h, and prints the answer (or why none came) as the
+  completion that wakes the same chat again. No code runs on the receiving side.
+- **Unverified:** a real peer turn longer than the peer's wait, end to end (the hook and keeper ran against a real peer's stored answer
+  with the notice text `hermes peer dm` prints); a gateway restart while a keeper waits loses that keeper.
+
+## collab_groups: every agent knows collab groups
+
+A real run: the user asked a machine's main agent (in no group) to "create an agent on another machine and add it to the kHost group". It
+didn't know Mercury collab groups exist, took them for Hermes's own agent group chats and began hand-editing Mercury's store files. Two
+parts fix that, both for every agent, member or not (`plugins/mercury/collab.py`):
+
+- **An always-on prompt section**, `mercury.collab-groups` (at most 1400 characters, ahead of the rules sections in id order): what Mercury
+  collab groups are (Mercury's own feature, not Hermes group chats), that Mercury manages them, never to edit their files (the `mercury/`
+  folder in the Hermes home) or Mercury's config by hand, to use `collab_groups`, and one line per group in this machine's store copy
+  (name, goal, members by their `reach`; a long list ends with `+N more`). It depends only on the store, so a session's prompt changes
+  only when a group does. It shows even with no groups ("No groups are known on this machine"). A machine holds a copy of every group
+  once its agents have the plugin (a read-only copy where no member runs, § Read-only copies), and a group line says `(read-only copy
+  here)` there. The line depends on this machine's name (§ Which member this machine is), still only on the store and the machine.
+- **The `collab_groups` tool** (toolset `mercury`, always available):
+
+| Action | Does |
+|---|---|
+| `list` | `this_machine` and every group in this machine's store with goal, repo, home, board kind, members (profile, machine, `reach`, tags, `agent_id` when set; no display name), `you` (this agent's reach there, or null) and `copy` (`mirror` or `read-only`). Read-only. |
+| `request` | Records a change request; it never performs it. `kind`: `add_member_new` (`group`, `machine`, optional `name`, `clone_from`, `tags`, `instructions`), `add_member_existing` (`group`, `machine`, `profile`), `remove_member` (`group`, `member`: its reach or profile; recorded as the member's reach), `create_group` (`name`, optional `goal`, `repo`, `members` as `{machine, name?, clone_from?, profile?, tags?}`). Answers "Requested; Mercury will ask the user to confirm." with a `request_id`. |
+| `status` | One request's state (`pending`, `approved`, `done`, `declined`, `failed` + reason), or this agent's recent requests. Only the asking agent's own requests are readable. |
+
+**Checks at request time** (plain-words errors, nothing written): known kind, the group exists in this machine's store copy (an empty store
+accepts the name unverified, since it may live on other machines), the machine is one a group names or a Hermes peer link reaches, the agent
+isn't already a member there, the member exists, the last member can't be removed, the group name is free, names are usable profile names.
+A request the plugin could not check carries `verified: false`, and the card says Mercury checks it on approval. Mercury checks everything
+again against its own data when it runs the request.
+
+**Where requests live.** `<root home>/mercury/requests/<id>.json` on the machine the agent runs on: written once, atomically, by the
+plugin (`{version, id, kind, group, group_id, args, verified, asker:{profile, session_id, task_id}, created_at}`); Mercury writes the
+outcome beside it as `<id>.result.json` (`{version, id, state, reason?, at, by, instance_id}`). Why this place:
+- It is outside `mercury/groups/`, so it never races the store's compare-and-swap writes (`docs/group-store-protocol.md`), and the store
+  listing never mistakes it for a group.
+- One writer per file (the plugin the request, Mercury the result): neither needs a lock, and an agent can't alter an answer.
+- It sits on the asking agent's own machine, which is the one place the plugin can always write, and **every Mercury that is connected to
+  that machine reads it** over the dashboard file API it already uses for the store: a request from a remote machine reaches whichever
+  Mercury instances manage it, with no peer link or new service. Reads are a listing of the folder every 10 s per connected machine, plus
+  the files that are new (`CollabRequestService`, a supervised loop with the standing stall notice).
+- Several Mercury instances: each shows the card; the one the person answers first writes the result, and the others read it again before
+  acting (and on their next listing the card goes), so a request runs once. The check-then-write window is the same narrow race the store
+  documents.
+
+**The confirm card (Mercury).** A pending request shows as a card pinned bottom right on any page (`CollabRequestCards.razor`, drawn like
+the permission card): who asked (the agent's name, its machine, the chat it asked from when Mercury can find it), what will happen in
+plain words ("kHost: create a new agent on Moon (copied from default) and add it"), and **Decline** / **Add** (**Remove**, **Create**).
+It always asks; nothing approves itself. **Approve** writes `approved`, then runs the existing flows (`CollabRequestRunner`):
+`GroupsService.StartAdd` (the Add member dialog's `MemberAddition`: create the agent through the machine's own route when new, write the
+member into the group file, write its rules file), `RemoveMemberAsync`, `CreateGroupAsync` followed by the member adds. It then writes `done`
+with a one-line summary, or `failed` with the reason, and the card shows the outcome until dismissed. Requests older than two days are
+ignored (their agent stopped waiting).
+
+**How the asker hears back.** Right after recording a request the tool starts `request_watcher.py` as a background process of the asking
+chat (the same `terminal_tool(background, notify_on_complete)` wake `reply_keeper.py` uses): it prints the outcome when the result file says
+`done`, `declined` or `failed` and its completion wakes that chat, so the agent can tell the user. If Hermes can't start it from the tool
+(unverified in a real gateway, below) the answer tells the agent to poll `status`. The watcher gives up after 6 hours.
+
 ## Limits and what is unverified
+
+- Machine name, read-only copies and the rules-changed note (plugin 0.5.0) are covered by unit tests, mutation sweeps and the self-check on
+  in-memory data; none has run against a live gateway. In particular: that Hermes calls every `pre_llm_call` hook of a plugin (Keeper's and
+  the note's) and joins their contexts, that the rules sections' `session_id` is the one `pre_llm_call` later reports for the same chat, and
+  `platform.node()` against the name a person gave a machine in the group file.
+- The note reaches only chats that run the 0.5.0 plugin; an older gateway module keeps serving rules without it until its gateway restarts.
+- Card claims (plugin 0.5.1) start only once the gateway runs 0.5.1 (a plugin update needs a gateway restart, or `plugins disable` then
+  `enable` for one profile); until then the board check finds no claims file and behaves as without claims (plus the footer line about other chats). Covered by unit tests and the board
+  check's runs against a fake Vikunja; not run in a live gateway.
+
+- Agent ids (plugin 0.5.2): matching "me" and serving rules by the permanent id are unit-tested on temp homes; not run against a live
+  gateway or a real `hermes profile rename`. Until a machine's gateway runs 0.5.2, its plugin matches by profile and hostname only and
+  shows members by reach.
+
+- `collab_groups`: the watcher started from inside a tool call (Keeper starts its process from a hook), the always-on section in a real
+  session, and a request from a remote machine to a second Mercury instance were not run against a live gateway. The card and the remove
+  flow run in the self-check on in-memory data; the Add member and New group runs are the dialogs' own flows, not exercised by a request.
 
 - Not yet run against a live gateway: file API writes under `<home>/plugins/` (a locked managed-files root would refuse, which gates
   the machine for good until fixed there), the `plugins.manage` toggle and list for a plugin installed this way, the prompt section and
-  its SOUL.md guard in a real session, and the gate against a real reconnect. The plugin was loaded through Hermes's real loader in a
-  throwaway `HERMES_HOME`; the gate, install and migration run in the self-check on fakes.
+  its prompt section in a real session, and the gate against a real reconnect. The plugin was loaded through Hermes's real loader in a
+  throwaway `HERMES_HOME`; the gate and install run in the self-check on fakes.
 - A new agent created on a machine gates that machine until the plugin is installed for it too (the check follows the agent list).
 - The check costs one `plugins.manage list` per installed agent on every connect.
 - A group's folder removed from the store leaves its `members/` files on the machines that had them.

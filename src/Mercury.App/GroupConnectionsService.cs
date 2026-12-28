@@ -106,11 +106,23 @@ public sealed class GroupConnectionsService
     private readonly Dictionary<string, string> _signatures = [];
 
     private readonly ShellLayoutStore _layout;
+    private readonly GatewayHealthService _health;
 
-    public GroupConnectionsService(GatewayPool pool, ShellLayoutStore layout)
+    public GroupConnectionsService(GatewayPool pool, ShellLayoutStore layout, GatewayHealthService health)
     {
         _real = new PoolPeerWorld(pool);
         _layout = layout;
+        _health = health;
+    }
+
+    /// <summary>The group's per-machine cards (empty until its machines are read), with each machine's gateway health beside its links.</summary>
+    public IReadOnlyList<ConnectionCard> Cards(string groupKey)
+    {
+        var state = Get(groupKey);
+        Dictionary<string, MachinePeerState>? read;
+        lock (_lock) read = _read.GetValueOrDefault(groupKey);
+        if (!state.Read || read is null) return [];
+        return ConnectionCards.Build(state.Plan, read, state.Machines.ToDictionary(m => m.HostId, m => _health.HealthOf(m.HostId)));
     }
 
     /// <summary>How linking opens a machine and restarts its gateway (Settings › Collab Groups).</summary>
@@ -144,7 +156,7 @@ public sealed class GroupConnectionsService
         var machines = new List<PeerMachine>();
         var unplaced = new List<string>();
         foreach (var view in group.Members.Where(m => m.HostId is null))
-            unplaced.Add($"{view.Member.Name}: machine '{view.Member.Machine}' isn't in Mercury, so it can't be linked from here");
+            unplaced.Add($"{view.Member.Label}: machine '{view.Member.Machine}' isn't in Mercury, so it can't be linked from here");
         foreach (var host in group.Members.Where(m => m.HostId is not null).GroupBy(m => m.HostId!))
         {
             var members = host.Select(v => v.Member).ToList();
@@ -154,7 +166,7 @@ public sealed class GroupConnectionsService
                 unplaced.Add($"{label}: give its members a reach like '<machine>/{members[0].Profile}' to name its peer link");
                 continue;
             }
-            machines.Add(new PeerMachine(host.Key, label, peer, [.. members.Select(m => m.Profile).Distinct(StringComparer.OrdinalIgnoreCase)], host.Key == GatewayRegistry.LocalId));
+            machines.Add(new PeerMachine(host.Key, label, peer, [.. members.Select(m => m.Profile).Distinct(StringComparer.OrdinalIgnoreCase)], host.Key == GatewayPool.LocalId));
         }
         return (machines, unplaced);
     }
@@ -172,14 +184,35 @@ public sealed class GroupConnectionsService
         _ = RefreshAsync(group);
     }
 
-    public async Task RefreshAsync(GroupState group, CancellationToken ct = default)
+    /// <summary>Reads the group's links. A read already running isn't doubled up: the newest group state is read again when it ends,
+    /// so a change of machines made mid-read is never left unread.</summary>
+    public Task RefreshAsync(GroupState group, CancellationToken ct = default)
+    {
+        LatestWins<GroupState> reads;
+        lock (_lock) reads = _reads.TryGetValue(group.Key, out var known) ? known : _reads[group.Key] = new LatestWins<GroupState>(ReadOnceAsync);
+        return reads.RequestAsync(group, ct);
+    }
+
+    private readonly Dictionary<string, LatestWins<GroupState>> _reads = [];
+
+    private async Task ReadOnceAsync(GroupState group, CancellationToken ct)
     {
         var (machines, unplaced) = MachinesOf(group);
-        if (Get(group.Key).Reading || Get(group.Key).Running) return;
+        if (Get(group.Key).Running) return;
         Set(group.Key, s => s with { Machines = machines, Unplaced = unplaced, Reading = true });
-        var states = await ReadAsync(machines, ct).ConfigureAwait(false);
-        lock (_lock) _read[group.Key] = states;
-        Set(group.Key, s => s with { Plan = PeerPlanner.Plan(machines, states, Refused(group.Key), Settings), Reading = false, Read = true });
+        var done = false;
+        try
+        {
+            var states = await ReadAsync(machines, ct).ConfigureAwait(false);
+            lock (_lock) _read[group.Key] = states;
+            Set(group.Key, s => s with { Plan = PeerPlanner.Plan(machines, states, Refused(group.Key), Settings), Reading = false, Read = true });
+            done = true;
+        }
+        finally
+        {
+            // An unexpected failure must not leave the section reading for ever.
+            if (!done) Set(group.Key, s => s with { Reading = false });
+        }
     }
 
     private async Task<Dictionary<string, MachinePeerState>> ReadAsync(IReadOnlyList<PeerMachine> machines, CancellationToken ct)

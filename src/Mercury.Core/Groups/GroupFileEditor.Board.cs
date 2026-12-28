@@ -35,11 +35,10 @@ public static partial class GroupFileEditor
         var before = ReadFile(text);
         var target = board.Normalized();
         var result = SetBoard(text, target);
-        // A file put on a board before modes existed keeps the file mode's parts; on its next save it gets the full rewrite. A file
-        // already converted is left as it is, so hand edits to its Board text survive.
-        if (before.Board.IsSet == target.IsSet && !(target.IsSet && HasFileModeParts(result))) return result;
+        // A file already in the target mode is left as it is, so hand edits to its Board text survive.
+        if (before.Board.IsSet == target.IsSet) return result;
         var doc = new Doc(result);
-        var rewrite = doc.ApplyBoardMode(target.IsSet, [.. ReadFile(result).Members.Select(m => SingleLine(m.Name))]);
+        var rewrite = doc.ApplyBoardMode(target.IsSet, [.. ReadFile(result).Members.Select(m => SingleLine(m.Label))]);
         return rewrite.Any ? doc.Text() : result;
     }
 
@@ -51,8 +50,8 @@ public static partial class GroupFileEditor
         {
             var target = board.Normalized();
             var file = ReadFile(text);
-            if (file.Board.IsSet == target.IsSet && !(target.IsSet && HasFileModeParts(text))) return [];
-            var r = new Doc(text).ApplyBoardMode(target.IsSet, [.. file.Members.Select(m => SingleLine(m.Name))]);
+            if (file.Board.IsSet == target.IsSet) return [];
+            var r = new Doc(text).ApplyBoardMode(target.IsSet, [.. file.Members.Select(m => SingleLine(m.Label))]);
             var changes = new List<string>();
             if (r.Track) changes.Add(target.IsSet ? "Rules: track-your-work line → task board" : "Rules: track-your-work line → group file");
             if (r.Text) changes.Add(target.IsSet ? "Board section text → column workflow" : "Board section text → per-member sections");
@@ -65,27 +64,6 @@ public static partial class GroupFileEditor
         {
             return [];
         }
-    }
-
-    // Whether a file still has the file mode's parts below its Board heading: a ### member section (outside the old notes) or a
-    // Hand-offs log.
-    private static bool HasFileModeParts(string text)
-    {
-        var lines = text.Replace("\r\n", "\n").Split('\n');
-        var board = Array.FindIndex(lines, l => Regex.IsMatch(l, @"^##\s+Board\s*$"));
-        if (board < 0) return false;
-        var fenced = false;
-        var inOld = false;
-        for (var i = board + 1; i < lines.Length; i++)
-        {
-            if (lines[i].TrimStart().StartsWith("```", StringComparison.Ordinal)) { fenced = !fenced; continue; }
-            if (fenced) continue;
-            if (Regex.IsMatch(lines[i], @"^##\s+Hand-offs\s*$", RegexOptions.IgnoreCase)) return true;
-            if (lines[i].TrimEnd() == BoardModeText.OldNotesHeading) { inOld = true; continue; }
-            if (Regex.IsMatch(lines[i], @"^##\s")) inOld = false;
-            if (!inOld && Regex.IsMatch(lines[i], @"^###\s")) return true;
-        }
-        return false;
     }
 
     /// <summary>What a mode rewrite changed in the file.</summary>
@@ -140,7 +118,7 @@ public static partial class GroupFileEditor
             return taskBoard ? ToTaskBoard(board, to, end, track) : ToFile(board, to, members, track);
         }
 
-        private static bool IsFence(string content) => content.TrimStart().StartsWith("```", StringComparison.Ordinal) || content.TrimStart().StartsWith("~~~", StringComparison.Ordinal);
+        internal static bool IsFence(string content) => content.TrimStart().StartsWith("```", StringComparison.Ordinal) || content.TrimStart().StartsWith("~~~", StringComparison.Ordinal);
 
         // The line of the first heading matching the pattern from a line on (outside code fences), or -1; and where its section ends.
         private int FindHeading(string pattern, int from)
@@ -291,6 +269,8 @@ public static partial class GroupFileEditor
             if (insertAt < 0)
                 for (var i = Open + 1; i < Close && insertAt < 0; i++)
                     if (Indent(Lines[i]) == 0 && Regex.IsMatch(Content(Lines[i]), @"^members\s*:", RegexOptions.IgnoreCase)) insertAt = i;
+            // The parser also reads an indented root, which has no column-0 members: line to anchor on.
+            if (insertAt < 0) throw new GroupEditException("The group file's front matter has no top-level members: line; edit it by hand.");
             Lines.InsertRange(insertAt, [$"{key}:{Eol}", .. lines.Select(l => l + Eol)]);
         }
     }

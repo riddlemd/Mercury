@@ -51,13 +51,16 @@ internal static class SelfCheckConnections
     public static async Task RunAsync(BrowserWindow window, MemoryWorld world, string localProfile, Func<string, Func<string, bool>?, int, Task<string>> js, Action<bool, string> check)
     {
         const string Section = "document.querySelector('.tabpane.active [data-connections]')";
-        string Links() => $"[...{Section}?.querySelectorAll('[data-link]') ?? []].map(l => l.dataset.link + '=' + l.dataset.status).join(',')";
+        string Links() => $"[...{Section}?.querySelectorAll('[data-link]') ?? []].map(l => l.dataset.link + '=' + l.dataset.sends + '/' + l.dataset.receives).join(',')";
         var shots = Environment.GetEnvironmentVariable("MERCURY_CHECK_SHOTS");
 
         // A member chip on an unlinked machine says so; the composer's hint says it for the chosen member, and both lead to
-        // Group settings › Connections (the section lives there now).
+        // Group settings › Connections (the section lives there now). Chips sit on the Members tab, the composer on Conversation.
+        await js(Wait(".tabpane.active [data-group-tab=members]"), v => v == "ok", 5).ConfigureAwait(false);
         var chip = await js("document.querySelector('.tabpane.active [data-chip-not-linked]')?.textContent?.trim() ?? ''", v => v.Length > 0, 100).ConfigureAwait(false);
         check(chip == "Not linked — Set up connections", $"a member chip on an unlinked machine says 'Not linked — Set up connections' ('{chip}')");
+        await js(Wait(".tabpane.active [data-group-tab=conversation]"), v => v == "ok", 5).ConfigureAwait(false);
+        await Task.Delay(150).ConfigureAwait(false);
         await js($$"""
             (() => {
               const to = document.querySelector('.tabpane.active [data-group-to]');
@@ -71,10 +74,13 @@ internal static class SelfCheckConnections
         var opened = await js("document.querySelector('.tabpane.active [data-group-settings][data-section=connections] [data-connections]') ? 'yes' : ''", v => v == "yes", 100).ConfigureAwait(false);
         check(opened == "yes", "the hint opens Group settings at Connections");
 
-        var before = await js(Links(), v => v.Contains("=broken", StringComparison.Ordinal), 100).ConfigureAwait(false);
-        check(before == $"local>{TowerId}=broken,{TowerId}>local=broken", $"Connections lists both directions as not linked in plain words ('{before}')");
-        var reason = await js($"{Section}?.querySelector('[data-link=\"local>{TowerId}\"] .conn-reason')?.textContent ?? ''", v => v.Length > 0, 50).ConfigureAwait(false);
-        check(reason.StartsWith("Studio has no link to Tower", StringComparison.Ordinal), $"each direction says why ('{reason}')");
+        // One card per machine; a card with a problem starts open, with a row for the other machine saying what each direction needs.
+        var before = await js(Links(), v => v.Contains("=fix", StringComparison.Ordinal), 100).ConfigureAwait(false);
+        check(before == $"local>{TowerId}=fix/fix,{TowerId}>local=fix/fix", $"Connections shows one open card per machine with a row for the other, both directions needing a link ('{before}')");
+        var reason = await js($"{Section}?.querySelector('[data-link=\"local>{TowerId}\"] .conn-why')?.textContent ?? ''", v => v.Length > 0, 50).ConfigureAwait(false);
+        check(reason.StartsWith("Studio has no link to Tower", StringComparison.Ordinal), $"the row says why ('{reason}')");
+        var fixAll = await js($"{Section}?.querySelector('[data-action=link-machines]')?.textContent?.trim() ?? ''", v => v.Length > 0, 50).ConfigureAwait(false);
+        check(fixAll.StartsWith("Fix all (", StringComparison.Ordinal) && fixAll.EndsWith("steps)", StringComparison.Ordinal), $"the header offers Fix all with its step count ('{fixAll}')");
 
         // Link machines: an in-page confirm lists every change per machine, with no key value.
         await js($"(() => {{ {Section}.querySelector('[data-action=link-machines]').click(); return 'ok'; }})()", null, 1).ConfigureAwait(false);
@@ -92,12 +98,25 @@ internal static class SelfCheckConnections
 
         await js($"(() => {{ {Section}.querySelector('[data-action=confirm-link]').click(); return 'ok'; }})()", null, 1).ConfigureAwait(false);
         var result = await js($"{Section}?.querySelector('[data-connections-result]')?.textContent ?? ''", v => v.Length > 0, 100).ConfigureAwait(false);
-        var after = await js(Links(), null, 1).ConfigureAwait(false);
+        // Healthy cards fold on their own and say how many machines they send to and receive from.
+        var after = await js($"[...{Section}.querySelectorAll('[data-card]')].map(c => c.dataset.card + ':' + (c.dataset.open === 'true') + ':' + c.querySelector('[data-pill]')?.textContent + ':' + (c.querySelector('[data-summary]')?.textContent ?? '')).join(',')", null, 1).ConfigureAwait(false);
         var steps = await js($"[...{Section}.querySelectorAll('[data-connections-run] li')].map(l => l.dataset.state).join(',')", null, 1).ConfigureAwait(false);
-        check(result == "Checked: all 2 links work." && after == $"local>{TowerId}=linked,{TowerId}>local=linked" && steps.Split(',').All(s => s == "done")
+        check(result == "Checked: all 2 links work." && after == "local:false:Ready:1 of 1 send · 1 of 1 receive,check-tower:false:Ready:1 of 1 send · 1 of 1 receive" && steps.Split(',').All(s => s == "done")
             && world.Tower.Restarts == 1 && world.Studio.Env[PeerNames.KeyVar("tower")] == world.Tower.Env[PeerNames.ServerKey],
             $"confirming runs every step with progress and the read-back shows both directions linked ('{result}' {after} [{steps}])");
-        if (shots is not null) await ShotAsync(window, shots, "connections-linked.png").ConfigureAwait(false);
+        if (shots is not null)
+        {
+            await ShotAsync(window, shots, "connections-linked.png").ConfigureAwait(false);
+            // Picture only: one machine loses its API server key, so its card opens with the problem while the healthy one stays folded.
+            var key = world.Studio.Env[PeerNames.ServerKey];
+            world.Studio.Env.Remove(PeerNames.ServerKey);
+            await js($"(() => {{ {Section}.querySelector('[data-action=connections-refresh]').click(); return 'ok'; }})()", null, 1).ConfigureAwait(false);
+            await js($"{Section}?.querySelector('[data-card=\"local\"] [data-pill]')?.textContent ?? ''", v => v != "Ready" && v.Length > 0, 100).ConfigureAwait(false);
+            await ShotAsync(window, shots, "connections-problem.png").ConfigureAwait(false);
+            world.Studio.Env[PeerNames.ServerKey] = key;
+            await js($"(() => {{ {Section}.querySelector('[data-action=connections-refresh]').click(); return 'ok'; }})()", null, 1).ConfigureAwait(false);
+            await js($"{Section}?.querySelector('[data-card=\"local\"] [data-pill]')?.textContent ?? ''", v => v == "Ready", 100).ConfigureAwait(false);
+        }
         await js(Wait(".tabpane.active [data-action=settings-back]"), null, 1).ConfigureAwait(false);
         var hintGone = await js("document.querySelector('.tabpane.active [data-group-composer]') && !document.querySelector('.tabpane.active [data-not-linked], .tabpane.active [data-chip-not-linked]') ? 'gone' : 'shown'", v => v == "gone", 100).ConfigureAwait(false);
         check(hintGone == "gone", "once linked, the composer's hint and the chips' hint are gone");
@@ -105,18 +124,25 @@ internal static class SelfCheckConnections
         await js(Wait(".tabpane.active [data-gs-section=connections]"), null, 1).ConfigureAwait(false);
         await js($"{Section} ? 'ok' : ''", v => v == "ok", 100).ConfigureAwait(false);
 
+        // A click on a folded card's header opens it; the choice is kept for the card.
+        await js($"(() => {{ {Section}.querySelector('[data-card=\"local\"] [data-fold=card]').click(); return 'ok'; }})()", null, 1).ConfigureAwait(false);
+        var opened2 = await js($"{Section}?.querySelector('[data-card=\"local\"]')?.dataset.open ?? ''", v => v == "true", 50).ConfigureAwait(false);
+        check(opened2 == "true", "clicking a folded card's header opens it");
+
         // Test reads the far machine's Bot Chat lookup with the stored key; nothing is sent.
-        await js($"(() => {{ {Section}.querySelector('[data-link=\"local>{TowerId}\"] [data-action=test-link]').click(); return 'ok'; }})()", null, 1).ConfigureAwait(false);
+        await js($"(() => {{ {Section}.querySelector('[data-link=\"local>{TowerId}\"] [data-action=row-menu]').click(); return 'ok'; }})()", null, 1).ConfigureAwait(false);
+        await js(Wait($".tabpane.active [data-connections] [data-link=\"local>{TowerId}\"] [data-action=test-link]"), null, 1).ConfigureAwait(false);
         var test = await js($"{Section}?.querySelector('[data-link=\"local>{TowerId}\"] [data-test]')?.textContent ?? ''", v => v.Length > 0, 50).ConfigureAwait(false);
         check(test.StartsWith("Studio reaches Tower", StringComparison.Ordinal) && world.Net.Lookups.Count > 0 && world.Net.Sends.Count == 0,
             $"Test reads through the peer path and sends nothing ('{test}')");
 
         // Unlink asks in place, then removes that one direction.
-        await js($"(() => {{ {Section}.querySelector('[data-link=\"local>{TowerId}\"] [data-action=unlink]').click(); return 'ok'; }})()", null, 1).ConfigureAwait(false);
+        await js($"(() => {{ {Section}.querySelector('[data-link=\"local>{TowerId}\"] [data-action=row-menu]').click(); return 'ok'; }})()", null, 1).ConfigureAwait(false);
+        await js(Wait($".tabpane.active [data-connections] [data-link=\"local>{TowerId}\"] [data-action=unlink]"), null, 1).ConfigureAwait(false);
         await js($"{Section}?.querySelector('[data-unlink-confirm]') ? 'ok' : ''", v => v == "ok", 50).ConfigureAwait(false);
         await js($"(() => {{ {Section}.querySelector('[data-action=confirm-unlink]').click(); return 'ok'; }})()", null, 1).ConfigureAwait(false);
-        var unlinked = await js(Links(), v => v.StartsWith($"local>{TowerId}=broken", StringComparison.Ordinal), 100).ConfigureAwait(false);
-        check(unlinked == $"local>{TowerId}=broken,{TowerId}>local=linked" && !world.Studio.Peers.ContainsKey("tower") && world.Studio.Restarts == 0,
+        var unlinked = await js(Links(), v => v.StartsWith($"local>{TowerId}=fix", StringComparison.Ordinal), 100).ConfigureAwait(false);
+        check(unlinked == $"local>{TowerId}=fix/works,{TowerId}>local=works/fix" && !world.Studio.Peers.ContainsKey("tower") && world.Studio.Restarts == 0,
             $"Unlink removes only that direction, without a restart ('{unlinked}')");
         await js(Wait(".tabpane.active [data-action=settings-back]"), null, 1).ConfigureAwait(false);
     }

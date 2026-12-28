@@ -44,23 +44,41 @@
         Page.Changed += OnChanged;
         Groups.Changed += OnChanged;
         Pool.Changed += OnPool;
+        _watch.Update(Pool.Hosts.Select(h => (h.Id, h.Service?.State == GatewayState.Connected)));
         foreach (var host in Pool.Hosts) _ = ListAsync(host);
     }
+
+    private readonly ReconnectWatch _watch = new();
 
     private void OnChanged() => InvokeAsync(StateHasChanged);
 
     // The machine menu sent us here for one machine: its version row (with the update's confirm card) comes into view.
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (Page.PendingMachine is null) return;
-        if (Page.TakePendingMachine() is { } machine) await JS.InvokeVoidAsync("mercury.scrollToMachine", machine);
+        if (Page.PendingMachine is not { } machine) return;
+        // The row may not exist yet (its version check is still arriving), so the request stays until a scroll finds it.
+        var found = await JS.InvokeAsync<bool>("mercury.scrollToMachine", machine);
+        if (found || ++_scrollTries >= MaxScrollTries)
+        {
+            _scrollTries = 0;
+            if (Page.PendingMachine == machine) Page.TakePendingMachine();
+            return;
+        }
+        await Task.Delay(300);
+        if (!_disposed) await InvokeAsync(StateHasChanged);
     }
+
+    private const int MaxScrollTries = 20;
+    private int _scrollTries;
+    private bool _disposed;
 
     // A machine that connects (or reconnects) after the page opened lists its agents and version then.
     private void OnPool() => InvokeAsync(() =>
     {
+        // A machine back after a drop is read again: its agents may have changed while it was away.
+        var came = _watch.Update(Pool.Hosts.Select(h => (h.Id, h.Service?.State == GatewayState.Connected)));
         foreach (var host in Pool.Hosts)
-            if (!_directories.ContainsKey(host.Id)) _ = ListAsync(host);
+            if (!_directories.ContainsKey(host.Id) || came.Contains(host.Id)) _ = ListAsync(host);
         StateHasChanged();
     });
 
@@ -148,6 +166,7 @@
                 <option value="@PeerBindMode.AllNetworks" selected="@(layout.Collab.PeerBind == PeerBindMode.AllNetworks)">All networks (0.0.0.0)</option>
               </select>,
             "collab-peer-restart" => Toggle(row.Key, layout.Collab.RestartAuto, on => SaveCollab(row.Key, c => c with { RestartAuto = on })),
+            "boards-address" or "boards-every" or "boards-token" => @<BoardDefaultRow Key="@row.Key" />,
             "panel-order" => @<button class="btn" data-action="reset-order" disabled="@(layout.Orders.IsEmpty)" @onclick='() => SaveApp("panel-order", l => l with { Orders = l.Orders.Clear() })'>Reset</button>,
             "footer-reset" => @<button class="btn" data-action="reset-footer" disabled="@(layout.Footer is null)" @onclick='() => SaveApp("footer-reset", l => l with { Footer = null })'>Reset</button>,
             "theme-mode" => @<span class="setting-value">Follows macOS</span>,
@@ -218,11 +237,16 @@
             {
               <MachinePluginRow @key="@($"{host.Id}:plugin")" Plugin="plugin" />
             }
+            @if (host.Service?.State == GatewayState.Connected)
+            {
+              <MachineNameRow @key="@($"{host.Id}:name")" HostId="@host.Id" Label="@host.Label" />
+            }
           }
         </ul>;
 
     public void Dispose()
     {
+        _disposed = true;
         Page.Changed -= OnChanged;
         Groups.Changed -= OnChanged;
         Pool.Changed -= OnPool;

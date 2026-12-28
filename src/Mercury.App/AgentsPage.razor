@@ -171,6 +171,8 @@
 
     private const string SoulPlaceholder = "Instructions for this agent.\nLeave blank to keep the cloned or empty default.";
 
+    private readonly ReconnectWatch _watch = new();
+
     private static bool Online(GatewayHost host) => host.Service?.State == GatewayState.Connected;
 
     protected override void OnInitialized()
@@ -178,6 +180,7 @@
         Pool.Changed += OnPool;
         Page.Changed += OnPage;
         Page.Created += OnCreated;
+        _watch.Update(Pool.Hosts.Select(h => (h.Id, Online(h))));
         foreach (var host in Pool.Hosts) _ = LoadAsync(host);
         // "Duplicate…" in the chats panel's agent menu opens this page with the create dialog on that agent.
         if (Page.TakePendingDuplicate() is { } dup && Pool.Find(dup.Gateway) is { } source) OpenCreate(source, dup.Agent);
@@ -186,8 +189,10 @@
     // A machine that connects (or reconnects) after the page opened lists its agents then.
     private void OnPool() => InvokeAsync(() =>
     {
+        // A machine back after a drop is read again: its list may have changed while it was away (or hold the old error).
+        var came = _watch.Update(Pool.Hosts.Select(h => (h.Id, Online(h))));
         foreach (var host in Pool.Hosts)
-            if (host.Chats?.Agents is not null && !_lists.ContainsKey(host.Id)) _ = LoadAsync(host);
+            if (host.Chats?.Agents is not null && (!_lists.ContainsKey(host.Id) || came.Contains(host.Id))) _ = LoadAsync(host);
         StateHasChanged();
     });
 

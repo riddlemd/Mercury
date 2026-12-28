@@ -20,12 +20,12 @@ internal static class SelfCheckChatter
     {
         Task<string> Q(string expr, Func<string, bool>? done = null, int tries = 100) => js(expr, done, tries);
         var host = GroupMembership.ShortHost(GroupsService.LocalNames[0]);
-        var put = await world.PutAsync("chatter", $"---\ngroup: Chatter Check\ngoal: Check the tracker.\nmax_exchanges: 6\nmembers:\n  - name: Ann\n    profile: {localAgent}\n    machine: This device\n  - name: Bo\n    profile: {localAgent}\n    machine: {host}\n---\n# Chatter Check\n\n## Board\n").ConfigureAwait(false);
+        var put = await world.PutAsync("chatter", $"---\ngroup: Chatter Check\ngoal: Check the tracker.\nmax_exchanges: 6\nmembers:\n  - profile: {localAgent}\n    reach: Ann\n    machine: This device\n  - profile: {localAgent}\n    reach: Bo\n    machine: {host}\n---\n# Chatter Check\n\n## Board\n").ConfigureAwait(false);
         if (put is not null) { check(false, $"the check group could not be put in the in-memory store ({put})"); return; }
         var sends = new List<(string Member, string Text)>();
         var chats = new Dictionary<string, IReadOnlyList<ChatMessage>?>();
-        GroupsService.CheckSender = (view, text) => { lock (sends) sends.Add((view.Member.Name, text)); return Task.FromResult<string?>(null); };
-        GroupsService.CheckTranscripts = view => Task.FromResult(chats.GetValueOrDefault(view.Member.Name));
+        GroupsService.CheckSender = (view, text) => { lock (sends) sends.Add((view.Member.Label, text)); return Task.FromResult<string?>(null); };
+        GroupsService.CheckTranscripts = view => Task.FromResult(chats.GetValueOrDefault(view.Member.Label));
         var before = tabs.ActiveId;
         var oldCollab = layout.Layout.Collab;
         const string View = ".tabpane.active [data-group-view=chatter]";

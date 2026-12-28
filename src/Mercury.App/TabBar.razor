@@ -29,6 +29,11 @@
           <span class="avatar tab-face" data-owner="@face.Initial" style="--avatar: @face.Color" aria-hidden="true">@face.Initial</span>
         }
         <span class="tab-title">@BotChat.TabLabel(tab.Title, Agent(tab))</span>
+        @if (!BotChat.IsTitle(tab.Title) && Pool.SharedNameMachine(tab.Session) is { } machine)
+        {
+          @* Beside the title, not inside it: a long title truncates, the machine must stay readable. *@
+          <span class="tab-machine">@(AgentLabels.Separator.TrimStart() + machine)</span>
+        }
         <button class="tab-close" title="Close (⌘W)" aria-label="Close tab" @onclick:stopPropagation @onclick="() => Tabs.Close(tab.Id)">
           <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg>
         </button>
@@ -56,8 +61,9 @@
     private SessionRow? _menuRow;
     private Guid? _menuTab;
     private double _menuX, _menuY;
-    private (string Text, bool Failed)? _notice;
-    private CancellationTokenSource? _noticeTimer;
+    // A newer notice's timer is the only one that clears it.
+    private readonly NoticeSlot<(string Text, bool Failed)> _slot = new();
+    private (string Text, bool Failed)? _notice => _slot.Current;
 
     // A tab's menu is its chat's actions plus the tab verbs. A new chat not yet sent has no chat to act on,
     // so it gets no menu, as in the reference client.
@@ -74,14 +80,10 @@
 
     private async Task Notice((string Text, bool Failed) notice)
     {
-        _noticeTimer?.Cancel();
-        var timer = _noticeTimer = new CancellationTokenSource();
-        _notice = notice;
+        var ticket = _slot.Show(notice);
         await InvokeAsync(StateHasChanged);
-        try { await Task.Delay(notice.Failed ? 6000 : 2500, timer.Token); }
-        catch (TaskCanceledException) { return; }
-        _notice = null;
-        await InvokeAsync(StateHasChanged);
+        await Task.Delay(notice.Failed ? 6000 : 2500);
+        if (_slot.Expire(ticket)) await InvokeAsync(StateHasChanged);
     }
 
     protected override void OnInitialized()
@@ -98,7 +100,7 @@
 
     private string _faceKey = "";
 
-    private string FaceKey() => string.Join('|', _tabs.Select(t => $"{Face(t)}{Agent(t)}{Pool.OwnerOf(t.Session)?.IsRemote}"));
+    private string FaceKey() => string.Join('|', _tabs.Select(t => $"{Face(t)}{Agent(t)}{Pool.OwnerOf(t.Session)?.IsRemote}{Pool.SharedNameMachine(t.Session)}"));
 
     private void OnCatalog() => InvokeAsync(() =>
     {
@@ -114,7 +116,7 @@
     {
         if (Pool.OwnerOf(tab.Session) is { } owner) return (owner.Color, owner.Initial);
         if (!BotChat.IsTitle(tab.Title) || tab.Session is not { } s) return null;
-        return (ProfileInfo.FallbackColor(s.Profile), s.Profile.Length > 0 ? char.ToUpperInvariant(s.Profile[0]).ToString() : "?");
+        return (ProfileInfo.FallbackColor(s.Profile), Mercury.Core.Agents.AgentAppearance.Letter(null, s.Profile));
     }
 
     // "<chat> — <agent> on <machine>" (machine when remote); a Bot Chat keeps "<agent> · Bot Chat".
@@ -124,7 +126,7 @@
 
     // The agent a Bot Chat tab belongs to, by its display name; null for other tabs.
     private string? Agent(ChatTab tab) =>
-        BotChat.IsTitle(tab.Title) && tab.Session is { } s ? Pool.AgentLabel(s) : null;
+        BotChat.IsTitle(tab.Title) && tab.Session is { } s ? Pool.DistinctAgentLabel(s) : null;
 
     private void Snapshot()
     {
