@@ -94,7 +94,7 @@ public class HermesConnectionsTests
         string? home, bool profileHasOwn, string expected)
     {
         // Given / When
-        var path = HermesConnections.Resolve(home, "/u", p => profileHasOwn && p.Contains("/profiles/", StringComparison.Ordinal));
+        var path = HermesConnections.Resolve(home, "/u/.hermes", p => profileHasOwn && p.Contains("/profiles/", StringComparison.Ordinal));
 
         // Then
         Assert.Equal(expected, path);

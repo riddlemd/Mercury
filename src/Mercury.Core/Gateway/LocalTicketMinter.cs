@@ -1,5 +1,7 @@
+using System.IO.Pipes;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -7,40 +9,74 @@ using System.Text.Json.Nodes;
 namespace Mercury.Core.Gateway;
 
 /// <summary>
-/// Mints one-use WebSocket tickets over the owner's private control socket (<c>gateway.sock</c>).
-/// The socket authenticates by OS user, so only this account can mint.
+/// Mints one-use WebSocket tickets over the owner's private control channel: <c>gateway.sock</c> on POSIX, the
+/// <c>hermes-gateway-&lt;hash&gt;</c> named pipe on Windows. Both authenticate by OS user, so only this account can mint.
 /// </summary>
 public static class LocalTicketMinter
 {
     public static async Task<string> MintAsync(GatewayEndpoint endpoint, string purpose = "interactive", CancellationToken ct = default)
     {
         endpoint.AssertLocal();
-        if (OperatingSystem.IsWindows())
-            throw new GatewayConnectException("Local gateway tickets on Windows (named pipe) are not implemented yet");
-
-        var socketPath = ResolveControlSocket(endpoint.ControlHome ?? endpoint.ProfileId);
+        var home = endpoint.ControlHome ?? endpoint.ProfileId;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(5));
-        using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         try
         {
-            await socket.ConnectAsync(new UnixDomainSocketEndPoint(socketPath), timeout.Token).ConfigureAwait(false);
-            await socket.SendAsync(Encoding.UTF8.GetBytes(BuildRequest(endpoint, purpose) + "\n"), timeout.Token).ConfigureAwait(false);
-            var buffer = new List<byte>();
-            var chunk = new byte[4096];
-            while (!buffer.Contains((byte)'\n'))
-            {
-                var n = await socket.ReceiveAsync(chunk, timeout.Token).ConfigureAwait(false);
-                if (n == 0 || buffer.Count + n > 65536) throw new GatewayConnectException("Invalid gateway ticket response");
-                buffer.AddRange(chunk.AsSpan(0, n));
-            }
-            var line = Encoding.UTF8.GetString([.. buffer]).Split('\n')[0];
+            await using var channel = await ConnectAsync(home, timeout.Token).ConfigureAwait(false);
+            var line = await ExchangeAsync(channel, BuildRequest(endpoint, purpose), timeout.Token).ConfigureAwait(false);
             return ParseReply(line, endpoint);
         }
-        catch (Exception e) when (e is SocketException or OperationCanceledException && !ct.IsCancellationRequested)
+        catch (Exception e) when (e is SocketException or IOException or TimeoutException or UnauthorizedAccessException
+                                      or OperationCanceledException && !ct.IsCancellationRequested)
         {
             throw new GatewayConnectException("Gateway ticket bootstrap failed", e);
         }
+    }
+
+    private static async Task<Stream> ConnectAsync(string home, CancellationToken ct)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            // CurrentUserOnly refuses a pipe another account created (a squatter on the name); Identification lets
+            // the owner read our token to check the caller, as Hermes's own client does with SECURITY_IDENTIFICATION.
+            var pipe = new NamedPipeClientStream(".", WindowsPipeName(home), PipeDirection.InOut,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, TokenImpersonationLevel.Identification);
+            try { await pipe.ConnectAsync(ct).ConfigureAwait(false); }
+            catch { await pipe.DisposeAsync().ConfigureAwait(false); throw; }
+            return pipe;
+        }
+        var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        try { await socket.ConnectAsync(new UnixDomainSocketEndPoint(ResolveControlSocket(home)), ct).ConfigureAwait(false); }
+        catch { socket.Dispose(); throw; }
+        return new NetworkStream(socket, ownsSocket: true);
+    }
+
+    /// <summary>Writes one request line and reads one reply line: the control protocol on either transport.</summary>
+    internal static async Task<string> ExchangeAsync(Stream channel, string request, CancellationToken ct)
+    {
+        await channel.WriteAsync(Encoding.UTF8.GetBytes(request + "\n"), ct).ConfigureAwait(false);
+        await channel.FlushAsync(ct).ConfigureAwait(false);
+        var buffer = new List<byte>();
+        var chunk = new byte[4096];
+        while (!buffer.Contains((byte)'\n'))
+        {
+            var n = await channel.ReadAsync(chunk, ct).ConfigureAwait(false);
+            if (n == 0 || buffer.Count + n > 65536) throw new GatewayConnectException("Invalid gateway ticket response");
+            buffer.AddRange(chunk.AsSpan(0, n));
+        }
+        return Encoding.UTF8.GetString([.. buffer]).Split('\n')[0];
+    }
+
+    /// <summary>
+    /// The owner's pipe for a home: Hermes names it <c>hermes-gateway-</c> plus the first 16 hex of the SHA-256 of
+    /// <c>os.path.normcase(Path(home).resolve())</c>, i.e. the full path lowercased, without a trailing separator.
+    /// </summary>
+    internal static string WindowsPipeName(string home)
+    {
+        var full = (OperatingSystem.IsWindows() ? Path.GetFullPath(home) : home).Replace('/', '\\');
+        if (full.Length > 3) full = full.TrimEnd('\\');
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(full.ToLowerInvariant())))[..16];
+        return "hermes-gateway-" + hash;
     }
 
     internal static string BuildRequest(GatewayEndpoint endpoint, string purpose)

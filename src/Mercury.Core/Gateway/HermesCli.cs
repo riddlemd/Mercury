@@ -12,11 +12,14 @@ public sealed class HermesCli(string? executable = null, string? hermesHome = nu
     public static string? Locate()
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var hermesHome = HermesHome.Default;
         var exe = OperatingSystem.IsWindows() ? "hermes.exe" : "hermes";
         IEnumerable<string> candidates =
         [
             Environment.GetEnvironmentVariable("MERCURY_HERMES") ?? "",
-            Path.Combine(home, ".hermes", "hermes-agent", ".hermes", "bin", exe),
+            Path.Combine(hermesHome, "hermes-agent", ".hermes", "bin", exe),
+            // The Windows installer's shim folder, which it adds to the user's PATH.
+            Path.Combine(hermesHome, "bin", exe),
             Path.Combine(home, ".local", "bin", exe),
             .. (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
                 .Where(d => d.Length > 0).Select(d => Path.Combine(d, exe)),
