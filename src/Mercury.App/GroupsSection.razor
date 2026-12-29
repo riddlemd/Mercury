@@ -17,10 +17,13 @@
          title="@(open ? "Minimize" : "Expand")" @onclick="() => Layout.Update(l => l.ToggleDevice(CollapseKey))">
       <svg class="groups-glyph" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.4"/><path d="M16 14.2c3 0 5 2.2 5 5.2"/></svg>
       <span class="device-name">Collab Groups</span>
-      @if (!Loading) { <span class="count">@Shown.Count</span> }
-      <button class="groups-new" type="button" data-action="new-group" title="New group" aria-label="New group" @onclick:stopPropagation @onclick="() => _newGroup = true">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-      </button>
+      @* The group count, and in its place while the header is hovered or focused the + for a new group: one slot, as on a machine header. *@
+      <span class="profile-end device-add">
+        @if (!Loading) { <span class="count">@Shown.Count</span> }
+        <button class="icon-button profile-new" type="button" data-action="new-group" title="New group" aria-label="New group" @onclick:stopPropagation @onclick="() => _newGroup = true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+      </span>
       <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
     </div>
     @if (Groups.StoreStalled)

@@ -1387,7 +1387,6 @@ body.resizing .preview-pane { pointer-events: none; }
 /* ---- Collaboration groups ---- */
 .tab-group-glyph { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; color: var(--muted-foreground); }
 .groups-glyph { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.groups-header .count { flex: none; }
 .group-row { display: flex; align-items: center; gap: 8px; min-height: 38px; margin: 0 0 4px; padding: 5px 8px; border-radius: 8px; color: var(--foreground); cursor: pointer; user-select: none; }
 .group-row:hover { background: var(--muted); }
 .group-row.active { background: var(--accent); }
@@ -1515,10 +1514,6 @@ span.group-repo { color: var(--muted-foreground); }
 
 /* ---- Collab settings ---- */
 /* Collab Groups rows in the chats panel: the + in the header, a row's ⋯ in its end slot, a dragged row's list. */
-.groups-new { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--muted-foreground); cursor: pointer; opacity: 0; }
-.groups-header:hover .groups-new, .groups-new:focus-visible { opacity: 1; }
-.groups-new:hover { background: var(--muted); color: var(--foreground); }
-.groups-new svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .groups-rows { display: block; }
 .group-row.sort-dragging { z-index: 5; box-shadow: 0 6px 18px rgba(0, 0, 0, .25); background: var(--accent); }
 /* The group page's header: the name and the gear. */
