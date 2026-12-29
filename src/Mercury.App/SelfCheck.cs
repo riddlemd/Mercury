@@ -39,8 +39,8 @@ internal static class SelfCheck
         Check(empty == "shown", "with no tabs the chat area shows its empty state");
 
         // New chats from the panel's button.
-        await page.ExecuteJavaScriptAsync("document.querySelector('#new-chat').click()").ConfigureAwait(false);
-        await page.ExecuteJavaScriptAsync("document.querySelector('#new-chat').click()").ConfigureAwait(false);
+        await page.ExecuteJavaScriptAsync("document.querySelector('.tab-new').click()").ConfigureAwait(false);
+        await page.ExecuteJavaScriptAsync("document.querySelector('.tab-new').click()").ConfigureAwait(false);
         var count = await Js("String(document.querySelectorAll('.tab').length) + '/' + document.querySelectorAll('.tabpane').length", v => v == "2/2").ConfigureAwait(false);
         Check(count == "2/2", $"two New chat clicks open two tabs, each with its pane (tabs/panes = {count})");
         var first = tabs.Tabs[0].Id;
@@ -871,7 +871,7 @@ internal static class SelfCheck
             // script polling the subagent rows (it prints its snapshots, and the tracker's rows are printed beside them).
             if (Environment.GetEnvironmentVariable("MERCURY_LIVE_CONTINUE") is { Length: > 0 } continueScript && File.Exists(continueScript))
             {
-                await page.ExecuteJavaScriptAsync("document.querySelector('#new-chat').click()").ConfigureAwait(false);
+                await page.ExecuteJavaScriptAsync("document.querySelector('.tab-new').click()").ConfigureAwait(false);
                 var continueTab = await PollStore(() => tabs.Active is { Session: null }).ConfigureAwait(false) ? tabs.Active!.Id : Guid.Empty;
                 await Js($"document.querySelector('.tabpane.active')?.dataset.tab", v => v == continueTab.ToString()).ConfigureAwait(false);
                 using var watching = new CancellationTokenSource();
@@ -884,7 +884,7 @@ internal static class SelfCheck
             if (liveTurn)
             {
                 // One tiny real turn, typed and sent through the page, in a hidden session.
-                await page.ExecuteJavaScriptAsync("document.querySelector('#new-chat').click()").ConfigureAwait(false);
+                await page.ExecuteJavaScriptAsync("document.querySelector('.tab-new').click()").ConfigureAwait(false);
                 var liveTab = await PollStore(() => tabs.Active is { Session: null }).ConfigureAwait(false) ? tabs.Active!.Id : Guid.Empty;
                 await Js($"document.querySelector('.tabpane.active')?.dataset.tab", v => v == liveTab.ToString()).ConfigureAwait(false);
                 var streamedTask = Js($$"""
@@ -1062,7 +1062,7 @@ internal static class SelfCheck
             if (liveApproval)
             {
                 // A command the gateway's approval gate stops, in a hidden session: the card must show here and Deny must reach the agent.
-                await page.ExecuteJavaScriptAsync("document.querySelector('#new-chat').click()").ConfigureAwait(false);
+                await page.ExecuteJavaScriptAsync("document.querySelector('.tab-new').click()").ConfigureAwait(false);
                 var approvalTab = await PollStore(() => tabs.Active is { Session: null }).ConfigureAwait(false) ? tabs.Active!.Id : Guid.Empty;
                 await Js($"document.querySelector('.tabpane.active')?.dataset.tab", v => v == approvalTab.ToString()).ConfigureAwait(false);
                 var probeDir = $"/tmp/mercury-approval-probe-{Guid.NewGuid():N}";
