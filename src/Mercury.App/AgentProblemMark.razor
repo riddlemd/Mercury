@@ -17,9 +17,13 @@
   </button>
   @if (_open)
   {
-    <ProblemPopover Title="@notice.Title" Items="@(notice.Items.Select(i => new NoticeItem(null, i.Text, [])).ToList())" Hint="@notice.Hint" Commands="@notice.Commands"
+    <ProblemPopover Title="@notice.Title" Items="@(notice.Items.Select(i => new NoticeItem(null, i.Text, [])).ToList())" Hint="@(_fixError ?? notice.Hint)" Commands="@notice.Commands"
                     Raw="@notice.Raw" Anchor="_mark" OnClose="Close" data-agent-problem-popover="@Profile">
       <Actions>
+        @if (problem.Memory is { Fixed: false })
+        {
+          <button type="button" class="btn primary" data-action="fix-memory-settings" disabled="@_fixing" @onclick="FixMemoryAsync">@(_fixing ? "Fixing…" : "Fix memory settings")</button>
+        }
         @if (notice.Commands.Count > 0)
         {
           <button type="button" class="btn" data-action="copy-problem-command" @onclick="() => CopyAsync(notice.CopyText)">@(_copied ? "Copied" : "Copy command")</button>
@@ -39,7 +43,8 @@
     [Parameter] public string? AgentLabel { get; set; }
 
     private ElementReference _mark;
-    private bool _open, _copied;
+    private bool _open, _copied, _fixing;
+    private string? _fixError;
 
     protected override void OnInitialized() => Problems.Changed += OnChanged;
 
@@ -57,6 +62,23 @@
     }
 
     private void Close() => _open = false;
+
+    // The service turns the notice into "restart its gateway" on success; a refusal or a changed file is said under the text and the mark stays.
+    private async Task FixMemoryAsync()
+    {
+        if (HostId is null || Profile is null || _fixing) return;
+        (_fixing, _fixError) = (true, null);
+        try
+        {
+            var outcome = await Problems.FixMemoryAsync(HostId, Profile);
+            if (outcome.Result != HonchoFixResult.Fixed) _fixError = outcome.Message;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            _fixError = "Couldn't change the memory settings. Is the machine online?";
+        }
+        finally { _fixing = false; }
+    }
 
     private async Task CopyAsync(string text)
     {

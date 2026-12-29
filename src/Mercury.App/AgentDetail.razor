@@ -6,6 +6,7 @@
 @inject TabStore Tabs
 @inject ShellLayoutStore Layout
 @inject IJSRuntime JS
+@inject AgentProblemsService Problems
 
 @* One agent's settings in the Settings page's layout: its areas down the left (the reference client's agent-page
    groups), their panels as cards on the right, a search scoped to this agent. Every control saves at once on the
@@ -716,7 +717,9 @@
         _ = Save("agent-id", async c =>
         {
             if (AgentNames.Problem(next) is { } problem) throw new SettingInputException(problem);
-            await c.RenameAsync(Agent.Name, next);
+            var from = Agent.Name;
+            await c.RenameAsync(from, next);
+            _ = Problems.AfterRenameAsync(Host.Id, from, next);
             await OnChanged.InvokeAsync();
             _ = Host.Chats!.ReloadAgentsAsync();
             // The page follows the agent to its new id.

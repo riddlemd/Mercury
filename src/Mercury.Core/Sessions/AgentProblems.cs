@@ -136,8 +136,8 @@ public static class ProviderSignIn
     private static string? Str(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) && s.Trim() is { Length: > 0 } t ? t : null;
 }
 
-/// <summary>What is wrong with one agent: a delivered message it couldn't run, and/or its provider having no sign-in.</summary>
-public sealed record AgentProblem(string Profile, DeliveryFailure? Delivery, SignInProblem? SignIn)
+/// <summary>What is wrong with one agent: a delivered message it couldn't run, its provider having no sign-in, and/or its Honcho memory settings saved under an old name.</summary>
+public sealed record AgentProblem(string Profile, DeliveryFailure? Delivery, SignInProblem? SignIn, HonchoMismatch? Memory = null)
 {
     private const string NotRerun = "That message won't run again by itself. Send it again once signed in.";
 
@@ -146,8 +146,9 @@ public sealed record AgentProblem(string Profile, DeliveryFailure? Delivery, Sig
     {
         var delivery = Delivery is { } d && dismissed.Contains(d.DeliveryId) ? null : Delivery;
         var signIn = SignIn is { } s && dismissed.Contains(s.DismissKey(hostId, Profile)) ? null : SignIn;
-        if (ReferenceEquals(delivery, Delivery) && ReferenceEquals(signIn, SignIn)) return this;
-        return delivery is null && signIn is null ? null : this with { Delivery = delivery, SignIn = signIn };
+        var memory = Memory is { } m && dismissed.Contains(m.DismissKey(hostId)) ? null : Memory;
+        if (ReferenceEquals(delivery, Delivery) && ReferenceEquals(signIn, SignIn) && ReferenceEquals(memory, Memory)) return this;
+        return delivery is null && signIn is null && memory is null ? null : this with { Delivery = delivery, SignIn = signIn, Memory = memory };
     }
 
     /// <summary>The popover's content: sign-in first, then the failed delivery; raw Hermes text only in <see cref="ProblemNotice.Raw"/>.</summary>
@@ -177,8 +178,15 @@ public sealed record AgentProblem(string Profile, DeliveryFailure? Delivery, Sig
             raw = delivery.Error.Trim() is { Length: > 0 } trimmed ? trimmed : null;
             if (wording.IsSignIn) hint = NotRerun;
         }
+        if (Memory is { } memory)
+        {
+            var wording = AgentProblemWording.ForMemory(memory, agentLabel);
+            items.Add(new(ProblemKind.MemorySettings, wording.Text, null, memory.DismissKey(hostId)));
+            reasons.Add(wording.Reason);
+        }
         var kinds = items.Select(i => i.Kind).ToList();
-        var title = kinds.Any(k => k is ProblemKind.NotSignedIn or ProblemKind.SignInExpired or ProblemKind.SignInRejected) ? $"{agentLabel} can't run messages"
+        var title = kinds.All(k => k == ProblemKind.MemorySettings) ? AgentProblemWording.ForMemory(Memory!, agentLabel).Title
+            : kinds.Any(k => k is ProblemKind.NotSignedIn or ProblemKind.SignInExpired or ProblemKind.SignInRejected) ? $"{agentLabel} can't run messages"
             : kinds.All(k => k == ProblemKind.RateLimited) ? $"{agentLabel} is being rate limited"
             : $"A message to {agentLabel} didn't run";
         return new ProblemNotice(title, string.Join(" · ", reasons.Distinct()), items, [.. items.Select(i => i.Command).OfType<string>().Distinct()], raw, hint);
@@ -208,23 +216,33 @@ public sealed class MachineProblemScan(IMachineFiles files, Func<string, Cancell
     private const int AtOnce = 4;
     private readonly DeliveryReceipts _receipts = new(files);
 
+    /// <summary>The Honcho settings check of this machine (also used to apply its fix).</summary>
+    public HonchoSettings Memory { get; } = new(files);
+
     /// <summary>The agents that have a problem, in the order given.</summary>
-    public async Task<IReadOnlyList<AgentProblem>> ScanAsync(IReadOnlyList<AgentHome> agents, CancellationToken ct = default)
+    public async Task<IReadOnlyList<AgentProblem>> ScanAsync(IReadOnlyList<AgentHome> agents, CancellationToken ct = default) =>
+        await ScanAsync(agents, null, ct).ConfigureAwait(false);
+
+    /// <summary><paramref name="renamedFrom"/> maps an agent's name to the name it had before Mercury renamed it: that name's memory block is its candidate.</summary>
+    public async Task<IReadOnlyList<AgentProblem>> ScanAsync(IReadOnlyList<AgentHome> agents, IReadOnlyDictionary<string, string>? renamedFrom, CancellationToken ct = default)
     {
         using var gate = new SemaphoreSlim(AtOnce);
         var results = await Task.WhenAll(agents.Select(async agent =>
         {
             await gate.WaitAsync(ct).ConfigureAwait(false);
-            try { return await OneAsync(agent, ct).ConfigureAwait(false); }
+            try { return await OneAsync(agent, agents, renamedFrom?.GetValueOrDefault(agent.Profile), ct).ConfigureAwait(false); }
             finally { gate.Release(); }
         })).ConfigureAwait(false);
         return [.. results.OfType<AgentProblem>()];
     }
 
-    private async Task<AgentProblem?> OneAsync(AgentHome agent, CancellationToken ct)
+    private async Task<AgentProblem?> OneAsync(AgentHome agent, IReadOnlyList<AgentHome> all, string? renamedFrom, CancellationToken ct)
     {
         DeliveryFailure? delivery = null;
         SignInProblem? signIn = null;
+        HonchoMismatch? memory = null;
+        try { memory = await Memory.CheckAsync(agent, all, renamedFrom, ct).ConfigureAwait(false); }
+        catch (MachineFilesException) { }
         try { delivery = await _receipts.LatestFailureAsync(agent.Home, ct).ConfigureAwait(false); }
         catch (MachineFilesException) { }
         try
@@ -235,6 +253,6 @@ public sealed class MachineProblemScan(IMachineFiles files, Func<string, Cancell
             if (delivery is not null && ProviderSignIn.IsSignedIn(options) && AgentProblemWording.ForError(delivery.Error, agent.Profile).IsSignIn) delivery = null;
         }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested) { }
-        return delivery is null && signIn is null ? null : new AgentProblem(agent.Profile, delivery, signIn);
+        return delivery is null && signIn is null && memory is null ? null : new AgentProblem(agent.Profile, delivery, signIn, memory);
     }
 }

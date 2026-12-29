@@ -5,6 +5,7 @@
 @inject AgentsPageState Page
 @inject ChatHub Hub
 @inject IJSRuntime JS
+@inject AgentProblemsService Problems
 
 @* The agent actions menu: a right-click (or Shift+F10) on an agent's header in the chats panel. Same look and dismissal as
    the chat actions menu; rows that can't run now stay listed, greyed, with the reason as their tooltip. Delete asks first in
@@ -268,6 +269,7 @@
             foreach (var tab in await AgentRenaming.RunAsync(client, Tabs, Page, host.Id, agent.Name, next, agent.IsDefault))
                 if (Tabs.Find(tab)?.Session is not null) _ = Hub.ReloadAsync(tab);
             _ = host.Chats.ReloadAgentsAsync();
+            if (!agent.IsDefault) _ = Problems.AfterRenameAsync(host.Id, agent.Name, next);
             _busy = false;
             await OnClose.InvokeAsync();
             await OnNotice.InvokeAsync(($"Renamed to {next}", false));

@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace Mercury.Core.Sessions;
 
-public enum ProblemKind { NotSignedIn, SignInExpired, SignInRejected, RateLimited, Unknown }
+public enum ProblemKind { NotSignedIn, SignInExpired, SignInRejected, RateLimited, Unknown, MemorySettings }
 
 /// <summary>A failure in plain words: what happened, and the command that fixes it when one is known.</summary>
 public sealed record ProblemWording(ProblemKind Kind, string Reason, string? Command)
@@ -30,6 +30,14 @@ public static partial class AgentProblemWording
         ("openrouter", "OpenRouter", "openrouter"),
         ("xai", "xAI", "xai-oauth"),
     ];
+
+    /// <summary>A Honcho settings problem in plain words: the popover's title, the tooltip reason and the sentence.</summary>
+    public sealed record MemoryWording(string Title, string Reason, string Text);
+
+    public static MemoryWording ForMemory(HonchoMismatch memory, string agentLabel) => memory.Fixed
+        ? new("Memory settings fixed", "Memory settings fixed", $"The memory settings for {agentLabel} are now saved under \"{memory.NewKey}\". Restart its gateway for memory to resume.")
+        : new("Memory settings are under an old name", "Memory settings are under an old name",
+            $"Honcho memory is paused for {agentLabel} because its settings are saved under \"{memory.OldKey}\" from before a rename. Fix moves them to \"{memory.NewKey}\"; nothing else changes.");
 
     public static string CommandFor(string profile, string slug, string flags = "") =>
         $"hermes -p {profile} auth add {slug}{flags}";

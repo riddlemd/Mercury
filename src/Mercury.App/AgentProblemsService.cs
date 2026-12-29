@@ -9,7 +9,7 @@ namespace Mercury.App;
 
 /// <summary>
 /// What is wrong with each connected machine's agents, for the chats panel and group settings: a delivered Bot Chat message that
-/// failed to run (read from the delivery receipts on the machine) and a current provider with no sign-in. Read-only. One pass when a
+/// failed to run (read from the delivery receipts on the machine) and a current provider with no sign-in, and Honcho memory settings saved under an old profile name (offered a one-click move, the only write; also checked right after Mercury renames an agent). One pass when a
 /// machine connects (and its agents arrive), then at most every <see cref="Interval"/>, only for connected machines; a machine
 /// whose files API refuses (an older Hermes) is skipped quietly. Dismissals are remembered in the layout (a delivery id, or a sign-in key that changes when the problem does).
 /// Rules: <c>docs/bot-chat-protocol.md</c> § Failed deliveries.
@@ -22,6 +22,8 @@ public sealed class AgentProblemsService : IDisposable
     private readonly Dictionary<string, (IRestClient Client, MachineProblemScan Scan)> _scans = [];
     private readonly Dictionary<string, IReadOnlyList<AgentProblem>> _found = [];
     private readonly HashSet<string> _failing = [];
+    private readonly Dictionary<string, Dictionary<string, string>> _renamed = [];
+    private readonly Dictionary<string, Dictionary<string, HonchoMismatch>> _moved = [];
     private readonly CancellationTokenSource _stop = new();
     private readonly SemaphoreSlim _nudge = new(0, 1);
     private readonly StoreConnectWatch _ready = new();
@@ -105,21 +107,14 @@ public sealed class AgentProblemsService : IDisposable
         if (host.Service?.State != GatewayState.Connected || host.Chats is not { Rest: { } rest, Catalog: { } catalog }) return;
         var agents = catalog.Profiles.Where(p => !string.IsNullOrWhiteSpace(p.Profile.Home)).Select(p => new AgentHome(p.Profile.Name, p.Profile.Home)).ToList();
         if (agents.Count == 0) return;
-        MachineProblemScan scan;
-        lock (_lock)
-        {
-            if (!_scans.TryGetValue(host.Id, out var kept) || !ReferenceEquals(kept.Client, rest))
-            {
-                Func<string, string?> homeOf = host.IsLocal ? profile => catalog.Find(profile)?.Profile.Home : _ => null;
-                _scans[host.Id] = kept = (rest, new MachineProblemScan(new RestMachineFiles(rest), (profile, ct) => OptionsAsync(rest, profile, homeOf(profile), ct)));
-            }
-            scan = kept.Scan;
-        }
+        var scan = ScanFor(host, rest, catalog);
+        IReadOnlyDictionary<string, string>? hints;
+        lock (_lock) hints = _renamed.TryGetValue(host.Id, out var h) ? new Dictionary<string, string>(h) : null;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop);
         deadline.CancelAfter(MachineDeadline);
         try
         {
-            var found = await scan.ScanAsync(agents, deadline.Token).ConfigureAwait(false);
+            var found = Merge(host.Id, await scan.ScanAsync(agents, hints, deadline.Token).ConfigureAwait(false));
             bool changed;
             lock (_lock)
             {
@@ -136,6 +131,100 @@ public sealed class AgentProblemsService : IDisposable
             lock (_lock) first = _failing.Add(host.Id);
             if (first) PeerLog.Write(host.Label, $"agent-problems scan failed: {(e is OperationCanceledException ? "the machine didn't answer in time" : e.Message)}");
         }
+    }
+
+    private MachineProblemScan ScanFor(GatewayHost host, IRestClient rest, SessionCatalog catalog)
+    {
+        lock (_lock)
+        {
+            if (!_scans.TryGetValue(host.Id, out var kept) || !ReferenceEquals(kept.Client, rest))
+            {
+                Func<string, string?> homeOf = host.IsLocal ? profile => catalog.Find(profile)?.Profile.Home : _ => null;
+                _scans[host.Id] = kept = (rest, new MachineProblemScan(new RestMachineFiles(rest), (profile, ct) => OptionsAsync(rest, profile, homeOf(profile), ct)));
+            }
+            return kept.Scan;
+        }
+    }
+
+    // A rename hint lasts until the agent's memory settings check comes out clean; a moved block stays listed (restart needed) until dismissed.
+    private IReadOnlyList<AgentProblem> Merge(string hostId, IReadOnlyList<AgentProblem> found)
+    {
+        lock (_lock)
+        {
+            if (_renamed.TryGetValue(hostId, out var hints))
+            {
+                foreach (var profile in hints.Keys.ToList())
+                    if (!found.Any(p => p.Profile == profile && p.Memory is not null)) hints.Remove(profile);
+                if (hints.Count == 0) _renamed.Remove(hostId);
+            }
+            if (!_moved.TryGetValue(hostId, out var moved) || moved.Count == 0) return found;
+            var result = found.ToList();
+            foreach (var (profile, memory) in moved)
+            {
+                var at = result.FindIndex(p => p.Profile == profile);
+                if (at < 0) result.Add(new AgentProblem(profile, null, null, memory));
+                else if (result[at].Memory is null) result[at] = result[at] with { Memory = memory };
+            }
+            return result;
+        }
+    }
+
+    /// <summary>
+    /// Mercury just renamed an agent: looks right away for the memory settings it left under <paramref name="from"/> and offers the fix
+    /// (the same notice a scan would raise). Quiet when the machine can't be read.
+    /// </summary>
+    public async Task AfterRenameAsync(string hostId, string from, string to, CancellationToken ct = default)
+    {
+        if (_off || _pool.Find(hostId) is not { Chats: { Rest: { } rest, Catalog: { } catalog } } host) return;
+        try
+        {
+            var files = new RestMachineFiles(rest);
+            var all = (await files.AgentsAsync(ct).ConfigureAwait(false))?.Select(a => new AgentHome(a.Profile, a.Home)).ToList() ?? [];
+            if (all.FirstOrDefault(a => a.Profile == to) is not { } agent) return;
+            var memory = await new HonchoSettings(files).CheckAsync(agent, all, from, ct).ConfigureAwait(false);
+            if (memory is null) return;
+            lock (_lock)
+            {
+                if (!_renamed.TryGetValue(hostId, out var hints)) _renamed[hostId] = hints = [];
+                hints[to] = from;
+                SetMemory(hostId, to, memory);
+            }
+            Changed?.Invoke();
+        }
+        catch (Exception e) when (e is MachineFilesException or HttpRequestException or TimeoutException) { }
+    }
+
+    /// <summary>Moves the agent's memory settings to its name (<see cref="HonchoSettings.FixAsync"/>). On success the notice turns into "restart its gateway".</summary>
+    public async Task<HonchoFixOutcome> FixMemoryAsync(string hostId, string profile, CancellationToken ct = default)
+    {
+        AgentProblem? problem;
+        lock (_lock) problem = _found.TryGetValue(hostId, out var list) ? list.FirstOrDefault(p => p.Profile == profile) : null;
+        if (problem?.Memory is not { Fixed: false } memory || _pool.Find(hostId) is not { Chats: { Rest: { } rest } })
+            return new(HonchoFixResult.Changed, "There is nothing to fix any more.");
+        var outcome = await new HonchoSettings(new RestMachineFiles(rest)).FixAsync(memory, ct).ConfigureAwait(false);
+        if (outcome.Result == HonchoFixResult.Fixed)
+        {
+            lock (_lock)
+            {
+                var done = memory with { Fixed = true };
+                if (!_moved.TryGetValue(hostId, out var moved)) _moved[hostId] = moved = [];
+                moved[profile] = done;
+                if (_renamed.TryGetValue(hostId, out var hints)) hints.Remove(profile);
+                SetMemory(hostId, profile, done);
+            }
+            Changed?.Invoke();
+        }
+        return outcome;
+    }
+
+    // Caller holds the lock.
+    private void SetMemory(string hostId, string profile, HonchoMismatch memory)
+    {
+        var list = _found.TryGetValue(hostId, out var kept) ? kept.ToList() : [];
+        var at = list.FindIndex(p => p.Profile == profile);
+        if (at < 0) list.Add(new AgentProblem(profile, null, null, memory));
+        else list[at] = list[at] with { Memory = memory };
+        _found[hostId] = list;
     }
 
     // Hermes's own model picker payload; its current provider row says whether it is signed in.
