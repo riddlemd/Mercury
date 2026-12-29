@@ -7,6 +7,7 @@
 @inject ChatHub Hub
 @inject MercuryPluginService Plugins
 @inject GatewayHealthService Health
+@inject GroupsService Groups
 
 <aside class="chats-panel" aria-label="Chats">
   <header class="panel-header">
@@ -28,6 +29,9 @@
     @foreach (var host in ManualOrder.Apply(Pool.Hosts, h => h.Id, Layout.Layout.OrderOf(ShellLayout.DevicesList)))
     {
       var catalog = host.Chats?.Catalog;
+      // A search shows only what matches: a machine with no matching agent (and no matching name) is left out.
+      var agentsShown = catalog is null ? [] : ChatSearch.AgentsShown(host.Label, catalog.Profiles, p => BotChat.RowFor(p, host.Id), _filter);
+      if (_filter.Length > 0 && agentsShown.Count == 0 && !ChatSearch.Contains(host.Label, _filter)) { continue; }
       var open = _filter.Length > 0 || !Layout.Layout.IsDeviceCollapsed(host.Id);
       var (status, statusText) = Status(host);
       @* A dropped machine keeps its list through the grace, then reads as offline (Core MachineListing). *@
@@ -107,7 +111,7 @@
             <div class="plugin-gate plugin-gate-after" data-plugin-after="@host.Id"><PluginFlow Plugin="after" /></div>
           }
           <div class="device-profiles" data-sort="@ShellLayout.ProfilesList(host.Id)" data-sort-body>
-          @foreach (var state in ManualOrder.Apply(catalog.Profiles, p => p.Profile.Name, Layout.Layout.OrderOf(ShellLayout.ProfilesList(host.Id))))
+          @foreach (var state in ManualOrder.Apply(agentsShown, p => p.Profile.Name, Layout.Layout.OrderOf(ShellLayout.ProfilesList(host.Id))))
           {
             var key = ExpansionKey(host, state);
             var chats = ShellLayout.ChatsList(host.Id, state.Profile.Name);
@@ -129,6 +133,10 @@
       }
       </section>
     }
+    @if (_filter.Length > 0 && NothingMatches())
+    {
+      <p class="muted panel-empty search-empty" data-search-empty>No agents, chats or groups match “@_filter”.</p>
+    }
   </div>
   <MachineActionsMenu Target="_machineMenu" X="_menuX" Y="_menuY" OnClose="CloseMachineMenu" OnNotice="Notice" />
   <AgentActionsMenu Target="_agentMenu" X="_menuX" Y="_menuY" OnClose="CloseAgentMenu" OnNotice="Notice" />
@@ -141,6 +149,12 @@
 
 @code {
     private string _filter = "";
+
+    // Nothing in the panel matches the search: no group (by name or member) and no machine with a match (ChatSearch).
+    private bool NothingMatches() =>
+        !Groups.Groups.Any(g => ChatSearch.Contains(g.Entry.Name, _filter) || g.Members.Any(m => ChatSearch.Contains(m.Member.Label, _filter)))
+        && !Pool.Hosts.Any(h => ChatSearch.Contains(h.Label, _filter)
+            || (h.Chats?.Catalog is { } c && ChatSearch.AgentsShown(h.Label, c.Profiles, p => BotChat.RowFor(p, h.Id), _filter).Count > 0));
     private SessionRef? _activeSession;
     private DateTimeOffset _minute = Minute(DateTimeOffset.Now);
     private Timer? _clock;
