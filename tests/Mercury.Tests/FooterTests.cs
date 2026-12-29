@@ -160,6 +160,16 @@ public class AccountUsageTests
     }
 
     [Theory]
+    [InlineData("""{"providers":[{"slug":"a","usage_pending":true}]}""", true)]
+    [InlineData("""{"providers":[{"slug":"a","usage":{"accounts":[{"label":"x","state":"unknown"}]}}]}""", true)]
+    [InlineData("""{"providers":[{"slug":"a","usage_pending":false,"usage":{"accounts":[{"label":"x","state":"ready"}]}}]}""", false)]
+    public void Given_model_options_When_checked_for_pending_usage_Then_pending_rows_and_unknown_logins_count(string json, bool pending)
+    {
+        // Given / When / Then
+        Assert.Equal(pending, AccountUsage.Pending(JsonNode.Parse(json)));
+    }
+
+    [Theory]
     [InlineData(-5, "now")]
     [InlineData(30, "1m")]
     [InlineData(45 * 60, "45m")]
@@ -384,6 +394,88 @@ public class UsageMonitorTests
         Assert.Equal(1, rpc.Calls);
         Assert.NotNull(monitor.Get("local"));
     }
+
+    [Fact]
+    public async Task Given_a_read_while_the_gateway_still_fetches_usage_When_it_answers_pending_Then_it_reads_again_shortly()
+    {
+        // Given
+        var pending = true;
+        var rpc = new CountingRpc(() => pending ? Pending() : Week(21));
+        var waits = new List<TimeSpan>();
+        var monitor = new UsageMonitor(_ => rpc, delay: d => { waits.Add(d); pending = false; return Task.CompletedTask; });
+
+        // When
+        await monitor.RefreshAsync("local");
+        await monitor.CatchUpIdleAsync("local");
+
+        // Then
+        Assert.Equal([TimeSpan.FromSeconds(2)], waits);
+        Assert.Equal(2, rpc.Calls);
+        Assert.Equal(21, monitor.Get("local")![0].Windows[0].UsedPercent);
+    }
+
+    [Fact]
+    public async Task Given_a_gateway_that_stays_pending_When_read_Then_it_retries_five_times_and_stops()
+    {
+        // Given
+        var rpc = new CountingRpc(Pending);
+        var waits = new List<TimeSpan>();
+        var monitor = new UsageMonitor(_ => rpc, delay: d => { waits.Add(d); return Task.CompletedTask; });
+
+        // When
+        await monitor.RefreshAsync("local");
+        await monitor.CatchUpIdleAsync("local");
+
+        // Then
+        Assert.Equal(6, rpc.Calls);
+        Assert.Equal(new[] { 2, 3, 5, 8, 13 }.Select(s => TimeSpan.FromSeconds(s)), waits);
+    }
+
+    [Fact]
+    public async Task Given_a_read_with_usage_ready_When_it_answers_Then_no_extra_read_is_scheduled()
+    {
+        // Given
+        var rpc = new CountingRpc(() => Week(4));
+        var waits = 0;
+        var monitor = new UsageMonitor(_ => rpc, delay: _ => { waits++; return Task.CompletedTask; });
+
+        // When
+        await monitor.RefreshAsync("local");
+        await monitor.CatchUpIdleAsync("local");
+
+        // Then
+        Assert.Equal((1, 0), (rpc.Calls, waits));
+    }
+
+    [Fact]
+    public async Task Given_retries_used_up_When_a_ready_read_comes_between_Then_a_later_pending_read_catches_up_again()
+    {
+        // Given
+        var now = DateTimeOffset.UnixEpoch;
+        var pending = true;
+        var rpc = new CountingRpc(() => pending ? Pending() : Week(4));
+        var waits = 0;
+        var monitor = new UsageMonitor(_ => rpc, () => now, _ => { waits++; return Task.CompletedTask; });
+        await monitor.RefreshAsync("local");
+        await monitor.CatchUpIdleAsync("local");
+        pending = false;
+        now += TimeSpan.FromMinutes(6);
+        await monitor.RefreshAsync("local");
+
+        // When
+        pending = true;
+        now += TimeSpan.FromMinutes(6);
+        await monitor.RefreshAsync("local");
+        await monitor.CatchUpIdleAsync("local");
+
+        // Then
+        Assert.Equal(10, waits);
+    }
+
+    private static JsonNode Pending() => new JsonObject
+    {
+        ["providers"] = new JsonArray(new JsonObject { ["slug"] = "anthropic", ["name"] = "Anthropic", ["usage_pending"] = true }),
+    };
 
     [Fact]
     public async Task Given_a_read_that_fails_When_asked_Then_the_last_good_limits_stay()

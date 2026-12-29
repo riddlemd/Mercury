@@ -65,6 +65,13 @@ public static class AccountUsage
         return list;
     }
 
+    /// <summary>Whether the gateway is still reading some provider's usage in the background: a row with
+    /// <c>usage_pending</c>, or a pooled login whose state is still <c>unknown</c>.</summary>
+    public static bool Pending(JsonNode? modelOptions) =>
+        (modelOptions?["providers"] as JsonArray ?? []).OfType<JsonObject>().Any(row =>
+            row["usage_pending"] is JsonValue p && p.GetValueKind() == JsonValueKind.True
+            || (row["usage"]?["accounts"] as JsonArray ?? []).OfType<JsonObject>().Any(a => Str(a, "state") == "unknown"));
+
     private static UsageLastKnown? LastKnown(JsonNode? node)
     {
         if (node is not JsonObject o || Time(o, "as_of") is not { } asOf || Time(o, "expires_at") is not { } expires) return null;

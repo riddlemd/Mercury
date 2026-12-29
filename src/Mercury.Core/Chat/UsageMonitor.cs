@@ -9,12 +9,13 @@ namespace Mercury.Core.Chat;
 /// skipped while the last is younger than <see cref="MaxAge"/>; a forced read (a turn just spent some) still waits
 /// <see cref="MinGap"/> after the last, so a burst of turns costs one request.
 /// </summary>
-public sealed class UsageMonitor(Func<string, IGatewayRpc?> channelFor, Func<DateTimeOffset>? clock = null)
+public sealed class UsageMonitor(Func<string, IGatewayRpc?> channelFor, Func<DateTimeOffset>? clock = null, Func<TimeSpan, Task>? delay = null)
 {
     public static readonly TimeSpan MaxAge = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan MinGap = TimeSpan.FromSeconds(30);
 
     private readonly Func<DateTimeOffset> _now = clock ?? (() => DateTimeOffset.UtcNow);
+    private readonly Func<TimeSpan, Task> _delay = delay ?? (d => Task.Delay(d));
     private readonly Lock _lock = new();
     private readonly ConcurrentDictionary<string, (IReadOnlyList<ProviderUsage> Usage, DateTimeOffset At)> _latest = new();
     private readonly ConcurrentDictionary<string, DateTimeOffset> _asked = new();
@@ -22,6 +23,20 @@ public sealed class UsageMonitor(Func<string, IGatewayRpc?> channelFor, Func<Dat
 
     /// <summary>Raised (on any thread) with the gateway whose limits were read anew.</summary>
     public event Action<string>? Changed;
+
+    /// <summary>Hermes desktop's catch-up schedule: while the gateway still fetches a provider's usage in the
+    /// background (<c>usage_pending</c>, or a login still <c>unknown</c>), read again after these waits, then give up
+    /// until the next ordinary read.</summary>
+    public static readonly TimeSpan[] CatchUpDelays = [.. new[] { 2, 3, 5, 8, 13 }.Select(s => TimeSpan.FromSeconds(s))];
+
+    private readonly ConcurrentDictionary<string, int> _catchUps = new();
+    private readonly ConcurrentDictionary<string, Task> _catchUpTask = new();
+
+    /// <summary>Completes once no catch-up read is waiting or running for <paramref name="gateway"/> (tests).</summary>
+    public async Task CatchUpIdleAsync(string gateway)
+    {
+        while (_catchUpTask.TryGetValue(gateway, out var task) && !task.IsCompleted) await task.ConfigureAwait(false);
+    }
 
     public IReadOnlyList<ProviderUsage>? Get(string gateway) => _latest.TryGetValue(gateway, out var entry) ? entry.Usage : null;
 
@@ -52,7 +67,22 @@ public sealed class UsageMonitor(Func<string, IGatewayRpc?> channelFor, Func<Dat
             var result = await rpc.RequestAsync("model.options", new JsonObject(), TimeSpan.FromSeconds(30)).ConfigureAwait(false);
             _latest[gateway] = (AccountUsage.Parse(result), now);
             Changed?.Invoke(gateway);
+            if (AccountUsage.Pending(result)) ScheduleCatchUp(gateway);
+            else _catchUps.TryRemove(gateway, out _);
         }
         catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException) { }
+    }
+
+    private void ScheduleCatchUp(string gateway)
+    {
+        var n = _catchUps.AddOrUpdate(gateway, 1, (_, c) => c + 1);
+        if (n <= CatchUpDelays.Length) _catchUpTask[gateway] = CatchUpAsync(gateway, CatchUpDelays[n - 1]);
+    }
+
+    private async Task CatchUpAsync(string gateway, TimeSpan wait)
+    {
+        await _delay(wait).ConfigureAwait(false);
+        lock (_lock) _asked.TryRemove(gateway, out _);
+        await RefreshAsync(gateway).ConfigureAwait(false);
     }
 }
