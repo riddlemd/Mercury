@@ -8,11 +8,11 @@ namespace Mercury.Core.Chat;
 public sealed record UsageWindow(string Label, double UsedPercent, DateTimeOffset? ResetsAt);
 
 /// <summary>One login of a provider's credential pool and its windows (empty while the gateway doesn't know them).</summary>
-public sealed record UsageAccount(string Label, string State, IReadOnlyList<UsageWindow> Windows);
+public sealed record UsageAccount(string Label, string State, IReadOnlyList<UsageWindow> Windows, string? Id = null, UsageLastKnown? Remembered = null);
 
 /// <summary>The last good reading Hermes sends after a failed or throttled refresh (<c>usage.last_known</c>): dated,
 /// never live, shown until <see cref="ExpiresAt"/>. <see cref="Reason"/> is <c>throttled</c> or <c>failed</c>.</summary>
-public sealed record UsageLastKnown(IReadOnlyList<UsageWindow> Windows, DateTimeOffset AsOf, DateTimeOffset ExpiresAt, string Reason, DateTimeOffset? RetryAt);
+public sealed record UsageLastKnown(IReadOnlyList<UsageWindow> Windows, DateTimeOffset AsOf, DateTimeOffset ExpiresAt, string Reason, DateTimeOffset? RetryAt, bool Remembered = false);
 
 /// <summary>A provider's plan limits as <c>model.options</c> reports them in each row's <c>usage</c>.</summary>
 public sealed record ProviderUsage(string Slug, string Name, IReadOnlyList<UsageWindow> Windows, IReadOnlyList<UsageAccount> Accounts,
@@ -23,7 +23,15 @@ public sealed record ProviderUsage(string Slug, string Name, IReadOnlyList<Usage
     public (UsageAccount? Account, UsageWindow Window, UsageLastKnown? Stale)? Find(string label, DateTimeOffset now)
     {
         if (Find(label) is var (account, window)) return (account, window, null);
-        if (Accounts.Count > 0 || LastKnown is not { } last || last.ExpiresAt <= now) return null;
+        if (Accounts.Count > 0)
+        {
+            foreach (var login in Accounts)
+                if (login.Remembered is { } memory && memory.ExpiresAt > now
+                    && memory.Windows.FirstOrDefault(w => w.Label == label && (w.ResetsAt is null || w.ResetsAt > now)) is { } kept)
+                    return (login, kept, memory);
+            return null;
+        }
+        if (LastKnown is not { } last || last.ExpiresAt <= now) return null;
         return last.Windows.FirstOrDefault(w => w.Label == label && (w.ResetsAt is null || w.ResetsAt > now)) is { } old
             ? (null, old, last) : null;
     }
@@ -59,7 +67,7 @@ public static class AccountUsage
             var accounts = new List<UsageAccount>();
             foreach (var a in usage["accounts"] as JsonArray ?? [])
                 if (a is JsonObject account)
-                    accounts.Add(new UsageAccount(Str(account, "label") ?? "", Str(account, "state") ?? "unknown", Windows(account["windows"])));
+                    accounts.Add(new UsageAccount(Str(account, "label") ?? "", Str(account, "state") ?? "unknown", Windows(account["windows"]), Str(account, "id")));
             list.Add(new ProviderUsage(slug, Str(row, "name") ?? slug, Windows(usage["windows"]), accounts, LastKnown(usage["last_known"])));
         }
         return list;
@@ -100,11 +108,12 @@ public static class AccountUsage
     /// <summary>Why a shown reading is a past one, worded as Hermes desktop's <c>staleAllowanceNote</c>.</summary>
     public static string StaleNote(UsageLastKnown last, DateTimeOffset now)
     {
+        var ago = now - last.AsOf < TimeSpan.FromMinutes(1) ? "just now" : Until(now + (now - last.AsOf), now) + " ago";
+        if (last.Remembered && last.RetryAt is null) return $"Last read {ago}, not live.";
         var next = last.RetryAt is { } at && at > now ? "in " + Until(at, now) : "now";
         var why = last.Reason == "throttled"
             ? $"Usage reads are rate limited (next try {next})"
             : $"Usage could not be refreshed (next try {next})";
-        var ago = now - last.AsOf < TimeSpan.FromMinutes(1) ? "just now" : Until(now + (now - last.AsOf), now) + " ago";
         return $"Last read {ago}, not live. {why}.";
     }
 

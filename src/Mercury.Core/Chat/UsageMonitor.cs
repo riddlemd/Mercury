@@ -65,12 +65,30 @@ public sealed class UsageMonitor(Func<string, IGatewayRpc?> channelFor, Func<Dat
         try
         {
             var result = await rpc.RequestAsync("model.options", new JsonObject(), TimeSpan.FromSeconds(30)).ConfigureAwait(false);
-            _latest[gateway] = (AccountUsage.Parse(result), now);
+            _latest[gateway] = (Remember(gateway, AccountUsage.Parse(result), now), now);
             Changed?.Invoke(gateway);
             if (AccountUsage.Pending(result)) ScheduleCatchUp(gateway);
             else _catchUps.TryRemove(gateway, out _);
         }
         catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException) { }
+    }
+
+    /// <summary>How long a remembered reading is shown (Hermes's <c>LAST_KNOWN_MAX_AGE_S</c>).</summary>
+    public static readonly TimeSpan MemoryMaxAge = TimeSpan.FromHours(6);
+
+    private readonly ConcurrentDictionary<string, (IReadOnlyList<UsageWindow> Windows, DateTimeOffset At)> _memory = new();
+
+    /// <summary>Pooled logins report no windows once refreshes keep failing, and Hermes sends no <c>last_known</c> for a
+    /// pool: so keep each login's last windows and hand them back, dated, while it is <c>unknown</c> or empty.
+    /// A dead (<c>unavailable</c>) login or one gone from the listing gets nothing.</summary>
+    private IReadOnlyList<ProviderUsage> Remember(string gateway, IReadOnlyList<ProviderUsage> read, DateTimeOffset now) =>
+        [.. read.Select(p => p with { Accounts = [.. p.Accounts.Select(a => Remember($"{gateway}|{p.Slug}|{(string.IsNullOrEmpty(a.Id) ? a.Label : a.Id)}", a, now))] })];
+
+    private UsageAccount Remember(string key, UsageAccount account, DateTimeOffset now)
+    {
+        if (account.Windows.Count > 0) { _memory[key] = (account.Windows, now); return account; }
+        if (account.State is not ("unknown" or "ready") || !_memory.TryGetValue(key, out var kept) || now - kept.At >= MemoryMaxAge) return account;
+        return account with { Remembered = new UsageLastKnown(kept.Windows, kept.At, kept.At + MemoryMaxAge, "failed", null, Remembered: true) };
     }
 
     private void ScheduleCatchUp(string gateway)

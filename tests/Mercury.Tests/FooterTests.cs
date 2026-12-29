@@ -184,6 +184,94 @@ public class AccountUsageTests
         // When / Then
         Assert.Equal(text, AccountUsage.Until(now.AddSeconds(seconds), now));
     }
+
+    private static readonly DateTimeOffset Then0 = new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
+
+    private static UsageAccount Idle(string state, UsageLastKnown? remembered) => new("oauth-a", state, [], "fp:a", remembered);
+
+    private static UsageLastKnown Memory(DateTimeOffset asOf, DateTimeOffset? resets, double used = 40) =>
+        new([new UsageWindow(AccountUsage.Week, used, resets)], asOf, asOf + TimeSpan.FromHours(6), "failed", null, Remembered: true);
+
+    [Fact]
+    public void Given_an_unknown_login_with_a_remembered_reading_When_found_Then_it_answers_as_stale()
+    {
+        // Given
+        var memory = Memory(Then0, Then0.AddDays(2));
+        var usage = new ProviderUsage("anthropic", "Anthropic", [], [Idle("unknown", memory)]);
+
+        // When
+        var found = usage.Find(AccountUsage.Week, Then0.AddMinutes(12));
+
+        // Then
+        Assert.Equal(40, found!.Value.Window.UsedPercent);
+        Assert.Same(memory, found.Value.Stale);
+    }
+
+    [Fact]
+    public void Given_a_remembered_window_that_rolled_over_When_found_Then_nothing()
+    {
+        // Given
+        var usage = new ProviderUsage("anthropic", "Anthropic", [], [Idle("unknown", Memory(Then0, Then0.AddMinutes(5)))]);
+
+        // When
+        var found = usage.Find(AccountUsage.Week, Then0.AddMinutes(12));
+
+        // Then
+        Assert.Null(found);
+    }
+
+    [Fact]
+    public void Given_a_remembered_reading_past_its_expiry_When_found_Then_nothing()
+    {
+        // Given
+        var usage = new ProviderUsage("anthropic", "Anthropic", [], [Idle("unknown", Memory(Then0, null))]);
+
+        // When
+        var found = usage.Find(AccountUsage.Week, Then0.AddHours(6));
+
+        // Then
+        Assert.Null(found);
+    }
+
+    [Fact]
+    public void Given_a_live_login_after_a_remembered_one_When_found_Then_the_live_window_wins()
+    {
+        // Given
+        var live = new UsageAccount("oauth-b", "ready", [new UsageWindow(AccountUsage.Week, 7, null)]);
+        var usage = new ProviderUsage("anthropic", "Anthropic", [], [Idle("unknown", Memory(Then0, null)), live]);
+
+        // When
+        var found = usage.Find(AccountUsage.Week, Then0.AddMinutes(1));
+
+        // Then
+        Assert.Equal((7, null), (found!.Value.Window.UsedPercent, found.Value.Stale));
+    }
+
+    [Fact]
+    public void Given_a_remembered_reading_without_a_retry_time_When_worded_Then_it_only_says_how_old_it_is()
+    {
+        // Given
+        var memory = Memory(Then0, null);
+
+        // When
+        var note = AccountUsage.StaleNote(memory, Then0.AddMinutes(12));
+
+        // Then
+        Assert.Equal("Last read 12m ago, not live.", note);
+    }
+
+    [Fact]
+    public void Given_a_login_id_in_the_listing_When_parsed_Then_it_is_kept()
+    {
+        // Given
+        var options = JsonNode.Parse("""{"providers":[{"slug":"anthropic","usage":{"accounts":[{"id":"fp:a","label":"oauth-a","state":"unknown","windows":[]}]}}]}""");
+
+        // When
+        var account = AccountUsage.Parse(options)[0].Accounts[0];
+
+        // Then
+        Assert.Equal("fp:a", account.Id);
+    }
 }
 
 public class FooterLayoutTests
@@ -495,6 +583,164 @@ public class UsageMonitorTests
         // Then
         Assert.Equal(2, rpc.Calls);
         Assert.Equal(9, monitor.Get("local")![0].Windows[0].UsedPercent);
+    }
+
+    private static JsonNode Pool(params (string Id, string Label, string State, double? Used)[] logins) => new JsonObject
+    {
+        ["providers"] = new JsonArray(new JsonObject
+        {
+            ["slug"] = "anthropic", ["name"] = "Anthropic",
+            ["usage"] = new JsonObject
+            {
+                ["accounts"] = new JsonArray([.. logins.Select(l => (JsonNode)new JsonObject
+                {
+                    ["id"] = l.Id, ["label"] = l.Label, ["state"] = l.State,
+                    ["windows"] = new JsonArray([.. l.Used is { } u ? new[] { (JsonNode)new JsonObject { ["label"] = "Current week", ["used_percent"] = u, ["resets_at"] = "2099-01-01T00:00:00Z" } } : []]),
+                })]),
+            },
+        }),
+    };
+
+    private static async Task<(UsageMonitor Monitor, Func<DateTimeOffset> Now, Action<TimeSpan> Advance, Action<JsonNode> Answer)> PoolMonitor(JsonNode first)
+    {
+        var now = DateTimeOffset.UnixEpoch + TimeSpan.FromDays(30);
+        var answer = first;
+        var rpc = new CountingRpc(() => answer);
+        var monitor = new UsageMonitor(_ => rpc, () => now);
+        await monitor.RefreshAsync("local");
+        return (monitor, () => now, d => now += d, a => answer = a);
+    }
+
+    [Fact]
+    public async Task Given_a_pooled_login_that_goes_unknown_When_read_again_Then_its_last_windows_come_back_as_remembered()
+    {
+        // Given
+        var (monitor, now, advance, answer) = await PoolMonitor(Pool(("fp:a", "oauth-a", "ready", 40)));
+        answer(Pool(("fp:a", "oauth-a", "unknown", null)));
+
+        // When
+        advance(TimeSpan.FromMinutes(12));
+        await monitor.RefreshAsync("local");
+
+        // Then
+        var found = monitor.Get("local")![0].Find(AccountUsage.Week, now());
+        Assert.Equal(40, found!.Value.Window.UsedPercent);
+        Assert.True(found.Value.Stale!.Remembered);
+        Assert.Equal(DateTimeOffset.UnixEpoch + TimeSpan.FromDays(30), found.Value.Stale.AsOf);
+        Assert.Equal("Last read 12m ago, not live.", AccountUsage.StaleNote(found.Value.Stale, now()));
+    }
+
+    [Fact]
+    public async Task Given_a_ready_login_without_windows_When_read_Then_it_is_filled_from_memory_too()
+    {
+        // Given
+        var (monitor, now, advance, answer) = await PoolMonitor(Pool(("fp:a", "oauth-a", "ready", 40)));
+        answer(Pool(("fp:a", "oauth-a", "ready", null)));
+
+        // When
+        advance(TimeSpan.FromMinutes(6));
+        await monitor.RefreshAsync("local");
+
+        // Then
+        Assert.Equal(40, monitor.Get("local")![0].Find(AccountUsage.Week, now())!.Value.Window.UsedPercent);
+    }
+
+    [Fact]
+    public async Task Given_a_login_that_turns_unavailable_When_read_Then_it_is_not_filled()
+    {
+        // Given
+        var (monitor, now, advance, answer) = await PoolMonitor(Pool(("fp:a", "oauth-a", "ready", 40)));
+        answer(Pool(("fp:a", "oauth-a", "unavailable", null)));
+
+        // When
+        advance(TimeSpan.FromMinutes(6));
+        await monitor.RefreshAsync("local");
+
+        // Then
+        Assert.Null(monitor.Get("local")![0].Find(AccountUsage.Week, now()));
+    }
+
+    [Fact]
+    public async Task Given_a_login_gone_from_the_listing_When_another_comes_unknown_Then_nothing_is_borrowed()
+    {
+        // Given
+        var (monitor, now, advance, answer) = await PoolMonitor(Pool(("fp:a", "oauth-a", "ready", 40)));
+        answer(Pool(("fp:b", "oauth-b", "unknown", null)));
+
+        // When
+        advance(TimeSpan.FromMinutes(6));
+        await monitor.RefreshAsync("local");
+
+        // Then
+        Assert.Null(monitor.Get("local")![0].Find(AccountUsage.Week, now()));
+    }
+
+    [Fact]
+    public async Task Given_a_memory_older_than_six_hours_When_read_unknown_Then_it_is_not_used()
+    {
+        // Given
+        var (monitor, now, advance, answer) = await PoolMonitor(Pool(("fp:a", "oauth-a", "ready", 40)));
+        answer(Pool(("fp:a", "oauth-a", "unknown", null)));
+
+        // When
+        advance(TimeSpan.FromHours(6));
+        await monitor.RefreshAsync("local");
+
+        // Then
+        Assert.Null(monitor.Get("local")![0].Find(AccountUsage.Week, now()));
+    }
+
+    [Fact]
+    public async Task Given_a_new_good_reading_When_the_login_later_goes_unknown_Then_the_newer_numbers_are_remembered()
+    {
+        // Given
+        var (monitor, now, advance, answer) = await PoolMonitor(Pool(("fp:a", "oauth-a", "ready", 40)));
+        answer(Pool(("fp:a", "oauth-a", "ready", 55)));
+        advance(TimeSpan.FromMinutes(6));
+        await monitor.RefreshAsync("local");
+        answer(Pool(("fp:a", "oauth-a", "unknown", null)));
+
+        // When
+        advance(TimeSpan.FromMinutes(6));
+        await monitor.RefreshAsync("local");
+
+        // Then
+        Assert.Equal(55, monitor.Get("local")![0].Find(AccountUsage.Week, now())!.Value.Window.UsedPercent);
+    }
+
+    [Fact]
+    public async Task Given_two_gateways_When_one_login_goes_unknown_Then_the_other_machines_memory_is_not_used()
+    {
+        // Given
+        var now = DateTimeOffset.UnixEpoch + TimeSpan.FromDays(30);
+        var rpcs = new Dictionary<string, CountingRpc>
+        {
+            ["laptop"] = new(() => Pool(("fp:a", "oauth-a", "ready", 40))),
+            ["studio"] = new(() => Pool(("fp:a", "oauth-a", "unknown", null))),
+        };
+        var monitor = new UsageMonitor(gw => rpcs[gw], () => now);
+        await monitor.RefreshAsync("laptop");
+
+        // When
+        await monitor.RefreshAsync("studio");
+
+        // Then
+        Assert.Null(monitor.Get("studio")![0].Find(AccountUsage.Week, now));
+    }
+
+    [Fact]
+    public async Task Given_logins_without_ids_When_one_goes_unknown_Then_memory_is_matched_by_label()
+    {
+        // Given
+        var (monitor, now, advance, answer) = await PoolMonitor(Pool(("", "oauth-a", "ready", 40)));
+        answer(Pool(("", "oauth-a", "unknown", null)));
+
+        // When
+        advance(TimeSpan.FromMinutes(6));
+        await monitor.RefreshAsync("local");
+
+        // Then
+        Assert.Equal(40, monitor.Get("local")![0].Find(AccountUsage.Week, now())!.Value.Window.UsedPercent);
     }
 }
 
