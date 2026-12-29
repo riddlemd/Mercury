@@ -73,23 +73,17 @@
             </button>
           </span>
         }
-        @* The state text and the ⋯ share one slot: the ⋯ takes its place while the header is hovered, focused or its menu is open. *@
-        <span class="row-end device-end">
-          @if (update is { Busy: true })
-          {
-            @* The gateway going away and coming back is the update itself, not an error. While Hermes waits for running work the
-               text says so, and the tooltip lists what it waits for. *@
-            <span class="device-state row-meta" data-update-state="@host.Id" title="@(update.Flow.Waiting ? UpdateWording.WaitTooltip(update.Flow) : null)">@UpdateWording.HeaderState(update.Flow)</span>
-          }
-          else if (status is "connecting" or "offline")
-          {
-            <span class="device-state row-meta">@(status == "connecting" ? (catalog is null ? "Connecting…" : "Reconnecting…") : "Offline")</span>
-          }
-          <button class="row-actions" data-popup-anchor="@(_machineMenu?.Id == host.Id ? "" : null)" title="Machine actions" aria-label="Machine actions: @host.Label" aria-haspopup="menu"
-                  @onclick:stopPropagation @onclick="e => ShowMachineMenu(host, e.ClientX, e.ClientY)">
-            <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
-          </button>
-        </span>
+        @* Busy or offline, the state text sits where an agent card shows its count; the machine's actions are on right-click. *@
+        @if (update is { Busy: true })
+        {
+          @* The gateway going away and coming back is the update itself, not an error. While Hermes waits for running work the
+             text says so, and the tooltip lists what it waits for. *@
+          <span class="device-state row-meta" data-update-state="@host.Id" title="@(update.Flow.Waiting ? UpdateWording.WaitTooltip(update.Flow) : null)">@UpdateWording.HeaderState(update.Flow)</span>
+        }
+        else if (status is "connecting" or "offline")
+        {
+          <span class="device-state row-meta">@(status == "connecting" ? (catalog is null ? "Connecting…" : "Reconnecting…") : "Offline")</span>
+        }
         <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </div>
       @if (open)

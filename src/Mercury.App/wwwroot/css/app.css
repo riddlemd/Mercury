@@ -1364,9 +1364,7 @@ body.resizing .preview-pane { pointer-events: none; }
 .mver-wait-actions { display: flex; justify-content: flex-end; gap: 6px; }
 
 /* ---- Machine actions menu ---- */
-/* The ⋯ shares the state text's slot and appears only when that slot is hovered, as on a chat row (.row-end rules); an empty slot keeps its 22px. */
-.device-header.menu-open .row-actions { display: inline-flex; }
-.device-header.menu-open .row-meta { visibility: hidden; }
+/* No ⋯ on a machine: its actions open on right-click (or Shift+F10), as an agent card's do. */
 .device-header.menu-open { background: var(--accent); color: var(--foreground); }
 .machine-actions-menu { min-width: 232px; }
 .mver.flash { animation: machine-flash 1.4s ease-out; }

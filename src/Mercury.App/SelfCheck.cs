@@ -711,7 +711,7 @@ internal static class SelfCheck
                   const header = document.querySelector('.device-header[data-device="local"]');
                   if (!header) return 'no header';
                   const waiting = !!header.querySelector('.update-mark.available');
-                  header.querySelector('.row-actions').click();
+                  header.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: header.getBoundingClientRect().left + 40, clientY: header.getBoundingClientRect().bottom }));
                   const menu = await wait(() => document.querySelector('.machine-actions-menu'), 3000);
                   if (!menu) return 'no menu';
                   const labels = [...menu.querySelectorAll('[role=menuitem]')].map(b => b.textContent.trim());

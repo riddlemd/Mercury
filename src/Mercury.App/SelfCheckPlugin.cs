@@ -122,7 +122,7 @@ internal static class SelfCheckPlugin
                 (async () => {
                   {{Wait}}
                   const header = document.querySelector('.device-header[data-device="local"]');
-                  header.querySelector('.row-actions').click();
+                  header.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: header.getBoundingClientRect().left + 40, clientY: header.getBoundingClientRect().bottom }));
                   const m = await wait(() => document.querySelector('.machine-actions-menu'), 3000);
                   if (!m) return 'no menu';
                   const chat = m.querySelector('[data-action="new-chat"]');
@@ -167,7 +167,7 @@ internal static class SelfCheckPlugin
                 (async () => {
                   {{Wait}}
                   const header = document.querySelector('.device-header[data-device="local"]');
-                  header.querySelector('.row-actions').click();
+                  header.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: header.getBoundingClientRect().left + 40, clientY: header.getBoundingClientRect().bottom }));
                   const m = await wait(() => document.querySelector('.machine-actions-menu'), 3000);
                   const row = m?.querySelector('[data-action="mercury-plugin"]');
                   const out = (row?.textContent.trim() ?? 'no row') + '|' + (row?.classList.contains('unavailable') ?? false) + '|' + (m?.querySelector('[data-action="new-chat"]')?.classList.contains('unavailable') ?? 'none');
