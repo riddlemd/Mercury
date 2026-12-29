@@ -82,8 +82,9 @@ public static class MemberRulesSync
                 var home = await m.Files.HomeAsync(ct).ConfigureAwait(false);
                 var had = await m.Files.ReadTextAsync(MemberRulesFiles.Rules(home, groupId, item.Profile), ct).ConfigureAwait(false);
                 var meta = had is null ? null : await m.Files.ReadTextAsync(MemberRulesFiles.Meta(home, groupId, item.Profile), ct).ConfigureAwait(false);
-                // Line endings aside: the files go out LF, but a template typed on Windows or JSON indented there carries CRLF.
-                if (had == RestMachineFiles.Lf(item.Rules) && meta == RestMachineFiles.Lf(item.Meta)) { results.Add(new(item.MachineId, item.Profile, RulesFileOutcome.Unchanged)); continue; }
+                // Line endings aside, on both sides: a template typed on Windows or JSON indented there carries CRLF, and a file store
+                // other than the dashboard's (which reads back LF) may hand back what was stored.
+                if (had is not null && RestMachineFiles.Lf(had) == RestMachineFiles.Lf(item.Rules) && meta is not null && RestMachineFiles.Lf(meta) == RestMachineFiles.Lf(item.Meta)) { results.Add(new(item.MachineId, item.Profile, RulesFileOutcome.Unchanged)); continue; }
                 await WriteAsync(m.Files, groupId, item, ct).ConfigureAwait(false);
                 results.Add(new(item.MachineId, item.Profile, RulesFileOutcome.Written));
             }
