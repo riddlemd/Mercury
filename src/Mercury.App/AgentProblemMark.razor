@@ -17,12 +17,20 @@
   </button>
   @if (_open)
   {
-    <ProblemPopover Title="@notice.Title" Items="@(notice.Items.Select(i => new NoticeItem(null, i.Text, [])).ToList())" Hint="@(_fixError ?? notice.Hint)" Commands="@notice.Commands"
+    <ProblemPopover Title="@notice.Title" Items="@(notice.Items.Select(i => new NoticeItem(null, i.Text, [])).ToList())" Hint="@(_fixError ?? notice.Hint)" Rows="@(notice.Rows ?? [])" Commands="@notice.Commands"
                     Raw="@notice.Raw" Anchor="_mark" OnClose="Close" data-agent-problem-popover="@Profile">
       <Actions>
         @if (problem.Memory is { Fixed: false })
         {
           <button type="button" class="btn primary" data-action="fix-memory-settings" disabled="@_fixing" @onclick="FixMemoryAsync">@(_fixing ? "Fixing…" : "Fix memory settings")</button>
+        }
+        @if (problem.Cleanup is { Unused.Count: > 0 })
+        {
+          <button type="button" class="btn primary" data-action="remove-unused-sign-ins" disabled="@_fixing" @onclick="() => CleanUpAsync(CleanupKind.Unused)">@(_fixing ? "Removing…" : "Remove unused copies")</button>
+        }
+        @if (problem.SignIn is not null && problem.Cleanup is { Stale.Count: > 0 })
+        {
+          <button type="button" class="btn" data-action="remove-old-sign-in" disabled="@_fixing" @onclick="() => CleanUpAsync(CleanupKind.Stale)">@(_fixing ? "Removing…" : "Remove old sign-in")</button>
         }
         @if (notice.Commands.Count > 0)
         {
@@ -77,6 +85,16 @@
         {
             _fixError = "Couldn't change the memory settings. Is the machine online?";
         }
+        finally { _fixing = false; }
+    }
+
+    // The card lists the rows, so pressing acts at once. The service reads the machine again; on success the card goes by itself, a failure is said under the text.
+    private async Task CleanUpAsync(CleanupKind kind)
+    {
+        if (HostId is null || Profile is null || _fixing) return;
+        (_fixing, _fixError) = (true, null);
+        try { _fixError = (await Problems.CleanUpSignInsAsync(HostId, Profile, kind)).Failure; }
+        catch (Exception e) when (e is not OperationCanceledException) { _fixError = "Couldn't remove it. Is the machine online?"; }
         finally { _fixing = false; }
     }
 

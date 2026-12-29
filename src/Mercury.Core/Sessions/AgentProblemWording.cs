@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace Mercury.Core.Sessions;
 
-public enum ProblemKind { NotSignedIn, SignInExpired, SignInRejected, RateLimited, Unknown, MemorySettings }
+public enum ProblemKind { NotSignedIn, SignInExpired, SignInRejected, RateLimited, Unknown, MemorySettings, DuplicateSignIns }
 
 /// <summary>A failure in plain words: what happened, and the command that fixes it when one is known.</summary>
 public sealed record ProblemWording(ProblemKind Kind, string Reason, string? Command)
@@ -38,6 +38,11 @@ public static partial class AgentProblemWording
         ? new("Memory settings fixed", "Memory settings fixed", $"The memory settings for {agentLabel} are now saved under \"{memory.NewKey}\". Restart its gateway for memory to resume.")
         : new("Memory settings are under an old name", "Memory settings are under an old name",
             $"Honcho memory is paused for {agentLabel} because its settings are saved under \"{memory.OldKey}\" from before a rename. Fix moves them to \"{memory.NewKey}\"; nothing else changes.");
+
+    /// <summary>Copies of an Anthropic sign-in in plain words: the popover's title, the tooltip reason and the sentence.</summary>
+    public static MemoryWording ForDuplicates(SignInCleanup cleanup, string agentLabel) => new(
+        $"{cleanup.Total} Anthropic sign-ins on {agentLabel}", $"{cleanup.Total} Anthropic sign-ins",
+        "Each extra sign-in is a copy left by signing in again, and Hermes asks Anthropic about every one of them, which can get it rate limited. Hermes can't tell whether two sign-ins are the same account, so keep them if they are different accounts. These were never used:");
 
     public static string CommandFor(string profile, string slug, string flags = "") =>
         $"hermes -p {profile} auth add {slug}{flags}";
@@ -120,7 +125,7 @@ public static partial class AgentProblemWording
 public sealed record ProblemItem(ProblemKind Kind, string Text, string? Command, string DismissKey);
 
 /// <summary>An agent's problem as the popover shows it; everything here is plain words except <see cref="Raw"/>.</summary>
-public sealed record ProblemNotice(string Title, string Tooltip, IReadOnlyList<ProblemItem> Items, IReadOnlyList<string> Commands, string? Raw, string? Hint)
+public sealed record ProblemNotice(string Title, string Tooltip, IReadOnlyList<ProblemItem> Items, IReadOnlyList<string> Commands, string? Raw, string? Hint, IReadOnlyList<string>? Rows = null)
 {
     public string CopyText => string.Join("\n", Commands);
     public IReadOnlyList<string> DismissKeys => [.. Items.Select(i => i.DismissKey)];

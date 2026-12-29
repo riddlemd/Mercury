@@ -7,6 +7,9 @@ using Mercury.Core.Shell;
 
 namespace Mercury.App;
 
+/// <summary>The end of a sign-in cleanup: how many rows went, and the reason in plain words when it failed.</summary>
+public sealed record SignInCleanupOutcome(int Removed, string? Failure);
+
 /// <summary>
 /// What is wrong with each connected machine's agents, for the chats panel and group settings: a delivered Bot Chat message that
 /// failed to run (read from the delivery receipts on the machine) and a current provider with no sign-in, and Honcho memory settings saved under an old profile name (offered a one-click move, the only write; also checked right after Mercury renames an agent). One pass when a
@@ -140,7 +143,7 @@ public sealed class AgentProblemsService : IDisposable
             if (!_scans.TryGetValue(host.Id, out var kept) || !ReferenceEquals(kept.Client, rest))
             {
                 Func<string, string?> homeOf = host.IsLocal ? profile => catalog.Find(profile)?.Profile.Home : _ => null;
-                _scans[host.Id] = kept = (rest, new MachineProblemScan(new RestMachineFiles(rest), (profile, ct) => OptionsAsync(rest, profile, homeOf(profile), ct)));
+                _scans[host.Id] = kept = (rest, new MachineProblemScan(new RestMachineFiles(rest), (profile, ct) => OptionsAsync(rest, profile, homeOf(profile), ct), host.Chats?.Agents is { } agents ? (profile, ct) => agents.CredentialPoolAsync(profile, ct) : null));
             }
             return kept.Scan;
         }
@@ -225,6 +228,41 @@ public sealed class AgentProblemsService : IDisposable
         if (at < 0) list.Add(new AgentProblem(profile, null, null, memory));
         else list[at] = list[at] with { Memory = memory };
         _found[hostId] = list;
+    }
+
+    /// <summary>
+    /// "Remove old sign-in" / "Remove unused copies": removes the agent's rows the card listed, one at a time, each found again by its
+    /// id in a fresh listing (<see cref="SignInPool.RemoveAsync"/>), then reads the machine again so the card goes away by itself.
+    /// A failure is logged with the action's name and said to the person; the card stays.
+    /// </summary>
+    public async Task<SignInCleanupOutcome> CleanUpSignInsAsync(string hostId, string profile, CleanupKind kind, CancellationToken ct = default)
+    {
+        var action = kind == CleanupKind.Stale ? "remove-old-sign-in" : "remove-unused-sign-ins";
+        AgentProblem? problem;
+        lock (_lock) problem = _found.TryGetValue(hostId, out var list) ? list.FirstOrDefault(p => p.Profile == profile) : null;
+        var rows = kind == CleanupKind.Stale ? problem?.Cleanup?.Stale : problem?.Cleanup?.Unused;
+        if (rows is not { Count: > 0 } || _pool.Find(hostId) is not { Chats.Agents: { } agents } host)
+            return new(0, "There is nothing to remove any more.");
+        try
+        {
+            var removed = await SignInPool.RemoveAsync(kind, [.. rows.Select(r => r.Id)],
+                c => agents.CredentialPoolAsync(profile, c), (index, c) => agents.RemoveCredentialAsync(profile, SignInPool.Anthropic, index, c), ct).ConfigureAwait(false);
+            _ = RescanAsync(host);
+            return new(removed, null);
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            PeerLog.Write("agent-problems", $"{action} failed: {e.GetType().Name}: {e.Message}");
+            _ = RescanAsync(host);
+            return new(0, "Couldn't remove it. Is the machine online? What was removed before the error stays removed.");
+        }
+    }
+
+    // Right after a removal: one machine's pass now, so the card is gone (or smaller) without waiting for the next interval.
+    private async Task RescanAsync(GatewayHost host)
+    {
+        try { await ScanHostAsync(host, _stop.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) { }
     }
 
     // Hermes's own model picker payload; its current provider row says whether it is signed in.

@@ -203,6 +203,14 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
     public Task CancelOAuthAsync(string profile, string session, CancellationToken ct = default) =>
         http.SendAsync(HttpMethod.Delete, $"/api/providers/oauth/sessions/{P(session)}?{Q(profile)}", null, Home(profile), ct);
 
+    /// <summary>The agent's own credential pool (<c>GET /api/credentials/pool</c>): every provider's sign-ins and keys, one row each.</summary>
+    public async Task<JsonNode?> CredentialPoolAsync(string profile, CancellationToken ct = default) =>
+        (await http.GetAsync($"/api/credentials/pool?{Q(profile)}", await HomeAsync(profile, ct).ConfigureAwait(false), ct: ct).ConfigureAwait(false)).Body;
+
+    /// <summary>Removes one pool row by its 1-based index (<c>DELETE /api/credentials/pool/{provider}/{index}</c>). Indexes shift after a removal: list again before the next one.</summary>
+    public async Task RemoveCredentialAsync(string profile, string provider, int index, CancellationToken ct = default) =>
+        await http.SendAsync(HttpMethod.Delete, $"/api/credentials/pool/{P(provider)}/{index}?{Q(profile)}", null, await HomeAsync(profile, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+
     public Task SignOutAsync(string profile, string provider, CancellationToken ct = default) =>
         http.SendAsync(HttpMethod.Delete, $"/api/providers/oauth/{P(provider)}?{Q(profile)}", null, Home(profile), ct);
 

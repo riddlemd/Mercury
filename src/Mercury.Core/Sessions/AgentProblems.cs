@@ -137,7 +137,7 @@ public static class ProviderSignIn
 }
 
 /// <summary>What is wrong with one agent: a delivered message it couldn't run, its provider having no sign-in, and/or its Honcho memory settings saved under an old name.</summary>
-public sealed record AgentProblem(string Profile, DeliveryFailure? Delivery, SignInProblem? SignIn, HonchoMismatch? Memory = null)
+public sealed record AgentProblem(string Profile, DeliveryFailure? Delivery, SignInProblem? SignIn, HonchoMismatch? Memory = null, SignInCleanup? Cleanup = null)
 {
     private const string NotRerun = "That message won't run again by itself. Send it again once signed in.";
 
@@ -147,8 +147,12 @@ public sealed record AgentProblem(string Profile, DeliveryFailure? Delivery, Sig
         var delivery = Delivery is { } d && dismissed.Contains(d.DeliveryId) ? null : Delivery;
         var signIn = SignIn is { } s && dismissed.Contains(s.DismissKey(hostId, Profile)) ? null : SignIn;
         var memory = Memory is { } m && dismissed.Contains(m.DismissKey(hostId)) ? null : Memory;
-        if (ReferenceEquals(delivery, Delivery) && ReferenceEquals(signIn, SignIn) && ReferenceEquals(memory, Memory)) return this;
-        return delivery is null && signIn is null && memory is null ? null : this with { Delivery = delivery, SignIn = signIn, Memory = memory };
+        var cleanup = Cleanup;
+        if (cleanup is { Unused.Count: > 0 } && dismissed.Contains(cleanup.DismissKey(hostId, Profile))) cleanup = cleanup with { Unused = [] };
+        // Dead rows are only offered beside the sign-in problem they belong to.
+        if (cleanup is { Unused.Count: 0 } && (cleanup.Stale.Count == 0 || signIn is null)) cleanup = null;
+        if (ReferenceEquals(delivery, Delivery) && ReferenceEquals(signIn, SignIn) && ReferenceEquals(memory, Memory) && ReferenceEquals(cleanup, Cleanup)) return this;
+        return delivery is null && signIn is null && memory is null && cleanup is null ? null : this with { Delivery = delivery, SignIn = signIn, Memory = memory, Cleanup = cleanup };
     }
 
     /// <summary>The popover's content: sign-in first, then the failed delivery; raw Hermes text only in <see cref="ProblemNotice.Raw"/>.</summary>
@@ -184,12 +188,26 @@ public sealed record AgentProblem(string Profile, DeliveryFailure? Delivery, Sig
             items.Add(new(ProblemKind.MemorySettings, wording.Text, null, memory.DismissKey(hostId)));
             reasons.Add(wording.Reason);
         }
+        var rows = new List<string>();
+        if (Cleanup is { } cleanup)
+        {
+            if (SignIn is not null) rows.AddRange(cleanup.Stale.Select(r => $"{r.Label} · {r.Id} · expired"));
+            if (cleanup.Unused.Count > 0)
+            {
+                var wording = AgentProblemWording.ForDuplicates(cleanup, agentLabel);
+                items.Add(new(ProblemKind.DuplicateSignIns, wording.Text, null, cleanup.DismissKey(hostId, Profile)));
+                reasons.Add(wording.Reason);
+                rows.AddRange(cleanup.Unused.Select(r => $"{r.Label} · {r.Id} · never used"));
+            }
+        }
         var kinds = items.Select(i => i.Kind).ToList();
         var title = kinds.All(k => k == ProblemKind.MemorySettings) ? AgentProblemWording.ForMemory(Memory!, agentLabel).Title
+            : kinds.All(k => k == ProblemKind.DuplicateSignIns) ? AgentProblemWording.ForDuplicates(Cleanup!, agentLabel).Title
+            : kinds.All(k => k is ProblemKind.MemorySettings or ProblemKind.DuplicateSignIns) ? $"{agentLabel} needs attention"
             : kinds.Any(k => k is ProblemKind.NotSignedIn or ProblemKind.SignInExpired or ProblemKind.SignInRejected) ? $"{agentLabel} can't run messages"
             : kinds.All(k => k == ProblemKind.RateLimited) ? $"{agentLabel} is being rate limited"
             : $"A message to {agentLabel} didn't run";
-        return new ProblemNotice(title, string.Join(" · ", reasons.Distinct()), items, [.. items.Select(i => i.Command).OfType<string>().Distinct()], raw, hint);
+        return new ProblemNotice(title, string.Join(" · ", reasons.Distinct()), items, [.. items.Select(i => i.Command).OfType<string>().Distinct()], raw, hint, rows);
     }
 
     /// <summary>How long ago: the panel's short form with "ago" (<c>5m ago</c>), <c>just now</c>, or a date once it is a week old.</summary>
@@ -211,10 +229,11 @@ public sealed record AgentHome(string Profile, string Home);
 /// agents at a time. Each part of each agent fails on its own and quietly (an older Hermes without the files API, one slow
 /// agent), so what can be read still shows; only Mercury's own stop propagates.
 /// </summary>
-public sealed class MachineProblemScan(IMachineFiles files, Func<string, CancellationToken, Task<JsonNode?>> modelOptions)
+public sealed class MachineProblemScan(IMachineFiles files, Func<string, CancellationToken, Task<JsonNode?>> modelOptions, Func<string, CancellationToken, Task<JsonNode?>>? credentialPool = null)
 {
     private const int AtOnce = 4;
     private readonly DeliveryReceipts _receipts = new(files);
+    private readonly Func<string, CancellationToken, Task<JsonNode?>>? _pool = credentialPool;
 
     /// <summary>The Honcho settings check of this machine (also used to apply its fix).</summary>
     public HonchoSettings Memory { get; } = new(files);
@@ -241,6 +260,7 @@ public sealed class MachineProblemScan(IMachineFiles files, Func<string, Cancell
         DeliveryFailure? delivery = null;
         SignInProblem? signIn = null;
         HonchoMismatch? memory = null;
+        SignInCleanup? cleanup = null;
         try { memory = await Memory.CheckAsync(agent, all, renamedFrom, ct).ConfigureAwait(false); }
         catch (MachineFilesException) { }
         try { delivery = await _receipts.LatestFailureAsync(agent.Home, ct).ConfigureAwait(false); }
@@ -253,6 +273,10 @@ public sealed class MachineProblemScan(IMachineFiles files, Func<string, Cancell
             if (delivery is not null && ProviderSignIn.IsSignedIn(options) && AgentProblemWording.ForError(delivery.Error, agent.Profile).IsSignIn) delivery = null;
         }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested) { }
-        return delivery is null && signIn is null && memory is null ? null : new AgentProblem(agent.Profile, delivery, signIn, memory);
+        // Hermes older than the pool routes, or a pool that won't answer: the other problems still show.
+        if (_pool is not null)
+            try { cleanup = SignInPool.Cleanup(await _pool(agent.Profile, ct).ConfigureAwait(false), signIn); }
+            catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested) { }
+        return delivery is null && signIn is null && memory is null && cleanup is null ? null : new AgentProblem(agent.Profile, delivery, signIn, memory, cleanup);
     }
 }

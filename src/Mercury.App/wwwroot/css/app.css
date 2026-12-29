@@ -2081,3 +2081,6 @@ span.group-repo { color: var(--muted-foreground); }
 .caption-buttons { --caption-inset: 138px; }
 .caption-buttons .shell:not(:has(.preview-pane)) .tabbar, .caption-buttons .pv-tabs { padding-right: var(--caption-inset); }
 .caption-buttons .agents-page .titlebar-drag, .caption-buttons .settings-page .titlebar-drag, .caption-buttons .shell.detached .titlebar-drag { height: 44px; }
+
+/* --- Sign-in cleanup (agent problem popover): the rows a "Remove …" button would delete, listed above the buttons. --- */
+.apm-rows { margin: 4px 0 0; padding-left: 16px; font-size: 11px; color: var(--muted-foreground); overflow-wrap: anywhere; }

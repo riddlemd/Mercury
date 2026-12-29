@@ -346,3 +346,28 @@ messaging `messaging.py:990`; cron `cron.py:798,813`.
   names defined in config); "Ask before acting" options are `manual`, `smart`, `off` (labels from `t.shell.approvalMode`).
 - Strings not copied above (voice, providers, workspace, limits pages, connected apps) are in `D/app/agent-settings/
   settings-copy.ts`, `settings-layout-copy.ts`, `overview-copy.ts`.
+
+## 10. Anthropic sign-in cleanup (agent problem popover)
+
+`hermes auth add anthropic` always appends a credential-pool row (upstream issue NousResearch/hermes-agent#133328, part 3), and
+both Hermes's hints and Mercury's "Sign-in expired" card tell people to run it, so each re-sign-in stacks another copy of the
+same account; Hermes then polls Anthropic usage once per row and gets rate limited. The terminal command stays (the dashboard
+can't sign in to Anthropic itself); Mercury cleans up afterwards. Rules: `Mercury.Core/Sessions/SignInPool.cs`.
+
+| Call | Use |
+|---|---|
+| `GET /api/credentials/pool?profile=<p>` | `{providers:[{provider, entries:[{index (1-based), id, label, auth_type, source, priority, last_status, request_count, …}]}]}` for that agent's own pool. Read on every problem scan (`AgentsClient.CredentialPoolAsync`). |
+| `DELETE /api/credentials/pool/{provider}/{index}?profile=<p>` | Removes one row by its 1-based index (sticky). Indexes shift after each removal (`AgentsClient.RemoveCredentialAsync`). |
+
+- Only Hermes-made logins are ever touched: `auth_type: oauth` with source `manual:hermes_pkce` or `hermes_pkce`. `claude_code`
+  rows are seeded from Claude Code's keychain and come back by themselves; API keys are the person's choice.
+- **Stale**: such a row with `last_status: dead` (Hermes's terminal failure). `exhausted` is a rate-limit cooldown that clears
+  itself and is not stale. Offered as "Remove old sign-in" on the "Sign-in expired" / "Not signed in" card, only when the agent's
+  own sign-in problem is about Anthropic.
+- **Unused copies**: with 2+ live (not dead) Hermes logins, the one with the most `request_count` is kept (tie: lowest `priority`,
+  then first listed); the others are copies only if `request_count` is 0. Offered as a separate amber card, "N Anthropic
+  sign-ins on <agent>", whose body lists each row (label, id, "never used"); "Remove unused copies" acts at once. Hermes can't
+  tell whether two sign-ins are the same account, so a used row is never offered.
+- Removing: list the pool, find each target **by `id`** (never a stale index) among the rows that still qualify, delete it, list
+  again, repeat. A copy used since the card was drawn is skipped. A failure stops the run, is logged (action name and exception)
+  and shown under the card's text; success triggers a rescan so the card disappears by itself.

@@ -24,6 +24,15 @@
       </div>
     }
   }
+  @if (Rows.Count > 0)
+  {
+    <ul class="apm-rows" data-problem-rows>
+      @foreach (var row in Rows)
+      {
+        <li data-problem-row>@row</li>
+      }
+    </ul>
+  }
   @if (Hint is { } hint)
   {
     <p class="apm-hint" data-problem-hint>@hint</p>
@@ -46,6 +55,8 @@
     [Parameter, EditorRequired] public string Title { get; set; } = "";
     [Parameter] public IReadOnlyList<NoticeItem> Items { get; set; } = [];
     [Parameter] public string? Hint { get; set; }
+    /// <summary>Lines listed under the items (the sign-ins a button would remove).</summary>
+    [Parameter] public IReadOnlyList<string> Rows { get; set; } = [];
     /// <summary>Commands listed once under the items, with no Copy of their own (the caller's button copies them).</summary>
     [Parameter] public IReadOnlyList<string> Commands { get; set; } = [];
     [Parameter] public string? Raw { get; set; }
