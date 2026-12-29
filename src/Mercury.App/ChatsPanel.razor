@@ -63,10 +63,16 @@
             }
           </span>
         }
-        @* New agent on this machine: the same + as an agent card's new chat, shown while the header is hovered or focused. *@
+        @* How many agents the machine has, and in its place while the header is hovered or focused the + for a new one: the same slot
+           as an agent card's chat count and new-chat +. *@
         @if (MachineListing.ShowList(status) && status != "connecting" && host.Chats?.Agents is not null)
         {
           <span class="profile-end device-add">
+            @if (catalog is { Profiles.Length: > 0 } listed)
+            {
+              var agents = listed.Profiles.Length;
+              <span class="count" data-device-agents="@host.Id" title="@(agents == 1 ? "1 agent" : $"{agents} agents")">@agents</span>
+            }
             <button class="icon-button profile-new" data-device-new-agent="@host.Id" title="New agent on @host.Label" aria-label="New agent on @host.Label"
                     @onclick:stopPropagation @onclick="() => NewAgent(host)">
               <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>

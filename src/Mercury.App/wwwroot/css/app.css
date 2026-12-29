@@ -2089,3 +2089,4 @@ span.group-repo { color: var(--muted-foreground); }
 
 /* === Machine header: New agent + (same button as an agent card's new chat), shown while the header is hovered or focused === */
 .device-header:hover .device-add .profile-new, .device-header:focus-within .device-add .profile-new { opacity: 1; pointer-events: auto; }
+.device-header:hover .device-add .count, .device-header:focus-within .device-add .count { visibility: hidden; }
