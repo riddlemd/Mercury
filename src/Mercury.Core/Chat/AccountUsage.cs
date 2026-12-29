@@ -10,9 +10,24 @@ public sealed record UsageWindow(string Label, double UsedPercent, DateTimeOffse
 /// <summary>One login of a provider's credential pool and its windows (empty while the gateway doesn't know them).</summary>
 public sealed record UsageAccount(string Label, string State, IReadOnlyList<UsageWindow> Windows);
 
+/// <summary>The last good reading Hermes sends after a failed or throttled refresh (<c>usage.last_known</c>): dated,
+/// never live, shown until <see cref="ExpiresAt"/>. <see cref="Reason"/> is <c>throttled</c> or <c>failed</c>.</summary>
+public sealed record UsageLastKnown(IReadOnlyList<UsageWindow> Windows, DateTimeOffset AsOf, DateTimeOffset ExpiresAt, string Reason, DateTimeOffset? RetryAt);
+
 /// <summary>A provider's plan limits as <c>model.options</c> reports them in each row's <c>usage</c>.</summary>
-public sealed record ProviderUsage(string Slug, string Name, IReadOnlyList<UsageWindow> Windows, IReadOnlyList<UsageAccount> Accounts)
+public sealed record ProviderUsage(string Slug, string Name, IReadOnlyList<UsageWindow> Windows, IReadOnlyList<UsageAccount> Accounts,
+    UsageLastKnown? LastKnown = null)
 {
+    /// <summary><see cref="Find(string)"/>, else the last good reading's window while it is current: not expired, not
+    /// rolled over, and never for a pool (one login's old numbers say nothing about which serves next).</summary>
+    public (UsageAccount? Account, UsageWindow Window, UsageLastKnown? Stale)? Find(string label, DateTimeOffset now)
+    {
+        if (Find(label) is var (account, window)) return (account, window, null);
+        if (Accounts.Count > 0 || LastKnown is not { } last || last.ExpiresAt <= now) return null;
+        return last.Windows.FirstOrDefault(w => w.Label == label && (w.ResetsAt is null || w.ResetsAt > now)) is { } old
+            ? (null, old, last) : null;
+    }
+
     /// <summary>The window named <paramref name="label"/> of the login whose limits apply: the provider's own windows
     /// when it reports them, else the first usable account that has that window.</summary>
     public (UsageAccount? Account, UsageWindow Window)? Find(string label)
@@ -45,10 +60,21 @@ public static class AccountUsage
             foreach (var a in usage["accounts"] as JsonArray ?? [])
                 if (a is JsonObject account)
                     accounts.Add(new UsageAccount(Str(account, "label") ?? "", Str(account, "state") ?? "unknown", Windows(account["windows"])));
-            list.Add(new ProviderUsage(slug, Str(row, "name") ?? slug, Windows(usage["windows"]), accounts));
+            list.Add(new ProviderUsage(slug, Str(row, "name") ?? slug, Windows(usage["windows"]), accounts, LastKnown(usage["last_known"])));
         }
         return list;
     }
+
+    private static UsageLastKnown? LastKnown(JsonNode? node)
+    {
+        if (node is not JsonObject o || Time(o, "as_of") is not { } asOf || Time(o, "expires_at") is not { } expires) return null;
+        var windows = Windows(o["windows"]);
+        return windows.Count == 0 ? null : new UsageLastKnown(windows, asOf, expires, Str(o, "reason") ?? "failed", Time(o, "retry_at"));
+    }
+
+    private static DateTimeOffset? Time(JsonObject o, string key) =>
+        Str(o, key) is { } text && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at)
+            ? at : null;
 
     private static List<UsageWindow> Windows(JsonNode? node)
     {
@@ -62,6 +88,17 @@ public static class AccountUsage
             windows.Add(new UsageWindow(label, v.GetValue<double>(), resets));
         }
         return windows;
+    }
+
+    /// <summary>Why a shown reading is a past one, worded as Hermes desktop's <c>staleAllowanceNote</c>.</summary>
+    public static string StaleNote(UsageLastKnown last, DateTimeOffset now)
+    {
+        var next = last.RetryAt is { } at && at > now ? "in " + Until(at, now) : "now";
+        var why = last.Reason == "throttled"
+            ? $"Usage reads are rate limited (next try {next})"
+            : $"Usage could not be refreshed (next try {next})";
+        var ago = now - last.AsOf < TimeSpan.FromMinutes(1) ? "just now" : Until(now + (now - last.AsOf), now) + " ago";
+        return $"Last read {ago}, not live. {why}.";
     }
 
     /// <summary>"2h 10m", "3d 4h", "45m": how long until a window rolls over, for the footer.</summary>

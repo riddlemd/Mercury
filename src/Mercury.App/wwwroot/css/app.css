@@ -2084,3 +2084,7 @@ span.group-repo { color: var(--muted-foreground); }
 
 /* --- Sign-in cleanup (agent problem popover): the rows a "Remove …" button would delete, listed above the buttons. --- */
 .apm-rows { margin: 4px 0 0; padding-left: 16px; font-size: 11px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+
+/* === Footer plan meters: a last reading (throttled or failed refresh) shows dimmed === */
+.meter.limit.stale { opacity: .55; }
+.meter.limit.stale .meter-value::after { content: "*"; }

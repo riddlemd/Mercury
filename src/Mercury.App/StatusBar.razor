@@ -96,10 +96,11 @@
           }
         </span>
       }
-      else if (LimitFor(id) is var (account, window, name))
+      else if (LimitFor(id) is var (account, window, stale, name))
       {
         <span @key="id" class="footer-item" data-sort-item="@id" data-sort-handle>
-          <span class="meter limit @Level((int)Math.Round(window.UsedPercent))" title="@LimitTitle(name, account, window)">
+          <span class="meter limit @Level((int)Math.Round(window.UsedPercent)) @(stale is null ? "" : "stale")" data-stale="@(stale is not null)"
+                title="@LimitTitle(name, account, window, stale)">
             <span class="meter-label">@(id == FooterItems.AnthropicWeek ? "Anthropic 7d" : "Anthropic 5h")</span>
             <span class="meter-bar"><span style="width: @(Math.Clamp(window.UsedPercent, 0, 100))%"></span></span>
             <span class="meter-value">@(Math.Round(window.UsedPercent))%</span>
@@ -251,11 +252,11 @@
         InvokeAsync(StateHasChanged);
     }
 
-    private (UsageAccount? Account, UsageWindow Window, string Provider)? LimitFor(string id)
+    private (UsageAccount? Account, UsageWindow Window, UsageLastKnown? Stale, string Provider)? LimitFor(string id)
     {
         var label = id switch { FooterItems.AnthropicWeek => AccountUsage.Week, FooterItems.AnthropicSession => AccountUsage.Session, _ => null };
         if (label is null || Usage.Get(_gateway)?.FirstOrDefault(p => p.Slug == "anthropic") is not { } anthropic) return null;
-        return anthropic.Find(label) is var (account, window) ? (account, window, anthropic.Name) : null;
+        return anthropic.Find(label, DateTimeOffset.UtcNow) is var (account, window, stale) ? (account, window, stale, anthropic.Name) : null;
     }
 
     // Why a ticked item shows nothing right now, for the menu.
@@ -305,11 +306,11 @@
         (left > 0 ? "The prompt cache is warm: the next message re-reads the conversation cheaply." : "The prompt cache has expired: the next message pays to re-read the conversation.")
         + (m.CacheHitPercent is { } hit ? $" Cache hits so far: {hit}%." : "");
 
-    private static string LimitTitle(string provider, UsageAccount? account, UsageWindow window) =>
+    private static string LimitTitle(string provider, UsageAccount? account, UsageWindow window, UsageLastKnown? stale) =>
         $"{provider} plan, {window.Label.ToLowerInvariant()}: {Math.Round(window.UsedPercent)}% used"
         + (window.ResetsAt is { } at ? $", resets {at.ToLocalTime():ddd HH:mm}" : "")
         + (account is { Label.Length: > 0 } ? $" (login {account.Label})" : "")
-        + ". Read from the gateway every few minutes and after each reply.";
+        + (stale is null ? ". Read from the gateway every few minutes and after each reply." : ". " + AccountUsage.StaleNote(stale, DateTimeOffset.UtcNow));
 
     private static string ApprovalTitle(SessionMeter m) =>
         m.Yolo ? "Approvals are off for this chat alone." : "How the agent's risky commands get approved. Click to change.";

@@ -74,6 +74,91 @@ public class AccountUsageTests
         Assert.Equal(7, found.Window.UsedPercent);
     }
 
+    // A throttled refresh: Hermes sends no live windows, only the last good reading, dated (values changed).
+    private const string ThrottledAnthropic = """
+        {"providers":[{"slug":"anthropic","name":"Anthropic","usage":{"windows":[],"last_known":{
+          "windows":[{"label":"Current session","used_percent":40.0,"resets_at":"2026-12-16T11:30:00+00:00","scope":"account"},
+                     {"label":"Current week","used_percent":62.0,"resets_at":"2026-12-19T03:00:00+00:00","scope":"account"}],
+          "as_of":"2026-12-16T11:48:00+00:00","expires_at":"2026-12-16T17:48:00+00:00",
+          "reason":"throttled","retry_at":"2026-12-16T12:01:00+00:00"}}}]}
+        """;
+
+    private static readonly DateTimeOffset Noon = new(2026, 12, 16, 12, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public void Given_a_throttled_refresh_When_the_week_is_looked_up_Then_the_last_reading_answers_marked_as_not_live()
+    {
+        // Given
+        var anthropic = AccountUsage.Parse(JsonNode.Parse(ThrottledAnthropic))[0];
+
+        // When
+        var found = anthropic.Find(AccountUsage.Week, Noon);
+
+        // Then
+        Assert.NotNull(found);
+        Assert.Equal(62.0, found!.Value.Window.UsedPercent);
+        Assert.Equal("throttled", found.Value.Stale!.Reason);
+        Assert.Equal(new DateTimeOffset(2026, 12, 16, 11, 48, 0, TimeSpan.Zero), found.Value.Stale.AsOf);
+    }
+
+    [Fact]
+    public void Given_a_last_reading_whose_window_already_rolled_over_When_looked_up_Then_nothing_answers()
+    {
+        // Given
+        var anthropic = AccountUsage.Parse(JsonNode.Parse(ThrottledAnthropic))[0];
+
+        // When / Then
+        Assert.Null(anthropic.Find(AccountUsage.Session, Noon));
+    }
+
+    [Fact]
+    public void Given_a_last_reading_past_its_expiry_When_looked_up_Then_nothing_answers()
+    {
+        // Given
+        var anthropic = AccountUsage.Parse(JsonNode.Parse(ThrottledAnthropic))[0];
+
+        // When / Then
+        Assert.Null(anthropic.Find(AccountUsage.Week, new DateTimeOffset(2026, 12, 16, 17, 48, 0, TimeSpan.Zero)));
+    }
+
+    [Fact]
+    public void Given_live_windows_and_a_last_reading_When_looked_up_Then_the_live_window_wins()
+    {
+        // Given
+        var last = new UsageLastKnown([new UsageWindow(AccountUsage.Week, 90, null)], Noon, Noon.AddHours(6), "failed", null);
+        var provider = new ProviderUsage("anthropic", "Anthropic", [new UsageWindow(AccountUsage.Week, 10, null)], [], last);
+
+        // When
+        var found = provider.Find(AccountUsage.Week, Noon)!.Value;
+
+        // Then
+        Assert.Equal(10, found.Window.UsedPercent);
+        Assert.Null(found.Stale);
+    }
+
+    [Fact]
+    public void Given_a_pooled_provider_with_a_last_reading_When_looked_up_Then_the_reading_is_ignored()
+    {
+        // Given
+        var last = new UsageLastKnown([new UsageWindow(AccountUsage.Week, 90, null)], Noon, Noon.AddHours(6), "failed", null);
+        var provider = new ProviderUsage("anthropic", "Anthropic", [], [new UsageAccount("a", "unavailable", [])], last);
+
+        // When / Then
+        Assert.Null(provider.Find(AccountUsage.Week, Noon));
+    }
+
+    [Theory]
+    [InlineData("throttled", "Last read 12m ago, not live. Usage reads are rate limited (next try in 1m).")]
+    [InlineData("failed", "Last read 12m ago, not live. Usage could not be refreshed (next try in 1m).")]
+    public void Given_a_last_reading_When_described_Then_it_says_its_age_why_and_the_next_try(string reason, string text)
+    {
+        // Given
+        var last = new UsageLastKnown([], Noon.AddMinutes(-12), Noon.AddHours(6), reason, Noon.AddSeconds(40));
+
+        // When / Then
+        Assert.Equal(text, AccountUsage.StaleNote(last, Noon));
+    }
+
     [Theory]
     [InlineData(-5, "now")]
     [InlineData(30, "1m")]
