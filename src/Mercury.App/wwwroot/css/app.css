@@ -1520,8 +1520,6 @@ span.group-repo { color: var(--muted-foreground); }
 .groups-new:hover { background: var(--muted); color: var(--foreground); }
 .groups-new svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .groups-rows { display: block; }
-.group-row .group-end { min-width: 22px; }
-.group-row:hover .row-actions, .group-row:focus-within .row-actions, .group-row.menu-open .row-actions { display: inline-flex; }
 .group-row.sort-dragging { z-index: 5; box-shadow: 0 6px 18px rgba(0, 0, 0, .25); background: var(--accent); }
 /* The group page's header: the name and the gear. */
 .group-title-row { display: flex; align-items: center; gap: 8px; }

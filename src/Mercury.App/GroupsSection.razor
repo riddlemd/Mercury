@@ -66,13 +66,7 @@
           {
             <span class="group-unread" aria-label="New messages between members"></span>
           }
-          @* The ⋯ sits in the row's end slot, shown while the row is hovered, focused or its menu is open. *@
-          <span class="row-end group-end">
-            <button class="row-actions" data-popup-anchor="@(menuOpen ? "" : null)" title="Group actions" aria-label="Group actions: @group.Entry.Name" aria-haspopup="menu"
-                    @onclick:stopPropagation @onclick="e => ShowMenu(group, e.ClientX, e.ClientY)">
-              <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
-            </button>
-          </span>
+          @* No ⋯: the group's actions open on right-click (or Shift+F10), as a machine's and an agent's do. *@
         </div>
       }
       </div>
