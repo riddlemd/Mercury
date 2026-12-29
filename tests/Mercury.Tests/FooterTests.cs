@@ -404,7 +404,7 @@ public class UsageMonitorTests
     }
 
     [Fact]
-    public async Task Given_a_fresh_read_When_asked_again_Then_no_request_until_five_minutes_pass()
+    public async Task Given_a_fresh_read_When_asked_again_Then_no_request_until_fifteen_minutes_pass()
     {
         // Given
         var now = DateTimeOffset.UnixEpoch;
@@ -415,7 +415,7 @@ public class UsageMonitorTests
         await monitor.RefreshAsync("local");
 
         // When
-        now += TimeSpan.FromMinutes(4);
+        now += TimeSpan.FromMinutes(14);
         await monitor.RefreshAsync("local");
         var afterFour = rpc.Calls;
         now += TimeSpan.FromMinutes(1);
@@ -428,7 +428,7 @@ public class UsageMonitorTests
     }
 
     [Fact]
-    public async Task Given_a_turn_just_ended_When_forced_Then_it_reads_again_but_not_within_half_a_minute()
+    public async Task Given_a_turn_just_ended_When_forced_Then_it_reads_again_but_not_within_fifteen_minutes()
     {
         // Given
         var now = DateTimeOffset.UnixEpoch;
@@ -438,10 +438,10 @@ public class UsageMonitorTests
         await monitor.RefreshAsync("local");
 
         // When
-        now += TimeSpan.FromSeconds(20);
+        now += TimeSpan.FromMinutes(14);
         await monitor.RefreshAsync("local", force: true);
         var tooSoon = rpc.Calls;
-        now += TimeSpan.FromSeconds(10);
+        now += TimeSpan.FromMinutes(1);
         used = 12;
         await monitor.RefreshAsync("local", force: true);
 
@@ -547,12 +547,12 @@ public class UsageMonitorTests
         await monitor.RefreshAsync("local");
         await monitor.CatchUpIdleAsync("local");
         pending = false;
-        now += TimeSpan.FromMinutes(6);
+        now += TimeSpan.FromMinutes(16);
         await monitor.RefreshAsync("local");
 
         // When
         pending = true;
-        now += TimeSpan.FromMinutes(6);
+        now += TimeSpan.FromMinutes(16);
         await monitor.RefreshAsync("local");
         await monitor.CatchUpIdleAsync("local");
 
@@ -577,7 +577,7 @@ public class UsageMonitorTests
 
         // When
         fail = true;
-        now += TimeSpan.FromMinutes(6);
+        now += TimeSpan.FromMinutes(16);
         await monitor.RefreshAsync("local");
 
         // Then
@@ -619,7 +619,7 @@ public class UsageMonitorTests
         answer(Pool(("fp:a", "oauth-a", "unknown", null)));
 
         // When
-        advance(TimeSpan.FromMinutes(12));
+        advance(TimeSpan.FromMinutes(16));
         await monitor.RefreshAsync("local");
 
         // Then
@@ -627,7 +627,7 @@ public class UsageMonitorTests
         Assert.Equal(40, found!.Value.Window.UsedPercent);
         Assert.True(found.Value.Stale!.Remembered);
         Assert.Equal(DateTimeOffset.UnixEpoch + TimeSpan.FromDays(30), found.Value.Stale.AsOf);
-        Assert.Equal("Last read 12m ago, not live.", AccountUsage.StaleNote(found.Value.Stale, now()));
+        Assert.Equal("Last read 16m ago, not live.", AccountUsage.StaleNote(found.Value.Stale, now()));
     }
 
     [Fact]
@@ -638,7 +638,7 @@ public class UsageMonitorTests
         answer(Pool(("fp:a", "oauth-a", "ready", null)));
 
         // When
-        advance(TimeSpan.FromMinutes(6));
+        advance(TimeSpan.FromMinutes(16));
         await monitor.RefreshAsync("local");
 
         // Then
@@ -653,7 +653,7 @@ public class UsageMonitorTests
         answer(Pool(("fp:a", "oauth-a", "unavailable", null)));
 
         // When
-        advance(TimeSpan.FromMinutes(6));
+        advance(TimeSpan.FromMinutes(16));
         await monitor.RefreshAsync("local");
 
         // Then
@@ -668,7 +668,7 @@ public class UsageMonitorTests
         answer(Pool(("fp:b", "oauth-b", "unknown", null)));
 
         // When
-        advance(TimeSpan.FromMinutes(6));
+        advance(TimeSpan.FromMinutes(16));
         await monitor.RefreshAsync("local");
 
         // Then
@@ -696,12 +696,12 @@ public class UsageMonitorTests
         // Given
         var (monitor, now, advance, answer) = await PoolMonitor(Pool(("fp:a", "oauth-a", "ready", 40)));
         answer(Pool(("fp:a", "oauth-a", "ready", 55)));
-        advance(TimeSpan.FromMinutes(6));
+        advance(TimeSpan.FromMinutes(16));
         await monitor.RefreshAsync("local");
         answer(Pool(("fp:a", "oauth-a", "unknown", null)));
 
         // When
-        advance(TimeSpan.FromMinutes(6));
+        advance(TimeSpan.FromMinutes(16));
         await monitor.RefreshAsync("local");
 
         // Then
@@ -736,7 +736,7 @@ public class UsageMonitorTests
         answer(Pool(("", "oauth-a", "unknown", null)));
 
         // When
-        advance(TimeSpan.FromMinutes(6));
+        advance(TimeSpan.FromMinutes(16));
         await monitor.RefreshAsync("local");
 
         // Then

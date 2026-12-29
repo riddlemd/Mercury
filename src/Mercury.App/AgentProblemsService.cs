@@ -22,7 +22,7 @@ public sealed class AgentProblemsService : IDisposable
     private readonly GatewayPool _pool;
     private readonly ShellLayoutStore _layout;
     private readonly Lock _lock = new();
-    private readonly Dictionary<string, (IRestClient Client, MachineProblemScan Scan)> _scans = [];
+    private readonly Dictionary<string, (IRestClient Client, MachineProblemScan Scan, ModelOptionsCache Options)> _scans = [];
     private readonly Dictionary<string, IReadOnlyList<AgentProblem>> _found = [];
     private readonly HashSet<string> _failing = [];
     private readonly Dictionary<string, Dictionary<string, string>> _renamed = [];
@@ -143,7 +143,9 @@ public sealed class AgentProblemsService : IDisposable
             if (!_scans.TryGetValue(host.Id, out var kept) || !ReferenceEquals(kept.Client, rest))
             {
                 Func<string, string?> homeOf = host.IsLocal ? profile => catalog.Find(profile)?.Profile.Home : _ => null;
-                _scans[host.Id] = kept = (rest, new MachineProblemScan(new RestMachineFiles(rest), (profile, ct) => OptionsAsync(rest, profile, homeOf(profile), ct), host.Chats?.Agents is { } agents ? (profile, ct) => agents.CredentialPoolAsync(profile, ct) : null));
+                // Each options read makes Hermes poll the rate-limited usage endpoint: one per agent per ModelOptionsCache.MaxAge, not per pass.
+                var options = new ModelOptionsCache();
+                _scans[host.Id] = kept = (rest, new MachineProblemScan(new RestMachineFiles(rest), (profile, ct) => options.GetAsync(profile, c => OptionsAsync(rest, profile, homeOf(profile), c), ct), host.Chats?.Agents is { } agents ? (profile, ct) => agents.CredentialPoolAsync(profile, ct) : null), options);
             }
             return kept.Scan;
         }
@@ -258,9 +260,10 @@ public sealed class AgentProblemsService : IDisposable
         }
     }
 
-    // Right after a removal: one machine's pass now, so the card is gone (or smaller) without waiting for the next interval.
+    // Right after a removal: one machine's pass now, with fresh model options (a kept answer would still show the old sign-in), so the card is gone (or smaller) without waiting for the next interval.
     private async Task RescanAsync(GatewayHost host)
     {
+        lock (_lock) { if (_scans.TryGetValue(host.Id, out var kept)) kept.Options.Forget(); }
         try { await ScanHostAsync(host, _stop.Token).ConfigureAwait(false); }
         catch (OperationCanceledException) { }
     }

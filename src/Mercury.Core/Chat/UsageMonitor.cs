@@ -5,14 +5,14 @@ using Mercury.Core.Gateway;
 namespace Mercury.Core.Chat;
 
 /// <summary>
-/// The latest plan limits per gateway (each machine has its own logins), read from <c>model.options</c>. A read is
-/// skipped while the last is younger than <see cref="MaxAge"/>; a forced read (a turn just spent some) still waits
-/// <see cref="MinGap"/> after the last, so a burst of turns costs one request.
+/// The latest plan limits per gateway (each machine has its own logins), read from <c>model.options</c>. A read, forced (a turn just spent some) or not, is
+/// skipped while the last is younger than <see cref="ReadEvery"/>, so a burst of turns costs one request.
 /// </summary>
 public sealed class UsageMonitor(Func<string, IGatewayRpc?> channelFor, Func<DateTimeOffset>? clock = null, Func<TimeSpan, Task>? delay = null)
 {
-    public static readonly TimeSpan MaxAge = TimeSpan.FromMinutes(5);
-    public static readonly TimeSpan MinGap = TimeSpan.FromSeconds(30);
+    /// <summary>The least time between two reads of a gateway, forced or not: each read makes Hermes poll the provider's
+    /// rate-limited usage endpoint. Catch-up reads while a fetch is already running are the one exception.</summary>
+    public static readonly TimeSpan ReadEvery = TimeSpan.FromMinutes(15);
 
     private readonly Func<DateTimeOffset> _now = clock ?? (() => DateTimeOffset.UtcNow);
     private readonly Func<TimeSpan, Task> _delay = delay ?? (d => Task.Delay(d));
@@ -46,7 +46,7 @@ public sealed class UsageMonitor(Func<string, IGatewayRpc?> channelFor, Func<Dat
         {
             if (_inflight.TryGetValue(gateway, out var running)) return running;
             var now = _now();
-            if (_asked.TryGetValue(gateway, out var last) && now - last < (force ? MinGap : MaxAge)) return Task.CompletedTask;
+            if (_asked.TryGetValue(gateway, out var last) && now - last < ReadEvery) return Task.CompletedTask;
             if (channelFor(gateway) is not { } rpc) return Task.CompletedTask;
             _asked[gateway] = now;
             var read = ReadAsync(gateway, rpc, now);

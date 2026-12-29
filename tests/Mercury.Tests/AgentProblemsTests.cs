@@ -582,6 +582,112 @@ public class AgentProblemTests
     }
 }
 
+public class ModelOptionsCacheTests
+{
+    private static readonly JsonNode Answer = JsonNode.Parse("""{"provider":"anthropic"}""")!;
+
+    private static Func<CancellationToken, Task<JsonNode?>> Counting(Action hit) => _ => { hit(); return Task.FromResult<JsonNode?>(Answer); };
+
+    [Fact]
+    public async Task Given_an_answer_kept_When_asked_again_within_fifteen_minutes_Then_the_machine_is_not_asked()
+    {
+        // Given
+        var now = DateTimeOffset.UnixEpoch;
+        var cache = new ModelOptionsCache(() => now);
+        var reads = 0;
+        await cache.GetAsync("coder", Counting(() => reads++), default);
+
+        // When
+        now += TimeSpan.FromMinutes(14);
+        var again = await cache.GetAsync("coder", Counting(() => reads++), default);
+
+        // Then
+        Assert.Equal(1, reads);
+        Assert.Same(Answer, again);
+    }
+
+    [Fact]
+    public async Task Given_an_answer_kept_When_fifteen_minutes_pass_Then_the_machine_is_asked_again()
+    {
+        // Given
+        var now = DateTimeOffset.UnixEpoch;
+        var cache = new ModelOptionsCache(() => now);
+        var reads = 0;
+        await cache.GetAsync("coder", Counting(() => reads++), default);
+
+        // When
+        now += TimeSpan.FromMinutes(15);
+        await cache.GetAsync("coder", Counting(() => reads++), default);
+
+        // Then
+        Assert.Equal(2, reads);
+    }
+
+    [Fact]
+    public async Task Given_two_agents_When_one_is_kept_Then_the_other_is_still_read()
+    {
+        // Given
+        var cache = new ModelOptionsCache(() => DateTimeOffset.UnixEpoch);
+        var reads = 0;
+        await cache.GetAsync("coder", Counting(() => reads++), default);
+
+        // When
+        await cache.GetAsync("writer", Counting(() => reads++), default);
+
+        // Then
+        Assert.Equal(2, reads);
+    }
+
+    [Fact]
+    public async Task Given_a_read_that_fails_When_asked_again_Then_it_is_read_again_at_once()
+    {
+        // Given
+        var cache = new ModelOptionsCache(() => DateTimeOffset.UnixEpoch);
+        var reads = 0;
+        await Assert.ThrowsAsync<HttpRequestException>(() => cache.GetAsync("coder", _ => { reads++; throw new HttpRequestException("down"); }, default));
+
+        // When
+        await cache.GetAsync("coder", Counting(() => reads++), default);
+
+        // Then
+        Assert.Equal(2, reads);
+    }
+
+    [Fact]
+    public async Task Given_answers_kept_When_forgotten_Then_the_next_ask_reads_fresh()
+    {
+        // Given
+        var cache = new ModelOptionsCache(() => DateTimeOffset.UnixEpoch);
+        var reads = 0;
+        await cache.GetAsync("coder", Counting(() => reads++), default);
+
+        // When
+        cache.Forget();
+        await cache.GetAsync("coder", Counting(() => reads++), default);
+
+        // Then
+        Assert.Equal(2, reads);
+    }
+
+    [Fact]
+    public async Task Given_a_sign_in_missing_in_the_kept_answer_When_scanned_from_the_cache_Then_the_problem_still_shows()
+    {
+        // Given
+        var cache = new ModelOptionsCache(() => DateTimeOffset.UnixEpoch);
+        var options = JsonNode.Parse("""{"provider":"anthropic","providers":[{"slug":"anthropic","name":"Anthropic","is_current":true,"authenticated":false}]}""")!;
+        var reads = 0;
+        var scan = new MachineProblemScan(new MemoryMachineFiles("/h"), (profile, ct) => cache.GetAsync(profile, _ => { reads++; return Task.FromResult<JsonNode?>(options); }, ct));
+        await scan.ScanAsync([new AgentHome("coder", "/h/coder")]);
+
+        // When
+        var found = await scan.ScanAsync([new AgentHome("coder", "/h/coder")]);
+
+        // Then
+        Assert.Equal(1, reads);
+        Assert.NotNull(found.Single().SignIn);
+    }
+}
+
 public class MachineProblemScanTests
 {
     private static readonly AgentHome Coder = new("coder", "/h/coder");
