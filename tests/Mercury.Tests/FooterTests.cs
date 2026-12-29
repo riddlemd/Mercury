@@ -272,6 +272,58 @@ public class AccountUsageTests
         // Then
         Assert.Equal("fp:a", account.Id);
     }
+
+    [Fact]
+    public void Given_a_reading_sent_by_hermes_without_a_retry_time_When_worded_Then_it_still_says_why_and_to_try_now()
+    {
+        // Given
+        var last = new UsageLastKnown([], Then0, Then0.AddHours(6), "failed", null);
+
+        // When
+        var note = AccountUsage.StaleNote(last, Then0.AddMinutes(12));
+
+        // Then
+        Assert.Equal("Last read 12m ago, not live. Usage could not be refreshed (next try now).", note);
+    }
+
+    [Fact]
+    public void Given_a_remembered_reading_with_a_retry_time_When_worded_Then_the_why_stays()
+    {
+        // Given
+        var last = new UsageLastKnown([], Then0, Then0.AddHours(6), "failed", Then0.AddMinutes(13), Remembered: true);
+
+        // When
+        var note = AccountUsage.StaleNote(last, Then0.AddMinutes(12));
+
+        // Then
+        Assert.Equal("Last read 12m ago, not live. Usage could not be refreshed (next try in 1m).", note);
+    }
+
+    [Fact]
+    public void Given_a_remembered_window_resetting_this_instant_When_found_Then_it_is_gone()
+    {
+        // Given
+        var usage = new ProviderUsage("anthropic", "Anthropic", [], [Idle("unknown", Memory(Then0, Then0.AddMinutes(12)))]);
+
+        // When
+        var found = usage.Find(AccountUsage.Week, Then0.AddMinutes(12));
+
+        // Then
+        Assert.Null(found);
+    }
+
+    [Fact]
+    public void Given_a_remembered_week_When_the_session_window_is_asked_Then_nothing()
+    {
+        // Given
+        var usage = new ProviderUsage("anthropic", "Anthropic", [], [Idle("unknown", Memory(Then0, null))]);
+
+        // When
+        var found = usage.Find(AccountUsage.Session, Then0.AddMinutes(1));
+
+        // Then
+        Assert.Null(found);
+    }
 }
 
 public class FooterLayoutTests
@@ -741,6 +793,76 @@ public class UsageMonitorTests
 
         // Then
         Assert.Equal(40, monitor.Get("local")![0].Find(AccountUsage.Week, now())!.Value.Window.UsedPercent);
+    }
+
+    [Fact]
+    public async Task Given_a_memory_five_hours_old_When_found_after_the_six_hours_Then_it_is_gone()
+    {
+        // Given
+        var (monitor, now, advance, answer) = await PoolMonitor(Pool(("fp:a", "oauth-a", "ready", 40)));
+        answer(Pool(("fp:a", "oauth-a", "unknown", null)));
+        advance(TimeSpan.FromHours(5.5));
+        await monitor.RefreshAsync("local");
+        var shown = monitor.Get("local")![0].Find(AccountUsage.Week, now()) is not null;
+
+        // When
+        advance(TimeSpan.FromMinutes(31));
+
+        // Then
+        Assert.True(shown);
+        Assert.Null(monitor.Get("local")![0].Find(AccountUsage.Week, now()));
+    }
+
+    [Fact]
+    public async Task Given_a_login_renamed_but_with_the_same_id_When_unknown_Then_memory_follows_the_id()
+    {
+        // Given
+        var (monitor, now, advance, answer) = await PoolMonitor(Pool(("fp:a", "oauth-a", "ready", 40)));
+        answer(Pool(("fp:a", "oauth-renamed", "unknown", null)));
+
+        // When
+        advance(TimeSpan.FromMinutes(16));
+        await monitor.RefreshAsync("local");
+
+        // Then
+        Assert.Equal(40, monitor.Get("local")![0].Find(AccountUsage.Week, now())!.Value.Window.UsedPercent);
+    }
+
+    [Fact]
+    public async Task Given_two_logins_without_ids_When_only_one_goes_unknown_Then_it_gets_its_own_numbers()
+    {
+        // Given
+        var (monitor, now, advance, answer) = await PoolMonitor(Pool(("", "oauth-a", "ready", 40), ("", "oauth-b", "ready", 70)));
+        answer(Pool(("", "oauth-a", "ready", 41), ("", "oauth-b", "unknown", null)));
+
+        // When
+        advance(TimeSpan.FromMinutes(16));
+        await monitor.RefreshAsync("local");
+
+        // Then
+        var b = monitor.Get("local")![0].Accounts[1];
+        Assert.Equal(70, b.Remembered!.Windows[0].UsedPercent);
+    }
+
+    [Fact]
+    public async Task Given_another_provider_with_the_same_login_id_When_it_goes_unknown_Then_the_first_providers_memory_is_not_used()
+    {
+        // Given
+        static JsonNode Rows(string slug, string state, double? used)
+        {
+            var node = Pool(("fp:a", "oauth-a", state, used));
+            node["providers"]![0]!["slug"] = slug;
+            return node;
+        }
+        var (monitor, _, advance, answer) = await PoolMonitor(Rows("anthropic", "ready", 40));
+        answer(Rows("openai-codex", "unknown", null));
+
+        // When
+        advance(TimeSpan.FromMinutes(16));
+        await monitor.RefreshAsync("local");
+
+        // Then
+        Assert.Null(monitor.Get("local")![0].Accounts[0].Remembered);
     }
 }
 
