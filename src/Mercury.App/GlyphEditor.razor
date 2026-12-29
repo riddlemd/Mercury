@@ -1,0 +1,65 @@
+@using Mercury.Core.Agents
+@inject IJSRuntime JS
+@* The agent orb's letter editor: a grid of standard emoji, a box for one or two typed characters, and a way back to the agent's
+   initial. Opens beside the orb it belongs to and closes on a pick, Escape or a click outside (mercury.js popups). *@
+<div class="chat-actions-menu glyph-editor" role="dialog" aria-label="Agent letter or emoji" data-popup-open="" data-glyph-editor @ref="_pop"
+     @onclick:stopPropagation @oncontextmenu:stopPropagation>
+  <button class="popup-close" data-popup-close hidden @onclick="OnClose"></button>
+  <div class="ge-grid" role="group" aria-label="Emoji">
+    @foreach (var emoji in Emoji)
+    {
+      <button type="button" class="ge-emoji @(emoji == Current ? "current" : "")" data-glyph="@emoji" title="@emoji" aria-label="@emoji" @onclick="() => Pick(emoji)">@emoji</button>
+    }
+  </div>
+  <form class="ge-type" @onsubmit="Submit" @onsubmit:preventDefault>
+    <input class="setting-text-input ge-input" data-field="agent-glyph" aria-label="Letter" maxlength="16" placeholder="@Fallback" spellcheck="false" autocomplete="off"
+           value="@_typed" @oninput="e => { _typed = e.Value?.ToString() ?? string.Empty; _problem = null; }" @onkeydown:stopPropagation />
+    <button type="submit" class="btn" data-action="use-glyph">Use</button>
+  </form>
+  @if (_problem is { } problem)
+  {
+    <p class="setting-error ge-error">@problem</p>
+  }
+  <button type="button" class="link-button ge-initial" data-action="glyph-initial" @onclick="() => Pick(null)">Use the agent's initial (@Fallback)</button>
+</div>
+
+@code {
+    /// <summary>Standard emoji offered first; anything else can still be typed or pasted into the box.</summary>
+    public static readonly IReadOnlyList<string> Emoji =
+    [
+        "🤖", "🧠", "🦉", "🐙", "🦊", "🐱", "🐶", "🐼", "🐸", "🦄", "🐝", "🐢",
+        "🚀", "⚡", "🔥", "🌟", "🌙", "☀️", "🌈", "🌊", "🌲", "🍀", "🍄", "💎",
+        "🔧", "🛠️", "⚙️", "🧪", "🔬", "📚", "✏️", "🎨", "🎵", "🎮", "🎲", "🧩",
+        "📦", "💬", "🛡️", "🏠", "🎯", "👾",
+    ];
+
+    /// <summary>The agent's saved glyph (null shows its initial).</summary>
+    [Parameter] public string? Current { get; set; }
+    /// <summary>The initial the orb falls back to.</summary>
+    [Parameter] public string Fallback { get; set; } = "?";
+    /// <summary>The orb it opens beside.</summary>
+    [Parameter] public ElementReference Anchor { get; set; }
+    /// <summary>A chosen glyph (null: the initial). The editor closes after it.</summary>
+    [Parameter] public EventCallback<string?> OnPick { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private ElementReference _pop;
+    private string _typed = "";
+    private string? _problem;
+
+    protected override void OnInitialized() => _typed = Current is { } c && !Emoji.Contains(c) ? c : "";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await JS.InvokeVoidAsync("mercuryProblem.place", _pop, Anchor);
+    }
+
+    private Task Pick(string? glyph) => OnPick.InvokeAsync(glyph);
+
+    private Task Submit()
+    {
+        var (glyph, problem) = AgentAppearance.CheckGlyph(_typed);
+        if (problem is not null) { _problem = problem; return Task.CompletedTask; }
+        return Pick(glyph);
+    }
+}
