@@ -535,6 +535,26 @@ internal static class SelfCheck
             var pickerParts = ap.Length == 15 ? ap[12].Split(':') : [];
             Check(pickerParts.Length == 2 && int.TryParse(pickerParts[0], out var vendors) && vendors > 0 && pickerParts[1] == "true" && ap[13] == "true",
                 $"the agent's Default model opens the composer's model picker (vendor headers, search focused) and Escape closes it ('{(ap.Length == 15 ? ap[12] + "|" + ap[13] : agentsPage)}')");
+            // A machine header's + opens the Agents page with a blank New agent dialog for that machine. Cancelled, never created.
+            var machineNew = await Js("""
+                (async () => {
+                  const wait = (f, ms) => new Promise(res => { const s = performance.now(); const t = () => { const v = f(); if (v || performance.now() - s > ms) res(v); else setTimeout(t, 50); }; t(); });
+                  const plus = await wait(() => document.querySelector('.device-header[data-device=local] [data-device-new-agent=local]'), 5000);
+                  if (!plus) return 'no plus';
+                  const hidden = getComputedStyle(plus).opacity === '0';
+                  plus.click();
+                  const dialog = await wait(() => document.querySelector('.agents-page .agents-dialog'), 8000);
+                  if (!dialog) return 'no dialog';
+                  const what = [hidden, dialog.dataset.createMachine, dialog.querySelector('h2')?.textContent.trim(), !!dialog.querySelector('#new-agent-name'), document.activeElement?.id || ''].join(':');
+                  [...dialog.querySelectorAll('button')].find(b => b.textContent.trim() === 'Cancel')?.click();
+                  const closed = !!await wait(() => !document.querySelector('.agents-dialog'), 3000);
+                  document.querySelector('#rail-chats').click();
+                  const back = !!await wait(() => !document.querySelector('.agents-page'), 3000);
+                  return what + '|' + closed + '|' + back;
+                })()
+                """).ConfigureAwait(false);
+            Check(machineNew.StartsWith("true:local:New agent:true:", StringComparison.Ordinal) && machineNew.EndsWith("|true|true", StringComparison.Ordinal),
+                $"a machine header's + (hidden until hovered) opens the Agents page with a blank New agent dialog for that machine; Cancel closes it ('{machineNew}')");
             Check(ap.Length == 15 && ap[14] == "Auto (main model)",
                 $"the agent's Compression model uses the same picker with its Auto row first ('{(ap.Length == 15 ? ap[14] : agentsPage)}')");
             // Looks: a custom hex colour and a letter set on the default agent through its page show on the page's orb and on

@@ -2088,3 +2088,6 @@ span.group-repo { color: var(--muted-foreground); }
 /* === Footer plan meters: a last reading (throttled or failed refresh) shows dimmed === */
 .meter.limit.stale { opacity: .55; }
 .meter.limit.stale .meter-value::after { content: "*"; }
+
+/* === Machine header: New agent + (same button as an agent card's new chat), shown while the header is hovered or focused === */
+.device-header:hover .device-add .profile-new, .device-header:focus-within .device-add .profile-new { opacity: 1; pointer-events: auto; }

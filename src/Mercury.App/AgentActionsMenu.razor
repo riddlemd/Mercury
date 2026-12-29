@@ -210,7 +210,7 @@
             case AgentMenuAction.Duplicate:
                 return Run(() =>
                 {
-                    Page.RequestDuplicate(host.Id, agent.Name);
+                    Page.RequestCreate(host.Id, agent.Name);
                     Layout.Update(l => l with { Section = ShellSection.Agents });
                     return Task.CompletedTask;
                 });

@@ -579,14 +579,47 @@ public class AgentMenuTests
         page.Go(AgentsView.Of("box", "coder"));
 
         // When
-        page.RequestDuplicate("box", "coder");
-        var first = page.TakePendingDuplicate();
-        var second = page.TakePendingDuplicate();
+        page.RequestCreate("box", "coder");
+        var first = page.TakePendingCreate();
+        var second = page.TakePendingCreate();
 
         // Then
-        Assert.Equal(("box", "coder"), first);
+        Assert.Equal(("box", (string?)"coder"), first);
         Assert.Null(second);
         Assert.True(page.View.IsDirectory);
+    }
+
+    [Fact]
+    public void Given_a_new_agent_request_from_a_machine_When_the_page_takes_it_Then_it_gets_that_machine_with_no_source()
+    {
+        // Given
+        var page = new AgentsPageState();
+        page.Go(AgentsView.Of("box", "coder"));
+
+        // When
+        page.RequestCreate("studio");
+        var pending = page.TakePendingCreate();
+
+        // Then
+        Assert.Equal(("studio", (string?)null), pending);
+        Assert.True(page.View.IsDirectory);
+    }
+
+    [Fact]
+    public void Given_unsaved_instructions_When_a_new_agent_is_requested_Then_the_move_is_held_and_the_request_waits()
+    {
+        // Given
+        var page = new AgentsPageState();
+        page.Go(AgentsView.Of("box", "coder"));
+        page.Loaded("saved");
+        page.Edit("draft");
+
+        // When
+        page.RequestCreate("studio");
+
+        // Then
+        Assert.NotNull(page.Held);
+        Assert.Equal(("studio", (string?)null), page.PendingCreate);
     }
 
     [Fact]

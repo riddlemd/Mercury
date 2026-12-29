@@ -8,6 +8,7 @@
 @inject MercuryPluginService Plugins
 @inject GatewayHealthService Health
 @inject GroupsService Groups
+@inject Mercury.Core.Agents.AgentsPageState AgentsPage
 
 <aside class="chats-panel" aria-label="Chats">
   <header class="panel-header">
@@ -60,6 +61,16 @@
             {
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 16V8m-4 4 4-4 4 4" /></svg>
             }
+          </span>
+        }
+        @* New agent on this machine: the same + as an agent card's new chat, shown while the header is hovered or focused. *@
+        @if (MachineListing.ShowList(status) && status != "connecting" && host.Chats?.Agents is not null)
+        {
+          <span class="profile-end device-add">
+            <button class="icon-button profile-new" data-device-new-agent="@host.Id" title="New agent on @host.Label" aria-label="New agent on @host.Label"
+                    @onclick:stopPropagation @onclick="() => NewAgent(host)">
+              <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
           </span>
         }
         @* The state text and the ⋯ share one slot: the ⋯ takes its place while the header is hovered, focused or its menu is open. *@
@@ -148,6 +159,13 @@
 </aside>
 
 @code {
+    // Opens the Agents page with its New agent dialog for this machine, the way an agent's "Duplicate…" does.
+    private void NewAgent(GatewayHost host)
+    {
+        AgentsPage.RequestCreate(host.Id);
+        Layout.Update(l => l with { Section = ShellSection.Agents });
+    }
+
     private string _filter = "";
 
     // Nothing in the panel matches the search: no group (by name or member) and no machine with a match (ChatSearch).

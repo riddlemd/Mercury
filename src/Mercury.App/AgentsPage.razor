@@ -107,7 +107,7 @@
   @if (_create is { } create)
   {
     <div class="agents-dialog-backdrop" @onclick="CloseCreate"></div>
-    <form class="agents-dialog" role="dialog" aria-label="@(create.CloneFrom is null ? "New agent" : "Duplicate agent")" @onsubmit="CreateAsync" @onsubmit:preventDefault>
+    <form class="agents-dialog" role="dialog" data-create-machine="@create.Host.Id" aria-label="@(create.CloneFrom is null ? "New agent" : "Duplicate agent")" @onsubmit="CreateAsync" @onsubmit:preventDefault>
       <h2>@(create.CloneFrom is null ? "New agent" : "Duplicate agent")</h2>
       @if (create.Run is { State: CreationState.Running } run)
       {
@@ -182,8 +182,7 @@
         Page.Created += OnCreated;
         _watch.Update(Pool.Hosts.Select(h => (h.Id, Online(h))));
         foreach (var host in Pool.Hosts) _ = LoadAsync(host);
-        // "Duplicate…" in the chats panel's agent menu opens this page with the create dialog on that agent.
-        if (Page.TakePendingDuplicate() is { } dup && Pool.Find(dup.Gateway) is { } source) OpenCreate(source, dup.Agent);
+        TakePendingCreate();
     }
 
     // A machine that connects (or reconnects) after the page opened lists its agents then.
@@ -200,6 +199,7 @@
     {
         // A wait stopped from the list's card closes the dialog that was showing it; the list carries the note.
         if (_create?.Run is { State: CreationState.Stopped }) _create = null;
+        TakePendingCreate();
         StateHasChanged();
     });
 
@@ -224,6 +224,14 @@
     }
 
     private void OpenCreate(GatewayHost host, string? cloneFrom) => _create = new CreateForm(host, cloneFrom);
+
+    // A machine header's + or an agent's "Duplicate…" in the chats panel opens this page with the create dialog; a request
+    // made while the page is already open arrives through Page.Changed.
+    private void TakePendingCreate()
+    {
+        if (!Page.View.IsDirectory || Page.TakePendingCreate() is not { } pending || Pool.Find(pending.Gateway) is not { } host) return;
+        OpenCreate(host, pending.CloneFrom);
+    }
 
     // Hiding the dialog never stops a create that is running: it goes on and its card shows in the list.
     private void CloseCreate() => _create = null;

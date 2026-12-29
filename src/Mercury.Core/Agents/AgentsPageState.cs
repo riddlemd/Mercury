@@ -49,8 +49,9 @@ public sealed class AgentsPageState
     /// instructions…"); the page takes it once it opens.</summary>
     public (string Area, string? Panel)? PendingArea { get; private set; }
 
-    /// <summary>A duplicate asked for from the chats panel: the agent page opens its create dialog with it as the source.</summary>
-    public (string Gateway, string Agent)? PendingDuplicate { get; private set; }
+    /// <summary>A new agent asked for from the chats panel, on a machine: blank (a machine header's +) or a duplicate of
+    /// <c>CloneFrom</c> (an agent's "Duplicate…"). The directory takes it once it shows and opens its create dialog.</summary>
+    public (string Gateway, string? CloneFrom)? PendingCreate { get; private set; }
 
     /// <summary>Moves to an agent's page (optionally at an area and panel) for a caller outside the page. False when an unsaved
     /// draft holds the move.</summary>
@@ -60,10 +61,11 @@ public sealed class AgentsPageState
         return Go(AgentsView.Of(gateway, agent));
     }
 
-    /// <summary>Opens the directory with the duplicate dialog for <paramref name="agent"/>.</summary>
-    public void RequestDuplicate(string gateway, string agent)
+    /// <summary>Opens the directory with the create dialog for machine <paramref name="gateway"/>, blank or as a duplicate of
+    /// <paramref name="cloneFrom"/>.</summary>
+    public void RequestCreate(string gateway, string? cloneFrom = null)
     {
-        PendingDuplicate = (gateway, agent);
+        PendingCreate = (gateway, cloneFrom);
         Go(AgentsView.Directory);
     }
 
@@ -74,10 +76,10 @@ public sealed class AgentsPageState
         return area;
     }
 
-    public (string Gateway, string Agent)? TakePendingDuplicate()
+    public (string Gateway, string? CloneFrom)? TakePendingCreate()
     {
-        var pending = PendingDuplicate;
-        PendingDuplicate = null;
+        var pending = PendingCreate;
+        PendingCreate = null;
         return pending;
     }
 
