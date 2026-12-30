@@ -53,6 +53,9 @@ public sealed class AgentsPageState
     /// <c>CloneFrom</c> (an agent's "Duplicate…"). The directory takes it once it shows and opens its create dialog.</summary>
     public (string Gateway, string? CloneFrom)? PendingCreate { get; private set; }
 
+    /// <summary>The folder (by id) a pending create is for: the new agent is put in it when the create finishes. Null for a loose agent.</summary>
+    public string? PendingCreateFolder { get; private set; }
+
     /// <summary>Moves to an agent's page (optionally at an area and panel) for a caller outside the page. False when an unsaved
     /// draft holds the move.</summary>
     public bool OpenAgent(string gateway, string agent, string? area = null, string? panel = null)
@@ -63,9 +66,9 @@ public sealed class AgentsPageState
 
     /// <summary>Opens the directory with the create dialog for machine <paramref name="gateway"/>, blank or as a duplicate of
     /// <paramref name="cloneFrom"/>.</summary>
-    public void RequestCreate(string gateway, string? cloneFrom = null)
+    public void RequestCreate(string gateway, string? cloneFrom = null, string? folderId = null)
     {
-        PendingCreate = (gateway, cloneFrom);
+        (PendingCreate, PendingCreateFolder) = ((gateway, cloneFrom), folderId);
         Go(AgentsView.Directory);
     }
 
@@ -79,20 +82,35 @@ public sealed class AgentsPageState
     public (string Gateway, string? CloneFrom)? TakePendingCreate()
     {
         var pending = PendingCreate;
-        PendingCreate = null;
+        (PendingCreate, PendingCreateFolder) = (null, null);
         return pending;
+    }
+
+    /// <summary>The pending create with the folder it is for.</summary>
+    public (string Gateway, string? CloneFrom, string? FolderId)? TakePendingCreateTarget()
+    {
+        var folder = PendingCreateFolder;
+        return TakePendingCreate() is { } pending ? (pending.Gateway, pending.CloneFrom, folder) : null;
     }
 
     /// <summary>An agent was deleted: a page showing it goes back to the directory.</summary>
     public void AgentGone(string gateway, string agent)
     {
         if (View == AgentsView.Of(gateway, agent)) LeaveGone();
+        Deleted?.Invoke(gateway, agent);
     }
+
+    /// <summary>An agent was deleted on a machine (gateway, profile): the chats panel's folders let go of it.</summary>
+    public event Action<string, string>? Deleted;
+
+    /// <summary>An agent was renamed on a machine (gateway, old profile, new profile): a folder member filed by name follows.</summary>
+    public event Action<string, string, string>? Renamed;
 
     /// <summary>An agent was renamed: a page showing it follows it to its new id.</summary>
     public void AgentRenamed(string gateway, string from, string to)
     {
         if (View == AgentsView.Of(gateway, from)) Go(AgentsView.Of(gateway, to));
+        Renamed?.Invoke(gateway, from, to);
     }
 
     // A gone agent's unsaved draft has nowhere to be saved: drop it and leave.

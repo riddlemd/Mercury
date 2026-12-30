@@ -149,6 +149,34 @@ public sealed record ShellLayout
     /// <summary>A source group's own drag list: its chats reorder among themselves only.</summary>
     public static string SourceList(string device, string profile, string group) => $"{ChatsList(device, profile)}#{group}";
 
+    /// <summary>Agent folders the person closed (false) or opened (true) on this computer, by <see cref="FolderKey"/>: host and the
+    /// folder's id, never its name. The folders themselves live on their machine; only this view state stays here.</summary>
+    public System.Collections.Immutable.ImmutableDictionary<string, bool> FolderOpen { get; init; } =
+        System.Collections.Immutable.ImmutableDictionary<string, bool>.Empty;
+
+    public static string FolderKey(string device, string folderId) => $"{device}/{folderId}";
+
+    /// <summary>A folder with no saved choice is open.</summary>
+    public bool IsFolderOpen(string device, string folderId) => FolderOpen.GetValueOrDefault(FolderKey(device, folderId), true);
+
+    public ShellLayout WithFolderOpen(string device, string folderId, bool open) => this with { FolderOpen = FolderOpen.SetItem(FolderKey(device, folderId), open) };
+
+    /// <summary>The drag list of a machine's folders (the ids reorder them).</summary>
+    public static string FoldersList(string device) => $"folders:{device}";
+
+    /// <summary>The drag list of one folder's agents, by folder id.</summary>
+    public static string FolderList(string device, string folderId) => $"folder:{device}/{folderId}";
+
+    public static string? ParseFoldersList(string list) => list.StartsWith("folders:", StringComparison.Ordinal) ? list["folders:".Length..] : null;
+
+    public static (string Device, string FolderId)? ParseFolderList(string list)
+    {
+        if (!list.StartsWith("folder:", StringComparison.Ordinal)) return null;
+        var rest = list["folder:".Length..];
+        var at = rest.LastIndexOf('/');
+        return at > 0 && at < rest.Length - 1 ? (rest[..at], rest[(at + 1)..]) : null;
+    }
+
     public IReadOnlyList<string> OrderOf(string list) => Orders.TryGetValue(list, out var order) ? order : [];
 
     public ShellLayout WithOrder(string list, IEnumerable<string> ids) => this with

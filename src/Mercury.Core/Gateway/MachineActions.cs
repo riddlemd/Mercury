@@ -3,7 +3,7 @@ using Mercury.Core.Updates;
 namespace Mercury.Core.Gateway;
 
 /// <summary>What the menu on a machine's header in the chats panel can do.</summary>
-public enum MachineAction { Update, UpdateNow, CancelUpdate, Updating, NewChat, CopyUpdateCommand, CheckForUpdates, Reconnect, MachineSettings, MercuryPlugin }
+public enum MachineAction { Update, UpdateNow, CancelUpdate, Updating, NewChat, NewFolder, CopyUpdateCommand, CheckForUpdates, Reconnect, MachineSettings, MercuryPlugin }
 
 /// <summary>One menu row. A row that can't run now stays listed, disabled, with <see cref="Reason"/> as its tooltip.</summary>
 public sealed record MachineMenuItem(MachineAction Action, string Label, int Group, bool Enabled = true, string? Reason = null);
@@ -19,6 +19,9 @@ public sealed record MachineMenuContext(string Label, bool Online, bool CanNudge
 {
     /// <summary>The Mercury plugin's row (install, update, or the installed version); null when its state isn't known.</summary>
     public Plugin.PluginMenuItem? Plugin { get; init; }
+
+    /// <summary>The machine keeps agent folders (its folders file can be read and written): the menu offers New folder.</summary>
+    public bool Folders { get; init; }
 
     /// <summary>Why the machine is gated (the plugin is missing, old or off), or null: a new chat waits for the plugin.</summary>
     public string? Gated { get; init; }
@@ -52,6 +55,8 @@ public static class MachineActions
 
         items.Add(new(MachineAction.NewChat, $"New chat on {c.Label}", 1, c.Online && c.HasAgent && c.Gated is null,
             !c.Online ? offline : c.Gated ?? (c.HasAgent ? null : "Its agents haven't loaded yet.")));
+
+        if (c.Folders && c.Online) items.Add(new(MachineAction.NewFolder, "New folder", 1));
 
         if (!flow.Busy)
         {

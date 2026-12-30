@@ -21,6 +21,9 @@ public sealed class AgentCreation(string gateway, string machine, string name, s
 
     public string? CloneFrom { get; } = cloneFrom;
 
+    /// <summary>The folder (by id) the new agent goes into when it exists, or null for a loose one.</summary>
+    public string? FolderId { get; init; }
+
     public DateTimeOffset Started { get; } = DateTimeOffset.Now;
 
     public CreationState State { get; private set; }

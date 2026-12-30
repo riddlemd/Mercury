@@ -371,3 +371,16 @@ can't sign in to Anthropic itself); Mercury cleans up afterwards. Rules: `Mercur
 - Removing: list the pool, find each target **by `id`** (never a stale index) among the rows that still qualify, delete it, list
   again, repeat. A copy used since the card was drawn is skipped. A failure stops the run, is logged (action name and exception)
   and shown under the card's text; success triggers a rescan so the card disappears by itself.
+
+## Agent folders in the chats panel (Mercury)
+
+Mercury's own: inside each machine in the chats panel, agents can be filed in one level of folders (not nested; an agent is in at
+most one; the rest sit below them as before). Folders are stored on the machine so every Mercury shows the same
+(`docs/group-store-protocol.md` § Agent folders). Row: chevron, folder icon, name (uppercase); closed, up to four faces and an amber
+dot when an agent inside has a problem mark or a chat waiting on the person; then the agent count, or the working pill (agents
+mid-turn). Hovering swaps the count for a + that opens New agent for that machine; the new agent lands in the folder (by id) when
+the create finishes (a folder deleted meanwhile leaves it loose). Machine menu: New folder (named "New folder", name box selected:
+Enter or leaving saves, Escape and a blank name keep it). Folder menu: New agent here, Rename, Delete folder (agents move out,
+never deleted). Dragging a card onto a folder row files it; dragging it from a folder below the folders takes it out;
+folders and a folder's cards reorder like other lists (`data-sort`, lists `folders:<machine>` and `folder:<machine>/<folder id>`
+saved on the machine). A search lists agents flat and ignores folders. Open/closed is per computer (`ShellLayout.FolderOpen`).

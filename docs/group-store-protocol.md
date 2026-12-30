@@ -29,3 +29,26 @@ Not part of the store: agents' `collab_groups` requests live beside it in `<home
 Not available: an atomic compare-and-swap or lock. The store's CAS is stat-then-write (narrow race window), which is why
 every write also checks `meta.json`'s `rev`, the activity log re-reads when its stamp moved, and the home is the single
 writer of a group's authoritative copy.
+
+## Agent folders
+
+The chats panel's per-machine folders live on the machine they group, so every Mercury that reaches it shows the same ones
+(`Mercury.Core/Agents/Folders/`, tests `AgentFolder*Tests`). Same routes as above; one file per machine:
+
+- **Where**: `<root home>/mercury/agent-folders.json`. The `mercury` folder is made on the first write.
+- **Shape**: `{"version": 1, "folders": [{"id": "<guid>", "name": "Projects", "members": ["<agent id or profile name>", …]}]}`.
+  A folder is identified by its `id` (a guid made once, never regenerated) everywhere: members, drag targets, menus, the open/closed
+  state each computer keeps in `layout.json` (`FolderOpen`, key `<machine>/<folder id>`), the target of "New agent here". The name is a
+  label: two folders may share one, and a rename touches nothing else. Order of `folders` and of `members` is the display order.
+- **Members** are the agent's permanent id (`<profile home>/mercury/agent-id.json`, `docs/collab-groups.md` § Agent ids), so a
+  renamed profile stays in its folder; an agent with no id file gets one when it is first put in a folder (written only if absent),
+  and falls back to its profile name only when that write is refused. A member whose agent isn't on the machine is hidden, kept in
+  the file, and shown again if the agent returns. An agent in two folders shows in the first. Mercury's own rename and delete paths
+  also update a member filed by name, and drop a deleted agent.
+- **Unknown fields** (other top-level keys, other keys on a folder) are kept on every write. A file that isn't JSON, isn't an object
+  or has a newer `version` is never rewritten: the machine shows no folders and offers no New folder.
+- **Concurrency**: no compare-and-swap exists, so a change is read, applied as ONE operation (create, rename, delete, move, reorder)
+  and written only if `stat`'s stamp is still the one read; if it moved, the file is read again and the same operation re-applied
+  (4 tries, then "changed on another computer, try again"). A change that alters nothing writes nothing.
+- **Refresh**: with every group-store pass (2 min, and soon after a machine connects) and right after Mercury's own writes. A machine
+  that is offline, or answers the file routes with an error (an older Hermes), shows no folders.
