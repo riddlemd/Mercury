@@ -50,5 +50,12 @@ The chats panel's per-machine folders live on the machine they group, so every M
 - **Concurrency**: no compare-and-swap exists, so a change is read, applied as ONE operation (create, rename, delete, move, reorder)
   and written only if `stat`'s stamp is still the one read; if it moved, the file is read again and the same operation re-applied
   (4 tries, then "changed on another computer, try again"). A change that alters nothing writes nothing.
-- **Refresh**: with every group-store pass (2 min, and soon after a machine connects) and right after Mercury's own writes. A machine
-  that is offline, or answers the file routes with an error (an older Hermes), shows no folders.
+- **Refresh**: independent of the group-store pass (which can run long on a slow machine): once at startup, when a machine
+  connects or reconnects (only that machine, after ~300 ms of quiet), every 2 minutes, and right after Mercury's own writes. Requests
+  made while a read runs merge into ONE follow-up read. Machines are read in parallel, each with its own 15 s timeout, and each
+  shows (and raises a change) as soon as its own read finishes. A machine that times out keeps what it showed; one that is offline,
+  or answers the file routes with an error (an older Hermes), shows no folders.
+- **Display cache**: each machine's last good read (its folders file text and its agents' homes and ids, keyed by machine id) is
+  kept in `agent-folders-cache.json` in Mercury's data folder (atomic write) and loaded at start so folders paint at once. A live
+  read replaces the entry; a live read that finds no file or an unreadable one drops it. A cached machine that is not yet online
+  keeps showing the cache until a live read. The cache is never the source of truth: every change is a live read-modify-write.

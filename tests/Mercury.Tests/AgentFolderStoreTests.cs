@@ -449,4 +449,293 @@ public class AgentFolderStoreTests
         Assert.Empty(shown.Folders[0].Profiles);
         Assert.Equal(["default", "coder"], shown.Loose);
     }
+
+    // ---- parallel reads, timeouts, display cache ----
+
+    private static string DocWith(string name) => FolderDoc.Empty.Create("aaaaaaaa-0000-4000-8000-000000000001", name).ToText();
+
+    private static MemoryMachineFiles WithFolder(string name)
+    {
+        var files = Machine();
+        files.Put(FilePath, DocWith(name));
+        return files;
+    }
+
+    private static async Task<bool> Until(Func<bool> done)
+    {
+        for (var i = 0; i < 200 && !done(); i++) await Task.Delay(10);
+        return done();
+    }
+
+    [Fact]
+    public async Task Given_a_slow_machine_When_refreshed_Then_a_fast_one_shows_and_raises_Changed_before_the_slow_read_ends()
+    {
+        // Given
+        var slow = WithFolder("Slow");
+        slow.Delay = TimeSpan.FromSeconds(30);
+        var fast = WithFolder("Fast");
+        var store = new AgentFolderStore(() => [new("slow", "Slow", "slow", false, true, slow), new("fast", "Fast", "fast", true, true, fast)]);
+        var raised = 0;
+        store.Changed += () => Interlocked.Increment(ref raised);
+        using var stop = new CancellationTokenSource();
+
+        // When
+        var refresh = store.RefreshAsync(stop.Token);
+        var shown = await Until(() => store.Folders("fast").Count == 1);
+
+        // Then
+        Assert.True(shown);
+        Assert.True(raised >= 1);
+        Assert.False(refresh.IsCompleted);
+        Assert.Empty(store.Folders("slow"));
+        stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => refresh);
+    }
+
+    [Fact]
+    public async Task Given_a_known_machine_When_its_next_read_times_out_Then_it_keeps_its_folders()
+    {
+        // Given
+        var files = WithFolder("Work");
+        var machine = new StoreMachine("laptop", "Laptop", "laptop", true, true, files);
+        var store = new AgentFolderStore(() => [machine], readTimeout: TimeSpan.FromMilliseconds(100));
+        await store.RefreshAsync();
+        files.Delay = TimeSpan.FromSeconds(30);
+
+        // When
+        var refresh = store.RefreshAsync();
+        var finished = await Task.WhenAny(refresh, Task.Delay(TimeSpan.FromSeconds(10))) == refresh;
+
+        // Then
+        Assert.True(finished);
+        Assert.Equal("Work", Assert.Single(store.Folders("laptop")).Name);
+        Assert.True(store.CanEdit("laptop"));
+    }
+
+    [Fact]
+    public async Task Given_a_known_machine_When_its_read_fails_or_it_goes_offline_Then_it_drops()
+    {
+        // Given
+        var files = WithFolder("Work");
+        var online = true;
+        var store = new AgentFolderStore(() => [new("laptop", "Laptop", "laptop", true, online, files)], readTimeout: TimeSpan.FromSeconds(5));
+        await store.RefreshAsync();
+
+        // When / Then
+        files.Fail = (_, _) => "boom";
+        await store.RefreshAsync();
+        Assert.Empty(store.Folders("laptop"));
+        files.Fail = null;
+        await store.RefreshAsync();
+        Assert.Single(store.Folders("laptop"));
+        online = false;
+        await store.RefreshAsync();
+        Assert.Empty(store.Folders("laptop"));
+    }
+
+    [Fact]
+    public async Task Given_only_some_machines_asked_for_When_refreshed_Then_the_others_are_not_read()
+    {
+        // Given
+        var a = WithFolder("A");
+        var b = WithFolder("B");
+        var store = new AgentFolderStore(() => [new("a", "A", "a", true, true, a), new("b", "B", "b", false, true, b)]);
+
+        // When
+        await store.RefreshAsync(only: new HashSet<string> { "b" });
+
+        // Then
+        Assert.Empty(store.Folders("a"));
+        Assert.Single(store.Folders("b"));
+    }
+
+    private static string CachePath() => Path.Combine(Path.GetTempPath(), "folders-cache-" + Guid.NewGuid().ToString("N"), "c.json");
+
+    [Fact]
+    public async Task Given_a_saved_cache_When_the_store_is_made_Then_folders_show_before_any_read_marked_from_cache()
+    {
+        // Given
+        var path = CachePath();
+        var machine = new StoreMachine("laptop", "Laptop", "laptop", true, true, WithFolder("Work"));
+        await new AgentFolderStore(() => [machine], cache: new AgentFolderCache(path)).RefreshAsync();
+
+        // When
+        var fresh = new AgentFolderStore(() => [machine], cache: new AgentFolderCache(path));
+
+        // Then
+        Assert.Equal("Work", Assert.Single(fresh.Folders("laptop")).Name);
+        Assert.True(fresh.IsFromCache("laptop"));
+        Assert.True(fresh.CanEdit("laptop"));
+    }
+
+    [Fact]
+    public async Task Given_a_cached_machine_that_is_still_offline_When_refreshed_Then_the_cached_folders_stay()
+    {
+        // Given
+        var path = CachePath();
+        var files = WithFolder("Work");
+        await new AgentFolderStore(() => [new("laptop", "Laptop", "laptop", true, true, files)], cache: new AgentFolderCache(path)).RefreshAsync();
+        var store = new AgentFolderStore(() => [new("laptop", "Laptop", "laptop", true, false, files)], cache: new AgentFolderCache(path));
+
+        // When
+        await store.RefreshAsync();
+
+        // Then
+        Assert.Single(store.Folders("laptop"));
+    }
+
+    [Fact]
+    public async Task Given_a_cache_When_a_live_read_arrives_Then_it_replaces_the_cache_and_clears_the_mark()
+    {
+        // Given
+        var path = CachePath();
+        var files = WithFolder("Old");
+        await new AgentFolderStore(() => [new("laptop", "Laptop", "laptop", true, true, files)], cache: new AgentFolderCache(path)).RefreshAsync();
+        files.Put(FilePath, DocWith("New"));
+        var store = new AgentFolderStore(() => [new("laptop", "Laptop", "laptop", true, true, files)], cache: new AgentFolderCache(path));
+        var raised = 0;
+        store.Changed += () => raised++;
+
+        // When
+        await store.RefreshAsync();
+
+        // Then
+        Assert.Equal("New", Assert.Single(store.Folders("laptop")).Name);
+        Assert.False(store.IsFromCache("laptop"));
+        Assert.Equal(1, raised);
+        Assert.Equal("New", Assert.Single(new AgentFolderStore(() => [], cache: new AgentFolderCache(path)).Folders("laptop")).Name);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Given_a_cached_entry_When_the_live_file_is_gone_or_unreadable_Then_it_is_dropped_from_display_and_cache(bool unreadable)
+    {
+        // Given
+        var path = CachePath();
+        var files = WithFolder("Work");
+        var machine = new StoreMachine("laptop", "Laptop", "laptop", true, true, files);
+        await new AgentFolderStore(() => [machine], cache: new AgentFolderCache(path)).RefreshAsync();
+        var store = new AgentFolderStore(() => [machine], cache: new AgentFolderCache(path));
+        if (unreadable) files.Put(FilePath, "not json"); else await files.DeleteAsync(FilePath, false);
+
+        // When
+        await store.RefreshAsync();
+
+        // Then
+        Assert.Empty(store.Folders("laptop"));
+        Assert.Equal(!unreadable, store.CanEdit("laptop"));
+        var later = new AgentFolderStore(() => [], cache: new AgentFolderCache(path));
+        Assert.Empty(later.Folders("laptop"));
+        Assert.False(later.CanEdit("laptop"));
+    }
+
+    [Fact]
+    public async Task Given_a_cached_state_When_a_folder_is_created_Then_it_is_applied_to_the_live_file_not_the_cache()
+    {
+        // Given
+        var path = CachePath();
+        var files = WithFolder("Cached");
+        var machine = new StoreMachine("laptop", "Laptop", "laptop", true, true, files);
+        await new AgentFolderStore(() => [machine], cache: new AgentFolderCache(path)).RefreshAsync();
+        files.Put(FilePath, DocWith("Live"));
+        var store = new AgentFolderStore(() => [machine], cache: new AgentFolderCache(path));
+
+        // When
+        await store.CreateAsync("laptop", "Extra");
+
+        // Then
+        Assert.Contains("Live", files.Read(FilePath));
+        Assert.DoesNotContain("Cached", files.Read(FilePath));
+        Assert.False(store.IsFromCache("laptop"));
+        Assert.Equal(["Live", "Extra"], new AgentFolderStore(() => [], cache: new AgentFolderCache(path)).Folders("laptop").Select(f => f.Name));
+    }
+
+    [Fact]
+    public async Task Given_a_cache_that_matches_the_live_file_When_read_Then_Changed_is_raised_once_and_the_mark_clears()
+    {
+        // Given
+        var path = CachePath();
+        var machine = new StoreMachine("laptop", "Laptop", "laptop", true, true, WithFolder("Work"));
+        await new AgentFolderStore(() => [machine], cache: new AgentFolderCache(path)).RefreshAsync();
+        var store = new AgentFolderStore(() => [machine], cache: new AgentFolderCache(path));
+        var raised = 0;
+        store.Changed += () => raised++;
+
+        // When
+        await store.RefreshAsync();
+        await store.RefreshAsync();
+
+        // Then
+        Assert.Equal(1, raised);
+        Assert.False(store.IsFromCache("laptop"));
+    }
+
+    [Fact]
+    public async Task Given_a_cached_state_When_a_change_alters_nothing_Then_it_is_confirmed_live_and_Changed_is_raised()
+    {
+        // Given
+        var path = CachePath();
+        var machine = new StoreMachine("laptop", "Laptop", "laptop", true, true, WithFolder("Work"));
+        await new AgentFolderStore(() => [machine], cache: new AgentFolderCache(path)).RefreshAsync();
+        var store = new AgentFolderStore(() => [machine], cache: new AgentFolderCache(path));
+        var raised = 0;
+        store.Changed += () => raised++;
+
+        // When
+        await store.RenameAsync("laptop", "no-such-folder", "x");
+
+        // Then
+        Assert.False(store.IsFromCache("laptop"));
+        Assert.Equal(1, raised);
+    }
+
+    [Fact]
+    public void Given_a_damaged_cache_file_When_the_store_is_made_Then_it_shows_nothing_and_does_not_throw()
+    {
+        // Given
+        var path = CachePath();
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "{{{");
+
+        // When
+        var store = new AgentFolderStore(() => [], cache: new AgentFolderCache(path));
+
+        // Then
+        Assert.Empty(store.Folders("laptop"));
+    }
+
+    [Fact]
+    public void Given_the_same_entry_saved_twice_When_the_file_was_removed_between_Then_it_is_not_written_again()
+    {
+        // Given
+        var path = CachePath();
+        var cache = new AgentFolderCache(path);
+        var agents = new Dictionary<string, (string, string?)> { ["coder"] = ("/h/coder", "id1") };
+        cache.Set("laptop", DocWith("Work"), agents);
+        File.Delete(path);
+
+        // When
+        cache.Set("laptop", DocWith("Work"), agents);
+
+        // Then
+        Assert.False(File.Exists(path));
+        Assert.False(File.Exists(path + ".tmp"));
+    }
+
+    [Fact]
+    public void Given_an_entry_When_saved_Then_it_loads_back_with_its_agents_and_leaves_no_temp_file()
+    {
+        // Given
+        var path = CachePath();
+        var cache = new AgentFolderCache(path);
+
+        // When
+        cache.Set("laptop", DocWith("Work"), new Dictionary<string, (string, string?)> { ["coder"] = ("/h/coder", "id1") });
+
+        // Then
+        var loaded = new AgentFolderCache(path).Load()["laptop"];
+        Assert.Equal(new CachedAgent("/h/coder", "id1"), loaded.Agents["coder"]);
+        Assert.False(File.Exists(path + ".tmp"));
+    }
 }

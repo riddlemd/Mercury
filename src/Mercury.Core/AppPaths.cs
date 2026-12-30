@@ -38,6 +38,10 @@ public static class AppPaths
     public static string EndpointCachePath(string? dataArgument) =>
         Path.Combine(ResolveDataFolder(dataArgument), "gateway-endpoints.json");
 
+    /// <summary>Resolves the absolute path to agent-folders-cache.json (each machine's last folders read, for the first paint).</summary>
+    public static string AgentFoldersCachePath(string? dataArgument) =>
+        Path.Combine(ResolveDataFolder(dataArgument), "agent-folders-cache.json");
+
     /// <summary>
     /// Gives a throwaway data folder the one thing a headless run would otherwise rebuild slowly: the cached gateway
     /// endpoint (it holds no credential). Without it every run pays <c>gateway ensure</c> (seconds), so chats bind late

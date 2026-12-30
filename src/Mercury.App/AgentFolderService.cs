@@ -8,24 +8,43 @@ namespace Mercury.App;
 
 /// <summary>
 /// Agent folders for the window: the per-machine folders files (<see cref="AgentFolderStore"/>) over every connected machine, read on
-/// the group store's own cadence (every pass and soon after a machine connects) and right after Mercury's own writes, and kept
-/// in step with agent creates, renames and deletes. Its machines are the real connected ones even under a self-check, which
-/// swaps the group store's machines for fakes. Rules: <c>docs/group-store-protocol.md</c> § Agent folders.
+/// their own, never behind the group store's pass: at startup, when a machine connects or reconnects (only that machine), every
+/// 2 minutes, and right after Mercury's own writes. The last read of each machine is shown at once from a local cache. Its machines
+/// are the real connected ones even under a self-check, which swaps the group store's machines for fakes. Rules: <c>docs/group-store-protocol.md</c> § Agent folders.
 /// </summary>
 public sealed class AgentFolderService : IDisposable
 {
     private readonly GatewayPool _pool;
     private readonly Lock _lock = new();
     private readonly Dictionary<string, (IRestClient Client, RestMachineFiles Files)> _files = [];
-    private readonly GroupStoreService _groupStore;
+    private readonly AgentFolderRefresher _refresher;
+    private readonly CancellationTokenSource _stop = new();
 
-    public AgentFolderService(GatewayPool pool, AgentsPageState page, GroupStoreService groupStore)
+    /// <summary>How often every machine is read again, whatever else happened.</summary>
+    public static readonly TimeSpan Every = TimeSpan.FromMinutes(2);
+
+    public AgentFolderService(GatewayPool pool, AgentsPageState page, string? cachePath = null)
     {
-        (_pool, _groupStore) = (pool, groupStore);
-        Store = new AgentFolderStore(Machines);
+        _pool = pool;
+        Store = new AgentFolderStore(Machines, cache: cachePath is null ? null : new AgentFolderCache(cachePath));
         Follow = new AgentFolderFollow(page, Store);
         Store.Changed += () => Changed?.Invoke();
-        groupStore.AfterRefresh = RefreshAsync;
+        _refresher = new AgentFolderRefresher(ReadAsync, AgentFolderRefresher.ConnectDebounce, _stop.Token);
+        // Each machine's own connection signal: the pool's Changed does not carry this device's gateway.
+        foreach (var host in _pool.Hosts) if (host.Service is { } service) service.Changed += OnConnectionChanged;
+        _ = _refresher.Request();
+        OnConnectionChanged(); // Machines already connected by now count as just connected.
+        _ = TickAsync();
+    }
+
+    private void OnConnectionChanged() =>
+        _refresher.Connections(_pool.Hosts.Where(h => h.Service?.State == GatewayState.Connected).Select(h => h.Id));
+
+    private async Task TickAsync()
+    {
+        using var timer = new PeriodicTimer(Every);
+        try { while (await timer.WaitForNextTickAsync(_stop.Token).ConfigureAwait(false)) _ = _refresher.Request(); }
+        catch (OperationCanceledException) { }
     }
 
     public AgentFolderStore Store { get; }
@@ -77,13 +96,16 @@ public sealed class AgentFolderService : IDisposable
             PeerLog.Write("agent-folders", $"{action}: {error}");
             Failed?.Invoke(error);
         }
-        else _ = RefreshAsync();
+        else _ = _refresher.Request();
         return error;
     }
 
-    public async Task RefreshAsync(CancellationToken ct = default)
+    /// <summary>Reads the machines now (all, or the ones named); requests made while a read runs are merged into one follow-up.</summary>
+    public Task RefreshAsync(IEnumerable<string>? machines = null) => _refresher.Request(machines);
+
+    private async Task ReadAsync(IReadOnlySet<string>? only, CancellationToken ct)
     {
-        try { await Store.RefreshAsync(ct).ConfigureAwait(false); }
+        try { await Store.RefreshAsync(ct, only).ConfigureAwait(false); }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             PeerLog.Write("agent-folders", $"refresh failed: {e.GetType().Name}: {e.Message}");
@@ -92,7 +114,8 @@ public sealed class AgentFolderService : IDisposable
 
     public void Dispose()
     {
+        foreach (var host in _pool.Hosts) if (host.Service is { } service) service.Changed -= OnConnectionChanged;
+        _stop.Cancel();
         Follow.Dispose();
-        if (_groupStore.AfterRefresh == (Func<CancellationToken, Task>)RefreshAsync) _groupStore.AfterRefresh = null;
     }
 }

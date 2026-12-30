@@ -13,8 +13,33 @@ public sealed record FolderResult(string? Id, string? Error);
 /// not rewrite) shows no folders and offers none. Open or closed is per computer and lives in the layout, not here.
 /// Rules: <c>docs/group-store-protocol.md</c> § Agent folders.
 /// </summary>
-public sealed class AgentFolderStore(Func<IReadOnlyList<StoreMachine>> machines, Func<string>? newId = null)
+public sealed class AgentFolderStore
 {
+    /// <summary>How long one machine's read may take before it is left as it was (a slow machine never holds up another).</summary>
+    public static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(15);
+
+    private readonly Func<IReadOnlyList<StoreMachine>> machines;
+    private readonly Func<string>? newId;
+    private readonly AgentFolderCache? _cache;
+    private readonly TimeSpan _readTimeout;
+
+    /// <param name="cache">Each machine's last good read, shown at once until a live read replaces it. Never the source of truth.</param>
+    /// <param name="readTimeout">Per machine; <see cref="ReadTimeout"/> when null.</param>
+    public AgentFolderStore(Func<IReadOnlyList<StoreMachine>> machines, Func<string>? newId = null, AgentFolderCache? cache = null, TimeSpan? readTimeout = null)
+    {
+        (this.machines, this.newId, _cache, _readTimeout) = (machines, newId, cache, readTimeout ?? ReadTimeout);
+        if (cache is null) return;
+        foreach (var (id, entry) in cache.Load())
+        {
+            if (FolderDoc.Parse(entry.Doc) is not { } doc) continue;
+            _state[id] = new MachineState
+            {
+                Readable = true, Doc = doc, FromCache = true,
+                Agents = entry.Agents.ToDictionary(a => a.Key, a => new Known(a.Value.Home, a.Value.Id), StringComparer.Ordinal),
+            };
+        }
+    }
+
     public const string FileName = "agent-folders.json";
 
     /// <summary>How many times a change is re-applied after the file moved under it.</summary>
@@ -27,6 +52,8 @@ public sealed class AgentFolderStore(Func<IReadOnlyList<StoreMachine>> machines,
     private sealed class MachineState
     {
         public bool Readable;
+        public bool FromCache;
+        public bool HadFile;
         public FolderDoc Doc = FolderDoc.Empty;
         public Dictionary<string, Known> Agents = new(StringComparer.Ordinal);
     }
@@ -36,6 +63,12 @@ public sealed class AgentFolderStore(Func<IReadOnlyList<StoreMachine>> machines,
 
     /// <summary>Raised on any thread when what a machine shows changed.</summary>
     public event Action? Changed;
+
+    /// <summary>Whether what the machine shows is its last saved read, not yet confirmed by a live one.</summary>
+    public bool IsFromCache(string machineId)
+    {
+        lock (_lock) return _state.TryGetValue(machineId, out var s) && s.FromCache;
+    }
 
     public bool CanEdit(string machineId)
     {
@@ -59,30 +92,57 @@ public sealed class AgentFolderStore(Func<IReadOnlyList<StoreMachine>> machines,
 
     // ---- reading ----
 
-    /// <summary>Reads every online machine's file; a machine that fails shows no folders. Never throws for a machine.</summary>
-    public async Task RefreshAsync(CancellationToken ct = default)
+    /// <summary>
+    /// Reads the online machines' files at once, each with its own timeout, applying and raising <see cref="Changed"/> per machine as
+    /// it finishes. A machine that times out keeps what it showed; an offline one, or one that fails, shows no folders (except what
+    /// the cache showed before any live read, which stays until one arrives). <paramref name="only"/> limits it to those machines.
+    /// Never throws for a machine.
+    /// </summary>
+    public Task RefreshAsync(CancellationToken ct = default, IReadOnlySet<string>? only = null) =>
+        Task.WhenAll(machines().Where(m => only is null || only.Contains(m.Id)).Select(m => RefreshOneAsync(m, ct)));
+
+    private async Task RefreshOneAsync(StoreMachine machine, CancellationToken ct)
     {
-        var changed = false;
-        foreach (var machine in machines())
+        bool changed;
+        if (!machine.Online) changed = DropLive(machine.Id);
+        else
         {
-            if (!machine.Online) { changed |= Drop(machine.Id); continue; }
             MachineState next;
-            try { next = await ReadAsync(machine, ct).ConfigureAwait(false); }
-            catch (MachineFilesException) { changed |= Drop(machine.Id); continue; }
-            lock (_lock)
-            {
-                var before = _state.GetValueOrDefault(machine.Id);
-                _state[machine.Id] = next;
-                changed |= before is null || before.Readable != next.Readable || before.Doc.ToText() != next.Doc.ToText()
-                    || !before.Agents.OrderBy(a => a.Key).SequenceEqual(next.Agents.OrderBy(a => a.Key));
-            }
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(_readTimeout);
+            try { next = await ReadAsync(machine, limit.Token).ConfigureAwait(false); }
+            catch (MachineFilesException) { changed = Drop(machine.Id); if (changed) Changed?.Invoke(); return; }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return; } // Too slow: it keeps its last state.
+            changed = Apply(machine.Id, next);
         }
         if (changed) Changed?.Invoke();
+    }
+
+    private bool Apply(string id, MachineState next)
+    {
+        bool changed;
+        lock (_lock)
+        {
+            var before = _state.GetValueOrDefault(id);
+            _state[id] = next;
+            changed = before is null || before.FromCache || before.Readable != next.Readable || before.Doc.ToText() != next.Doc.ToText()
+                || !before.Agents.OrderBy(a => a.Key).SequenceEqual(next.Agents.OrderBy(a => a.Key));
+            // The cache holds only a file that was there and readable; a missing or unreadable one is dropped from it.
+            if (next.Readable && next.HadFile) _cache?.Set(id, next.Doc.ToText(), next.Agents.ToDictionary(a => a.Key, a => (a.Value.Home, a.Value.Id)));
+            else _cache?.Remove(id);
+        }
+        return changed;
     }
 
     private bool Drop(string id)
     {
         lock (_lock) return _state.Remove(id);
+    }
+
+    // An offline machine drops what a live read showed; what only the cache showed stays until the machine can be read.
+    private bool DropLive(string id)
+    {
+        lock (_lock) return _state.TryGetValue(id, out var s) && !s.FromCache && _state.Remove(id);
     }
 
     private async Task<MachineState> ReadAsync(StoreMachine machine, CancellationToken ct)
@@ -91,7 +151,7 @@ public sealed class AgentFolderStore(Func<IReadOnlyList<StoreMachine>> machines,
         var text = await machine.Files.ReadTextAsync(PathOn(home), ct).ConfigureAwait(false);
         // No file is fine only where the file routes work at all: an older Hermes answers a missing route like a missing file.
         if (text is null) _ = await machine.Files.ListAsync(StorePaths.Root(home), ct).ConfigureAwait(false);
-        var state = new MachineState { Doc = FolderDoc.Parse(text) ?? FolderDoc.Empty, Readable = FolderDoc.Parse(text) is not null };
+        var state = new MachineState { Doc = FolderDoc.Parse(text) ?? FolderDoc.Empty, Readable = FolderDoc.Parse(text) is not null, HadFile = text is not null };
         if (state.Readable && state.Doc.Folders.Any(f => f.Members.Count > 0)) state.Agents = await AgentsOf(machine, ct).ConfigureAwait(false);
         else lock (_lock) state.Agents = _state.GetValueOrDefault(machine.Id)?.Agents ?? state.Agents;
         return state;
@@ -211,8 +271,9 @@ public sealed class AgentFolderStore(Func<IReadOnlyList<StoreMachine>> machines,
         lock (_lock)
         {
             var state = _state.TryGetValue(machineId, out var s) ? s : _state[machineId] = new MachineState();
-            changed = !state.Readable || state.Doc.ToText() != doc.ToText();
-            (state.Readable, state.Doc) = (true, doc);
+            changed = !state.Readable || state.FromCache || state.Doc.ToText() != doc.ToText();
+            (state.Readable, state.Doc, state.FromCache) = (true, doc, false);
+            _cache?.Set(machineId, doc.ToText(), state.Agents.ToDictionary(a => a.Key, a => (a.Value.Home, a.Value.Id)));
         }
         if (changed) Changed?.Invoke();
     }
