@@ -85,6 +85,7 @@ services.AddSingleton(new Mercury.Core.Groups.Board.BoardTokenStore(options.Ephe
 // What agents ask Mercury for through the plugin's collab_groups tool (docs/mercury-plugin.md): shown as a confirm card. A self-check or
 // headless run reads no real machine's requests.
 if (options.Ephemeral) CollabRequestService.Off = true;
+services.AddSingleton(sp => new AgentFolderService(sp.GetRequiredService<GatewayPool>(), sp.GetRequiredService<Mercury.Core.Agents.AgentsPageState>(), sp.GetRequiredService<GroupsService>().Shared));
 services.AddSingleton(sp => new CollabRequestService(sp.GetRequiredService<GroupsService>(), sp.GetRequiredService<GatewayPool>(), sp.GetRequiredService<MercuryPluginService>()));
 services.AddSingleton(sp => new BoardTabService(sp.GetRequiredService<GroupsService>(), sp.GetRequiredService<Mercury.Core.Groups.Board.BoardTokenStore>()));
 // A self-check's group store sees no real machine (it never reads, let alone writes, a real store); its steps use in-memory machines.
@@ -125,6 +126,7 @@ var plugins = provider.GetRequiredService<MercuryPluginService>();
 hub.Blocked = plugins.Blocks;
 plugins.GateOpened += hub.Reopen;
 provider.GetRequiredService<GroupsService>().WatchGate(plugins);
+provider.GetRequiredService<AgentFolderService>();
 provider.GetRequiredService<CollabRequestService>();
 provider.GetRequiredService<BotChatDefaultsService>();
 provider.GetRequiredService<AgentProblemsService>();
@@ -168,7 +170,7 @@ app.Ready += (_, _) =>
     {
         try
         {
-            Environment.ExitCode = await SelfCheck.RunAsync(window, gateway, tabs, layout, hub, options.ExpectGateway, options.LiveTurn, options.LiveApproval, provider.GetRequiredService<ChatWindows>(), pool, previewPane, provider.GetRequiredService<GroupsService>(), provider.GetRequiredService<MercuryPluginService>(), provider.GetRequiredService<BoardTabService>(), provider.GetRequiredService<CollabRequestService>(), provider.GetRequiredService<GatewayHealthService>()).ConfigureAwait(false);
+            Environment.ExitCode = await SelfCheck.RunAsync(window, gateway, tabs, layout, hub, options.ExpectGateway, options.LiveTurn, options.LiveApproval, provider.GetRequiredService<ChatWindows>(), pool, previewPane, provider.GetRequiredService<GroupsService>(), provider.GetRequiredService<MercuryPluginService>(), provider.GetRequiredService<BoardTabService>(), provider.GetRequiredService<CollabRequestService>(), provider.GetRequiredService<GatewayHealthService>(), provider.GetRequiredService<AgentFolderService>()).ConfigureAwait(false);
         }
         finally
         {

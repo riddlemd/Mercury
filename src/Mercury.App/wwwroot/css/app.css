@@ -2092,3 +2092,26 @@ span.group-repo { color: var(--muted-foreground); }
 /* === Machine header: New agent + (same button as an agent card's new chat), shown while the header is hovered or focused === */
 .device-header:hover .device-add .profile-new, .device-header:focus-within .device-add .profile-new { opacity: 1; pointer-events: auto; }
 .device-header:hover .device-add .count, .device-header:focus-within .device-add .count { visibility: hidden; }
+
+/* === Agent folders: a folder row inside a machine, its agents indented under a line; drop highlights for dragging === */
+.device-folders { margin: 0 0 4px; }
+.agent-folder { margin: 0 0 4px; border-radius: 9px; }
+.folder-head { display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 6px 0 8px; border-radius: 8px; color: var(--muted-foreground); cursor: pointer; user-select: none; font-size: 12px; font-weight: 600; letter-spacing: .02em; }
+.folder-head:hover, .folder-head.menu-open { background: var(--muted); color: var(--foreground); }
+.folder-head:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.folder-head .chevron { flex: none; }
+.agent-folder.open > .folder-head .chevron { transform: none; }
+.folder-icon { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.folder-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-transform: uppercase; }
+.folder-name-input { flex: 1; min-width: 0; box-sizing: border-box; height: 22px; padding: 1px 5px; border: 1px solid var(--primary); border-radius: 5px; background: var(--muted); color: var(--foreground); font: inherit; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.folder-name-input:focus { outline: none; }
+.folder-faces { display: flex; flex: none; padding-left: 4px; }
+.folder-faces .avatar { width: 16px; height: 16px; margin-left: -4px; font-size: 8px; box-shadow: 0 0 0 2px var(--sidebar-background); }
+.folder-attn { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warning, #d29922); }
+.folder-head:hover .folder-end .profile-new, .folder-head:focus-within .folder-end .profile-new { opacity: 1; pointer-events: auto; }
+.folder-head:hover .folder-end .count, .folder-head:hover .folder-end .working-badge, .folder-head:focus-within .folder-end .count, .folder-head:focus-within .folder-end .working-badge { visibility: hidden; }
+.folder-body { margin-left: 12px; padding-left: 10px; border-left: 1px solid var(--border); }
+.folder-empty { margin: 2px 0 6px; padding: 4px 8px; font-size: 12px; }
+.agent-folder.drop-into > .folder-head { background: color-mix(in srgb, var(--primary) 18%, transparent); color: var(--foreground); outline: 1px dashed var(--primary); outline-offset: -1px; }
+.device-profiles.with-folders { min-height: 10px; border-radius: 8px; }
+.device-profiles.with-folders.drop-into { outline: 1px dashed var(--primary); min-height: 34px; }

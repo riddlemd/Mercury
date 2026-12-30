@@ -724,6 +724,8 @@
             _ = Host.Chats!.ReloadAgentsAsync();
             // The page follows the agent to its new id.
             Nav.Go(AgentsView.Of(Host.Id, next));
+            // The chats panel's folders follow the new name too.
+            Nav.AgentRenamed(Host.Id, from, next);
         }, () => _renameId = Agent.Name);
     }
 
@@ -735,6 +737,7 @@
         {
             await client.DeleteAsync(Agent.Name);
             Nav.Go(AgentsView.Directory);
+            Nav.AgentGone(Host.Id, Agent.Name);
             await OnChanged.InvokeAsync();
             _ = Host.Chats!.ReloadAgentsAsync();
         });

@@ -1436,6 +1436,7 @@ window.mercury = (() => {
       }
       ev.preventDefault();
       drag.pointer = across ? ev.clientX : ev.clientY;
+      drag.px = ev.clientX; drag.py = ev.clientY;
       updateSort(drag);
     };
     const up = () => { cleanup(); if (drag) endSort(drag, true); };
@@ -1457,7 +1458,7 @@ window.mercury = (() => {
   function beginSort({ item, list }, start, across = false) {
     const band = item.dataset.sortBand ?? '';
     const items = [...list.children].filter(c => c.matches('[data-sort-item]') && (c.dataset.sortBand ?? '') === band);
-    if (items.length < 2) return null;
+    if (items.length < 2 && !item.hasAttribute('data-sort-move')) return null;
     const scroller = across ? null : list.closest('.panel-body');
     const scrolled = () => scroller?.scrollTop ?? 0;
     const edge = el => { const r = el.getBoundingClientRect(); return across ? { top: r.left, height: r.width } : { top: r.top, height: r.height }; };
@@ -1469,7 +1470,7 @@ window.mercury = (() => {
     const from = items.indexOf(item);
     // Folding what is above moves the pressed header; the drag starts from where it is now, under the pointer.
     const fold = rects[from].top - before;
-    const gap = Math.max(0, rects[1].top - rects[0].top - rects[0].height);
+    const gap = rects.length > 1 ? Math.max(0, rects[1].top - rects[0].top - rects[0].height) : 0;
     document.body.classList.add('sorting');
     item.classList.add('sort-dragging');
     for (const r of rects) if (r.el !== item) r.el.style.transition = 'transform 150ms ease';
@@ -1497,6 +1498,7 @@ window.mercury = (() => {
         r.el.style.transform = off ? `translate${axis}(${off}px)` : '';
       });
     }
+    if (d.item.hasAttribute('data-sort-move')) markDrop(d);
     if (d.scroller) autoScroll(d);
   }
 
@@ -1517,9 +1519,58 @@ window.mercury = (() => {
     d.raf = requestAnimationFrame(tick);
   }
 
+  // Agent folders: a card of a machine with folders can also be dropped on a folder row (into it) or, from inside a folder, below the
+  // folders on the machine's loose list (out of it, at the pointer's place). Hit-testing is by rectangle: the panel ignores pointer
+  // events while a drag runs. The drop is by folder id; .NET moves the agent and keeps the loose order.
+  function markDrop(d) {
+    const section = d.item.closest('.device-group');
+    if (!section || d.px === undefined) return;
+    const inRect = (el, extra = 0) => { const r = el.getBoundingClientRect(); return d.px >= r.left && d.px <= r.right && d.py >= r.top && d.py <= r.bottom + extra; };
+    const own = d.item.closest('.agent-folder');
+    const head = [...section.querySelectorAll('[data-folder-drop]')].find(h => h.closest('.agent-folder') !== own && inRect(h));
+    const loose = section.querySelector(':scope > .device-profiles[data-sort]');
+    const folders = section.querySelector('.device-folders');
+    let drop = null;
+    if (head) drop = { folder: head.dataset.folderDrop, el: head.closest('.agent-folder') };
+    else if (own && loose && folders && d.py > folders.getBoundingClientRect().bottom && d.py <= loose.getBoundingClientRect().bottom + 40) {
+      const peers = [...loose.children].filter(c => c.matches('[data-sort-item]'));
+      const index = peers.filter(c => { const r = c.getBoundingClientRect(); return d.py > r.top + r.height / 2; }).length;
+      drop = { loose: true, index, el: loose };
+    }
+    section.querySelectorAll('.drop-into').forEach(e => { if (e !== drop?.el) e.classList.remove('drop-into'); });
+    drop?.el.classList.add('drop-into');
+    d.drop = drop;
+  }
+
+  function finishMove(d) {
+    const section = d.item.closest('.device-group');
+    const machine = d.item.dataset.sortMove, agent = d.item.dataset.sortItem;
+    section?.querySelectorAll('.drop-into').forEach(e => e.classList.remove('drop-into'));
+    let ids = null;
+    if (d.drop.loose) {
+      const loose = section.querySelector(':scope > .device-profiles[data-sort]');
+      ids = [...loose.children].filter(c => c.matches('[data-sort-item]')).map(c => c.dataset.sortItem).filter(id => id !== agent);
+      ids.splice(Math.min(d.drop.index, ids.length), 0, agent);
+    }
+    const clear = () => {
+      d.list.classList.remove('sort-folding');
+      for (const r of d.rects) { r.el.style.transition = 'none'; r.el.style.transform = ''; }
+      d.item.classList.remove('sort-dragging');
+      requestAnimationFrame(() => { for (const r of d.rects) r.el.style.transition = ''; });
+    };
+    let cleared = false;
+    const once = () => { if (cleared) return; cleared = true; observer.disconnect(); clear(); };
+    const observer = new MutationObserver(once);
+    if (section) observer.observe(section, { childList: true, subtree: true });
+    setTimeout(once, 500);
+    app?.invokeMethodAsync('MoveAgent', machine, agent, d.drop.folder ?? null, ids);
+  }
+
   function endSort(d, commit) {
     d.done = true;
     if (d.raf) cancelAnimationFrame(d.raf);
+    if (!commit || !d.drop) d.item.closest('.device-group')?.querySelectorAll('.drop-into').forEach(e => e.classList.remove('drop-into'));
+    if (commit && d.drop) { document.body.classList.remove('sorting'); sortEndedAt = performance.now(); finishMove(d); return; }
     document.body.classList.remove('sorting');
     sortEndedAt = performance.now();
     const clear = () => {

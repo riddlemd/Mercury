@@ -1,4 +1,5 @@
 @using Mercury.Core.Updates
+@using Mercury.Core.Agents.Folders
 @implements IDisposable
 @inject TabStore Tabs
 @inject GatewayPool Pool
@@ -9,6 +10,7 @@
 @inject GatewayHealthService Health
 @inject GroupsService Groups
 @inject Mercury.Core.Agents.AgentsPageState AgentsPage
+@inject AgentFolderService Folders
 
 <aside class="chats-panel" aria-label="Chats">
   <header class="panel-header">
@@ -118,23 +120,35 @@
           {
             <div class="plugin-gate plugin-gate-after" data-plugin-after="@host.Id"><PluginFlow Plugin="after" /></div>
           }
-          <div class="device-profiles" data-sort="@ShellLayout.ProfilesList(host.Id)" data-sort-body>
-          @foreach (var state in ManualOrder.Apply(agentsShown, p => p.Profile.Name, Layout.Layout.OrderOf(ShellLayout.ProfilesList(host.Id))))
+          @* Folders (one level, kept on the machine) sit above the agents in none; a search ignores them and lists agents flat. *@
+          var shownNames = agentsShown.Select(p => p.Profile.Name).ToList();
+          var folderView = _filter.Length > 0 ? FolderLayout.None(shownNames) : Folders.Store.Layout(host.Id, shownNames);
+          var byName = agentsShown.ToDictionary(p => p.Profile.Name);
+          var hasFolders = folderView.Folders.Count > 0;
+          @if (hasFolders)
           {
-            var key = ExpansionKey(host, state);
-            var chats = ShellLayout.ChatsList(host.Id, state.Profile.Name);
-            var bot = BotChat.RowFor(state, host.Id);
-            var botActive = bot is not null && IsOnBotChat(bot);
-            <ProfileCard @key="key" State="state" HostId="@host.Id" Expanded="IsExpanded(key, state)" Filter="@_filter"
-                         ActiveSession="_activeSession" Minute="_minute" MenuFor="@_menuRow?.Ref" OnActions="ShowActions"
-                         AgentMenuOpen="@(_agentMenu?.Key == key)" OnAgentMenu="p => ShowAgentMenu(host, catalog, state, key, p.X, p.Y)"
-                         OnToggle="() => Toggle(key, state)" OnOpen="Open" OnNewChat="() => Tabs.NewChat(state.Profile.Name, gateway: host.Id)"
-                         OnLoadMore="() => catalog.LoadMoreAsync(state.Profile.Name)"
-                         Order="Layout.Layout.OrderOf(chats)" SortList="@chats" Colors="Layout.Layout" SubagentBusy="_subagentBusy"
-                         BotChat="bot" BotChatStatus="BotStatus(state, bot)" BotChatUnread="@(bot is not null && _botWatch.IsUnread(bot, botActive))" BotChatActive="botActive"
-                         BotChatBusy="_botOpening.Contains(key)" BotChatMenuOpen="@(bot?.Ref is { } botRef && _menuRow?.Ref == botRef)"
-                         OnOpenBotChat="() => OpenBotChat(host, state, bot)" OnBotChatActions="p => ShowBotChatActions(host, bot!, p.X, p.Y)"
-                         ExpansionKey="@key" OnToggleGroup="g => Layout.Update(l => l.ToggleSourceGroup(g))" />
+            <div class="device-folders" data-sort="@ShellLayout.FoldersList(host.Id)" data-sort-body>
+              @foreach (var row in folderView.Folders)
+              {
+                var folder = row.Folder;
+                <AgentFolderRow @key="folder.Id" Folder="folder" HostId="@host.Id" Agents="@([.. row.Profiles.Select(n => byName[n])])"
+                                Open="Layout.Layout.IsFolderOpen(host.Id, folder.Id)" MenuOpen="@(_folderMenu?.FolderId == folder.Id)"
+                                Editing="@(_renamingFolder == folder.Id)" SortList="@ShellLayout.FolderList(host.Id, folder.Id)"
+                                OnToggle="() => Layout.Update(l => l.WithFolderOpen(host.Id, folder.Id, !l.IsFolderOpen(host.Id, folder.Id)))"
+                                OnNewAgent="() => NewAgent(host, folder.Id)" OnMenu="p => ShowFolderMenu(host, folder, p.X, p.Y)"
+                                OnName="text => NameFolder(host, folder, text)">
+                  @foreach (var name in row.Profiles)
+                  {
+                    @Card(host, catalog, byName[name], true)
+                  }
+                </AgentFolderRow>
+              }
+            </div>
+          }
+          <div class="device-profiles @(hasFolders ? "with-folders" : "")" data-sort="@ShellLayout.ProfilesList(host.Id)" data-sort-body>
+          @foreach (var state in ManualOrder.Apply(folderView.Loose.Select(n => byName[n]).ToList(), p => p.Profile.Name, Layout.Layout.OrderOf(ShellLayout.ProfilesList(host.Id))))
+          {
+            @Card(host, catalog, state, hasFolders)
           }
           </div>
         }
@@ -146,7 +160,9 @@
       <p class="muted panel-empty search-empty" data-search-empty>No agents, chats or groups match “@_filter”.</p>
     }
   </div>
-  <MachineActionsMenu Target="_machineMenu" X="_menuX" Y="_menuY" OnClose="CloseMachineMenu" OnNotice="Notice" />
+  <MachineActionsMenu Target="_machineMenu" X="_menuX" Y="_menuY" OnClose="CloseMachineMenu" OnNotice="Notice" OnNewFolder="NewFolder" />
+  <FolderActionsMenu Target="_folderMenu" X="_menuX" Y="_menuY" OnClose="CloseFolderMenu"
+                     OnNewAgent="t => NewAgent(Pool.Find(t.HostId)!, t.FolderId)" OnRename="t => { _renamingFolder = t.FolderId; return Task.CompletedTask; }" OnDelete="DeleteFolder" />
   <AgentActionsMenu Target="_agentMenu" X="_menuX" Y="_menuY" OnClose="CloseAgentMenu" OnNotice="Notice" />
   <ChatActionsMenu Row="_menuRow" X="_menuX" Y="_menuY" OnClose="CloseActions" OnNotice="Notice" />
   @if (_notice is { } notice)
@@ -157,11 +173,60 @@
 
 @code {
     // Opens the Agents page with its New agent dialog for this machine, the way an agent's "Duplicate…" does.
-    private void NewAgent(GatewayHost host)
+    private void NewAgent(GatewayHost host, string? folderId = null)
     {
-        AgentsPage.RequestCreate(host.Id);
+        AgentsPage.RequestCreate(host.Id, null, folderId);
         Layout.Update(l => l with { Section = ShellSection.Agents });
     }
+
+    // One agent's card, in the machine's loose list or in a folder's body.
+    private RenderFragment Card(GatewayHost host, SessionCatalog catalog, ProfileSessions state, bool movable) => @<ProfileCard @key="ExpansionKey(host, state)" State="state" HostId="@host.Id" Expanded="IsExpanded(ExpansionKey(host, state), state)" Filter="@_filter"
+                         ActiveSession="_activeSession" Minute="_minute" MenuFor="@_menuRow?.Ref" OnActions="ShowActions" Movable="movable"
+                         AgentMenuOpen="@(_agentMenu?.Key == ExpansionKey(host, state))" OnAgentMenu="p => ShowAgentMenu(host, catalog, state, ExpansionKey(host, state), p.X, p.Y)"
+                         OnToggle="() => Toggle(ExpansionKey(host, state), state)" OnOpen="Open" OnNewChat="() => Tabs.NewChat(state.Profile.Name, gateway: host.Id)"
+                         OnLoadMore="() => catalog.LoadMoreAsync(state.Profile.Name)"
+                         Order="Layout.Layout.OrderOf(ShellLayout.ChatsList(host.Id, state.Profile.Name))" SortList="@ShellLayout.ChatsList(host.Id, state.Profile.Name)" Colors="Layout.Layout" SubagentBusy="_subagentBusy"
+                         BotChat="BotChat.RowFor(state, host.Id)" BotChatStatus="BotStatus(state, BotChat.RowFor(state, host.Id))"
+                         BotChatUnread="@(BotChat.RowFor(state, host.Id) is { } unreadBot && _botWatch.IsUnread(unreadBot, IsOnBotChat(unreadBot)))"
+                         BotChatActive="@(BotChat.RowFor(state, host.Id) is { } activeBot && IsOnBotChat(activeBot))"
+                         BotChatBusy="_botOpening.Contains(ExpansionKey(host, state))" BotChatMenuOpen="@(BotChat.RowFor(state, host.Id)?.Ref is { } botRef && _menuRow?.Ref == botRef)"
+                         OnOpenBotChat="() => OpenBotChat(host, state, BotChat.RowFor(state, host.Id))" OnBotChatActions="p => ShowBotChatActions(host, BotChat.RowFor(state, host.Id)!, p.X, p.Y)"
+                         ExpansionKey="@ExpansionKey(host, state)" OnToggleGroup="g => Layout.Update(l => l.ToggleSourceGroup(g))" />;
+
+    // ----- Agent folders (kept on the machine; every reference is the folder's id, the name is only shown) -----
+    private FolderTarget? _folderMenu;
+    private string? _renamingFolder;
+
+    private void ShowFolderMenu(GatewayHost host, AgentFolder folder, double x, double y)
+    {
+        (_menuRow, _agentMenu, _machineMenu) = (null, null, null);
+        (_folderMenu, _menuX, _menuY) = (new FolderTarget(host.Id, host.Label, folder.Id, folder.Name), x, y);
+    }
+
+    private void CloseFolderMenu() => _folderMenu = null;
+
+    // The machine menu's New folder: made at once with the default name, its name selected for typing.
+    private async Task NewFolder(GatewayHost host)
+    {
+        var made = await Folders.RunAsync("new folder", async store =>
+        {
+            var result = await store.CreateAsync(host.Id, "New folder");
+            if (result.Id is { } id) { _renamingFolder = id; Layout.Update(l => l.WithFolderOpen(host.Id, id, true)); }
+            return result.Error;
+        });
+        if (made is null) await InvokeAsync(StateHasChanged);
+    }
+
+    private Task NameFolder(GatewayHost host, AgentFolder folder, string? text)
+    {
+        _renamingFolder = null;
+        if (text is null || string.IsNullOrWhiteSpace(text) || text.Trim() == folder.Name) return Task.CompletedTask;
+        return Folders.RunAsync("rename a folder", s => s.RenameAsync(host.Id, folder.Id, text));
+    }
+
+    private Task DeleteFolder(FolderTarget target) => Folders.RunAsync("delete a folder", s => s.DeleteAsync(target.HostId, target.FolderId));
+
+    private void OnFolderFailed(string reason) => _ = Notice((reason, true));
 
     private string _filter = "";
 
@@ -237,6 +302,8 @@
         Plugins.Changed += OnChanged;
         Health.Changed += OnChanged;
         Layout.Changed += OnChanged;
+        Folders.Changed += OnChanged;
+        Folders.Failed += OnFolderFailed;
         Hub.SubagentsChanged += OnSubagents;
         _subagentBusy = Hub.WithSubagentsWorking();
         // One tick a minute moves the "5m" labels; rows whose label did not change skip the render.
@@ -326,7 +393,7 @@
     {
         // A second click on the open row's ⋯ closes its menu, as a toggle.
         if (_menuRow?.Ref == at.Row.Ref) { _menuRow = null; return; }
-        (_menuRow, _menuX, _menuY, _agentMenu, _machineMenu) = (at.Row, at.X, at.Y, null, null);
+        (_menuRow, _menuX, _menuY, _agentMenu, _machineMenu, _folderMenu) = (at.Row, at.X, at.Y, null, null, null);
     }
 
     private void CloseActions() => _menuRow = null;
@@ -339,7 +406,7 @@
         var others = catalog.Profiles.Where(p => p.Profile.Name != state.Profile.Name)
             .Select(p => (Key: ExpansionKey(host, p), Open: IsExpanded(ExpansionKey(host, p), p)))
             .Where(p => p.Open).Select(p => p.Key).ToList();
-        (_menuRow, _machineMenu) = (null, null);
+        (_menuRow, _machineMenu, _folderMenu) = (null, null, null);
         (_agentMenu, _menuX, _menuY) = (new AgentMenuTarget(host, state, key, IsExpanded(key, state), others, _filter.Length > 0), x, y);
     }
 
@@ -351,7 +418,7 @@
     private void ShowMachineMenu(GatewayHost host, double x, double y)
     {
         if (_machineMenu?.Id == host.Id) { _machineMenu = null; return; }
-        (_menuRow, _agentMenu) = (null, null);
+        (_menuRow, _agentMenu, _folderMenu) = (null, null, null);
         (_machineMenu, _menuX, _menuY) = (host, x, y);
     }
 
@@ -392,6 +459,8 @@
         Pool.Updates.Changed -= OnChanged;
         Health.Changed -= OnChanged;
         Layout.Changed -= OnChanged;
+        Folders.Changed -= OnChanged;
+        Folders.Failed -= OnFolderFailed;
         _clock?.Dispose();
     }
 }

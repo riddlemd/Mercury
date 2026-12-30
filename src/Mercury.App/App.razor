@@ -3,6 +3,7 @@
 @inject TabStore Tabs
 @inject ChatHub Hub
 @inject IJSRuntime JS
+@inject AgentFolderService Folders
 @inject WindowRole Role
 @inject CaptureRun Capture
 @inject PreviewPaneState PreviewState
@@ -109,9 +110,22 @@ else
     [JSInvokable]
     public void Reorder(string list, string[] ids)
     {
-        if (list == ShellLayout.FooterList) Layout.Update(l => l.WithFooterOrder(ids));
+        // Agent folders live on their machine, so their orders are written there, by folder id.
+        if (ShellLayout.ParseFoldersList(list) is { } folderMachine) _ = Folders.RunAsync("reorder folders", s => s.ReorderFoldersAsync(folderMachine, ids));
+        else if (ShellLayout.ParseFolderList(list) is { } inFolder) _ = Folders.RunAsync("reorder a folder", s => s.ReorderMembersAsync(inFolder.Device, inFolder.FolderId, ids));
+        else if (list == ShellLayout.FooterList) Layout.Update(l => l.WithFooterOrder(ids));
         else if (list == ShellLayout.GroupsList) Layout.Update(l => l.WithGroupOrder(ids));
         else if (list.Length > 0 && ids.Length > 0) Layout.Update(l => l.WithOrder(list, ids));
+    }
+
+    /// <summary>An agent card was dropped on a folder row (<paramref name="folderId"/>) or, with null, taken out of its folder into
+    /// the loose list, whose order is <paramref name="looseOrder"/> with the agent at the drop place.</summary>
+    [JSInvokable]
+    public Task MoveAgent(string machine, string profile, string? folderId, string[]? looseOrder)
+    {
+        if (folderId is null && looseOrder is { Length: > 0 }) Layout.Update(l => l.WithOrder(ShellLayout.ProfilesList(machine), looseOrder));
+        if (folderId is { } id) Layout.Update(l => l.WithFolderOpen(machine, id, true));
+        return Folders.RunAsync("move an agent", s => s.MoveAsync(machine, profile, folderId));
     }
 
     [JSInvokable]

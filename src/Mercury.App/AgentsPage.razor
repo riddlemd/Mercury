@@ -154,8 +154,9 @@
         public string? Error;
     }
 
-    private sealed class CreateForm(GatewayHost host, string? cloneFrom)
+    private sealed class CreateForm(GatewayHost host, string? cloneFrom, string? folderId)
     {
+        public string? FolderId = folderId;
         public GatewayHost Host = host;
         public string? CloneFrom = cloneFrom;
         public string Name = "";
@@ -223,14 +224,14 @@
         await InvokeAsync(StateHasChanged);
     }
 
-    private void OpenCreate(GatewayHost host, string? cloneFrom) => _create = new CreateForm(host, cloneFrom);
+    private void OpenCreate(GatewayHost host, string? cloneFrom, string? folderId = null) => _create = new CreateForm(host, cloneFrom, folderId);
 
     // A machine header's + or an agent's "Duplicate…" in the chats panel opens this page with the create dialog; a request
     // made while the page is already open arrives through Page.Changed.
     private void TakePendingCreate()
     {
-        if (!Page.View.IsDirectory || Page.TakePendingCreate() is not { } pending || Pool.Find(pending.Gateway) is not { } host) return;
-        OpenCreate(host, pending.CloneFrom);
+        if (!Page.View.IsDirectory || Page.TakePendingCreateTarget() is not { } pending || Pool.Find(pending.Gateway) is not { } host) return;
+        OpenCreate(host, pending.CloneFrom, pending.FolderId);
     }
 
     // Hiding the dialog never stops a create that is running: it goes on and its card shows in the list.
@@ -251,7 +252,7 @@
         var label = _lists.GetValueOrDefault(form.Host.Id)?.Directory?.Agents.FirstOrDefault(a => a.Name == source)?.Label;
         var host = form.Host;
         form.Error = null;
-        form.Run = Page.StartCreate(new AgentCreation(host.Id, host.Label, form.Name, source, label, form.Soul), agents, () => RefreshAfterCreate(host));
+        form.Run = Page.StartCreate(new AgentCreation(host.Id, host.Label, form.Name, source, label, form.Soul) { FolderId = form.FolderId }, agents, () => RefreshAfterCreate(host));
         form.Error = form.Run is null ? $"“{form.Name}” is already being created on {host.Label}." : null;
     }
 

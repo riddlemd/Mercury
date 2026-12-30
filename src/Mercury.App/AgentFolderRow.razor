@@ -1,0 +1,116 @@
+@using Mercury.Core.Agents
+@using Mercury.Core.Agents.Folders
+@using Mercury.Core.Sessions
+@inject AgentProblemsService Problems
+
+@* A folder's row in a machine's agent list: chevron, folder icon, name, then (closed) up to four small faces, an amber dot when something
+   inside needs attention and the count, which the working pill replaces while an agent inside is mid-turn. Hovering swaps the count for
+   a + (a new agent in this folder). The agents sit in the body, in a list of their own. Everything is keyed by the folder's id. *@
+<section class="agent-folder @(Open ? "open" : "")" data-folder="@Folder.Id" data-sort-item="@Folder.Id">
+  <div class="folder-head @(MenuOpen ? "menu-open" : "")" role="button" tabindex="0" aria-expanded="@(Open ? "true" : "false")" aria-haspopup="menu"
+       data-context-menu data-sort-handle data-folder-drop="@Folder.Id" title="@(Open ? "Fold" : "Show") @Folder.Name"
+       @onclick="OnToggle" @oncontextmenu="e => OnMenu.InvokeAsync((e.ClientX, e.ClientY))" @oncontextmenu:preventDefault>
+    <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+    <svg class="folder-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+    @if (Editing)
+    {
+      <input class="folder-name-input" data-folder-name-input="@Folder.Id" value="@Folder.Name" aria-label="Folder name" autocomplete="off" spellcheck="false" maxlength="60"
+             @ref="_input" onfocus="this.select()" @oninput="e => _text = e.Value?.ToString() ?? string.Empty"
+             @onkeydown="OnKey" @onblur="() => Finish(true)" @onclick:stopPropagation />
+    }
+    else
+    {
+      <span class="folder-name" data-folder-name>@Folder.Name</span>
+    }
+    @if (!Open && !Editing)
+    {
+      <span class="folder-faces" data-folder-faces aria-hidden="true">
+        @foreach (var agent in Agents.Take(badge.Faces))
+        {
+          <span class="avatar" style="--avatar: @agent.Profile.Color">@AgentAppearance.Letter(agent.Profile.Glyph, agent.Profile.Label)</span>
+        }
+      </span>
+      @if (badge.Attention)
+      {
+        <span class="folder-attn" data-folder-attention title="Something in here needs you"></span>
+      }
+    }
+    <span class="profile-end folder-end">
+      @if (badge.Working > 0)
+      {
+        <span class="working-badge" data-folder-working title="@badge.Working working">@badge.Working</span>
+      }
+      else if (badge.Count > 0)
+      {
+        <span class="count" data-folder-count>@badge.Count</span>
+      }
+      <button class="icon-button profile-new" data-folder-new-agent="@Folder.Id" title="New agent in @Folder.Name" aria-label="New agent in @Folder.Name"
+              @onclick:stopPropagation @onclick="OnNewAgent">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+    </span>
+  </div>
+  @if (Open)
+  {
+    <div class="folder-body" data-sort="@SortList" data-sort-body>
+      @ChildContent
+      @if (Agents.Count == 0)
+      {
+        <p class="muted folder-empty">Drag an agent here</p>
+      }
+    </div>
+  }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public AgentFolder Folder { get; set; } = null!;
+    [Parameter] public string HostId { get; set; } = "";
+    /// <summary>The agents in the folder that are shown, in order.</summary>
+    [Parameter] public IReadOnlyList<ProfileSessions> Agents { get; set; } = [];
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public bool MenuOpen { get; set; }
+    [Parameter] public bool Editing { get; set; }
+    [Parameter] public string SortList { get; set; } = "";
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public EventCallback OnToggle { get; set; }
+    [Parameter] public EventCallback OnNewAgent { get; set; }
+    [Parameter] public EventCallback<(double X, double Y)> OnMenu { get; set; }
+    /// <summary>The name box ended: the new text (blank keeps the old name), or null for Escape.</summary>
+    [Parameter] public EventCallback<string?> OnName { get; set; }
+
+    private ElementReference _input;
+    private string _text = "";
+    private bool _done;
+    private bool _focus;
+    private bool _wasEditing;
+    private FolderBadge badge = new(0, 0, false, 0);
+
+    protected override void OnParametersSet()
+    {
+        badge = FolderBadge.Of([.. Agents.Select(a => (a.WorkingCount > 0, Problems.Problem(HostId, a.Profile.Name) is not null || a.Status.Values.Contains(SessionStatus.Waiting)))]);
+        if (Editing && !_wasEditing) (_text, _done, _focus) = (Folder.Name, false, true);
+        _wasEditing = Editing;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_focus) return;
+        _focus = false;
+        await _input.FocusAsync();
+    }
+
+    private Task OnKey(KeyboardEventArgs e) => e.Key switch
+    {
+        "Enter" => Finish(true),
+        "Escape" => Finish(false),
+        _ => Task.CompletedTask,
+    };
+
+    // Enter or leaving the box saves; Escape keeps the old name. A blank name changes nothing (Core keeps the old one).
+    private Task Finish(bool save)
+    {
+        if (_done) return Task.CompletedTask;
+        _done = true;
+        return OnName.InvokeAsync(save ? _text : null);
+    }
+}

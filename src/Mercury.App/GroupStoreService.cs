@@ -68,6 +68,9 @@ public sealed class GroupStoreService : IDisposable
 
     public HermesGroupStore Engine { get; }
 
+    /// <summary>Runs after every read of the store (the agent folders ride the same cadence); it handles its own failures.</summary>
+    public Func<CancellationToken, Task>? AfterRefresh { get; set; }
+
     /// <summary>Raised on any thread when a store group, a machine's store or a conflict changed.</summary>
     public event Action? Changed;
 
@@ -123,6 +126,7 @@ public sealed class GroupStoreService : IDisposable
             // Members are followed by their permanent agent ids: ids given where missing, renamed agents re-linked (one write per group).
             await Engine.ReconcileMembersAsync(deadline.Token).ConfigureAwait(false);
             await SyncSettingsAsync(deadline.Token).ConfigureAwait(false);
+            if (AfterRefresh is { } after) await after(deadline.Token).ConfigureAwait(false);
             var online = Machines().Any(m => m.Online);
             bool flipped;
             lock (_lock) flipped = _load.ReadFinished(online);

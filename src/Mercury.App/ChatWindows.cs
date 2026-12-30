@@ -90,6 +90,7 @@ public sealed class ChatWindows(IServiceProvider root, TabStore mainTabs, ChatHu
         // TabHost injects it; without it the window renders empty.
         services.AddSingleton(root.GetRequiredService<MercuryPluginService>());
         services.AddSingleton(root.GetRequiredService<Mercury.Core.Agents.AgentsPageState>());
+        services.AddSingleton(root.GetRequiredService<AgentFolderService>());
         services.AddSingleton(hub);
         services.AddSingleton(pane);
         services.AddSingleton(previewHost);

@@ -15,7 +15,7 @@ internal static class SelfCheck
     private const string LocalCards = "'.device-group:has(> .device-header[data-device=local]) .profile-card'";
 
     public static async Task<int> RunAsync(BrowserWindow window, GatewayService gateway, TabStore tabs, ShellLayoutStore layout, ChatHub hub, bool expectGateway, bool liveTurn = false, bool liveApproval = false, ChatWindows? windows = null,
-        GatewayPool? pool = null, Mercury.Core.Preview.PreviewPaneState? preview = null, GroupsService? groups = null, MercuryPluginService? plugins = null, BoardTabService? boards = null, CollabRequestService? requests = null, GatewayHealthService? health = null)
+        GatewayPool? pool = null, Mercury.Core.Preview.PreviewPaneState? preview = null, GroupsService? groups = null, MercuryPluginService? plugins = null, BoardTabService? boards = null, CollabRequestService? requests = null, GatewayHealthService? health = null, AgentFolderService? agentFolders = null)
     {
         // Never update the person's real board watches from a check run; the board step turns it on for its own fake agent only.
         GroupsService.AutoUpgradeBoards = false;
@@ -1413,6 +1413,10 @@ internal static class SelfCheck
         // The Mercury plugin's install from the machine menu, on a fake machine only (never a real machine's files or plugins).
         if (plugins is not null)
             await SelfCheckPlugin.RunAsync(window, plugins, tabs, hub, pool?.Hosts[0].Chats?.Catalog?.Profiles.FirstOrDefault()?.Profile.Name, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+
+        // Agent folders on this device's real folders file, restored exactly afterwards (never creates or deletes an agent).
+        if (agentFolders is not null && pool is not null)
+            await SelfCheckFolders.RunAsync(window, agentFolders, pool, layout, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
 
         // Settings › Machines › Name in collab groups and the name-mismatch mark, on staged facts and a recording config write.
         if (health is not null)

@@ -1,4 +1,4 @@
-<section class="profile-card @(Expanded ? "open" : "")" data-profile="@State.Profile.Name" data-sort-item="@State.Profile.Name">
+<section class="profile-card @(Expanded ? "open" : "")" data-profile="@State.Profile.Name" data-sort-item="@State.Profile.Name" data-sort-move="@(Movable ? HostId : null)">
   @* A right-click (or Shift+F10 / the context-menu key, which mercury.js turns into the same event) opens the agent's actions. *@
   <div class="profile-head @(AgentMenuOpen ? "menu-open" : "")" role="button" tabindex="0" aria-expanded="@(Expanded ? "true" : "false")" aria-haspopup="menu" data-sort-handle data-context-menu
        @onclick="OnToggle" @oncontextmenu="e => OnAgentMenu.InvokeAsync((e.ClientX, e.ClientY))" @oncontextmenu:preventDefault>
@@ -115,6 +115,8 @@
     /// <summary>This agent's actions menu is open, so its header stays marked.</summary>
     [Parameter] public bool AgentMenuOpen { get; set; }
     [Parameter] public EventCallback OnLoadMore { get; set; }
+    /// <summary>The machine has folders: the card can be dragged onto a folder row or out of its folder (mercury.js reads data-sort-move).</summary>
+    [Parameter] public bool Movable { get; set; }
 
     /// <summary>The bot's pinned Bot Chat row; null for an ordinary agent (its card is unchanged).</summary>
     [Parameter] public BotChatRow? BotChat { get; set; }
@@ -151,7 +153,7 @@
     /// <summary>A source group's header was clicked: its key, to fold or unfold.</summary>
     [Parameter] public EventCallback<string> OnToggleGroup { get; set; }
 
-    private (ProfileSessions, bool, string, SessionRef?, DateTimeOffset, SessionRef?, IReadOnlyList<string>, object?, object?, object?, object?, bool, (BotChatRow?, SessionStatus, bool, bool, bool, bool)) _rendered;
+    private (ProfileSessions, bool, string, SessionRef?, DateTimeOffset, SessionRef?, IReadOnlyList<string>, object?, object?, object?, object?, bool, (BotChatRow?, SessionStatus, bool, bool, bool, bool, bool)) _rendered;
 
     /// <summary>The layout, for the chats' colours; a new layout (any change) repaints the card.</summary>
     [Parameter] public Mercury.Core.Shell.ShellLayout? Colors { get; set; }
@@ -170,7 +172,7 @@
     {
         var now = (State, Expanded, Filter, ActiveSession, Minute, MenuFor, Order, (object?)Colors?.SessionColors, (object?)SubagentBusy,
             (object?)Colors?.OpenSourceGroups, (object?)Colors?.Orders, AgentMenuOpen,
-            (BotChat, BotChatStatus, BotChatUnread, BotChatActive, BotChatBusy, BotChatMenuOpen));
+            (BotChat, BotChatStatus, BotChatUnread, BotChatActive, BotChatBusy, BotChatMenuOpen, Movable));
         if (now.Equals(_rendered)) return false;
         _rendered = now;
         return true;
