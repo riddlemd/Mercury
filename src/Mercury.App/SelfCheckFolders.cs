@@ -71,7 +71,7 @@ internal static class SelfCheckFolders
 
             // Enter saves the typed name; the box goes and the row reads it.
             var typed = await TypeAsync(js, id, "Work", "Enter").ConfigureAwait(false);
-            await Task.Delay(500).ConfigureAwait(false);
+            await NameSavedAsync(folders, host.Id, id, "Work").ConfigureAwait(false);
             check(typed == "Work" && folders.Store.Folders(host.Id).First(f => f.Id == id).Name == "Work", $"Enter saves the typed name, shown on the row and written to the file ('{typed}')");
 
             // Escape keeps the old name; a blank name keeps it too.
@@ -79,7 +79,7 @@ internal static class SelfCheckFolders
             await TypeAsync(js, id, "Dropped", "Escape").ConfigureAwait(false);
             await OpenRenameAsync(js, id).ConfigureAwait(false);
             await TypeAsync(js, id, "   ", "Enter").ConfigureAwait(false);
-            await Task.Delay(500).ConfigureAwait(false);
+            await NameSavedAsync(folders, host.Id, id, "Work").ConfigureAwait(false);
             var kept = folders.Store.Folders(host.Id).First(f => f.Id == id).Name;
             var shown = await js($"document.querySelector('[data-folder=\"{id}\"] [data-folder-name]')?.textContent.trim() ?? ''", v => v.Length > 0, 40).ConfigureAwait(false);
             check(kept == "Work" && shown == "Work", $"Escape and a blank name keep the old name ('{kept}', '{shown}')");
@@ -217,4 +217,14 @@ internal static class SelfCheckFolders
           return 'dragged|' + marked + '|' + '{{agent}}' + '|' + Math.round(a.top) + '>' + Math.round(b.top) + '>' + Math.round(c.top);
         })()
         """, null, 1);
+
+    // The write goes to the machine's file and back through a refresh; a slow machine takes longer than any fixed pause.
+    private static async Task NameSavedAsync(AgentFolderService folders, string machine, string id, string name)
+    {
+        for (var i = 0; i < 50 && folders.Store.Folders(machine).FirstOrDefault(f => f.Id == id)?.Name != name; i++)
+        {
+            await folders.RefreshAsync().ConfigureAwait(false);
+            await Task.Delay(100).ConfigureAwait(false);
+        }
+    }
 }
