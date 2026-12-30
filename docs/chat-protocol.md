@@ -495,6 +495,7 @@ Client implementation: `apps/shared/src/json-rpc-gateway.ts:223-262,1020-1075`.
 * Fast path: when `gateway.ready.resumed_handshake` is true, the first frame is `client.hello {capabilities?, replay_epoch?, watermarks?: {sid: seq}, session_epochs?, session_profiles?}`. Its single answer carries capabilities, `skin_etag`, per-session replay windows and the deduped `open_requests`, replacing one `events.since` per session.
 * Seq counters are per owner process; after an owner restart the old watermark is invalid. The epoch check above is what catches that.
 * `session.resume` itself returns `last_sequence` and `replay_epoch`; events with `seq <= last_sequence` are already reflected in the snapshot. Seed the cursor from the snapshot and ignore older frames.
+* The snapshot's `pending` (and every `session.info` `pending`) lists the RUNNING turn's admission too, as `status:"started"` (`gateway/session_queued_controls.py` `pending_rows`, `session_authority.py` `_pending_rows`), while that turn's user row is already in the stored transcript. Mercury paints a queued row's bubble when it sees it go from `queued` to `started`; a re-attach that re-reads the transcript must therefore forget which rows it saw queued (`ChatSession.ResetLiveStateLocked`), or the running turn's message shows twice (the stored row plus a "started" bubble).
 
 ### D.5 Bridge tools: `tool_call`, `tool_search`, `tool_describe`
 

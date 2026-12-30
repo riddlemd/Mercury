@@ -459,7 +459,9 @@ public sealed partial class ChatSession
     }
 
     // The stored transcript replaces what was shown, so the live pieces built on it start over; the resume's snapshot
-    // and replay ring rebuild a running turn, its prompts and its queue.
+    // and replay ring rebuild a running turn, its prompts and its queue. What was seen queued goes too: a row that
+    // started meanwhile is in the stored transcript now, so the snapshot listing it started must not paint it again
+    // (rows still queued are seen again in the snapshot's queue).
     private void ResetLiveStateLocked()
     {
         _messages.Clear();
@@ -467,6 +469,7 @@ public sealed partial class ChatSession
         _activity.Clear();
         _prompts.Clear();
         _bubbleFor.Clear();
+        _seenQueued.Clear();
     }
 
     private async Task AdoptSnapshotAsync(JsonObject? snapshot)
