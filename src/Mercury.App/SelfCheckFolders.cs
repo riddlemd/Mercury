@@ -102,7 +102,7 @@ internal static class SelfCheckFolders
                   f.querySelector('.folder-head').click();
                   await wait(() => !document.querySelector('[data-folder="{{id}}"] .folder-body'), 3000);
                   const g = document.querySelector('[data-folder="{{id}}"]');
-                  const faces = g.querySelectorAll('.folder-head .avatar').length + ':' + (g.querySelector('[data-folder-name] + [data-folder-count]')?.textContent.trim() ?? '');
+                  const faces = g.querySelectorAll('.folder-head .avatar').length + ':' + (g.querySelector('.folder-head .folder-end [data-folder-count], .folder-head .folder-end [data-folder-working]')?.textContent.trim() ?? '');
                   const hidden = !g.querySelector('.folder-body');
                   g.querySelector('.folder-head').click();
                   await wait(() => document.querySelector('[data-folder="{{id}}"] .folder-body'), 3000);
@@ -111,7 +111,7 @@ internal static class SelfCheckFolders
                 """, null, 1).ConfigureAwait(false);
             var parts = row.Split('|');
             check(parts.Length == 5 && parts[0] == "1" && parts[1] == "1" && parts[2] == "0:1" && parts[3] == "true" && parts[4] == "reopened",
-                $"the folder row shows its count, closed it shows no faces, the count beside the name, and hides the card, and it reopens ('{row}')");
+                $"the folder row shows its count, closed it shows no faces, the count in the end slot, and hides the card, and it reopens ('{row}')");
             if (shots is not null) await SelfCheckConnections.ShotAsync(window, shots, "agent-folders.png").ConfigureAwait(false);
 
             // The + opens New agent for this machine (Cancel closes it; no agent is made).

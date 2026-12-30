@@ -2114,6 +2114,5 @@ span.group-repo { color: var(--muted-foreground); }
 .device-profiles.with-folders { min-height: 10px; border-radius: 8px; }
 .device-profiles.with-folders.drop-into { outline: 1px dashed var(--primary); min-height: 34px; }
 
-/* === Folder row: the agent count sits right after the name; the end slot keeps only the working pill and the hover + === */
-.folder-size { flex: none; color: var(--muted-foreground); font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; }
+/* === Folder row: the count (or working pill) sits in the end slot, swapped for the + on hover or focus, as on a machine header === */
 .folder-head .folder-end { margin-left: auto; }
