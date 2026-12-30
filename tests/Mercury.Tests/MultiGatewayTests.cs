@@ -267,6 +267,19 @@ public class GatewayPoolTests
         Assert.Null(pool.ChatsFor("nowhere"));
     }
 
+    [Fact]
+    public void Given_registered_remotes_When_the_pool_is_built_Then_each_machines_connection_log_names_it_as_the_panel_does()
+    {
+        // Given
+        var target = new GatewayTarget.Remote(new Uri("http://box:9119/?token=t"), "t");
+
+        // When
+        var pool = Pool([new RemoteEndpoint("studio", "Studio", target, null)]);
+
+        // Then
+        Assert.Equal(["This device", "Studio"], pool.Hosts.Select(h => h.Service!.LogLabel));
+    }
+
     [Theory]
     [InlineData("The server returned status code '403' when status code '101' was expected.", true)]
     [InlineData("The server returned status code '401' when status code '101' was expected.", true)]

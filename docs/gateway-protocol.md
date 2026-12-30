@@ -50,6 +50,23 @@ connection lifetime as the equal alternative without the factory's overhead. A d
 every later send even when its handler lives, so the fix is that no shared client is disposed, not only the
 handler.
 
+## Connection log
+
+Every `GatewayService` writes one `peer-links.log` line per connect attempt and one per drop of a live link
+(`GatewayConnectionLog`), machine named as the panel names it (a remote's host when unlabelled):
+
+```
+machine=Studio gateway attempt=2 result=failed took=15.0s next=30.0s error="No answer within 15 s; ..."
+machine=Studio gateway attempt=3 result=connected took=0.8s nudged down=4m12s
+machine=Studio gateway dropped up=2h03m error="..."
+```
+
+`attempt` counts from the link's last up state; `result` is connected, failed, timeout, refused (token), closed
+(while connecting) or cancelled; `next` is the pause the retry loop takes after a failure (absent for a one-off
+connect); `nudged` marks an attempt that ran early because a network change cut the pause; `down` is how long
+the link had been down. Errors are one line, capped, with the target's token and header values blanked and any
+address cut to host:port, so no `?token=` can reach the file.
+
 ## On the socket
 
 - JSON-RPC 2.0, one frame per line (split a message on `\n`).

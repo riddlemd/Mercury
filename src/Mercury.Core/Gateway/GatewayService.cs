@@ -47,6 +47,12 @@ public sealed class GatewayService(GatewayTarget target, GatewayConnector? conne
     /// <summary>Raised on any thread when <see cref="State"/> changes.</summary>
     public event Action? Changed;
 
+    /// <summary>Raised with each connection log line (one per connect attempt, one per drop); the same line goes to <c>PeerLog</c>.</summary>
+    public event Action<string>? Logged;
+
+    /// <summary>The machine's name in the log (the pool sets it); unset, this device or a remote's host.</summary>
+    public string? LogLabel { get; set; }
+
     public string TargetLabel => Target switch
     {
         GatewayTarget.Local l => l.Profile is null ? "local gateway" : $"local gateway ({l.Profile})",
@@ -55,13 +61,25 @@ public sealed class GatewayService(GatewayTarget target, GatewayConnector? conne
     };
 
     /// <summary>One connect attempt. Returns at once when another attempt is already running (never two at a time).</summary>
-    public async Task ConnectAsync(CancellationToken ct = default)
+    public Task ConnectAsync(CancellationToken ct = default) => ConnectCoreAsync(ct, supervised: false);
+
+    // One attempt's outcome for the log; a supervised failure is written by the retry loop, which knows the pause after it.
+    private sealed record AttemptRecord(int Number, string Result, TimeSpan Took, string? Error, bool AfterNudge, TimeSpan? Down);
+
+    private int _attempts;
+    private bool _afterNudge;
+    private DateTimeOffset? _upSince;
+
+    private async Task<AttemptRecord?> ConnectCoreAsync(CancellationToken ct, bool supervised)
     {
-        if (_disposed || !_attempt.Wait(0, CancellationToken.None)) return;
+        if (_disposed || !_attempt.Wait(0, CancellationToken.None)) return null;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        // Since the link was last up (moved to the drop when a live link ends); null before the first connect.
+        var downSince = State == GatewayState.Connected ? null : LastConnected;
+        string result;
         try
         {
             Set(GatewayState.Connecting, null);
-            var clock = System.Diagnostics.Stopwatch.StartNew();
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct, _stop.Token);
             var limitAfter = Target is GatewayTarget.Remote ? RemoteConnectTimeout : LocalConnectTimeout;
             limit.CancelAfter(limitAfter);
@@ -70,27 +88,70 @@ public sealed class GatewayService(GatewayTarget target, GatewayConnector? conne
                 var channel = await _connector.ConnectAsync(Target, limit.Token).ConfigureAwait(false);
                 var old = _channel;
                 _channel = channel;
-                channel.Closed += reason => { if (ReferenceEquals(_channel, channel)) Set(GatewayState.Disconnected, reason?.Message); };
+                channel.Closed += reason => OnClosed(channel, reason);
                 ConnectDuration = clock.Elapsed;
                 AuthRejected = false;
-                if (channel.IsOpen) Set(GatewayState.Connected, null);
-                else Set(GatewayState.Disconnected, "Gateway closed while connecting");
+                if (channel.IsOpen)
+                {
+                    _upSince = DateTimeOffset.UtcNow;
+                    result = "connected";
+                    Set(GatewayState.Connected, null);
+                }
+                else
+                {
+                    result = "closed";
+                    Set(GatewayState.Disconnected, "Gateway closed while connecting");
+                }
                 if (old is not null) _ = old.DisposeAsync().AsTask().ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested && !_stop.IsCancellationRequested)
             {
+                result = "timeout";
                 Set(GatewayState.Failed, Target is GatewayTarget.Remote
                     ? $"No answer within {RemoteConnectTimeout.TotalSeconds:0} s; the machine may be asleep or offline."
                     : $"The local gateway gave no answer within {LocalConnectTimeout.TotalSeconds:0} s.");
             }
-            catch (OperationCanceledException) { Set(GatewayState.Disconnected, null); }
+            catch (OperationCanceledException)
+            {
+                result = "cancelled";
+                Set(GatewayState.Disconnected, null);
+            }
             catch (Exception e)
             {
                 AuthRejected = IsAuthRefusal(e);
+                result = AuthRejected ? "refused" : "failed";
                 Set(GatewayState.Failed, AuthRejected ? "The gateway refused the session token." : e.Message);
             }
         }
         finally { _attempt.Release(); }
+
+        var connected = result == "connected";
+        var attempt = new AttemptRecord(Interlocked.Increment(ref _attempts), result, clock.Elapsed, connected ? null : Error, _afterNudge,
+            connected && downSince is { } since ? DateTimeOffset.UtcNow - since : null);
+        _afterNudge = false;
+        // Attempts count from the link's last up state.
+        if (connected) _attempts = 0;
+        if (!supervised || connected) { Log(attempt, null); return null; }
+        return attempt;
+    }
+
+    // A live link ended: one line with how long it was up. A close while still connecting is that attempt's own result.
+    private void OnClosed(GatewayChannel channel, Exception? reason)
+    {
+        if (!ReferenceEquals(_channel, channel)) return;
+        var wasUp = State == GatewayState.Connected;
+        var up = wasUp && _upSince is { } since ? DateTimeOffset.UtcNow - since : (TimeSpan?)null;
+        Set(GatewayState.Disconnected, reason?.Message);
+        if (wasUp) Write(GatewayConnectionLog.Drop(up, reason?.Message, Target));
+    }
+
+    private void Log(AttemptRecord a, TimeSpan? next) =>
+        Write(GatewayConnectionLog.Attempt(a.Number, a.Result, a.Took, a.Error, next, a.AfterNudge, a.Down, Target));
+
+    private void Write(string line)
+    {
+        Logged?.Invoke(line);
+        Mercury.Core.Peers.PeerLog.Write(LogLabel ?? GatewayConnectionLog.HostLabel(Target), line);
     }
 
     /// <summary>
@@ -131,13 +192,19 @@ public sealed class GatewayService(GatewayTarget target, GatewayConnector? conne
                     await changed.Task.WaitAsync(_stop.Token).ConfigureAwait(false);
                     continue;
                 }
-                await ConnectAsync(_stop.Token).ConfigureAwait(false);
-                if (State is GatewayState.Connected or GatewayState.Connecting) continue;
+                var attempt = await ConnectCoreAsync(_stop.Token, supervised: true).ConfigureAwait(false);
+                if (State is GatewayState.Connected or GatewayState.Connecting)
+                {
+                    if (attempt is not null) Log(attempt, null);
+                    continue;
+                }
+                var next = AuthRejected ? AuthRetry : pause;
+                if (attempt is not null) Log(attempt, next);
                 using var wait = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
                 _backoff = wait;
                 if (_nudged) wait.Cancel();
-                try { await _delay(AuthRejected ? AuthRetry : pause, wait.Token).ConfigureAwait(false); }
-                catch (OperationCanceledException) when (!_stop.IsCancellationRequested) { pause = FirstRetry; }
+                try { await _delay(next, wait.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (!_stop.IsCancellationRequested) { pause = FirstRetry; _afterNudge = true; }
                 finally { _backoff = null; _nudged = false; }
                 pause = TimeSpan.FromTicks(Math.Min(pause.Ticks * 2, MaxRetry.Ticks));
             }

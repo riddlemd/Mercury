@@ -25,6 +25,8 @@ public sealed class GatewayPool : IAsyncDisposable
     public GatewayPool(GatewayService local, ChatsService localChats, ChatHub hub, TabStore tabs, IEnumerable<RemoteEndpoint> remotes)
     {
         _hosts = [new GatewayHost(GatewayPool.LocalId, "This device", local, localChats, null)];
+        // Connection log lines name the machine as the panel does.
+        local.LogLabel ??= "This device";
         // Open chats learn their row (source, origin, last model) from their own machine's listing.
         hub.MachineLabel = id => Find(id)?.Label;
         hub.Listing = session => ChatsFor(session.Gateway)?.Catalog?.FindRow(session.Profile, session.SessionId);
@@ -37,7 +39,7 @@ public sealed class GatewayPool : IAsyncDisposable
                 _hosts.Add(new GatewayHost(remote.Id, remote.Label, null, null, remote.Problem));
                 continue;
             }
-            var service = new GatewayService(target);
+            var service = new GatewayService(target) { LogLabel = remote.Label };
             var chats = new ChatsService(service, tabs, gatewayId: remote.Id);
             hub.AddGateway(remote.Id, service);
             service.Changed += () => Changed?.Invoke();
