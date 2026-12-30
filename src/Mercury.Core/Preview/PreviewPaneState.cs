@@ -9,14 +9,22 @@ public sealed record PreviewTab(Guid Id, PreviewTarget Target, Guid? Owner, Prev
 /// shows in every chat, opening a page again reuses the page tab in front, opening a file again fronts its tab, and an
 /// explicit open reveals a collapsed pane. Thread-safe; <see cref="Changed"/> fires after each change, outside the lock.
 /// </summary>
+public enum OverviewToggle { Opened, Fronted, Closed }
+
 public sealed class PreviewPaneState(int width = PreviewPaneState.DefaultWidth, bool collapsed = true)
 {
     public const int MinWidth = 300, MaxWidth = 900, DefaultWidth = 460;
+
+    /// <summary>The Overview tab's place in a strip and in the per-chat selection. It is no <see cref="PreviewTab"/>: it is
+    /// never pinned and never a preview target, so it lives beside the tabs, one flag per chat.</summary>
+    public static readonly Guid OverviewId = new("0e7a0000-0000-0000-0000-000000000001");
 
     private readonly Lock _lock = new();
     private readonly List<PreviewTab> _tabs = [];
     private readonly Dictionary<Guid, Guid> _selected = [];
     private Guid? _selectedForNoChat;
+    private readonly HashSet<Guid?> _overview = [];
+    private int _itemsReveals;
     private int _width = Math.Clamp(width, MinWidth, MaxWidth);
     private bool _collapsed = collapsed;
 
@@ -43,9 +51,23 @@ public sealed class PreviewPaneState(int width = PreviewPaneState.DefaultWidth, 
 
     private PreviewTab? SelectedLocked(Guid? owner)
     {
-        var visible = VisibleLocked(owner);
+        var front = FrontLocked(owner);
+        return _tabs.Find(t => t.Id == front);
+    }
+
+    private List<Guid> StripLocked(Guid? owner)
+    {
+        var strip = VisibleLocked(owner).Select(t => t.Id).ToList();
+        if (_overview.Contains(owner)) strip.Insert(0, OverviewId);
+        return strip;
+    }
+
+    // What the chat last picked if it is still in its strip, else the strip's first tab.
+    private Guid? FrontLocked(Guid? owner)
+    {
+        var strip = StripLocked(owner);
         var chosen = owner is { } o ? _selected.GetValueOrDefault(o) : _selectedForNoChat ?? Guid.Empty;
-        return visible.Find(t => t.Id == chosen) ?? visible.FirstOrDefault();
+        return strip.Contains(chosen) ? chosen : strip.Count > 0 ? strip[0] : null;
     }
 
     private void SelectLocked(Guid? owner, Guid id)
@@ -93,7 +115,7 @@ public sealed class PreviewPaneState(int width = PreviewPaneState.DefaultWidth, 
     {
         lock (_lock)
         {
-            if (VisibleLocked(owner).All(t => t.Id != id) || SelectedLocked(owner)?.Id == id) return;
+            if (!StripLocked(owner).Contains(id) || FrontLocked(owner) == id) return;
             SelectLocked(owner, id);
         }
         Changed?.Invoke();
@@ -117,16 +139,15 @@ public sealed class PreviewPaneState(int width = PreviewPaneState.DefaultWidth, 
         var chats = _selected.Keys.Select(k => (Guid?)k).Append(null).ToList();
         foreach (var chat in chats)
         {
-            var visible = VisibleLocked(chat);
-            var front = SelectedLocked(chat);
-            if (front is null || !ids.Contains(front.Id)) continue;
-            var at = visible.FindIndex(t => t.Id == front.Id);
-            var next = visible.Skip(at + 1).FirstOrDefault(t => !ids.Contains(t.Id)) ?? visible.Take(at).LastOrDefault(t => !ids.Contains(t.Id));
-            if (next is not null) SelectLocked(chat, next.Id);
+            var strip = StripLocked(chat);
+            if (FrontLocked(chat) is not { } front || !ids.Contains(front)) continue;
+            var at = strip.IndexOf(front);
+            var next = strip.Skip(at + 1).Cast<Guid?>().FirstOrDefault(t => !ids.Contains(t!.Value)) ?? strip.Take(at).Cast<Guid?>().LastOrDefault(t => !ids.Contains(t!.Value));
+            if (next is { } pick) SelectLocked(chat, pick);
         }
         _tabs.RemoveAll(t => ids.Contains(t.Id));
         // Nothing left to show for the chat whose tab closed: the pane has nothing to say, so it folds away.
-        if (closing.Any(t => VisibleLocked(t.Owner).Count == 0)) _collapsed = true;
+        if (closing.Any(t => StripLocked(t.Owner).Count == 0)) _collapsed = true;
         return true;
     }
 
@@ -137,6 +158,7 @@ public sealed class PreviewPaneState(int width = PreviewPaneState.DefaultWidth, 
         {
             var gone = _tabs.Where(t => t.Owner == owner && !t.Pinned).Select(t => t.Id).ToList();
             _selected.Remove(owner);
+            _overview.Remove(owner);
             if (gone.Count == 0) return;
             CloseLocked(gone);
         }
@@ -164,6 +186,60 @@ public sealed class PreviewPaneState(int width = PreviewPaneState.DefaultWidth, 
         return closed;
 
         static string Trim(string s) => s.Trim().TrimEnd('/');
+    }
+
+    // ---- Overview: the chat's own first tab, shown only while the chat's person asked for it ----
+
+    public bool OverviewOpen(Guid? owner) { lock (_lock) return _overview.Contains(owner); }
+
+    public bool OverviewFront(Guid? owner) { lock (_lock) return _overview.Contains(owner) && FrontLocked(owner) == OverviewId; }
+
+    /// <summary>The tabs of this chat's strip, left to right: Overview (when open) always first, then its previews.</summary>
+    public IReadOnlyList<Guid> StripFor(Guid? owner) { lock (_lock) return StripLocked(owner); }
+
+    /// <summary>How many times the Items section has been asked for; the Overview scrolls to it when this moves.</summary>
+    public int ItemsRevealCount { get { lock (_lock) return _itemsReveals; } }
+
+    /// <summary>The Overview button: open the pane and front Overview (asking for its Items section), or, when Overview is
+    /// already in front, close it. The pane folds when Overview was the chat's only tab.</summary>
+    public OverviewToggle ToggleOverview(Guid? owner)
+    {
+        OverviewToggle result;
+        lock (_lock)
+        {
+            if (_overview.Contains(owner) && !_collapsed && FrontLocked(owner) == OverviewId)
+            {
+                CloseOverviewLocked(owner);
+                result = OverviewToggle.Closed;
+            }
+            else
+            {
+                result = _overview.Contains(owner) ? OverviewToggle.Fronted : OverviewToggle.Opened;
+                _overview.Add(owner);
+                SelectLocked(owner, OverviewId);
+                _collapsed = false;
+                _itemsReveals++;
+            }
+        }
+        Changed?.Invoke();
+        return result;
+    }
+
+    public void CloseOverview(Guid? owner)
+    {
+        lock (_lock)
+        {
+            if (!_overview.Contains(owner)) return;
+            CloseOverviewLocked(owner);
+        }
+        Changed?.Invoke();
+    }
+
+    private void CloseOverviewLocked(Guid? owner)
+    {
+        // Closing the front tab leaves the selection stale; the strip's first tab then takes the front.
+        _overview.Remove(owner);
+        if (StripLocked(owner).Count == 0) _collapsed = true;
     }
 
     public void SetPinned(Guid id, bool pinned) => Update(id, t => t.Pinned == pinned ? t : t with { Pinned = pinned });
