@@ -10,7 +10,7 @@ namespace Mercury.App;
 /// The agent-folders step, on THIS device's real folders file (the only machine a check run reaches): the file's text is read first and put
 /// back exactly at the end (deleted if there was none; so is an agent id file the check made), so the person's folders are as they were.
 /// Creates a folder from the machine menu, checks its name box, renames it (Enter saves, Escape keeps, blank keeps), drags one real agent onto
-/// it with real pointer events, checks the row's count, faces and fold, opens the + (New agent, then Cancel; never creates an agent), and
+/// it with real pointer events, checks the row's count beside the name and its fold, opens the + (New agent, then Cancel; never creates an agent), and
 /// deletes the folder with the agent back among the loose ones. Never creates or deletes an agent.
 /// </summary>
 internal static class SelfCheckFolders
@@ -32,7 +32,10 @@ internal static class SelfCheckFolders
         var path = AgentFolderStore.PathOn(home);
         var before = await files.ReadTextAsync(path).ConfigureAwait(false);
         var hadRoot = await files.ListAsync(StorePaths.Root(home)).ConfigureAwait(false) is not null;
-        var agent = first.Profile.Name;
+        // The person's own folders may already hold agents: drag one that is loose, so their folders are never touched.
+        await folders.RefreshAsync().ConfigureAwait(false);
+        var shownProfiles = host.Chats.Catalog.Profiles.Select(p => p.Profile.Name).ToList();
+        var agent = folders.Store.Layout(host.Id, shownProfiles).Loose.FirstOrDefault() ?? first.Profile.Name;
         var agentHome = (await files.AgentsAsync().ConfigureAwait(false))?.FirstOrDefault(a => a.Profile == agent)?.Home;
         var idPath = agentHome is null ? null : AgentIdFile.Path(agentHome);
         var hadId = idPath is not null && await files.ReadTextAsync(idPath).ConfigureAwait(false) is not null;
@@ -67,15 +70,15 @@ internal static class SelfCheckFolders
             if (id is null) return;
 
             // Enter saves the typed name; the box goes and the row reads it.
-            var typed = await TypeAsync(js, "Work", "Enter").ConfigureAwait(false);
+            var typed = await TypeAsync(js, id, "Work", "Enter").ConfigureAwait(false);
             await Task.Delay(500).ConfigureAwait(false);
             check(typed == "Work" && folders.Store.Folders(host.Id).First(f => f.Id == id).Name == "Work", $"Enter saves the typed name, shown on the row and written to the file ('{typed}')");
 
             // Escape keeps the old name; a blank name keeps it too.
             await OpenRenameAsync(js, id).ConfigureAwait(false);
-            await TypeAsync(js, "Dropped", "Escape").ConfigureAwait(false);
+            await TypeAsync(js, id, "Dropped", "Escape").ConfigureAwait(false);
             await OpenRenameAsync(js, id).ConfigureAwait(false);
-            await TypeAsync(js, "   ", "Enter").ConfigureAwait(false);
+            await TypeAsync(js, id, "   ", "Enter").ConfigureAwait(false);
             await Task.Delay(500).ConfigureAwait(false);
             var kept = folders.Store.Folders(host.Id).First(f => f.Id == id).Name;
             var shown = await js($"document.querySelector('[data-folder=\"{id}\"] [data-folder-name]')?.textContent.trim() ?? ''", v => v.Length > 0, 40).ConfigureAwait(false);
@@ -99,7 +102,7 @@ internal static class SelfCheckFolders
                   f.querySelector('.folder-head').click();
                   await wait(() => !document.querySelector('[data-folder="{{id}}"] .folder-body'), 3000);
                   const g = document.querySelector('[data-folder="{{id}}"]');
-                  const faces = g.querySelectorAll('[data-folder-faces] .avatar').length;
+                  const faces = g.querySelectorAll('.folder-head .avatar').length + ':' + (g.querySelector('[data-folder-name] + [data-folder-count]')?.textContent.trim() ?? '');
                   const hidden = !g.querySelector('.folder-body');
                   g.querySelector('.folder-head').click();
                   await wait(() => document.querySelector('[data-folder="{{id}}"] .folder-body'), 3000);
@@ -107,8 +110,8 @@ internal static class SelfCheckFolders
                 })()
                 """, null, 1).ConfigureAwait(false);
             var parts = row.Split('|');
-            check(parts.Length == 5 && parts[0] == "1" && parts[1] == "1" && parts[2] == "1" && parts[3] == "true" && parts[4] == "reopened",
-                $"the folder row shows its count, closed it shows one face and hides the card, and it reopens ('{row}')");
+            check(parts.Length == 5 && parts[0] == "1" && parts[1] == "1" && parts[2] == "0:1" && parts[3] == "true" && parts[4] == "reopened",
+                $"the folder row shows its count, closed it shows no faces, the count beside the name, and hides the card, and it reopens ('{row}')");
             if (shots is not null) await SelfCheckConnections.ShotAsync(window, shots, "agent-folders.png").ConfigureAwait(false);
 
             // The + opens New agent for this machine (Cancel closes it; no agent is made).
@@ -162,16 +165,16 @@ internal static class SelfCheckFolders
     }
 
     // Types into the open name box and presses a key; returns what the row read afterwards (or the box's text for Escape).
-    private static Task<string> TypeAsync(Func<string, Func<string, bool>?, int, Task<string>> js, string text, string key) => js($$"""
+    private static Task<string> TypeAsync(Func<string, Func<string, bool>?, int, Task<string>> js, string id, string text, string key) => js($$"""
         (async () => {
           {{Wait}}
-          const input = await wait(() => document.querySelector('[data-folder-name-input]'), 3000);
+          const input = await wait(() => document.querySelector('[data-folder="{{id}}"] [data-folder-name-input]'), 3000);
           if (!input) return 'no box';
           input.value = {{System.Text.Json.JsonSerializer.Serialize(text)}};
           input.dispatchEvent(new Event('input', { bubbles: true }));
           input.dispatchEvent(new KeyboardEvent('keydown', { key: '{{key}}', bubbles: true, cancelable: true }));
           const gone = await wait(() => !document.querySelector('[data-folder-name-input]'), 3000);
-          return gone ? (document.querySelector('[data-folder-name]')?.textContent.trim() ?? '') : 'box stayed';
+          return gone ? (document.querySelector('[data-folder="{{id}}"] [data-folder-name]')?.textContent.trim() ?? '') : 'box stayed';
         })()
         """, null, 1);
 
@@ -194,18 +197,24 @@ internal static class SelfCheckFolders
           const card = document.querySelector('.device-profiles [data-profile="{{agent}}"]');
           const handle = card?.querySelector('.profile-head');
           const target = document.querySelector('[data-folder="{{folderId}}"] .folder-head');
-          if (!handle || !target) return 'missing';
+          if (!handle || !target) return 'missing:' + !!handle + ':' + !!target;
+          // The person's own folders can push the new one out of view; drags only land on what is on screen.
+          target.scrollIntoView({ block: 'center' });
+          await new Promise(r => setTimeout(r, 100));
           const a = handle.getBoundingClientRect(), b = target.getBoundingClientRect();
           const at = (r) => ({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true, button: 0, pointerId: 1 });
           handle.dispatchEvent(new PointerEvent('pointerdown', at(a)));
           window.dispatchEvent(new PointerEvent('pointermove', { ...at(a), clientY: a.top + a.height / 2 + 12 }));
+          // Starting a drag folds open lists above, so the folder row moves: aim at where it is now, not where it was.
+          await new Promise(r => setTimeout(r, 50));
+          const c = target.getBoundingClientRect();
           for (const f of [0.25, 0.5, 0.75, 1]) {
-            window.dispatchEvent(new PointerEvent('pointermove', { ...at(b), clientY: a.top + a.height / 2 + (b.top + b.height / 2 - a.top - a.height / 2) * f }));
+            window.dispatchEvent(new PointerEvent('pointermove', { ...at(c), clientY: a.top + a.height / 2 + (c.top + c.height / 2 - a.top - a.height / 2) * f }));
             await new Promise(r => setTimeout(r, 30));
           }
           const marked = target.closest('.agent-folder').classList.contains('drop-into');
-          window.dispatchEvent(new PointerEvent('pointerup', at(b)));
-          return 'dragged|' + marked;
+          window.dispatchEvent(new PointerEvent('pointerup', at(target.getBoundingClientRect())));
+          return 'dragged|' + marked + '|' + '{{agent}}' + '|' + Math.round(a.top) + '>' + Math.round(b.top) + '>' + Math.round(c.top);
         })()
         """, null, 1);
 }

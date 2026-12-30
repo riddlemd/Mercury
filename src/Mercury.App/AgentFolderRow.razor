@@ -3,9 +3,9 @@
 @using Mercury.Core.Sessions
 @inject AgentProblemsService Problems
 
-@* A folder's row in a machine's agent list: chevron, folder icon, name, then (closed) up to four small faces, an amber dot when something
-   inside needs attention and the count, which the working pill replaces while an agent inside is mid-turn. Hovering swaps the count for
-   a + (a new agent in this folder). The agents sit in the body, in a list of their own. Everything is keyed by the folder's id. *@
+@* A folder's row in a machine's agent list: chevron, folder icon, name and how many agents it holds, then (closed) an amber dot when
+   something inside needs attention, and at the end the working pill while an agent inside is mid-turn. Hovering shows a + there (a new
+   agent in this folder). The agents sit in the body, in a list of their own. Everything is keyed by the folder's id. *@
 <section class="agent-folder @(Open ? "open" : "")" data-folder="@Folder.Id" data-sort-item="@Folder.Id">
   <div class="folder-head @(MenuOpen ? "menu-open" : "")" role="button" tabindex="0" aria-expanded="@(Open ? "true" : "false")" aria-haspopup="menu"
        data-context-menu data-sort-handle data-folder-drop="@Folder.Id" title="@(Open ? "Fold" : "Show") @Folder.Name"
@@ -21,15 +21,10 @@
     else
     {
       <span class="folder-name" data-folder-name>@Folder.Name</span>
+      <span class="folder-size" data-folder-count title="@badge.Count agent@(badge.Count == 1 ? "" : "s")">@badge.Count</span>
     }
     @if (!Open && !Editing)
     {
-      <span class="folder-faces" data-folder-faces aria-hidden="true">
-        @foreach (var agent in Agents.Take(badge.Faces))
-        {
-          <span class="avatar" style="--avatar: @agent.Profile.Color">@AgentAppearance.Letter(agent.Profile.Glyph, agent.Profile.Label)</span>
-        }
-      </span>
       @if (badge.Attention)
       {
         <span class="folder-attn" data-folder-attention title="Something in here needs you"></span>
@@ -39,10 +34,6 @@
       @if (badge.Working > 0)
       {
         <span class="working-badge" data-folder-working title="@badge.Working working">@badge.Working</span>
-      }
-      else if (badge.Count > 0)
-      {
-        <span class="count" data-folder-count>@badge.Count</span>
       }
       <button class="icon-button profile-new" data-folder-new-agent="@Folder.Id" title="New agent in @Folder.Name" aria-label="New agent in @Folder.Name"
               @onclick:stopPropagation @onclick="OnNewAgent">
@@ -83,7 +74,7 @@
     private bool _done;
     private bool _focus;
     private bool _wasEditing;
-    private FolderBadge badge = new(0, 0, false, 0);
+    private FolderBadge badge = new(0, 0, false);
 
     protected override void OnParametersSet()
     {

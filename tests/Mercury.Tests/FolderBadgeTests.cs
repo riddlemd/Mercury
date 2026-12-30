@@ -5,7 +5,7 @@ namespace Mercury.Tests;
 public class FolderBadgeTests
 {
     [Fact]
-    public void Given_six_idle_agents_When_summarised_Then_the_count_is_six_with_four_faces_and_no_attention()
+    public void Given_six_idle_agents_When_summarised_Then_the_count_is_six_with_no_attention()
     {
         // Given
         (bool, bool)[] agents = [.. Enumerable.Repeat((false, false), 6)];
@@ -14,7 +14,7 @@ public class FolderBadgeTests
         var badge = FolderBadge.Of(agents);
 
         // Then
-        Assert.Equal(new FolderBadge(6, 0, false, 4), badge);
+        Assert.Equal(new FolderBadge(6, 0, false), badge);
     }
 
     [Fact]
@@ -24,7 +24,7 @@ public class FolderBadgeTests
         var badge = FolderBadge.Of([(true, false), (true, false), (false, true)]);
 
         // Then
-        Assert.Equal(new FolderBadge(3, 2, true, 3), badge);
+        Assert.Equal(new FolderBadge(3, 2, true), badge);
     }
 
     [Fact]
@@ -34,6 +34,6 @@ public class FolderBadgeTests
         var badge = FolderBadge.Of([]);
 
         // Then
-        Assert.Equal(new FolderBadge(0, 0, false, 0), badge);
+        Assert.Equal(new FolderBadge(0, 0, false), badge);
     }
 }
