@@ -1,0 +1,357 @@
+@implements IDisposable
+@using Mercury.Core.Agents
+@using Mercury.Core.ChatItems
+@using Mercury.Core.Overview
+@using Mercury.Core.Schedules
+@using Mercury.Core.Sessions
+@inject TabStore Tabs
+@inject ChatHub Hub
+@inject GatewayPool Pool
+@inject PreviewHost PreviewHost
+@inject IJSRuntime JS
+
+@* The Overview tab of the preview pane: the chat in front at a glance (its agent, what waits on the person, the agent's
+   schedules and the files and links the chat made), after Hermes desktop's Overview. It is drawn only while it is the
+   tab in front, so it reads the transcript and the schedules only then, and it follows the chat in front. All its rules
+   (status word, sections, filters, rows) are in Mercury.Core.Overview; this only renders them. *@
+<div class="ov-pane" data-overview>
+  @foreach (var id in OverviewPlan.Sections(_needs.Count))
+  {
+    @switch (id)
+    {
+      case "agent":
+        <header class="ov-agent" data-section="agent" data-status="@_status">
+          <span class="agent-orb" style="--orb: @_color; --orb-size: 36px" aria-hidden="true">@_initial</span>
+          <div class="ov-agent-text">
+            <strong class="ov-agent-name" title="@_agentName">@_agentName</strong>
+            @if (_machine is { } machine) { <span class="ov-agent-machine muted" title="@machine">@machine</span> }
+          </div>
+          <span class="ov-status" data-status="@_status"><span class="ov-status-dot"></span>@OverviewPlan.Word(_status)</span>
+        </header>
+        break;
+      case "needs":
+        <section class="ov-section" data-section="needs">
+          <h3 class="ov-heading">@OverviewCopy.NeedsYou <span class="ov-count">@_needs.Count</span></h3>
+          <ul class="ov-list">
+            @foreach (var need in _needs)
+            {
+              var row = need;
+              <li class="ov-row ov-need" data-need="@row.PromptId">
+                <span class="ov-text"><span class="ov-title" title="@row.Text">@row.Text</span><span class="ov-meta">@row.Label</span></span>
+                <button type="button" class="ghost-button ov-review" @onclick="() => Review(row)">@OverviewCopy.Review</button>
+              </li>
+            }
+          </ul>
+        </section>
+        break;
+      case "schedules":
+        <section class="ov-section" data-section="schedules" data-phase="@_schedules.Phase">
+          <div class="ov-head">
+            <h3 class="ov-heading">@OverviewCopy.Schedules @if (_schedules.Rows.Count > 0) { <span class="ov-count">@_schedules.Rows.Count</span> }</h3>
+            @if (ShowSchedulesLink)
+            {
+              <button type="button" class="link-button ov-link" data-action="open-schedules" @onclick="OpenSchedules">@OverviewCopy.OpenSchedules</button>
+            }
+          </div>
+          @if (_schedules.Note is { } note)
+          {
+            <p class="ov-note muted" data-note="@_schedules.Phase">@note</p>
+          }
+          else
+          {
+            <ul class="ov-list">
+              @foreach (var job in _schedules.Rows)
+              {
+                var row = job;
+                <li class="ov-row ov-job" data-job="@row.Id" data-paused="@(row.Paused ? "true" : "false")">
+                  <span class="ov-text"><span class="ov-title" title="@row.Name">@row.Name</span><span class="ov-meta @(row.Failing ? "failing" : "")">@row.When</span></span>
+                  @if (row.CanToggle)
+                  {
+                    <button type="button" class="ov-switch @(row.Paused ? "" : "on")" role="switch" aria-checked="@(row.Paused ? "false" : "true")" data-action="toggle"
+                            title="@row.ToggleLabel" aria-label="@row.ToggleLabel" disabled="@_busy.Contains(row.Id)" @onclick="() => ToggleJob(row)"><span></span></button>
+                  }
+                </li>
+              }
+            </ul>
+          }
+        </section>
+        break;
+      default:
+        <section class="ov-section" data-section="items">
+          <h3 class="ov-heading">@OverviewCopy.Items <span class="ov-count">@_total</span></h3>
+          @if (_chips.Count > 0)
+          {
+            <div class="ov-chips" role="group" aria-label="@ChatItemsCopy.TabsLabel">
+              @foreach (var chip in _chips)
+              {
+                var f = chip.Filter;
+                <button type="button" class="ov-chip @(f == _filter ? "active" : "")" aria-pressed="@(f == _filter ? "true" : "false")" data-filter="@f" @onclick="() => SetFilter(f)">@chip.Label <span class="ov-count">@chip.Count</span></button>
+              }
+            </div>
+          }
+          @if (_rows.Count == 0)
+          {
+            <p class="ov-note muted" data-note="items">@(_loadingOlder ? "Reading the chat…" : OverviewCopy.ItemsEmpty)</p>
+          }
+          else
+          {
+            <ul class="ov-list">
+              @foreach (var item in _rows)
+              {
+                var row = item;
+                var why = row.Item.Kind == ChatItemKind.Link ? null : FileProblem(row.Item);
+                <li class="ov-item" data-kind="@row.Kind">
+                  <button type="button" class="ov-row ov-open @(why is null ? "" : "unavailable")" title="@(why ?? row.Item.Value)" disabled="@(why is not null)" @onclick="() => Open(row.Item)">
+                    <svg class="ov-icon" viewBox="0 0 24 24" aria-hidden="true">@((MarkupString)IconOf(row.Kind))</svg>
+                    <span class="ov-text"><span class="ov-title">@row.Title</span></span>
+                    <span class="ov-tag">@row.Tag</span>
+                  </button>
+                </li>
+              }
+            </ul>
+          }
+        </section>
+        break;
+    }
+  }
+</div>
+
+@code {
+    [Parameter] public Guid? Chat { get; set; }
+
+    /// <summary>The Overview button just asked for the Items section: scroll it into view once drawn.</summary>
+    [Parameter] public bool Reveal { get; set; }
+
+    /// <summary>Open the Schedules page (the host decides how; a chat in its own window has no page to open).</summary>
+    [Parameter] public EventCallback OnOpenSchedules { get; set; }
+
+    [Parameter] public bool ShowSchedulesLink { get; set; } = true;
+
+    private const int MaxOlderPages = 200;
+
+    private Guid? _followed;
+    private bool _started;
+    private ChatSession? _session;
+    private ChatItemsSnapshot _snapshot = ChatItemsSnapshot.Empty;
+    private long _signature = -1;
+    private bool _loadingOlder, _scrollPending;
+    private CancellationTokenSource? _debounce;
+    private readonly HashSet<Guid> _olderRead = [];
+
+    private string _agentName = "", _color = "", _initial = "";
+    private string? _machine;
+    private OverviewStatus _status;
+    private IReadOnlyList<NeedRow> _needs = [];
+
+    private ItemFilter _filter = ItemFilter.All;
+    private IReadOnlyList<ItemChip> _chips = [];
+    private IReadOnlyList<OverviewItemRow> _rows = [];
+    private int _total;
+
+    private ScheduleSection _schedules = OverviewSchedules.Describe(true, false, false, [], "", DateTimeOffset.UtcNow);
+    private IReadOnlyList<RoutineRow> _jobs = [];
+    private bool _jobsLoaded, _jobsFailed;
+    private readonly HashSet<string> _busy = [];
+    private int _jobsRead;
+
+    protected override void OnParametersSet()
+    {
+        if (Reveal) _scrollPending = true;
+        var live = Chat is { } id ? Hub.Get(id) : null;
+        if (_started && _followed == Chat && ReferenceEquals(live, _session)) return;
+        _started = true;
+        Follow();
+    }
+
+    private ChatTab? Tab => Chat is { } id ? Tabs.Find(id) : null;
+
+    private GatewayHost? Host => Tab is { } tab ? Pool.Find(tab.Gateway) : null;
+
+    private bool IsLocal => Tab is not { } tab || tab.Gateway == GatewayPool.LocalId;
+
+    // A switch of chat starts the tab afresh: All filter, its own agent, its own schedules.
+    private void Follow()
+    {
+        Unfollow();
+        _followed = Chat;
+        _filter = ItemFilter.All;
+        _snapshot = ChatItemsSnapshot.Empty;
+        _signature = -1;
+        _jobs = [];
+        _jobsLoaded = _jobsFailed = false;
+        _session = Chat is { } id ? Hub.Get(id) : null;
+        Hub.SessionReady += OnSessionReady;
+        Derive();
+        if (_session is not null)
+        {
+            _session.Changed += OnSessionChanged;
+            Rescan();
+            if (Chat is { } current && _olderRead.Add(current)) _ = ReadOlderAsync(_session, current);
+        }
+        _ = LoadJobsAsync();
+    }
+
+    private void Unfollow()
+    {
+        Hub.SessionReady -= OnSessionReady;
+        if (_session is not null) _session.Changed -= OnSessionChanged;
+        _session = null;
+        _debounce?.Cancel();
+    }
+
+    // A chat restored at launch has no session until it connects.
+    private void OnSessionReady(Guid tabId) => InvokeAsync(() =>
+    {
+        if (tabId != Chat) return;
+        Follow();
+        StateHasChanged();
+    });
+
+    private void OnSessionChanged(bool structural)
+    {
+        // Streamed text arrives many times a second; the tab follows half a second after the last change.
+        _debounce?.Cancel();
+        var turn = _debounce = new CancellationTokenSource();
+        _ = Task.Delay(500, turn.Token).ContinueWith(_ => { if (!turn.IsCancellationRequested) InvokeAsync(() => { Derive(); Rescan(); StateHasChanged(); }); }, TaskScheduler.Default);
+    }
+
+    // The words the header and the Needs you list show, read off the chat as it is now.
+    private void Derive()
+    {
+        var tab = Tab;
+        var host = Host;
+        var info = tab is null ? null : host?.Chats?.Catalog?.Find(tab.Profile)?.Profile;
+        _agentName = info?.Label ?? tab?.Profile ?? "";
+        _color = info?.Color is { Length: > 0 } c ? c : ProfileInfo.FallbackColor(tab?.Profile ?? "");
+        _initial = AgentAppearance.Letter(info?.Glyph, _agentName);
+        _machine = host is null ? null : OverviewPlan.MachineLine(host.IsLocal, Pool.MachineName(host));
+        var prompts = _session?.Prompts ?? [];
+        _needs = OverviewNeeds.Rows(prompts);
+        _status = OverviewPlan.StatusOf(_session?.Busy ?? false, prompts.Count);
+        _schedules = OverviewSchedules.Describe(host?.Chats?.Agents is not null, _jobsLoaded, _jobsFailed, _jobs, host is null ? "" : Pool.MachineName(host), DateTimeOffset.UtcNow);
+    }
+
+    private void Rescan()
+    {
+        if (_session is not { } session) return;
+        var messages = session.Messages;
+        long signature = messages.Count;
+        foreach (var m in messages) signature = signature * 31 + m.Version;
+        if (signature == _signature) return;
+        _signature = signature;
+        _ = ScanAsync(messages, signature);
+    }
+
+    private async Task ScanAsync(IReadOnlyList<ChatMessage> messages, long signature)
+    {
+        var fallback = DateTimeOffset.Now;
+        var snapshot = await Task.Run(() => ChatItemsSnapshot.From(messages, fallback));
+        await InvokeAsync(() =>
+        {
+            if (signature != _signature) return;
+            _snapshot = snapshot;
+            Items();
+            StateHasChanged();
+        });
+    }
+
+    private void SetFilter(ItemFilter filter)
+    {
+        _filter = filter;
+        Items();
+    }
+
+    private void Items()
+    {
+        _total = OverviewItems.Count(_snapshot, ItemFilter.All);
+        _chips = OverviewItems.Chips(_snapshot);
+        _filter = OverviewItems.Effective(_snapshot, _filter);
+        _rows = OverviewItems.Rows(_snapshot, _filter);
+    }
+
+    // Everything the chat holds is read, as Hermes desktop's index reads the whole stored transcript: older pages come
+    // in the background, a page at a time.
+    private async Task ReadOlderAsync(ChatSession session, Guid chat)
+    {
+        await InvokeAsync(() => { _loadingOlder = true; StateHasChanged(); });
+        try
+        {
+            // The transcript is read after the chat opens; wait for it rather than racing the first page.
+            for (var wait = 0; wait < 100 && session.State is ChatLoadState.NotLoaded or ChatLoadState.Loading; wait++) await Task.Delay(100);
+            for (var page = 0; page < MaxOlderPages && session.HasOlder; page++)
+                if (await session.LoadOlderAsync() == 0 && !session.LoadingOlder) break;
+        }
+        finally
+        {
+            await InvokeAsync(() => { _loadingOlder = false; if (Chat == chat) { Rescan(); } StateHasChanged(); });
+        }
+    }
+
+    // ---- schedules: the Schedules page's own source, this agent's jobs only ----
+    private async Task LoadJobsAsync()
+    {
+        var chat = Chat;
+        var tab = Tab;
+        var token = ++_jobsRead;
+        if (tab is null || Host?.Chats?.Agents is not { } agents) { Derive(); return; }
+        IReadOnlyList<RoutineRow> jobs = [];
+        var failed = false;
+        try { jobs = await agents.RoutinesAsync(tab.Profile); }
+        catch (Exception e) when (e is not OperationCanceledException) { failed = true; }
+        await InvokeAsync(() =>
+        {
+            // A newer read, or another chat in front, supersedes this answer.
+            if (token != _jobsRead || chat != Chat) return;
+            (_jobs, _jobsFailed, _jobsLoaded) = (jobs, failed, true);
+            Derive();
+            StateHasChanged();
+        });
+    }
+
+    private async Task ToggleJob(ScheduleRow row)
+    {
+        if (Tab is not { } tab || Host?.Chats?.Agents is not { } agents || !_busy.Add(row.Id)) return;
+        try
+        {
+            await agents.RoutineActionAsync(tab.Profile, row.Id, row.ToggleAction);
+            await LoadJobsAsync();
+        }
+        catch (Exception e) when (e is not OperationCanceledException) { _jobsFailed = true; Derive(); }
+        finally { _busy.Remove(row.Id); }
+    }
+
+    private Task OpenSchedules() => OnOpenSchedules.InvokeAsync();
+
+    private Task Review(NeedRow row) => JS.InvokeVoidAsync("mercuryOverview.reviewPrompt", row.PromptId).AsTask();
+
+    // ---- items ----
+    private string? FileProblem(ChatItem item) => ChatItemFiles.Problem(item, _session?.Cwd, IsLocal ? null : Tab?.Gateway);
+
+    private async Task Open(ChatItem item)
+    {
+        if (item.Kind == ChatItemKind.Link) { await ChatItemFiles.OpenLinkAsync(item); return; }
+        if (item.Value.StartsWith("data:", StringComparison.Ordinal) || ChatItemFiles.LocalPath(item, _session?.Cwd) is not { } path || Chat is not { } id) return;
+        // A page, image or PDF opens as a preview tab beside Overview; anything else opens in its own app.
+        if (PreviewTargets.OpensInPane(path)) { PreviewHost.OpenFromPage(path, id); return; }
+        if (IsLocal) await Riftway.Shell.OpenPathAsync(path);
+    }
+
+    private static string IconOf(ItemFilter kind) => kind switch
+    {
+        ItemFilter.Links => ChatItemIcons.Link,
+        ItemFilter.Images => "<rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2\"/><circle cx=\"9\" cy=\"10\" r=\"1.6\"/><path d=\"m21 16-5-5-8 8\"/>",
+        _ => ChatItemIcons.File,
+    };
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_scrollPending) return;
+        _scrollPending = false;
+        await JS.InvokeVoidAsync("mercuryOverview.revealItems");
+    }
+
+    public void Dispose()
+    {
+        Unfollow();
+    }
+}

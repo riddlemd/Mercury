@@ -293,15 +293,63 @@ internal static class SelfCheck
             try { Directory.Delete(previewDir, recursive: true); } catch (IOException) { }
         }
 
-        // The chat items panel: the tab bar's button opens it beside the chat with Hermes desktop's tabs and, for a chat
-        // that made nothing, its empty-state wording; the button folds it again.
-        await Js("(document.querySelector('.tab-items')?.click(), 'clicked')", _ => true).ConfigureAwait(false);
-        var itemsPane = await Js("[...document.querySelectorAll('#chat-items-pane .ci-tab')].map(t => t.firstChild.textContent).join('|') + '/' + (document.querySelector('#chat-items-pane .ci-empty-title')?.textContent ?? '')",
-            v => v.StartsWith("All|Library|Files|Web/", StringComparison.Ordinal)).ConfigureAwait(false);
-        Check(itemsPane == "All|Library|Files|Web/Nothing here yet", $"the items button opens the panel with its tabs and the empty state for a chat that made nothing ('{itemsPane}')");
-        await Js("(document.querySelector('.tab-items')?.click(), 'clicked')", _ => true).ConfigureAwait(false);
-        var itemsGone = await Js("document.querySelector('#chat-items-pane') ? 'shown' : 'gone'", v => v == "gone").ConfigureAwait(false);
-        Check(itemsGone == "gone", "the items button folds the panel again");
+        // The Overview tab: the tab bar's button opens the preview pane on it, with the agent header, Schedules and Items
+        // (Needs you only while the chat waits on the person), and the button closes it again. It reads only: it never
+        // pauses or resumes a schedule, and the pane is left as it was found.
+        if (preview is not null)
+        {
+            var paneWasCollapsed = preview.Collapsed;
+            var tabsBefore = preview.Tabs.Count;
+            await Js("(document.querySelector('.tab-overview')?.click(), 'clicked')", _ => true).ConfigureAwait(false);
+            var overviewShown = await Js("""
+                (() => {
+                  const pane = document.querySelector('.preview-pane .ov-pane');
+                  if (!pane) return '';
+                  const ids = [...pane.querySelectorAll('[data-section]')].map(e => e.dataset.section).join(',');
+                  const first = document.querySelector('.preview-pane .pv-tabs .pv-tab')?.dataset.pvTab;
+                  const active = document.querySelector('.preview-pane .pv-tab.active')?.dataset.pvTab;
+                  const lit = document.querySelector('.tab-overview')?.classList.contains('on');
+                  const label = document.querySelector('.preview-pane .pv-tab-overview .pv-tab-title')?.textContent;
+                  return `${ids}|${first}|${active}|${lit}|${label}`;
+                })()
+                """, v => v.Length > 0).ConfigureAwait(false);
+            Check(overviewShown == "agent,schedules,items|overview|overview|true|Overview", $"the Overview button opens the pane on a first, active Overview tab with the agent, schedules and items sections and no needs-you for a chat that waits on nothing ('{overviewShown}')");
+            var schedulesRead = await Js("""
+                (async () => {
+                  const sec = () => document.querySelector('.ov-pane [data-section="schedules"]');
+                  const t0 = performance.now();
+                  while (performance.now() - t0 < 15000 && sec()?.dataset.phase === 'Loading') await new Promise(z => setTimeout(z, 100));
+                  const note = sec()?.querySelector('[data-note]')?.textContent ?? '';
+                  return `${sec()?.dataset.phase}|${note.length < 100}|${sec()?.querySelector('[data-action="open-schedules"]') ? 'link' : 'nolink'}`;
+                })()
+                """, v => v.Length > 0, tries: 200).ConfigureAwait(false);
+            Check(schedulesRead.EndsWith("|true|link", StringComparison.Ordinal) && !schedulesRead.StartsWith("Loading", StringComparison.Ordinal), $"the Schedules section settles on rows, an empty line or a one-line note, with its link to the Schedules page ('{schedulesRead}')");
+            var itemsLine = await Js("document.querySelector('.ov-pane [data-section=\"items\"] [data-note=\"items\"]')?.textContent ?? ''", _ => true, tries: 5).ConfigureAwait(false);
+            var firstItem = await Js("""
+                (() => {
+                  const ok = ['HTML', 'PNG', 'JPG', 'JPEG', 'GIF', 'PDF'];
+                  const row = [...document.querySelectorAll('.ov-pane .ov-open:not(:disabled)')].find(r => ok.includes(r.querySelector('.ov-tag')?.textContent));
+                  if (!row) return 'none';
+                  row.click();
+                  return 'clicked';
+                })()
+                """).ConfigureAwait(false);
+            if (firstItem == "clicked")
+            {
+                var itemOpened = await Js("(document.querySelector('.preview-pane .pv-tab.active:not(.pv-tab-overview)') && document.querySelector('.preview-pane .pv-tab-overview')) ? 'beside' : ''", v => v == "beside").ConfigureAwait(false);
+                Check(itemOpened == "beside", "clicking an item opens it as a preview tab beside Overview");
+            }
+            else
+            {
+                Check(itemsLine == "Files from this chat show up here" || firstItem == "none", $"with nothing to open, the Items section says where files will show up ('{itemsLine}')");
+            }
+            foreach (var extra in preview.Tabs.Skip(tabsBefore).ToList()) preview.Close(extra.Id);
+            await Js("(document.querySelector('.tab-overview')?.classList.contains('on') ? (document.querySelector('.tab-overview').click(), 'closing') : 'already')", _ => true).ConfigureAwait(false);
+            var overviewGone = await Js("document.querySelector('.ov-pane') ? 'shown' : 'gone'", v => v == "gone").ConfigureAwait(false);
+            Check(overviewGone == "gone" && !preview.OverviewOpen(tabs.ActiveId), "pressing the Overview button again closes the Overview tab");
+            preview.SetCollapsed(paneWasCollapsed);
+            Check(preview.Collapsed == paneWasCollapsed && preview.Tabs.Count == tabsBefore, "the pane is left as it was found after the Overview step");
+        }
 
         // A right click in the composer gets the edit menu, with a misspelled word's fixes first.
         var menuLabels = await ComposerMenuAsync(window).ConfigureAwait(false);

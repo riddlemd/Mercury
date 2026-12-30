@@ -1,4 +1,5 @@
 @implements IDisposable
+@using Mercury.Core.Overview
 @using Mercury.Core.Preview
 @inject PreviewPaneState Pane
 @inject TabStore Tabs
@@ -6,6 +7,9 @@
 @inject GatewayPool Pool
 @inject PreviewHost Host
 @inject IJSRuntime JS
+@inject ShellLayoutStore Layout
+@inject Mercury.Core.Agents.AgentsPageState Agents
+@inject WindowRole Role
 
 @* The preview pane: pages, images, PDFs and web addresses beside the chat. It re-renders on its own state and on the
    chat in front; the transcript never hears about it. A page runs in a sandboxed frame with an opaque origin, so it
@@ -15,9 +19,22 @@
   <div class="splitter preview-splitter" id="preview-splitter" title="Drag to resize; double-click to reset"></div>
   <aside class="preview-pane" id="preview-pane" style="width: @(_width)px" aria-label="Preview">
     <div class="pv-tabs" role="tablist">
-      @foreach (var tab in _visible)
+      @foreach (var id in _strip)
       {
-        var active = tab.Id == _front?.Id;
+        var active = id == _frontId;
+        if (id == PreviewPaneState.OverviewId)
+        {
+          <div @key="id" class="pv-tab pv-tab-overview @(active ? "active" : "")" role="tab" aria-selected="@(active ? "true" : "false")" title="@OverviewCopy.Title"
+               data-pv-tab="overview" @onclick="() => Pane.Select(id, _owner)" @onauxclick="e => { if (e.Button == 1) Pane.CloseOverview(_owner); }">
+            <svg class="pv-tab-icon" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg>
+            <span class="pv-tab-title">@OverviewCopy.Title</span>
+            <button type="button" class="pv-tab-close" title="Close" aria-label="Close @OverviewCopy.Title" @onclick:stopPropagation @onclick="() => Pane.CloseOverview(_owner)">
+              <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg>
+            </button>
+          </div>
+          continue;
+        }
+        if (_visible.FirstOrDefault(t => t.Id == id) is not { } tab) continue;
         <div @key="tab.Id" class="pv-tab @(active ? "active" : "")" role="tab" aria-selected="@(active ? "true" : "false")" title="@Address(tab)"
              data-pv-tab="@tab.Id" @onclick="() => Pane.Select(tab.Id, _owner)" @onauxclick="e => Aux(e, tab.Id)">
           <svg class="pv-tab-icon" viewBox="0 0 24 24">@Icon(tab.Target.Kind)</svg>
@@ -33,7 +50,13 @@
         <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
       </button>
     </div>
-    @if (_front is { } front)
+    @if (_frontId == PreviewPaneState.OverviewId)
+    {
+      <div class="pv-body ov-body" data-pv-kind="Overview">
+        <OverviewTab Chat="_owner" Reveal="_reveal" ShowSchedulesLink="!Role.Detached" OnOpenSchedules="OpenSchedules" />
+      </div>
+    }
+    else if (_front is { } front)
     {
       <div class="pv-bar">
         <span class="pv-address" title="@Address(front)"><bdi>@Address(front)</bdi></span>
@@ -85,6 +108,10 @@
     private Guid? _owner;
     private IReadOnlyList<PreviewTab> _visible = [];
     private PreviewTab? _front;
+    private IReadOnlyList<Guid> _strip = [];
+    private Guid? _frontId;
+    private bool _reveal;
+    private int _revealSeen;
     private bool _remote;
     private string? _appOrigin;
     private (Guid Id, int Revision)? _loadedKey;
@@ -105,6 +132,12 @@
         _owner = Tabs.ActiveId;
         _visible = _collapsed ? [] : Pane.VisibleTo(_owner);
         _front = _collapsed ? null : Pane.SelectedFor(_owner);
+        _strip = _collapsed ? [] : Pane.StripFor(_owner);
+        _frontId = _collapsed ? null : Pane.OverviewFront(_owner) ? PreviewPaneState.OverviewId : _front?.Id;
+        // The Overview button asks for the Items section once per press; a chat switch must not scroll it.
+        var reveals = Pane.ItemsRevealCount;
+        _reveal = reveals != _revealSeen;
+        _revealSeen = reveals;
         _remote = _front is { Origin.IsLocal: false };
         // A page or image is read once per tab and revision; coming back to a chat reuses the answer.
         if (_front is { Target.IsFile: true, Missing: false } file)
@@ -213,6 +246,8 @@
 
     private Task<string?> RunFrame(Guid previewTabId, string command, CancellationToken ct) =>
         JS.InvokeAsync<string?>("mercuryPreviewDrive.run", ct, previewTabId.ToString(), command, 6000).AsTask();
+
+    private void OpenSchedules() => Agents.TryLeave(() => Layout.Update(l => l with { Section = ShellSection.Schedules }));
 
     private void Aux(MouseEventArgs e, Guid id)
     {

@@ -1,0 +1,39 @@
+@implements IDisposable
+@using Mercury.Core.Overview
+@using Mercury.Core.Preview
+@inject PreviewPaneState Pane
+@inject TabStore Tabs
+
+@* The tab bar's Overview button: it opens the preview pane on the chat's Overview tab (scrolled to its Items) and closes
+   that tab when it is already in front. It lights while the chat's Overview is the tab in front. Its own component, so a
+   change to the pane repaints this button and not the whole tab bar. *@
+<button type="button" class="tab-overview @(_lit ? "on" : "")" title="@OverviewCopy.Title" aria-label="@OverviewCopy.Title" aria-pressed="@(_lit ? "true" : "false")"
+        @onclick="() => Pane.ToggleOverview(Tabs.ActiveId)">
+  <svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg>
+</button>
+
+@code {
+    private bool _lit;
+
+    protected override void OnInitialized()
+    {
+        _lit = Lit();
+        Pane.Changed += OnChanged;
+        Tabs.Changed += OnChanged;
+    }
+
+    private bool Lit() => !Pane.Collapsed && Pane.OverviewFront(Tabs.ActiveId);
+
+    private void OnChanged() => InvokeAsync(() =>
+    {
+        if (_lit == Lit()) return;
+        _lit = Lit();
+        StateHasChanged();
+    });
+
+    public void Dispose()
+    {
+        Pane.Changed -= OnChanged;
+        Tabs.Changed -= OnChanged;
+    }
+}

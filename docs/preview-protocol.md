@@ -30,6 +30,9 @@ A side panel beside the chat for pages, images, PDFs and web addresses. Rules in
   double-click resets) and recorded in the layout file; the pane starts folded. Under 900 px it floats over the chat as a sheet.
 - **Per window and chat**: each window has its own state. When the chat in front changes, the pane follows 120 ms later (its own render would otherwise add a round trip to the tab switch). Tabs are owned by the chat tab that opened them; closing the chat tab
   drops its unpinned tabs; closing a chat's last tab folds the pane.
+- **Overview tab**: the tab bar's Overview button adds a first, non-pinned Overview tab to the chat in front's strip (agent, what needs
+  the person, schedules, items; see `chat-items-protocol.md`). It follows chat switches like any tab, closes with its ✕ or the
+  button, and the pane folds when it was the chat's only tab.
 - **Live reload**: a file tab on this Mac reloads 200 ms after the file changes (`PreviewWatcher`); a deleted file says so.
 - **Remote chats**: a page, image or PDF is read through the machine's `GET /api/fs/read-data-url` (the chat's profile and id
   attached); a remote page runs with no scripts (CSP). A remote address on `localhost` can't be reached from this Mac and says so.

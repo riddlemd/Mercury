@@ -228,22 +228,4 @@ public class ChatItemsViewTests
         // Then
         Assert.Equal(title, result);
     }
-
-    [Fact]
-    public void Given_the_pane_state_When_toggled_Then_it_reports_each_change_once()
-    {
-        // Given
-        var state = new ChatItemsPaneState();
-        var changes = 0;
-        state.Changed += () => changes++;
-
-        // When
-        state.Toggle();
-        state.SetOpen(true);
-        state.Toggle();
-
-        // Then
-        Assert.False(state.Open);
-        Assert.Equal(2, changes);
-    }
 }

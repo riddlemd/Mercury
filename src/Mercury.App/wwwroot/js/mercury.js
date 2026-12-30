@@ -2128,3 +2128,17 @@ window.mercuryProblem = {
     pop.querySelector('button:not([hidden])')?.focus({ preventScroll: true });
   },
 };
+
+// ---- Overview tab ----
+window.mercuryOverview = {
+  // The Overview button asks for the Items section: bring it into view once the tab is drawn.
+  revealItems: () => requestAnimationFrame(() => document.querySelector('.ov-pane [data-section="items"]')?.scrollIntoView({ block: 'nearest' })),
+  // "Review" on a Needs-you row: the waiting card in the transcript, scrolled into view with its first control focused.
+  reviewPrompt: (id) => {
+    const card = [...document.querySelectorAll('[data-prompt]')].find(el => el.dataset.prompt === id);
+    if (!card) return false;
+    card.scrollIntoView({ block: 'center' });
+    card.querySelector('button, textarea, input')?.focus({ preventScroll: true });
+    return true;
+  },
+};

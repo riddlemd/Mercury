@@ -1,7 +1,8 @@
-# Chat items panel
+# Chat items (the Overview tab's Items section)
 
-The panel lists the pages, files and links the agent made or found in the current chat. It copies Hermes desktop's
-"chat items" pane (`apps/desktop/src/app/chat/items/`).
+The Items section of the preview pane's Overview tab lists the files, images and links the agent made or found in the current
+chat. Its source is Hermes desktop's "chat items" index (`apps/desktop/src/app/chat/items/`); the layout follows the redesigned
+Overview (`app/redesign/overview-pane.tsx`), where Items are a section of one tab rather than a separate pane.
 
 ## Where the items come from
 
@@ -31,18 +32,29 @@ Mercury differences: a stored tool row often lacks its result (see the chat tran
 tool result named can be missing until its result is in the transcript; remote chats list their items but a file on
 another machine can't be opened here (same rule as `FileLink`).
 
-## The panel
+## The Overview tab
 
-* Wording (`chat-items-copy.ts`, en): pane "Items"; tabs All / Library / Files / Web with counts; "See all {section}"
-  / "See all N" after 3 rows in All; Library intro "Pages, graphics and long code made in this chat. A new version of
-  the same piece stays in one card."; empty "Nothing here yet" over "Pages, files and links the agent makes or finds
-  in this chat show up here." (no chat: "Open a chat to see what it made."); kinds "Interactive page", "Graphic",
-  "Code"; version "v2".
-* Rows: Library = icon, title, `Kind · vN · time`; Files = thumbnail (image) or file icon, name, `TYPE · time`; Web =
-  globe, title (URL slug title), `host · time`. Time is `fmtDayTime` (day, month, clock).
-* A library row opens inside the pane (back button "All items"): an HTML page in a sandboxed frame, an SVG as an
-  image, code as text. A file opens in the preview pane when it is a page/image/PDF (`PreviewHost.OpenFromPage`),
-  otherwise in its app (`Riftway.Shell.OpenPathAsync`); a link opens in the browser.
-* The pane keys on the chat in front: another chat starts on All with nothing open.
-* Hermes desktop puts it in the right rail beside the preview; Mercury draws it as a right-hand pane beside the
-  preview pane, opened from a toggle in the tab bar.
+Mercury has no separate Items panel. The tab bar's **Overview** button (grid icon) opens the preview pane on an Overview tab, always
+the first tab of the chat in front, and scrolls its Items section into view; pressing it again while Overview is in front closes the
+tab (the pane folds when that was the only tab). Overview is not a preview target: it is never pinned and is not saved. Whether it is
+open is remembered per chat for the run (`PreviewPaneState`), and every chat starts with it closed, as in Hermes desktop
+(`store/overview-pane.ts`, `app/chat/items/chat-items-pane-id.ts` `revealChatItems`). The rules live in
+`Mercury.Core/Preview/PreviewPaneState.cs` (strip order, toggle, per-chat state) and `Mercury.Core/Overview/OverviewModel.cs`
+(status word, section order, item filters, schedule rows); `OverviewTab.razor` only draws them.
+
+Sections, top to bottom (each carries `data-section`):
+
+* **agent**: orb, the agent's name, the machine's name when it is not This device, and a status word with a dot: Waiting on you
+  (an approval or question is pending), else Working (a turn, subagent or background process runs), else Idle.
+* **needs** (only while something waits): this chat's pending approvals and questions; **Review** scrolls to the card in the
+  transcript and focuses it.
+* **schedules**: the agent's jobs from `GET /api/cron/jobs` (the Scheduled jobs page's own read), each with its next run and a
+  pause/resume switch (`POST /api/cron/jobs/{id}/pause|resume`); a link opens the Schedules page (not offered in a chat's own
+  window). A machine that is offline or whose cron route fails shows one line naming the machine, never the error.
+* **items**: a count, filter chips All / Files / Links / Images (only kinds present), and rows of icon, title and a short tag
+  (file extension or "LINK"), newest first. A page, image or PDF opens as a preview tab beside Overview
+  (`PreviewHost.OpenFromPage`); any other local file opens in its app; a link opens in the browser. Empty: "Files from this chat
+  show up here". The Library kind (pages and code the chat made, the old panel's Library tab) is not listed here; the Library page
+  still shows it and opens it in `ChatArtifactViewer`.
+
+The old panel's wording ("See all", tabs All / Library / Files / Web) and its splitter, hide button and header went with it.
