@@ -18,20 +18,30 @@ public sealed class NativeHttpClient : IRestClient
     private readonly Func<GatewayEndpoint, string, CancellationToken, Task<string>> _mint;
     private readonly HttpClient _http;
 
+    /// <param name="disposeHandler">False when <paramref name="handler"/> is the machine's shared one (<see cref="RestHandlers"/>):
+    /// disposing this client then leaves the handler, and every other client on it, working.</param>
     public NativeHttpClient(GatewayEndpoint endpoint, HttpMessageHandler? handler = null,
-        Func<GatewayEndpoint, string, CancellationToken, Task<string>>? mint = null)
+        Func<GatewayEndpoint, string, CancellationToken, Task<string>>? mint = null, bool disposeHandler = true)
     {
         endpoint.AssertLocal();
         _endpoint = endpoint;
         _mint = mint ?? LocalTicketMinter.MintAsync;
         // The owner is loopback: a system proxy must never sit in between. Creating an agent seeds skills and can
         // take minutes (the reference client allows 300 s), so the client-wide limit is the longest; reads pass less.
-        _http = new HttpClient(handler ?? new SocketsHttpHandler { UseProxy = false, AutomaticDecompression = DecompressionMethods.All })
+        _http = new HttpClient(handler ?? CreateHandler(), handler is null || disposeHandler)
         {
             BaseAddress = new Uri(endpoint.ApiOrigin.TrimEnd('/') + "/"),
             Timeout = TimeSpan.FromSeconds(300),
         };
     }
+
+    /// <summary>The handler this device's clients share: never through a system proxy (the owner is loopback), pooled
+    /// connections renewed on <see cref="RestHandlers.PooledConnectionLifetime"/>. Tickets are minted separately
+    /// (<see cref="LocalTicketMinter"/>), so the handler carries no credential.</summary>
+    public static SocketsHttpHandler CreateHandler() => new()
+    {
+        UseProxy = false, AutomaticDecompression = DecompressionMethods.All, PooledConnectionLifetime = RestHandlers.PooledConnectionLifetime,
+    };
 
     /// <summary>The endpoint a ticket for <paramref name="profileHome"/> is minted against: same owner, that profile's home.</summary>
     internal GatewayEndpoint ForProfile(string? profileHome) => profileHome is null || profileHome == _endpoint.ProfileId

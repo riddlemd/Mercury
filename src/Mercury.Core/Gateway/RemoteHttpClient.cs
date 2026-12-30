@@ -24,11 +24,13 @@ public sealed class RemoteHttpClient : IRestClient
     private readonly GatewayTarget.Remote _target;
     private readonly HttpClient _http;
 
-    public RemoteHttpClient(GatewayTarget.Remote target, HttpMessageHandler? handler = null)
+    /// <param name="disposeHandler">False when <paramref name="handler"/> is the machine's shared one (<see cref="RestHandlers"/>):
+    /// disposing this client then leaves the handler, and every other client on it, working.</param>
+    public RemoteHttpClient(GatewayTarget.Remote target, HttpMessageHandler? handler = null, bool disposeHandler = true)
     {
         _target = target;
         // Creating an agent can take minutes (skills seed); reads get their own 30 s limit.
-        _http = new HttpClient(handler ?? new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All, AllowAutoRedirect = false })
+        _http = new HttpClient(handler ?? CreateHandler(), handler is null || disposeHandler)
         {
             BaseAddress = new Uri(target.BaseUrl.GetLeftPart(UriPartial.Path).TrimEnd('/') + "/"),
             Timeout = TimeSpan.FromSeconds(300),
@@ -68,6 +70,13 @@ public sealed class RemoteHttpClient : IRestClient
             throw new GatewayRpcException($"{method.Method} {path.Split('?')[0]}", (int)response.StatusCode, ReasonOf(text) ?? response.ReasonPhrase ?? "http_error");
         return new RestResponse(text.Length == 0 ? null : JsonNode.Parse(text), newTag, false);
     }
+
+    /// <summary>The handler a remote machine's clients share: no redirects (a sign-in redirect is a refusal), pooled
+    /// connections renewed on <see cref="RestHandlers.PooledConnectionLifetime"/>.</summary>
+    public static SocketsHttpHandler CreateHandler() => new()
+    {
+        AutomaticDecompression = DecompressionMethods.All, AllowAutoRedirect = false, PooledConnectionLifetime = RestHandlers.PooledConnectionLifetime,
+    };
 
     private static string? ReasonOf(string body) => body.TrimStart().StartsWith('{') ? NativeHttpClient.ReasonOf(body) : null;
 

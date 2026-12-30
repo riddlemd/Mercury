@@ -17,13 +17,16 @@ public sealed class ChatsService : IAsyncDisposable
     private readonly TimeSpan _busyPoll;
     private readonly TimeSpan _idlePoll;
     private readonly CancellationTokenSource _stop = new();
-    private IRestClient? _http;
+    private CurrentRestClient? _http;
+    private HttpMessageHandler? _handler;
     private Task? _poller;
+    private readonly Func<GatewayChannel, IRestClient?>? _makeRest;
 
     public ChatsService(GatewayService gateway, TabStore tabs, TimeSpan? busyPoll = null, TimeSpan? idlePoll = null,
-        string gatewayId = GatewayPool.LocalId)
+        string gatewayId = GatewayPool.LocalId, Func<GatewayChannel, IRestClient?>? makeRest = null)
     {
         _gateway = gateway;
+        _makeRest = makeRest;
         GatewayId = gatewayId;
         _tabs = tabs;
         _busyPoll = busyPoll ?? TimeSpan.FromSeconds(3);
@@ -55,7 +58,8 @@ public sealed class ChatsService : IAsyncDisposable
     public Mercury.Core.Updates.HermesUpdateClient? Updates { get; private set; }
 
     /// <summary>This machine's dashboard REST client (a remote's token, or this device's per-profile tickets); null until
-    /// connected. Replaced on reconnect: take it per use.</summary>
+    /// first connected. The same object for the list's whole life: a reconnect swaps the connection underneath it, so a
+    /// service may keep it.</summary>
     public IRestClient? Rest => _http;
 
     /// <summary>An agent was created, renamed or deleted: the panel re-lists this machine's agents.</summary>
@@ -135,13 +139,17 @@ public sealed class ChatsService : IAsyncDisposable
         if (_gateway.State != GatewayState.Connected) return;
         if (_gateway.Channel is not { } channel || ReferenceEquals(channel, _bound)) return;
         // A remote has one credential for all its profiles; this device mints a REST ticket per profile home.
-        var http = _gateway.Target is GatewayTarget.Remote remote ? new RemoteHttpClient(remote)
-            : channel.LocalEndpoint is { } endpoint ? (IRestClient)new NativeHttpClient(endpoint) : null;
-        if (http is null) return;
+        // Every connection's client shares the machine's one handler without owning it (RestHandlers).
+        var made = _makeRest is { } make ? make(channel)
+            : _gateway.Target is GatewayTarget.Remote remote ? new RemoteHttpClient(remote, _handler ??= RemoteHttpClient.CreateHandler(), disposeHandler: false)
+            : channel.LocalEndpoint is { } endpoint ? (IRestClient)new NativeHttpClient(endpoint, _handler ??= NativeHttpClient.CreateHandler(), disposeHandler: false) : null;
+        if (made is null) return;
         if (_bound is not null) _bound.EventReceived -= OnEvent;
-        var oldHttp = _http;
         _bound = channel;
-        _http = http;
+        // Services that took Rest (or an Agents client) before keep their object and reach this connection through it.
+        if (_http is { } current) current.Swap(made);
+        else _http = new CurrentRestClient(made);
+        IRestClient http = _http;
         IGatewayRpc roster = channel;
         if (CheckRoster is { } wrap) (roster, http) = wrap(roster, http);
         var source = new GatewaySessionSource(roster, http, GatewayId);
@@ -174,7 +182,6 @@ public sealed class ChatsService : IAsyncDisposable
             catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or OperationCanceledException or HttpRequestException) { }
         });
         _poller ??= Task.Run(PollStatusAsync);
-        oldHttp?.Dispose();
     }
 
     private sealed class SwappableSource(ISessionSource inner) : ISessionSource
@@ -275,6 +282,7 @@ public sealed class ChatsService : IAsyncDisposable
         if (_poller is not null) await _poller.ConfigureAwait(false);
         if (Catalog is not null) await Catalog.DisposeAsync().ConfigureAwait(false);
         _http?.Dispose();
+        _handler?.Dispose();
         _stop.Dispose();
     }
 }

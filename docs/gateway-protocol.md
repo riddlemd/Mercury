@@ -27,6 +27,29 @@ Token mode: `ws(s)://<host>/<base>/api/ws?token=<session token>`; REST sends `X-
 OAuth-gated servers (`/api/status` → `auth_required`, `auth_flows: ["cookie"]`) use a single-use
 `?ticket=` from `POST /api/auth/ws-ticket` (not implemented yet).
 
+## REST client lifetime (both kinds)
+
+Each machine's chats list (`ChatsService`) hands out ONE `IRestClient` for Mercury's whole run
+(`CurrentRestClient`): a reconnect builds a new inner client (the gateway may have restarted on another port, or
+the token changed) and swaps it in underneath, so a service that kept `Rest` or an `AgentsClient` reaches the
+current connection. The replaced client is never disposed (a request in flight on it finishes). All of a
+machine's clients share one `SocketsHttpHandler` made with `PooledConnectionLifetime = 2 min` and passed with
+`disposeHandler: false`; the handler is disposed only with the list. A read that still meets a disposed client
+moves once to the current one; a write is not repeated (it may have arrived) and, like a read with nothing newer,
+fails as `GatewayDisconnectedException`, never `ObjectDisposedException`.
+
+Why, per Microsoft's guidance: the connection pool belongs to the handler, and disposing a client disposes the
+handler only when the client owns it; a long-lived handler should set `PooledConnectionLifetime` so DNS and
+route changes are seen ([HttpClient guidelines](https://learn.microsoft.com/dotnet/fundamentals/networking/http/httpclient-guidelines),
+"Pooled connections", "Recommended use"; [PooledConnectionLifetime](https://learn.microsoft.com/dotnet/api/system.net.http.socketshttphandler.pooledconnectionlifetime)).
+`IHttpClientFactory` ([IHttpClientFactory with .NET](https://learn.microsoft.com/dotnet/core/extensions/httpclient-factory),
+2-minute default `HandlerLifetime`) was not adopted: `Microsoft.Extensions.Http` is in neither project's dependency
+graph (Mercury.Core has no DI at all),
+each machine has its own base address and credential, and the guidance names a long-lived client with a pooled
+connection lifetime as the equal alternative without the factory's overhead. A disposed `HttpClient` throws on
+every later send even when its handler lives, so the fix is that no shared client is disposed, not only the
+handler.
+
 ## On the socket
 
 - JSON-RPC 2.0, one frame per line (split a message on `\n`).

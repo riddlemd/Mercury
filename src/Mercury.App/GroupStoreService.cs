@@ -99,7 +99,7 @@ public sealed class GroupStoreService : IDisposable
         return list;
     }
 
-    // One files client per machine, made again when its REST client is (a reconnect).
+    // One files client per machine, made again only if its REST client object changes (a reconnect keeps it: ChatsService.Rest).
     private RestMachineFiles FilesFor(string hostId, IRestClient rest)
     {
         lock (_lock)
