@@ -15,7 +15,7 @@ internal static class SelfCheck
     private const string LocalCards = "'.device-group:has(> .device-header[data-device=local]) .profile-card'";
 
     public static async Task<int> RunAsync(BrowserWindow window, GatewayService gateway, TabStore tabs, ShellLayoutStore layout, ChatHub hub, bool expectGateway, bool liveTurn = false, bool liveApproval = false, ChatWindows? windows = null,
-        GatewayPool? pool = null, Mercury.Core.Preview.PreviewPaneState? preview = null, GroupsService? groups = null, MercuryPluginService? plugins = null, BoardTabService? boards = null, CollabRequestService? requests = null, GatewayHealthService? health = null, AgentFolderService? agentFolders = null)
+        GatewayPool? pool = null, Mercury.Core.Preview.PreviewPaneState? preview = null, GroupsService? groups = null, MercuryPluginService? plugins = null, BoardTabService? boards = null, CollabRequestService? requests = null, GatewayHealthService? health = null, AgentFolderService? agentFolders = null, AttentionService? attention = null)
     {
         // Never update the person's real board watches from a check run; the board step turns it on for its own fake agent only.
         GroupsService.AutoUpgradeBoards = false;
@@ -755,7 +755,7 @@ internal static class SelfCheck
             var sp = settingsPage.Split('|');
             var footerOff = !layout.Layout.FooterShown.Contains(FooterItems.Cache);
             layout.Update(l => l with { Footer = null });
-            Check(sp.Length == 7 && sp[0] == "true" && sp[1] == "true" && sp[2] == "2" && sp[3] == "interface,collab-groups,boards,appearance,agents,machines,about" && sp[4] == "1" && sp[5] == "true" && sp[6] == "true" && footerOff
+            Check(sp.Length == 7 && sp[0] == "true" && sp[1] == "true" && sp[2] == "2" && sp[3] == "interface,notifications,collab-groups,boards,appearance,agents,machines,about" && sp[4] == "1" && sp[5] == "true" && sp[6] == "true" && footerOff
                 && layout.Layout.Section == ShellSection.Chats,
                 $"Settings opens over the chats, saves a footer switch, keeps agent settings on the agents' pages, searches by keyword, and Escape clears then closes ('{settingsPage}', footer saved {footerOff})");
             // Settings > Machines shows this device's real Hermes version from the gateway's own update check (read when the
@@ -1507,6 +1507,10 @@ internal static class SelfCheck
         // The confirm card for an agent's collab_groups request, on in-memory data only.
         if (groups is not null && requests is not null)
             await SelfCheckRequests.RunAsync(window, groups, requests, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+
+        // Attention notifications: a recording notifier and a stand-in window only (never a real notification or Dock bounce).
+        if (attention is not null && expectGateway)
+            await SelfCheckAttention.RunAsync(window, attention, tabs, hub, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
 
         Console.WriteLine(failures == 0 ? "SELF-CHECK PASS" : $"SELF-CHECK FAIL ({failures})");
         return failures == 0 ? 0 : 1;

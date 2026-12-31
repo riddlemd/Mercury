@@ -1,0 +1,223 @@
+using System.Collections.Concurrent;
+using Mercury.Core.Attention;
+using Mercury.Core.Chat;
+using Mercury.Core.CommandCenter;
+using Mercury.Core.Gateway;
+using Mercury.Core.Sessions;
+using Mercury.Core.Shell;
+using Mercury.Core.Tabs;
+using Riftway;
+using Riftway.Cef;
+
+namespace Mercury.App;
+
+/// <summary>
+/// Gets the person's attention when a chat needs them while its window is in the background (docs/notifications.md):
+/// the chats' signals go through <see cref="AttentionCenter"/>, which decides; this class finds the chat's window and
+/// brings the chat forward when its notice is clicked. Quiet runs (headless, self-check, capture) never reach the OS
+/// (<see cref="SilentNotifier"/>, no flash).
+/// </summary>
+public sealed class AttentionService : IDisposable
+{
+    private readonly ChatHub _hub;
+    private readonly TabStore _mainTabs;
+    private readonly ChatWindows _windows;
+    private readonly GatewayPool _pool;
+    private readonly bool _quiet;
+    private readonly ShellLayoutStore _layout;
+    private readonly WaitingWatch _waiting = new();
+    private readonly ConcurrentDictionary<BaseWindow, IAttentionWindow> _adapters = new(ReferenceEqualityComparer.Instance);
+    private readonly ConcurrentDictionary<string, ChatsService> _watched = new();
+    private BrowserWindow? _main;
+    private IAttentionNotifier _notifier;
+    private Func<BaseWindow, IAttentionWindow>? _windowFor;
+
+    public AttentionService(ChatHub hub, TabStore mainTabs, ChatWindows windows, GatewayPool pool, ShellLayoutStore layout, IAttentionNotifier notifier, bool quiet)
+    {
+        (_hub, _mainTabs, _windows, _pool, _layout, _notifier, _quiet) = (hub, mainTabs, windows, pool, layout, notifier, quiet);
+        Center = NewCenter();
+        _hub.NeedsUser += OnNeedsUser;
+        _pool.Changed += WatchMachines;
+        WatchMachines();
+    }
+
+    public AttentionCenter Center { get; private set; }
+
+    /// <summary>Whether this computer shows OS notifications; when it doesn't, Mercury still flashes or bounces.</summary>
+    public bool NotificationsSupported => _notifier.IsSupported;
+
+    /// <summary>A clicked notice asks the window holding this tab to show the chat's pending card.</summary>
+    public event Action<Guid>? Reveal;
+
+    public void AttachMain(BrowserWindow window) => _main = window;
+
+    /// <summary>Self-check only: a recording notifier and stand-in windows, so the run never posts a real notification
+    /// or bounces the Dock. Returns the notifier it replaced, for the step to put back with null windows.</summary>
+    internal IAttentionNotifier UseForCheck(IAttentionNotifier notifier, Func<BaseWindow, IAttentionWindow>? windows)
+    {
+        var before = _notifier;
+        _notifier = notifier;
+        _windowFor = windows;
+        _adapters.Clear();
+        Center = NewCenter();
+        return before;
+    }
+
+    private AttentionCenter NewCenter() => new(new Indirect(this), () => _layout.Layout.Notifications);
+
+    private void OnNeedsUser(Guid tabId, AttentionSignal signal)
+    {
+        try
+        {
+            if (Locate(tabId) is not var (window, store, tab)) return;
+            var agent = tab.Session is { } chat ? _pool.DistinctAgentLabel(chat) : tab.Profile;
+            var key = tab.Session is { } s ? $"{s.Gateway}/{s.Profile}/{s.SessionId}" : tabId.ToString();
+            Center.Raise(new AttentionRequest(key, agent, signal, Adapter(window), () => OpenTab(window, store, tabId)));
+        }
+        catch (Exception e)
+        {
+            Mercury.Core.Peers.PeerLog.Write("attention", $"notify failed: {e.GetType().Name}: {e.Message}");
+        }
+    }
+
+    private (BaseWindow Window, TabStore Store, ChatTab Tab)? Locate(Guid tabId)
+    {
+        if (_mainTabs.Find(tabId) is { } tab) return _main is { } main ? (main, _mainTabs, tab) : null;
+        return _windows.FindTab(tabId) is var (window, store, detached) ? (window, store, detached) : null;
+    }
+
+    private IAttentionWindow Adapter(BaseWindow window) => _adapters.GetOrAdd(window, w =>
+    {
+        var adapter = _windowFor?.Invoke(w) ?? new RiftwayAttentionWindow(w, _quiet);
+        w.Focused += (_, _) => Center.WindowFocused(adapter);
+        w.Closed += (_, _) => { Center.WindowClosed(adapter); _adapters.TryRemove(w, out _); };
+        return adapter;
+    });
+
+    /// <summary>Self-check only: the stand-in for this window, as a focus would reach it.</summary>
+    internal IAttentionWindow? AdapterOf(BaseWindow window) => _adapters.GetValueOrDefault(window);
+
+    // Clicked: the chat's window first, then its tab, then its pending card (the window's page does the last step).
+    private void OpenTab(BaseWindow window, TabStore store, Guid tabId)
+    {
+        CefThread.RunOnUi(() =>
+        {
+            if (window.IsDestroyed) return;
+            if (!_quiet) window.Show();
+            window.Focus();
+        });
+        store.Activate(tabId);
+        Reveal?.Invoke(tabId);
+    }
+
+    // ---- followed chats with no tab: their machine's status list (docs/notifications.md § Followed chats) ----
+
+    private void WatchMachines()
+    {
+        foreach (var host in _pool.Hosts)
+            if (host.Chats is { } chats && _watched.TryAdd(host.Id, chats))
+                chats.Changed += () => OnListing(host.Id, chats);
+    }
+
+    private void OnListing(string gateway, ChatsService chats)
+    {
+        try
+        {
+            if (chats.Catalog is not { } catalog) return;
+            var rows = catalog.Profiles.SelectMany(p => p.Rows.Select(r => (Row: r, Chat: new SessionRef(p.Profile.Name, r.Id, gateway), Status: p.StatusOf(r.Id)))).ToList();
+            foreach (var chat in _waiting.Update(gateway, rows.Select(r => (r.Chat, r.Status))))
+            {
+                // An open chat speaks for itself through its own live events, with the approval or question in them.
+                if (_mainTabs.FindBySession(chat) is not null || _windows.IsOpen(chat) || _main is not { } main) continue;
+                var title = rows.First(r => r.Chat == chat).Row.Title ?? "";
+                Center.Raise(new AttentionRequest($"{chat.Gateway}/{chat.Profile}/{chat.SessionId}", _pool.DistinctAgentLabel(chat),
+                    new AttentionSignal(AttentionKind.Waiting, title), Adapter(main), () => OpenFollowed(main, chat, title)));
+            }
+        }
+        catch (Exception e)
+        {
+            Mercury.Core.Peers.PeerLog.Write("attention", $"followed check failed: {e.GetType().Name}: {e.Message}");
+        }
+    }
+
+    private void OpenFollowed(BaseWindow main, SessionRef chat, string title)
+    {
+        var tab = ChatOpening.Open(_mainTabs, _windows.TryFocus, chat, title.Length > 0 ? title : chat.SessionId);
+        if (tab is null) return;
+        OpenTab(main, _mainTabs, tab.Id);
+    }
+
+    public void Dispose()
+    {
+        _hub.NeedsUser -= OnNeedsUser;
+        _pool.Changed -= WatchMachines;
+    }
+
+    // The center keeps one notifier for its life; the self-check swaps what this points at.
+    private sealed class Indirect(AttentionService owner) : IAttentionNotifier
+    {
+        public bool IsSupported => owner._notifier.IsSupported;
+        public IShownNotice? Show(AttentionNotice notice, Action clicked) => owner._notifier.Show(notice, clicked);
+    }
+}
+
+/// <summary>A Mercury window's taskbar flash / Dock bounce through Riftway's <c>FlashFrame</c>; never in a headless run.</summary>
+internal sealed class RiftwayAttentionWindow(BaseWindow window, bool headless) : IAttentionWindow
+{
+    public bool IsFocused => !window.IsDestroyed && window.IsFocused;
+
+    public void Flash(bool on)
+    {
+        if (!headless && !window.IsDestroyed) window.FlashFrame(on);
+    }
+}
+
+/// <summary>OS notifications through Riftway's <see cref="Notification"/> (a toast on Windows, Notification Center on
+/// macOS, the session bus on Linux), made and shown on the UI thread as Riftway requires.</summary>
+internal sealed class RiftwayNotifier : IAttentionNotifier
+{
+    private bool? _supported;
+
+    public bool IsSupported => _supported ??= CefThread.InvokeOnUi(Notification.IsSupported);
+
+    public IShownNotice? Show(AttentionNotice notice, Action clicked)
+    {
+        var shown = new Shown();
+        CefThread.RunOnUi(() =>
+        {
+            var n = new Notification { Title = notice.Title, Body = notice.Body, Silent = notice.Silent, Icon = File.Exists(AppIcon.Png) ? AppIcon.Png : null };
+            n.Click += (_, _) => clicked();
+            n.Failed += (_, error) => Mercury.Core.Peers.PeerLog.Write("attention", $"notification failed: {error}");
+            shown.Set(n);
+            n.Show();
+        });
+        return shown;
+    }
+
+    private sealed class Shown : IShownNotice
+    {
+        private readonly Lock _lock = new();
+        private Notification? _notification;
+        private bool _closed;
+
+        public void Set(Notification n)
+        {
+            lock (_lock) { if (!_closed) { _notification = n; return; } }
+            n.Close();
+        }
+
+        public void Close()
+        {
+            Notification? n;
+            lock (_lock) { _closed = true; n = _notification; }
+            if (n is not null) CefThread.RunOnUi(n.Close);
+        }
+    }
+}
+
+/// <summary>Headless runs: notifications look supported (Settings shows no warning) but nothing reaches the OS.</summary>
+internal sealed class SilentNotifier : IAttentionNotifier
+{
+    public bool IsSupported => true;
+    public IShownNotice? Show(AttentionNotice notice, Action clicked) => null;
+}

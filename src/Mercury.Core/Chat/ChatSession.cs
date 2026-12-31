@@ -328,6 +328,42 @@ public sealed partial class ChatSession
     /// <summary>The agent asked the client to open or close its preview pane (<c>preview.open</c> / <c>preview.close</c>).</summary>
     public event Action<GatewayEvent>? PreviewRequested;
 
+    /// <summary>The chat needs the person: an approval or question arrived live, or a turn finished or failed. Raised outside the session lock.</summary>
+    public event Action<Mercury.Core.Attention.AttentionSignal>? NeedsUser;
+
+    private readonly List<Mercury.Core.Attention.AttentionSignal> _needs = [];
+
+    // The live turn was opened by a gateway notice (a process or subagent finishing) or is hidden scaffolding: its end
+    // is not the person's work finishing.
+    private bool _quietTurn;
+
+    private void FlushAttention()
+    {
+        Mercury.Core.Attention.AttentionSignal[] pending;
+        lock (_lock)
+        {
+            if (_needs.Count == 0) return;
+            pending = [.. _needs];
+            _needs.Clear();
+        }
+        foreach (var signal in pending) NeedsUser?.Invoke(signal);
+    }
+
+    private static Mercury.Core.Attention.AttentionSignal SignalFor(PendingPrompt prompt) => prompt.Kind == PromptKind.Approval
+        ? new(Mercury.Core.Attention.AttentionKind.Approval, prompt.Details)
+        : new(Mercury.Core.Attention.AttentionKind.Question, prompt.Questions.FirstOrDefault()?.Question ?? "");
+
+    private void NoteTurnEndLocked(JsonObject? p)
+    {
+        var status = Str(p, "status");
+        if (status == "interrupted") return;
+        var reply = _messages.LastOrDefault(m => m.Role == ChatRole.Assistant);
+        if (status == "error")
+            _needs.Add(new(Mercury.Core.Attention.AttentionKind.Failed, Str(p, "error") ?? Str(p, "failure_reason") ?? reply?.Error ?? ""));
+        else if (!_quietTurn)
+            _needs.Add(new(Mercury.Core.Attention.AttentionKind.Finished, reply?.PlainText ?? Str(p, "text") ?? ""));
+    }
+
     private readonly List<GatewayEvent> _previewEvents = [];
 
     /// <summary>The chat's working folder as the gateway last reported it; a relative path in a preview request is read against it.</summary>
@@ -506,6 +542,8 @@ public sealed partial class ChatSession
                     _reducer.Apply(ev);
                 _activity.Apply(ev.Type, ev.Payload as JsonObject);
                 ApplyPromptEventLocked(ev);
+                if (ev.Type == "message.start" && Str(ev.Payload as JsonObject, "display_kind") is var shown)
+                    _quietTurn = GatewayNotice.IsNotice(shown) || shown == GatewayNotice.Hidden;
                 // A turn reopened mid-delegation: its children's events are in the ring too.
                 if (ev.Type.StartsWith("subagent.", StringComparison.Ordinal)) ApplySubagentLocked(ev.Type, ev.Payload as JsonObject);
             }
@@ -526,6 +564,8 @@ public sealed partial class ChatSession
             }
             // The turn began when its prompt was stored; the replayed frames carry no clock of their own.
             if (running) _activity.StartedAt(_messages.LastOrDefault(m => m.Role == ChatRole.User)?.Timestamp);
+            // The ring is history the person may already have seen; only frames from here on are news.
+            _needs.Clear();
             // ApplyLocked fences anything at or below the snapshot's last sequence.
             foreach (var ev in _early.OrderBy(e => e.Seq ?? long.MaxValue)) ApplyLocked(ev);
             _early.Clear();
@@ -534,6 +574,7 @@ public sealed partial class ChatSession
         Trace("open", RuntimeId);
         FlushPreviewEvents();
         Changed?.Invoke(true);
+        FlushAttention();
     }
 
     private async Task DropSubscriptionAsync(IGatewayRpc rpc, string runtime, string subscription)
@@ -1403,6 +1444,7 @@ public sealed partial class ChatSession
             foreach (var e in events)
                 if (ApplyLocked(e) is var c && c > change) change = c;
         if (change != TurnChange.None) Changed?.Invoke(change == TurnChange.Structure);
+        FlushAttention();
     }
 
     /// <summary>An event for this session (routed by id). Events from before the snapshot wait for it.</summary>
@@ -1419,6 +1461,7 @@ public sealed partial class ChatSession
             change = ApplyLocked(e);
         }
         FlushPreviewEvents();
+        FlushAttention();
         if (change != TurnChange.None) Changed?.Invoke(change == TurnChange.Structure);
     }
 
@@ -1435,7 +1478,11 @@ public sealed partial class ChatSession
         var routeMoved = e.Type == "session.info" && AdoptRouteLocked(e.Payload as JsonObject);
         if (Mercury.Core.Preview.PreviewGatewayEvents.IsPreviewEvent(e.Type)) _previewEvents.Add(e);
         if (e.Type == "session.updated" && Long(e.Payload?["revision"]) is { } rev && rev > Revision) Revision = rev;
+        if (e.Type == "message.start" && Str(e.Payload as JsonObject, "display_kind") is var shown)
+            _quietTurn = GatewayNotice.IsNotice(shown) || shown == GatewayNotice.Hidden;
+        var wasLive = _reducer.TurnLive;
         var change = _reducer.Apply(e);
+        if (e.Type == "message.complete" && wasLive && !_reducer.TurnLive) NoteTurnEndLocked(e.Payload as JsonObject);
         if (MayAffectProcessesLocked(e)) _ = Task.Run(RefreshProcessesAsync);
         StartInboundMergeLocked(e);
         if (e.Type.StartsWith("subagent.", StringComparison.Ordinal) && ApplySubagentLocked(e.Type, e.Payload as JsonObject)) change = TurnChange.Structure;
@@ -1919,10 +1966,11 @@ public sealed partial class ChatSession
         lock (_lock)
         {
             // The same approval may already be here as an event; the frame is the copy the asker waits on.
-            _prompts.RemoveAll(p => p.FrameId is null && (p.Answers(prompt.QueueId) || p.Answers(prompt.Id)));
-            AddPromptLocked(prompt);
+            var copies = _prompts.RemoveAll(p => p.FrameId is null && (p.Answers(prompt.QueueId) || p.Answers(prompt.Id)));
+            if (AddPromptLocked(prompt) && copies == 0) _needs.Add(SignalFor(prompt));
         }
         Changed?.Invoke(true);
+        FlushAttention();
         return true;
     }
 
@@ -1970,7 +2018,9 @@ public sealed partial class ChatSession
         switch (e.Type)
         {
             case "approval.request" or "clarify.request":
-                return PendingPrompt.FromEvent(p) is { } prompt && AddPromptLocked(prompt);
+                if (PendingPrompt.FromEvent(p) is not { } prompt || !AddPromptLocked(prompt)) return false;
+                _needs.Add(SignalFor(prompt));
+                return true;
             case "approval.settled" or "clarify.settled":
                 return Str(p, "prompt_id") is { } settled && RemovePromptLocked(x => x.Answers(settled));
             case "request.cancel":

@@ -115,6 +115,11 @@ services.AddSingleton(sp => new AgentProblemsService(sp.GetRequiredService<Gatew
 // GETs only. A self-check reads none.
 if (options.SelfCheck) GatewayHealthService.Off = true;
 services.AddSingleton(sp => new GatewayHealthService(sp.GetRequiredService<GatewayPool>(), layout, sp.GetRequiredService<MercuryPluginService>()));
+// A chat that needs the person while its window is in the background: an OS notification and a flash (docs/notifications.md).
+// Headless, self-check and capture runs never post a real notification or bounce the Dock.
+var quietAttention = options.Headless || options.SelfCheck || options.Capture is not null;
+services.AddSingleton(sp => new AttentionService(sp.GetRequiredService<ChatHub>(), tabs, sp.GetRequiredService<ChatWindows>(), sp.GetRequiredService<GatewayPool>(), layout,
+    quietAttention ? new SilentNotifier() : new RiftwayNotifier(), quietAttention));
 var provider = services.BuildServiceProvider();
 var gateway = provider.GetRequiredService<GatewayService>();
 var chats = provider.GetRequiredService<ChatsService>();
@@ -129,6 +134,7 @@ provider.GetRequiredService<AgentFolderService>();
 provider.GetRequiredService<CollabRequestService>();
 provider.GetRequiredService<BotChatDefaultsService>();
 provider.GetRequiredService<AgentProblemsService>();
+var attention = provider.GetRequiredService<AttentionService>();
 provider.GetRequiredService<GatewayHealthService>().MemberMachines = provider.GetRequiredService<GroupsService>().MemberMachinesOn;
 
 app.Ready += (_, _) =>
@@ -138,6 +144,7 @@ app.Ready += (_, _) =>
     if (!options.Headless && File.Exists(AppIcon.Png)) app.Dock.SetIcon(AppIcon.Png);
     AppMenu.Install(tabs, layout, hub, provider.GetRequiredService<ChatWindows>(), provider.GetRequiredService<Mercury.Core.Agents.AgentsPageState>(), provider.GetRequiredService<Mercury.Core.CommandCenter.CommandPaletteState>(), previewPane);
     var window = provider.GetRequiredService<MainWindow>().Open(options.Headless);
+    attention.AttachMain(window);
     gateway.KeepConnected();
     pool.Start();
     if (options.Capture is { } capturePath && !options.SelfCheck)
@@ -169,7 +176,7 @@ app.Ready += (_, _) =>
     {
         try
         {
-            Environment.ExitCode = await SelfCheck.RunAsync(window, gateway, tabs, layout, hub, options.ExpectGateway, options.LiveTurn, options.LiveApproval, provider.GetRequiredService<ChatWindows>(), pool, previewPane, provider.GetRequiredService<GroupsService>(), provider.GetRequiredService<MercuryPluginService>(), provider.GetRequiredService<BoardTabService>(), provider.GetRequiredService<CollabRequestService>(), provider.GetRequiredService<GatewayHealthService>(), provider.GetRequiredService<AgentFolderService>()).ConfigureAwait(false);
+            Environment.ExitCode = await SelfCheck.RunAsync(window, gateway, tabs, layout, hub, options.ExpectGateway, options.LiveTurn, options.LiveApproval, provider.GetRequiredService<ChatWindows>(), pool, previewPane, provider.GetRequiredService<GroupsService>(), provider.GetRequiredService<MercuryPluginService>(), provider.GetRequiredService<BoardTabService>(), provider.GetRequiredService<CollabRequestService>(), provider.GetRequiredService<GatewayHealthService>(), provider.GetRequiredService<AgentFolderService>(), attention).ConfigureAwait(false);
         }
         finally
         {

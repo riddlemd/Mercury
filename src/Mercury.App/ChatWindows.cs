@@ -43,6 +43,15 @@ public sealed class ChatWindows(IServiceProvider root, TabStore mainTabs, ChatHu
         return true;
     }
 
+    /// <summary>The chat window holding <paramref name="tabId"/>, with its tabs; null when no window of its own has it.</summary>
+    public (BrowserWindow Window, TabStore Tabs, ChatTab Tab)? FindTab(Guid tabId)
+    {
+        lock (_lock)
+            foreach (var entry in _open.Values)
+                if (entry.Tabs.Find(tabId) is { } tab) return (entry.Window, entry.Tabs, tab);
+        return null;
+    }
+
     /// <summary>⌘W in a chat's own window closes that window; false when the main window is the focused one.</summary>
     public bool CloseFocused()
     {
@@ -91,6 +100,8 @@ public sealed class ChatWindows(IServiceProvider root, TabStore mainTabs, ChatHu
         services.AddSingleton(root.GetRequiredService<MercuryPluginService>());
         services.AddSingleton(root.GetRequiredService<Mercury.Core.Agents.AgentsPageState>());
         services.AddSingleton(root.GetRequiredService<AgentFolderService>());
+        // App.razor's AttentionReveal injects it; without it the window renders empty.
+        services.AddSingleton(root.GetRequiredService<AttentionService>());
         services.AddSingleton(hub);
         services.AddSingleton(pane);
         services.AddSingleton(previewHost);

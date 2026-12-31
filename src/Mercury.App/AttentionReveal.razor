@@ -1,0 +1,23 @@
+@implements IDisposable
+@inject AttentionService Attention
+@inject TabStore Tabs
+@inject IJSRuntime JS
+
+@* Renders nothing. A clicked notification activates its chat's tab; the window holding that tab then brings the
+   pending approval or question card into view and puts the keyboard on it (docs/notifications.md). *@
+
+@code {
+    protected override void OnInitialized() => Attention.Reveal += OnReveal;
+
+    private void OnReveal(Guid tabId)
+    {
+        if (Tabs.Find(tabId) is null) return;
+        _ = InvokeAsync(async () =>
+        {
+            try { await JS.InvokeVoidAsync("mercury.revealPrompt", tabId.ToString()); }
+            catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException or InvalidOperationException) { }
+        });
+    }
+
+    public void Dispose() => Attention.Reveal -= OnReveal;
+}

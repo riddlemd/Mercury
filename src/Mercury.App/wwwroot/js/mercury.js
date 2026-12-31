@@ -2142,3 +2142,33 @@ window.mercuryOverview = {
     return true;
   },
 };
+
+// ---- Attention notifications (docs/notifications.md) ----
+// A clicked notification: the tab's waiting card (approval or question) in view with its first control focused, else
+// its composer. The tab was only just activated, so its pane and card may land a little later.
+window.mercury.revealPrompt = (tabId) => {
+  const started = performance.now();
+  const step = () => {
+    const pane = document.querySelector(`.tabpane[data-tab="${tabId}"]`);
+    const card = pane?.classList.contains('active') ? pane.querySelector('.prompt-card') : null;
+    if (card) {
+      card.scrollIntoView({ block: 'nearest' });
+      const target = card.querySelector('button:not([disabled]), textarea, input');
+      target?.focus({ preventScroll: true });
+      // The tab bar's own switch handling lands a moment later and hands the composer the keyboard; for a short while
+      // the card keeps it, unless the person clicks or types first.
+      if (target) {
+        const keep = (e) => { if (e.target.matches?.('.composer-input')) target.focus({ preventScroll: true }); };
+        const stop = () => { pane.removeEventListener('focusin', keep); removeEventListener('pointerdown', stop, true); removeEventListener('keydown', stop, true); };
+        pane.addEventListener('focusin', keep);
+        addEventListener('pointerdown', stop, true);
+        addEventListener('keydown', stop, true);
+        setTimeout(stop, 800);
+      }
+      return;
+    }
+    if (performance.now() - started < 3000) setTimeout(step, 50);
+    else window.mercury.focusComposer(tabId);
+  };
+  step();
+};

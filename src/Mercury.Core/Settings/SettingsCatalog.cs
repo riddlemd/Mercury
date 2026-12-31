@@ -39,6 +39,25 @@ public static class SettingsCatalog
                 new("footer-reset", "Default footer", "Shows the default gauges in their default order. Drag a gauge in the footer to move it.", Keywords: "status bar reset"),
             ]),
         ]),
+        new("notifications", "Notifications", "bell", SettingsScope.App,
+            "When a chat needs you while Mercury's window is in the background, Mercury shows a notification and flashes its taskbar button (a Dock bounce on macOS). Kept on this Mac.",
+        [
+            new("notify-general", "Notifications", "bell",
+            [
+                new("notify-allow", "Allow notifications", "Off turns off every notification and the taskbar flash or Dock bounce.", Keywords: "alert attention flash bounce dock taskbar toast"),
+            ]),
+            new("notify-events", "Notify me when", "chat",
+            [
+                new("notify-approval", "An agent needs approval", "A command or change waits for you to allow it.", Keywords: "alert attention approve permission"),
+                new("notify-question", "An agent has a question", "The agent asked you something and waits for the answer.", Keywords: "alert attention clarify input question"),
+                new("notify-finished", "An agent finished", "A reply finished. Shows its first line.", Keywords: "alert attention done complete turn"),
+                new("notify-failed", "An agent hit an error", "A turn stopped with an error.", Keywords: "alert attention error failed turn"),
+            ]),
+            new("notify-sound-panel", "Sound", "bell",
+            [
+                new("notify-sound", "Play sound", "Notifications play the system's notification sound.", Keywords: "alert audio mute silent noise"),
+            ]),
+        ]),
         new("collab-groups", "Collab Groups", "bot", SettingsScope.App,
             "Bots on several machines working on one project. These are the starting points for new groups and members; a group's own page changes that group. Kept on this Mac, and shared with every Mercury that reaches the same machines once they hold a group store.",
         [

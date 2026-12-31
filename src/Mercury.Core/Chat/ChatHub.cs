@@ -49,6 +49,9 @@ public sealed class ChatHub : IDisposable
         handler();
     }
 
+    /// <summary>An open tab's chat needs the person (approval, question, finished, failed); raised off the session lock.</summary>
+    public event Action<Guid, Mercury.Core.Attention.AttentionSignal>? NeedsUser;
+
     /// <summary>Raised when a tab's session object appears (a view waiting for it re-renders).</summary>
     public event Action<Guid>? SessionReady;
 
@@ -123,6 +126,7 @@ public sealed class ChatHub : IDisposable
         if (!_byTab.TryAdd(tabId, (session, tab.Gateway))) return _byTab[tabId].Session;
         if (tab.Session is { } listed && Listing?.Invoke(listed) is { } row) session.ApplyListing(row);
         session.Changed += _ => NoteSubagents(tabId, session);
+        session.NeedsUser += signal => NeedsUser?.Invoke(tabId, signal);
         session.Created += storedId =>
         {
             var created = new SessionRef(tab.Profile, storedId, tab.Gateway);

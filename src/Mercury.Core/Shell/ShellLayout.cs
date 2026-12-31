@@ -116,6 +116,9 @@ public sealed record ShellLayout
     /// <summary>The person's collaboration-group defaults (Settings › Collab Groups).</summary>
     public Groups.CollabDefaults Collab { get; init; } = new();
 
+    /// <summary>Which events show an OS notification and get the window's attention while it is in the background.</summary>
+    public Attention.AttentionSettings Notifications { get; init; } = new();
+
     /// <summary>This Mercury's lasting id in the group store (a guid made on first need; see <see cref="Groups.Store.InstanceIdentity"/>).</summary>
     public string InstanceId { get; init; } = "";
 

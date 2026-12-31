@@ -11,6 +11,7 @@
 @inject GroupsService Groups
 @inject MercuryPluginService Plugins
 @inject IJSRuntime JS
+@inject AttentionService Attention
 
 @* Settings: a full-window page over the chats panel and the chat, as the Agents page. Mercury's own settings, kept on
    this Mac, plus the machines and versions; each agent's settings live on its own page (Agents). Every control saves
@@ -131,6 +132,18 @@
         }
         return row.Key switch
         {
+            "notify-allow" => @<span class="setting-inline">
+                @if (!Attention.NotificationsSupported)
+                {
+                  <span class="muted" data-notify-unsupported>This computer doesn't show notifications; Mercury still flashes its taskbar button (a Dock bounce on macOS).</span>
+                }
+                @Toggle(row.Key, layout.Notifications.Enabled, on => SaveNotify(row.Key, n => n with { Enabled = on }))
+              </span>,
+            "notify-approval" => NotifyToggle(row.Key, layout.Notifications, n => n.Approval, (n, on) => n with { Approval = on }),
+            "notify-question" => NotifyToggle(row.Key, layout.Notifications, n => n.Question, (n, on) => n with { Question = on }),
+            "notify-finished" => NotifyToggle(row.Key, layout.Notifications, n => n.Finished, (n, on) => n with { Finished = on }),
+            "notify-failed" => NotifyToggle(row.Key, layout.Notifications, n => n.Failed, (n, on) => n with { Failed = on }),
+            "notify-sound" => NotifyToggle(row.Key, layout.Notifications, n => n.Sound, (n, on) => n with { Sound = on }),
             "chats-panel-shown" => Toggle(row.Key, !layout.ChatsCollapsed, on => SaveApp(row.Key, l => l with { ChatsCollapsed = !on })),
             "chats-panel-width" => @<span class="setting-number">
                 <input @key="Rev(row.Key)" type="text" inputmode="numeric" value="@Invariant(layout.ChatsWidth)" data-committed="@Invariant(layout.ChatsWidth)" aria-label="@row.Label"
@@ -180,6 +193,15 @@
             _ => @<span class="muted">—</span>,
         };
     }
+
+    private void SaveNotify(string row, Func<Mercury.Core.Attention.AttentionSettings, Mercury.Core.Attention.AttentionSettings> change) =>
+        SaveApp(row, l => l with { Notifications = change(l.Notifications) });
+
+    // With notifications off these switches change nothing, so they are greyed until it is on again.
+    private RenderFragment NotifyToggle(string row, Mercury.Core.Attention.AttentionSettings n, Func<Mercury.Core.Attention.AttentionSettings, bool> read,
+        Func<Mercury.Core.Attention.AttentionSettings, bool, Mercury.Core.Attention.AttentionSettings> set) =>
+        @<input @key="Rev(row)" type="checkbox" class="setting-switch" role="switch" aria-label="@(SettingsCatalog.Label(row))" checked="@read(n)" disabled="@(!n.Enabled)"
+                @onchange="e => SaveNotify(row, s => set(s, On(e)))" />;
 
     private void SaveCollab(string row, Func<CollabDefaults, CollabDefaults> change) => SaveApp(row, l => l with { Collab = change(l.Collab) });
 
