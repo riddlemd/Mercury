@@ -1,5 +1,5 @@
 <div class="session-row @(ChatSources.PeopleLine(Row) is null ? "" : "two-line") @(Active ? "active" : "") @(Row.Unread ? "unread" : "") @(MenuOpen ? "menu-open" : "")" role="button" tabindex="0"
-     data-session="@Row.Id" title="@Row.DisplayTitle" data-sort-item="@Row.Id" data-sort-handle data-sort-band="@(Row.Pinned ? "pinned" : "")" @onclick="() => OnOpen.InvokeAsync(Row)"
+     data-session="@Row.Id" title="@Row.DisplayTitle" data-sort-item="@Row.Id" data-chat-move="@MoveMachine" data-sort-handle data-sort-band="@(Row.Pinned ? "pinned" : "")" @onclick="() => OnOpen.InvokeAsync(Row)"
      @oncontextmenu="e => OnActions.InvokeAsync((Row, e.ClientX, e.ClientY))" @oncontextmenu:preventDefault>
   @switch (Status)
   {
@@ -59,6 +59,9 @@
     [Parameter] public bool MenuOpen { get; set; }
     [Parameter] public string? Color { get; set; }
 
+    /// <summary>The agent has chat folders: the row can be dragged onto one or out of one (mercury.js reads data-chat-move, the machine).</summary>
+    [Parameter] public string? MoveMachine { get; set; }
+
     /// <summary>Leads the row with its source's badge (inside Automations).</summary>
     [Parameter] public bool ShowSource { get; set; }
 
@@ -76,11 +79,11 @@
         _ => "",
     };
 
-    private (SessionRow, SessionStatus, bool, string, bool, string?, bool) _rendered;
+    private (SessionRow, SessionStatus, bool, string, bool, string?, bool, string?) _rendered;
 
     protected override bool ShouldRender()
     {
-        var now = (Row, Status, Active, TimeLabel, MenuOpen, Color, ShowSource);
+        var now = (Row, Status, Active, TimeLabel, MenuOpen, Color, ShowSource, MoveMachine);
         if (now.Equals(_rendered)) return false;
         _rendered = now;
         return true;

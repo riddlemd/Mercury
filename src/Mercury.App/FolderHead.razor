@@ -1,0 +1,99 @@
+@using Mercury.Core.Agents.Folders
+
+@* A folder's row, shared by agent folders (in a machine) and chat folders (in an open agent): chevron, folder icon, NAME, then (closed)
+   an amber dot when something inside needs attention, and in the end slot the count (the working pill instead while something inside
+   is mid-turn), swapped for a + on hover or focus. Renaming puts the name in a box: Enter or leaving it saves, Escape cancels. The
+   caller's wrapper says which kind it is and carries the folder's id; HeadAttributes and NewAttributes add the kind's own data-* hooks. *@
+<div class="folder-head @(MenuOpen ? "menu-open" : "")" role="button" tabindex="0" aria-expanded="@(Open ? "true" : "false")" aria-haspopup="menu"
+     data-context-menu data-sort-handle title="@(Open ? "Fold" : "Show") @Name" @attributes="HeadAttributes"
+     @onclick="OnToggle" @oncontextmenu="e => OnMenu.InvokeAsync((e.ClientX, e.ClientY))" @oncontextmenu:preventDefault>
+  <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+  <svg class="folder-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+  @if (Editing)
+  {
+    <input class="folder-name-input" data-folder-name-input="@Id" value="@Name" placeholder="Folder name" aria-label="Folder name" autocomplete="off" spellcheck="false" maxlength="60"
+           @ref="_input" onfocus="this.select()" @oninput="e => _text = e.Value?.ToString() ?? string.Empty"
+           @onkeydown="OnKey" @onblur="() => Finish(true)" @onclick:stopPropagation />
+  }
+  else
+  {
+    <span class="folder-name" data-folder-name>@Name</span>
+  }
+  @if (!Open && !Editing && Badge.Attention)
+  {
+    <span class="folder-attn" data-folder-attention title="Something in here needs you"></span>
+  }
+  @if (ShowEnd)
+  {
+    <span class="profile-end folder-end">
+      @if (Badge.Working > 0)
+      {
+        <span class="working-badge" data-folder-working title="@Badge.Working working">@Badge.Working</span>
+      }
+      else
+      {
+        <span class="count" data-folder-count title="@Badge.Count @(Badge.Count == 1 ? Noun : Noun + "s")">@Badge.Count</span>
+      }
+      <button class="icon-button profile-new" title="@NewLabel" aria-label="@NewLabel" @attributes="NewAttributes"
+              @onclick:stopPropagation @onclick="OnNew">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+    </span>
+  }
+</div>
+
+@code {
+    /// <summary>The folder's id (the name box's hook carries it).</summary>
+    [Parameter, EditorRequired] public string Id { get; set; } = "";
+    [Parameter] public string Name { get; set; } = "";
+    [Parameter] public FolderBadge Badge { get; set; } = new(0, 0, false);
+    /// <summary>What one item inside is called in the count's tooltip ("agent", "chat").</summary>
+    [Parameter] public string Noun { get; set; } = "item";
+    /// <summary>The + button's tooltip and label.</summary>
+    [Parameter] public string NewLabel { get; set; } = "";
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public bool MenuOpen { get; set; }
+    [Parameter] public bool Editing { get; set; }
+    /// <summary>False for a folder that is still only a name being typed: it has no count and no + yet.</summary>
+    [Parameter] public bool ShowEnd { get; set; } = true;
+    [Parameter] public Dictionary<string, object>? HeadAttributes { get; set; }
+    [Parameter] public Dictionary<string, object>? NewAttributes { get; set; }
+    [Parameter] public EventCallback OnToggle { get; set; }
+    [Parameter] public EventCallback OnNew { get; set; }
+    [Parameter] public EventCallback<(double X, double Y)> OnMenu { get; set; }
+    /// <summary>The name box ended: the new text (the caller treats blank as no change or cancel), or null for Escape.</summary>
+    [Parameter] public EventCallback<string?> OnName { get; set; }
+
+    private ElementReference _input;
+    private string _text = "";
+    private bool _done;
+    private bool _focus;
+    private bool _wasEditing;
+
+    protected override void OnParametersSet()
+    {
+        if (Editing && !_wasEditing) (_text, _done, _focus) = (Name, false, true);
+        _wasEditing = Editing;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_focus) return;
+        _focus = false;
+        await _input.FocusAsync();
+    }
+
+    private Task OnKey(KeyboardEventArgs e) => e.Key switch
+    {
+        "Enter" => Finish(true),
+        "Escape" => Finish(false),
+        _ => Task.CompletedTask,
+    };
+
+    private Task Finish(bool save)
+    {
+        if (_done) return Task.CompletedTask;
+        _done = true;
+        return OnName.InvokeAsync(save ? _text : null);
+    }
+}

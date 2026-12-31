@@ -104,6 +104,8 @@
     [Parameter] public EventCallback OnClose { get; set; }
     /// <summary>What happened, in a word, or why it failed; the panel shows it briefly.</summary>
     [Parameter] public EventCallback<(string Text, bool Failed)> OnNotice { get; set; }
+    /// <summary>New folder was chosen: the panel shows a name box for a new chat folder in this agent.</summary>
+    [Parameter] public EventCallback<AgentMenuTarget> OnNewFolder { get; set; }
 
     private ElementReference _el, _renameInput, _cancel;
     private AgentMenuTarget? _shownFor;
@@ -138,12 +140,13 @@
         var host = t.Host;
         var online = host.Service?.State == GatewayState.Connected && host.Chats?.Agents is not null;
         return new AgentMenuContext(t.State.Profile.Label, host.Label, t.State.Profile.IsDefault, host.IsLocal, online, t.State.Profile.Home,
-            t.Expanded, t.OtherOpenKeys.Count, t.Searching);
+            t.Expanded, t.OtherOpenKeys.Count, t.Searching, t.ChatFolders);
     }
 
     private static string Slug(AgentMenuAction a) => a switch
     {
         AgentMenuAction.NewChat => "new-chat",
+        AgentMenuAction.NewFolder => "new-chat-folder",
         AgentMenuAction.OpenSettings => "settings",
         AgentMenuAction.EditInstructions => "instructions",
         AgentMenuAction.ModelAndReasoning => "model",
@@ -159,6 +162,7 @@
     private static string Icon(AgentMenuItem item) => item.Action switch
     {
         AgentMenuAction.NewChat => "M12 5v14M5 12h14",
+        AgentMenuAction.NewFolder => "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10v6M9 13h6",
         AgentMenuAction.OpenSettings => "M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0M14 4v4M6 10v4M16 16v4",
         AgentMenuAction.EditInstructions => "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h6",
         AgentMenuAction.ModelAndReasoning => "m12 3 8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12 4 7.5",
@@ -196,6 +200,8 @@
         {
             case AgentMenuAction.NewChat:
                 return Run(() => { Tabs.NewChat(agent.Name, gateway: host.Id); return Task.CompletedTask; });
+            case AgentMenuAction.NewFolder:
+                return Run(() => OnNewFolder.InvokeAsync(t));
             case AgentMenuAction.OpenSettings:
                 return Run(() => OpenPage(t));
             case AgentMenuAction.EditInstructions:

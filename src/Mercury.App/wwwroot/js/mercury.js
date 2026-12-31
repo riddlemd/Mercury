@@ -1458,7 +1458,7 @@ window.mercury = (() => {
   function beginSort({ item, list }, start, across = false) {
     const band = item.dataset.sortBand ?? '';
     const items = [...list.children].filter(c => c.matches('[data-sort-item]') && (c.dataset.sortBand ?? '') === band);
-    if (items.length < 2 && !item.hasAttribute('data-sort-move')) return null;
+    if (items.length < 2 && !item.hasAttribute('data-sort-move') && !item.hasAttribute('data-chat-move')) return null;
     const scroller = across ? null : list.closest('.panel-body');
     const scrolled = () => scroller?.scrollTop ?? 0;
     const edge = el => { const r = el.getBoundingClientRect(); return across ? { top: r.left, height: r.width } : { top: r.top, height: r.height }; };
@@ -1499,6 +1499,7 @@ window.mercury = (() => {
       });
     }
     if (d.item.hasAttribute('data-sort-move')) markDrop(d);
+    else if (d.item.hasAttribute('data-chat-move')) window.mercury.markChatDrop?.(d);
     if (d.scroller) autoScroll(d);
   }
 
@@ -1563,7 +1564,8 @@ window.mercury = (() => {
     const observer = new MutationObserver(once);
     if (section) observer.observe(section, { childList: true, subtree: true });
     setTimeout(once, 500);
-    app?.invokeMethodAsync('MoveAgent', machine, agent, d.drop.folder ?? null, ids);
+    if (d.drop.chat) app?.invokeMethodAsync('MoveChat', ...d.drop.chat);
+    else app?.invokeMethodAsync('MoveAgent', machine, agent, d.drop.folder ?? null, ids);
   }
 
   function endSort(d, commit) {
@@ -2172,3 +2174,24 @@ window.mercury.revealPrompt = (tabId) => {
   };
   step();
 };
+
+// ---- Chat folders (docs/group-store-protocol.md § Chat folders) ----
+// While a chat row of an agent with folders is dragged: over another chat folder's row it goes into that folder; from inside a folder,
+// over the agent's loose chats (or just below the folders) it comes out. Hit-testing is by rectangle, like agent folders, and the drop
+// is by folder id. The sort code calls this and, on release, hands d.drop.chat to .NET's MoveChat.
+window.mercury.markChatDrop = (d) => {
+  const card = d.item.closest('.profile-card');
+  if (!card || d.px === undefined) return;
+  const inRect = (el, extra = 0) => { const r = el.getBoundingClientRect(); return d.px >= r.left && d.px <= r.right && d.py >= r.top && d.py <= r.bottom + extra; };
+  const own = d.item.closest('.chat-folder');
+  const head = [...card.querySelectorAll('[data-chat-folder-drop]')].find(h => h.closest('.chat-folder') !== own && inRect(h));
+  const folders = card.querySelector(':scope > .chat-folders');
+  const loose = card.querySelector(':scope > .session-list[data-sort]');
+  let drop = null;
+  if (head) drop = { el: head.closest('.chat-folder'), folder: head.dataset.chatFolderDrop };
+  else if (own && loose && folders && d.py > folders.getBoundingClientRect().bottom && d.py <= loose.getBoundingClientRect().bottom + 40) drop = { el: loose, folder: null };
+  card.querySelectorAll('.drop-into').forEach(e => { if (e !== drop?.el) e.classList.remove('drop-into'); });
+  drop?.el.classList.add('drop-into');
+  d.drop = drop && { el: drop.el, chat: [d.item.dataset.chatMove, card.dataset.profile, d.item.dataset.sortItem, drop.folder] };
+};
+

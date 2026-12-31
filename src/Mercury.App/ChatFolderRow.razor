@@ -1,0 +1,37 @@
+@using Mercury.Core.Agents.Folders
+
+@* A chat folder inside an open agent: the shared FolderHead (its + starts a new chat that lands in this folder), and its chats in a list
+   of their own, indented under a line like an agent folder's agents. Everything is keyed by the folder's id. *@
+<section class="chat-folder @(Open ? "open" : "")" data-chat-folder="@Id" data-sort-item="@Id">
+  <FolderHead Id="@Id" Name="@Name" Badge="Badge" Noun="chat" NewLabel="@($"New chat in {Name}")" Open="Open" MenuOpen="MenuOpen" Editing="Editing" ShowEnd="!Pending"
+              HeadAttributes="@(Pending ? null : new() { ["data-chat-folder-drop"] = Id })" NewAttributes="@(new() { ["data-chat-folder-new-chat"] = Id })"
+              OnToggle="OnToggle" OnNew="OnNewChat" OnMenu="OnMenu" OnName="OnName" />
+  @if (Open && !Pending)
+  {
+    <div class="folder-body session-list" data-sort="@SortList" data-sort-body>
+      @ChildContent
+      @if (Empty)
+      {
+        <p class="muted folder-empty">Drag a chat here</p>
+      }
+    </div>
+  }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public string Id { get; set; } = "";
+    [Parameter] public string Name { get; set; } = "";
+    [Parameter] public FolderBadge Badge { get; set; } = new(0, 0, false);
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public bool MenuOpen { get; set; }
+    [Parameter] public bool Editing { get; set; }
+    /// <summary>A folder still being named after New folder: not in the file yet, so no count, no + and no drop target.</summary>
+    [Parameter] public bool Pending { get; set; }
+    [Parameter] public bool Empty { get; set; }
+    [Parameter] public string SortList { get; set; } = "";
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public EventCallback OnToggle { get; set; }
+    [Parameter] public EventCallback OnNewChat { get; set; }
+    [Parameter] public EventCallback<(double X, double Y)> OnMenu { get; set; }
+    [Parameter] public EventCallback<string?> OnName { get; set; }
+}

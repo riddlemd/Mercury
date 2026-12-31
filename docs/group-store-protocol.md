@@ -59,3 +59,37 @@ The chats panel's per-machine folders live on the machine they group, so every M
   kept in `agent-folders-cache.json` in Mercury's data folder (atomic write) and loaded at start so folders paint at once. A live
   read replaces the entry; a live read that finds no file or an unreadable one drops it. A cached machine that is not yet online
   keeps showing the cache until a live read. The cache is never the source of truth: every change is a live read-modify-write.
+
+## Chat folders
+
+Folders inside each agent that organise its chats, kept on the agent's machine next to its agent folders so every Mercury that reaches
+the machine shows the same ones (`Mercury.Core/Agents/Folders/ChatFolder*.cs` on the shared `FolderFileStore`, tests `ChatFolder*Tests`).
+Same routes, same store mechanics as agent folders; one file per machine:
+
+- **Where**: `<root home>/mercury/chat-folders.json`, made on the first write.
+- **Shape**: `{"version": 1, "agents": {"<agent id or profile name>": {"folders": [{"id": "<guid>", "name": "Research", "chats": ["<session id>", …]}]}}}`.
+  A folder is identified by its `id` (a guid made once) everywhere: drag targets, menus, the open/closed state each computer keeps in
+  `layout.json` (`FolderOpen`, key `<machine>/<folder id>`, shared with agent folders since ids never clash), the target of "New chat here".
+  The name is a label. Order of `folders` is the display order; the order of chats inside a folder is this computer's view state (like the
+  agent's other chats), saved under the drag list `chatfolder:<machine>/<profile>/<folder id>`.
+- **Agent key**: the agent's permanent id (`<profile home>/mercury/agent-id.json`), so a renamed profile keeps its folders; an agent with no
+  id file gets one when its first folder is made or a chat is first moved in (written only if absent), and falls back to its profile name
+  only when that write is refused. Reading looks for the id key first, then the profile name. The first change by an agent that has an id
+  moves a name-keyed entry to the id in place. Mercury's own agent rename and delete paths also rename a name-keyed entry and drop a deleted
+  agent's entries.
+- **One level**: folders hold chats, never folders. The Bot Chat is never in a folder (it stays pinned first), nor are messaging or
+  automation chats (they keep their source groups). Chats in no folder list below the folders.
+- **Lifecycle**: a chat in a folder that the agent's list no longer shows (deleted, archived, or past the loaded page) isn't drawn and isn't
+  counted. Such ids are pruned on the next write only, never on a read, and only for an agent whose chat list is complete (loaded, not paged,
+  last read fine), so a short or failed list never empties a folder. The chat a write is about is always kept (a new chat may not be listed
+  yet). Deleting a folder puts its chats back among the loose ones; no chat is ever deleted or archived by a folder action.
+- **New chat here** (folder `+` or menu) opens a new chat tab; once its first message gives it a session id, the chat is moved into the
+  folder. A tab closed first, or a folder deleted meanwhile, leaves nothing behind.
+- **Counts and marks**: a folder's count is its visible chats. While a chat inside works the working pill replaces the count; a closed folder
+  shows the amber dot when a chat inside waits on the person or is unread.
+- **Search**: a search keeps matching chats in their folder, shown open; folders with no match are hidden.
+- **Unknown fields** (other top-level keys, other keys on an agent entry or a folder) are kept on every write. A file that isn't JSON, isn't
+  an object, has `agents` that isn't an object, or has a newer `version` is never rewritten: no chat folders show and none are offered.
+- **Concurrency, refresh, display cache**: as for agent folders (one operation per read-modify-write with the `stat` stamp check, 4 tries;
+  the same refresher and triggers; a separate `chat-folders-cache.json` in the data folder for the first paint).
+

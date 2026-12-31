@@ -323,7 +323,7 @@ public class ChatFolderDocTests
     public void Given_a_malformed_folder_entry_When_read_and_changed_Then_it_is_not_listed_but_stays_in_the_file()
     {
         // Given
-        var doc = ChatFolderDoc.Parse($$$$"""{"version": 1, "agents": {"{{{{CoderId}}}}": {"folders": [{"name": "No id"}, {"id": "{{{{A}}}}", "name": "Research", "chats": ["s1", 3, ""]}]}}}""")!;
+        var doc = ChatFolderDoc.Parse($$$$"""{"version": 1, "agents": {"{{{{CoderId}}}}": {"folders": [{"name": "No id"}, {"id": "  ", "name": "Blank id"}, {"id": "{{{{A}}}}", "name": "Research", "chats": ["s1", 3, ""]}]}}}""")!;
 
         // When
         var next = doc.Rename(Coder, A, "Reading");
@@ -332,5 +332,19 @@ public class ChatFolderDocTests
         var folder = Assert.Single(next.FoldersOf(Coder));
         Assert.Equal(["s1"], folder.Chats);
         Assert.Contains("No id", next.ToText());
+        Assert.Contains("Blank id", next.ToText());
+    }
+
+    [Fact]
+    public void Given_an_agent_filed_by_name_When_renamed_to_a_name_that_already_has_folders_Then_nothing_is_merged_or_lost()
+    {
+        // Given
+        var doc = Two(Writer).Create(new AgentRef(null, "author"), "33333333-3333-4333-8333-333333333333", "Notes");
+
+        // When
+        var next = doc.RenameAgent("writer", "author");
+
+        // Then
+        Assert.Same(doc, next);
     }
 }

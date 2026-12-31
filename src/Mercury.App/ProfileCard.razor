@@ -1,3 +1,4 @@
+@using Mercury.Core.Agents.Folders
 <section class="profile-card @(Expanded ? "open" : "")" data-profile="@State.Profile.Name" data-sort-item="@State.Profile.Name" data-sort-move="@(Movable ? HostId : null)">
   @* A right-click (or Shift+F10 / the context-menu key, which mercury.js turns into the same event) opens the agent's actions. *@
   <div class="profile-head @(AgentMenuOpen ? "menu-open" : "")" role="button" tabindex="0" aria-expanded="@(Expanded ? "true" : "false")" aria-haspopup="menu" data-sort-handle data-context-menu
@@ -37,11 +38,43 @@
   {
     var rows = Visible();
     var groups = Groups();
-    <div class="session-list" data-sort="@SortList" data-sort-body>
-      @foreach (var row in rows)
+    @* Chat folders (kept on the machine, one level) sit under the Bot Chat; the chats in none follow. A search keeps a matching chat in
+       its folder, shown open, and hides folders with no match. *@
+    var device = HostId ?? Mercury.Core.Gateway.GatewayPool.LocalId;
+    var folderView = ChatFolders is { Count: > 0 } ? ChatFolderView.Group(ChatFolders, rows, Query.Length > 0) : null;
+    var loose = folderView?.Loose ?? rows;
+    var movable = ChatFolders is { Count: > 0 } ? device : null;
+    @if (folderView is { Folders.Count: > 0 })
+    {
+      <div class="chat-folders" data-sort="@ShellLayout.ChatFoldersList(device, State.Profile.Name)" data-sort-body>
+        @foreach (var group in folderView.Folders)
+        {
+          var folder = group.Folder;
+          var list = ShellLayout.ChatFolderList(device, State.Profile.Name, folder.Id);
+          <ChatFolderRow @key="folder.Id" Id="@folder.Id" Name="@folder.Name" Badge="ChatFolderView.Badge(group.Rows, RowStatus)"
+                         Open="@(Query.Length > 0 || Colors?.IsFolderOpen(device, folder.Id) != false)" MenuOpen="@(FolderMenuFor == folder.Id)"
+                         Editing="@(RenamingFolder == folder.Id)" Empty="group.Rows.Count == 0" SortList="@list"
+                         OnToggle="() => OnFolderToggle.InvokeAsync(folder.Id)" OnNewChat="() => OnFolderNewChat.InvokeAsync(folder.Id)"
+                         OnMenu="p => OnFolderMenu.InvokeAsync((folder.Id, folder.Name, p.X, p.Y))" OnName="text => OnFolderName.InvokeAsync((folder.Id, text))">
+            @foreach (var row in ManualOrder.Apply(group.Rows, r => r.Id, Colors?.OrderOf(list) ?? []))
+            {
+              <SessionRowView @key="row.Id" Row="row" Status="RowStatus(row)" Active="ActiveSession == row.Ref" MoveMachine="@movable"
+                              TimeLabel="@RelativeTime.Format(row.LastActive, Minute)" OnOpen="OnOpen"
+                              MenuOpen="MenuFor == row.Ref" OnActions="OnActions" Color="@Colors?.ColorOf(row.Ref)" />
+            }
+          </ChatFolderRow>
+        }
+      </div>
+    }
+    @if (NewFolderPending)
+    {
+      <ChatFolderRow Id="new" Pending="true" Editing="true" Open="false" OnName="text => OnFolderName.InvokeAsync((null, text))" />
+    }
+    <div class="session-list @(movable is null ? "" : "with-folders")" data-sort="@SortList" data-sort-body>
+      @foreach (var row in loose)
       {
         <SessionRowView @key="row.Id" Row="row" Status="RowStatus(row)"
-                        Active="ActiveSession == row.Ref"
+                        Active="ActiveSession == row.Ref" MoveMachine="@movable"
                         TimeLabel="@RelativeTime.Format(row.LastActive, Minute)" OnOpen="OnOpen"
                         MenuOpen="MenuFor == row.Ref" OnActions="OnActions" Color="@Colors?.ColorOf(row.Ref)" />
       }
@@ -153,7 +186,25 @@
     /// <summary>A source group's header was clicked: its key, to fold or unfold.</summary>
     [Parameter] public EventCallback<string> OnToggleGroup { get; set; }
 
-    private (ProfileSessions, bool, string, SessionRef?, DateTimeOffset, SessionRef?, IReadOnlyList<string>, object?, object?, object?, object?, bool, (BotChatRow?, SessionStatus, bool, bool, bool, bool, bool)) _rendered;
+    private (ProfileSessions, bool, string, SessionRef?, DateTimeOffset, SessionRef?, IReadOnlyList<string>, object?, object?, object?, object?, bool, (BotChatRow?, SessionStatus, bool, bool, bool, bool, bool), (string, bool, string?, string?, object?)) _rendered;
+
+    /// <summary>This agent's chat folders, in order; null when its machine's chat folders file can't be read (nothing is offered).</summary>
+    [Parameter] public IReadOnlyList<ChatFolder>? ChatFolders { get; set; }
+    /// <summary>New folder was chosen in the agent's menu: a name box shows under its folders until Enter or Escape.</summary>
+    [Parameter] public bool NewFolderPending { get; set; }
+    /// <summary>The chat folder whose name is in a box.</summary>
+    [Parameter] public string? RenamingFolder { get; set; }
+    /// <summary>The chat folder whose menu is open, so its row stays marked.</summary>
+    [Parameter] public string? FolderMenuFor { get; set; }
+    [Parameter] public EventCallback<string> OnFolderToggle { get; set; }
+    [Parameter] public EventCallback<string> OnFolderNewChat { get; set; }
+    [Parameter] public EventCallback<(string Id, string Name, double X, double Y)> OnFolderMenu { get; set; }
+    /// <summary>A name box ended: the folder's id (null for a new one) and the text, or null text for Escape.</summary>
+    [Parameter] public EventCallback<(string? Id, string? Text)> OnFolderName { get; set; }
+
+    // The folders as text, so a fresh but equal list from the store doesn't repaint the card.
+    private static string Signature(IReadOnlyList<ChatFolder>? folders) =>
+        folders is null ? "-" : string.Join("|", folders.Select(f => $"{f.Id}:{f.Name}:{string.Join(",", f.Chats)}"));
 
     /// <summary>The layout, for the chats' colours; a new layout (any change) repaints the card.</summary>
     [Parameter] public Mercury.Core.Shell.ShellLayout? Colors { get; set; }
@@ -172,7 +223,8 @@
     {
         var now = (State, Expanded, Filter, ActiveSession, Minute, MenuFor, Order, (object?)Colors?.SessionColors, (object?)SubagentBusy,
             (object?)Colors?.OpenSourceGroups, (object?)Colors?.Orders, AgentMenuOpen,
-            (BotChat, BotChatStatus, BotChatUnread, BotChatActive, BotChatBusy, BotChatMenuOpen, Movable));
+            (BotChat, BotChatStatus, BotChatUnread, BotChatActive, BotChatBusy, BotChatMenuOpen, Movable),
+            (Signature(ChatFolders), NewFolderPending, RenamingFolder, FolderMenuFor, (object?)Colors?.FolderOpen));
         if (now.Equals(_rendered)) return false;
         _rendered = now;
         return true;

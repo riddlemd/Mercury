@@ -83,6 +83,39 @@
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/></svg>
         @(row.Unread ? "Mark as read" : "Mark as unread")
       </button>
+      @if (MoveFolders is { } folders)
+      {
+        @* The agent's chat folders, opening in place under the row like Appearance. *@
+        <button role="menuitem" data-action="move-to-folder" aria-haspopup="true" aria-expanded="@(_move ? "true" : "false")" @onclick="() => _move = !_move">
+          <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          Move to folder
+          <svg class="submenu-chevron" viewBox="0 0 24 24"><path d="@(_move ? "m6 9 6 6 6-6" : "m9 6 6 6-6 6")"/></svg>
+        </button>
+        @if (_move)
+        {
+          <div class="move-folders" role="group" aria-label="Move to folder">
+            @foreach (var folder in folders)
+            {
+              <button role="menuitem" class="move-folder @(folder.Id == InFolder ? "current" : "")" data-move-folder="@folder.Id" disabled="@(folder.Id == InFolder)"
+                      @onclick="() => Run(() => OnMoveToFolder.InvokeAsync(folder.Id))">
+                <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+                <span class="move-folder-name">@folder.Name</span>
+              </button>
+            }
+            <button role="menuitem" data-action="move-new-folder" @onclick="() => Run(() => OnNewFolderWith.InvokeAsync())">
+              <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+              New folder…
+            </button>
+            @if (InFolder is not null)
+            {
+              <button role="menuitem" data-action="remove-from-folder" @onclick="() => Run(() => OnMoveToFolder.InvokeAsync(null))">
+                <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg>
+                Remove from folder
+              </button>
+            }
+          </div>
+        }
+      }
       }
       @* Appearance: the reference client's submenu, here opening in place under its row. *@
       <button role="menuitem" data-action="appearance" aria-expanded="@(_appearance ? "true" : "false")" @onclick="() => _appearance = !_appearance">
@@ -183,12 +216,22 @@
     /// <summary>What happened, in a word ("Exported to …") or why it failed; the panel shows it briefly.</summary>
     [Parameter] public EventCallback<(string Text, bool Failed)> OnNotice { get; set; }
 
+    /// <summary>The chat's agent's folders, when its machine keeps chat folders (the chats panel only); null hides Move to folder.</summary>
+    [Parameter] public IReadOnlyList<Mercury.Core.Agents.Folders.ChatFolder>? MoveFolders { get; set; }
+    /// <summary>The folder the chat is in now, if any.</summary>
+    [Parameter] public string? InFolder { get; set; }
+    /// <summary>A folder was picked (its id), or Remove from folder (null).</summary>
+    [Parameter] public EventCallback<string?> OnMoveToFolder { get; set; }
+    /// <summary>New folder… : a name box for a new folder that this chat goes into.</summary>
+    [Parameter] public EventCallback OnNewFolderWith { get; set; }
+
     private ElementReference _el;
     private ElementReference _renameInput;
     private SessionRow? _shownFor;
     private bool _renaming;
     private bool _confirmDelete, _confirmRestart;
     private bool _appearance;
+    private bool _move;
     private string _title = "";
     private bool _fit;
 
@@ -196,7 +239,7 @@
     {
         if (ReferenceEquals(Row, _shownFor)) return;
         _shownFor = Row;
-        (_renaming, _confirmDelete, _confirmRestart, _appearance, _fit) = (false, false, false, false, Row is not null);
+        (_renaming, _confirmDelete, _confirmRestart, _appearance, _move, _fit) = (false, false, false, false, false, Row is not null);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)

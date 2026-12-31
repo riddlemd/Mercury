@@ -162,9 +162,12 @@
   </div>
   <MachineActionsMenu Target="_machineMenu" X="_menuX" Y="_menuY" OnClose="CloseMachineMenu" OnNotice="Notice" OnNewFolder="NewFolder" />
   <FolderActionsMenu Target="_folderMenu" X="_menuX" Y="_menuY" OnClose="CloseFolderMenu"
-                     OnNewAgent="t => NewAgent(Pool.Find(t.HostId)!, t.FolderId)" OnRename="t => { _renamingFolder = t.FolderId; return Task.CompletedTask; }" OnDelete="DeleteFolder" />
-  <AgentActionsMenu Target="_agentMenu" X="_menuX" Y="_menuY" OnClose="CloseAgentMenu" OnNotice="Notice" />
-  <ChatActionsMenu Row="_menuRow" X="_menuX" Y="_menuY" OnClose="CloseActions" OnNotice="Notice" />
+                     OnNew="NewInFolder" OnRename="RenameFromMenu" OnDelete="DeleteFolder" />
+  <AgentActionsMenu Target="_agentMenu" X="_menuX" Y="_menuY" OnClose="CloseAgentMenu" OnNotice="Notice" OnNewFolder="StartChatFolder" />
+  @{ var moveFolders = MoveFoldersFor(_menuRow); }
+  <ChatActionsMenu Row="_menuRow" X="_menuX" Y="_menuY" OnClose="CloseActions" OnNotice="Notice"
+                   MoveFolders="moveFolders" InFolder="@(moveFolders is null || _menuRow is null ? null : ChatFolderView.FolderOf(moveFolders, _menuRow.Id)?.Id)"
+                   OnMoveToFolder="MoveChatFromMenu" OnNewFolderWith="NewFolderWithChat" />
   @if (_notice is { } notice)
   {
     <div class="panel-notice @(notice.Failed ? "failed" : "")" role="status">@notice.Text</div>
@@ -191,7 +194,14 @@
                          BotChatActive="@(BotChat.RowFor(state, host.Id) is { } activeBot && IsOnBotChat(activeBot))"
                          BotChatBusy="_botOpening.Contains(ExpansionKey(host, state))" BotChatMenuOpen="@(BotChat.RowFor(state, host.Id)?.Ref is { } botRef && _menuRow?.Ref == botRef)"
                          OnOpenBotChat="() => OpenBotChat(host, state, BotChat.RowFor(state, host.Id))" OnBotChatActions="p => ShowBotChatActions(host, BotChat.RowFor(state, host.Id)!, p.X, p.Y)"
-                         ExpansionKey="@ExpansionKey(host, state)" OnToggleGroup="g => Layout.Update(l => l.ToggleSourceGroup(g))" />;
+                         ExpansionKey="@ExpansionKey(host, state)" OnToggleGroup="g => Layout.Update(l => l.ToggleSourceGroup(g))"
+                         ChatFolders="@(Folders.Chats.CanEdit(host.Id) ? Folders.Chats.Folders(host.Id, state.Profile.Name) : null)"
+                         NewFolderPending="@(_newChatFolder?.Key == ExpansionKey(host, state))" RenamingFolder="@_renamingChatFolder"
+                         FolderMenuFor="@(_folderMenu is { IsChatFolder: true } m ? m.FolderId : null)"
+                         OnFolderToggle="id => Layout.Update(l => l.WithFolderOpen(host.Id, id, !l.IsFolderOpen(host.Id, id)))"
+                         OnFolderNewChat="id => NewChatInFolder(host.Id, state.Profile.Name, id)"
+                         OnFolderMenu="p => ShowChatFolderMenu(host, state.Profile.Name, p.Id, p.Name, p.X, p.Y)"
+                         OnFolderName="n => NameChatFolder(host, state.Profile.Name, n.Id, n.Text)" />;
 
     // ----- Agent folders (kept on the machine; every reference is the folder's id, the name is only shown) -----
     private FolderTarget? _folderMenu;
@@ -224,7 +234,102 @@
         return Folders.RunAsync("rename a folder", s => s.RenameAsync(host.Id, folder.Id, text));
     }
 
-    private Task DeleteFolder(FolderTarget target) => Folders.RunAsync("delete a folder", s => s.DeleteAsync(target.HostId, target.FolderId));
+    private Task DeleteFolder(FolderTarget target) => target.Profile is { } profile
+        ? Folders.RunChatsAsync("delete a chat folder", s => s.DeleteAsync(target.HostId, profile, target.FolderId))
+        : Folders.RunAsync("delete a folder", s => s.DeleteAsync(target.HostId, target.FolderId));
+
+    private Task NewInFolder(FolderTarget target)
+    {
+        if (target.Profile is { } profile) NewChatInFolder(target.HostId, profile, target.FolderId);
+        else NewAgent(Pool.Find(target.HostId)!, target.FolderId);
+        return Task.CompletedTask;
+    }
+
+    private Task RenameFromMenu(FolderTarget target)
+    {
+        if (target.IsChatFolder) _renamingChatFolder = target.FolderId;
+        else _renamingFolder = target.FolderId;
+        return Task.CompletedTask;
+    }
+
+    // ----- Chat folders (inside each agent, kept on its machine; every reference is the folder's id) -----
+    private sealed record NewChatFolder(string Key, string HostId, string Profile, string? WithChat);
+    private NewChatFolder? _newChatFolder;
+    private string? _renamingChatFolder;
+
+    private void ShowChatFolderMenu(GatewayHost host, string profile, string id, string name, double x, double y)
+    {
+        (_menuRow, _agentMenu, _machineMenu) = (null, null, null);
+        (_folderMenu, _menuX, _menuY) = (new FolderTarget(host.Id, host.Label, id, name, profile), x, y);
+    }
+
+    // The agent menu's New folder: a name box under the agent's folders; nothing is written until a name is entered.
+    private void StartChatFolder(AgentMenuTarget target) => OpenNameBox(target.Host, target.State.Profile.Name, null);
+
+    private void OpenNameBox(GatewayHost host, string profile, string? withChat)
+    {
+        if (host.Chats?.Catalog?.Profiles.FirstOrDefault(p => p.Profile.Name == profile) is not { } state) return;
+        var key = ExpansionKey(host, state);
+        _newChatFolder = new NewChatFolder(key, host.Id, profile, withChat);
+        if (!IsExpanded(key, state)) Layout.Update(l => l with { ProfileExpansion = l.ProfileExpansion.SetItem(key, true) });
+        StateHasChanged();
+    }
+
+    // Enter with a name makes the folder (with the chat that asked for it, in the same write); Escape or an empty name cancels.
+    private async Task NameChatFolder(GatewayHost host, string profile, string? id, string? text)
+    {
+        if (id is null)
+        {
+            var pending = _newChatFolder;
+            _newChatFolder = null;
+            if (pending is null || string.IsNullOrWhiteSpace(text)) return;
+            await Folders.RunChatsAsync("new chat folder", async s =>
+            {
+                var made = await s.CreateAsync(host.Id, profile, text, pending.WithChat);
+                if (made.Id is { } folder) Layout.Update(l => l.WithFolderOpen(host.Id, folder, true));
+                return made.Error;
+            });
+            return;
+        }
+        _renamingChatFolder = null;
+        var current = Folders.Chats.Folders(host.Id, profile).FirstOrDefault(f => f.Id == id);
+        if (text is null || string.IsNullOrWhiteSpace(text) || current is null || text.Trim() == current.Name) return;
+        await Folders.RunChatsAsync("rename a chat folder", s => s.RenameAsync(host.Id, profile, id, text));
+    }
+
+    // The new chat opens in a tab of its own; it joins the folder once its first message gives it a session id.
+    private void NewChatInFolder(string hostId, string profile, string folderId)
+    {
+        var tab = Tabs.NewChat(profile, gateway: hostId);
+        Folders.ChatFollow.Expect(tab.Id, hostId, profile, folderId);
+        Layout.Update(l => l.WithFolderOpen(hostId, folderId, true));
+    }
+
+    // The chat menu's Move to folder offers the agent's folders for its own chats (not the Bot Chat, not messaging or automation chats).
+    private IReadOnlyList<ChatFolder>? MoveFoldersFor(SessionRow? row)
+    {
+        if (row is null || BotChat.IsTitle(row.Title) || !Folders.Chats.CanEdit(row.Gateway)) return null;
+        var state = Pool.Find(row.Gateway)?.Chats?.Catalog?.Profiles.FirstOrDefault(p => p.Profile.Name == row.Profile);
+        return state?.Rows.Any(r => r.Id == row.Id) == true ? Folders.Chats.Folders(row.Gateway, row.Profile) : null;
+    }
+
+    private SessionRow? _movingRow;
+
+    private Task MoveChatFromMenu(string? folderId)
+    {
+        if ((_movingRow ?? _menuRow) is not { } row) return Task.CompletedTask;
+        _movingRow = null;
+        if (folderId is not null) Layout.Update(l => l.WithFolderOpen(row.Gateway, folderId, true));
+        return Folders.RunChatsAsync(folderId is null ? "take a chat out of its folder" : "move a chat to a folder", s => s.MoveAsync(row.Gateway, row.Profile, row.Id, folderId));
+    }
+
+    private Task NewFolderWithChat()
+    {
+        if ((_movingRow ?? _menuRow) is not { } row || Pool.Find(row.Gateway) is not { } host) return Task.CompletedTask;
+        _movingRow = null;
+        OpenNameBox(host, row.Profile, row.Id);
+        return Task.CompletedTask;
+    }
 
     private void OnFolderFailed(string reason) => _ = Notice((reason, true));
 
@@ -396,7 +501,8 @@
         (_menuRow, _menuX, _menuY, _agentMenu, _machineMenu, _folderMenu) = (at.Row, at.X, at.Y, null, null, null);
     }
 
-    private void CloseActions() => _menuRow = null;
+    // The menu closes before its action runs, so a move keeps the row it was opened for.
+    private void CloseActions() => (_movingRow, _menuRow) = (_menuRow, null);
 
     private AgentMenuTarget? _agentMenu;
 
@@ -407,7 +513,7 @@
             .Select(p => (Key: ExpansionKey(host, p), Open: IsExpanded(ExpansionKey(host, p), p)))
             .Where(p => p.Open).Select(p => p.Key).ToList();
         (_menuRow, _machineMenu, _folderMenu) = (null, null, null);
-        (_agentMenu, _menuX, _menuY) = (new AgentMenuTarget(host, state, key, IsExpanded(key, state), others, _filter.Length > 0), x, y);
+        (_agentMenu, _menuX, _menuY) = (new AgentMenuTarget(host, state, key, IsExpanded(key, state), others, _filter.Length > 0, Folders.Chats.CanEdit(host.Id)), x, y);
     }
 
     private void CloseAgentMenu() => _agentMenu = null;

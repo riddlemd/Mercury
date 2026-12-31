@@ -2148,3 +2148,18 @@ span.group-repo { color: var(--muted-foreground); }
 .ov-switch.on { background: color-mix(in srgb, var(--primary) 30%, var(--muted)); border-color: var(--primary); }
 .ov-switch.on span { transform: translateX(12px); background: var(--primary); }
 .ov-switch:disabled { opacity: .5; cursor: default; }
+
+/* === Chat folders: folders inside an open agent (its soft muted block), the same row as agent folders; chats indent under a line === */
+.chat-folders { margin-top: 2px; margin-bottom: 2px; }
+.chat-folder { margin: 0 0 1px; border-radius: 8px; }
+.profile-card.open .chat-folder > .folder-head:hover, .profile-card.open .chat-folder > .folder-head.menu-open { background: color-mix(in srgb, var(--foreground) 6%, transparent); }
+.profile-card.open .chat-folder:not(.open) > .folder-head .chevron { transform: rotate(-90deg); }
+.chat-folder > .folder-body { padding-left: 12px; padding-bottom: 2px; }
+.chat-folder.drop-into > .folder-head { background: color-mix(in srgb, var(--primary) 18%, transparent); color: var(--foreground); outline: 1px dashed var(--primary); outline-offset: -1px; }
+.profile-card.open > .session-list.with-folders { min-height: 8px; border-radius: 7px; }
+.profile-card.open > .session-list.with-folders.drop-into { outline: 1px dashed var(--primary); outline-offset: -1px; min-height: 30px; }
+.move-folders { display: flex; flex-direction: column; }
+.chat-actions-menu .move-folders > button { padding-left: 28px; }
+.chat-actions-menu .move-folder.current { opacity: .55; }
+.move-folder-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+

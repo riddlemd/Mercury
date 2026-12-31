@@ -84,7 +84,9 @@ services.AddSingleton(new Mercury.Core.Groups.Board.BoardTokenStore(options.Ephe
 // What agents ask Mercury for through the plugin's collab_groups tool (docs/mercury-plugin.md): shown as a confirm card. A self-check or
 // headless run reads no real machine's requests.
 if (options.Ephemeral) CollabRequestService.Off = true;
-services.AddSingleton(sp => new AgentFolderService(sp.GetRequiredService<GatewayPool>(), sp.GetRequiredService<Mercury.Core.Agents.AgentsPageState>(), options.Ephemeral && options.DataDir is null ? null : AppPaths.AgentFoldersCachePath(options.DataDir)));
+services.AddSingleton(sp => new AgentFolderService(sp.GetRequiredService<GatewayPool>(), sp.GetRequiredService<Mercury.Core.Agents.AgentsPageState>(), sp.GetRequiredService<TabStore>(),
+    options.Ephemeral && options.DataDir is null ? null : AppPaths.AgentFoldersCachePath(options.DataDir),
+    options.Ephemeral && options.DataDir is null ? null : AppPaths.ChatFoldersCachePath(options.DataDir)));
 services.AddSingleton(sp => new CollabRequestService(sp.GetRequiredService<GroupsService>(), sp.GetRequiredService<GatewayPool>(), sp.GetRequiredService<MercuryPluginService>()));
 services.AddSingleton(sp => new BoardTabService(sp.GetRequiredService<GroupsService>(), sp.GetRequiredService<Mercury.Core.Groups.Board.BoardTokenStore>()));
 // A self-check's group store sees no real machine (it never reads, let alone writes, a real store); its steps use in-memory machines.

@@ -34,15 +34,18 @@ public class ChatFolderFollowTests
         var tab = tabs.NewChat("coder", gateway: "laptop");
         follow.Expect(tab.Id, "laptop", "coder", folder);
 
-        // When
+        // When: it lands, then the person takes it out again and the tabs change once more
         tabs.BindSession(tab.Id, new SessionRef("coder", "s1", "laptop"));
         await follow.WhenIdleAsync();
+        var landed = store.Folders("laptop", "coder")[0].Chats.ToList();
+        await store.MoveAsync("laptop", "coder", "s1", null);
         var writes = files.Writes.Count;
         tabs.SetTitle(new SessionRef("coder", "s1", "laptop"), "Renamed");
         await follow.WhenIdleAsync();
 
         // Then
-        Assert.Equal(["s1"], store.Folders("laptop", "coder")[0].Chats);
+        Assert.Equal(["s1"], landed);
+        Assert.Empty(store.Folders("laptop", "coder")[0].Chats);
         Assert.Equal(writes, files.Writes.Count);
     }
 

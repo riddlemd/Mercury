@@ -112,6 +112,7 @@ else
         // Agent folders live on their machine, so their orders are written there, by folder id.
         if (ShellLayout.ParseFoldersList(list) is { } folderMachine) _ = Folders.RunAsync("reorder folders", s => s.ReorderFoldersAsync(folderMachine, ids));
         else if (ShellLayout.ParseFolderList(list) is { } inFolder) _ = Folders.RunAsync("reorder a folder", s => s.ReorderMembersAsync(inFolder.Device, inFolder.FolderId, ids));
+        else if (ShellLayout.ParseChatFoldersList(list) is { } chatFolders) _ = Folders.RunChatsAsync("reorder chat folders", s => s.ReorderFoldersAsync(chatFolders.Device, chatFolders.Profile, ids));
         else if (list == ShellLayout.FooterList) Layout.Update(l => l.WithFooterOrder(ids));
         else if (list == ShellLayout.GroupsList) Layout.Update(l => l.WithGroupOrder(ids));
         else if (list.Length > 0 && ids.Length > 0) Layout.Update(l => l.WithOrder(list, ids));
@@ -282,3 +283,14 @@ else
 
 @* ---- Attention notifications (docs/notifications.md): a clicked notification reveals its chat's pending card here ---- *@
 <AttentionReveal />
+
+@* ---- Chat folders (docs/group-store-protocol.md § Chat folders): a chat dragged onto a folder row or out of its folder ---- *@
+@code {
+    /// <summary>A chat row was dropped on a chat folder row (<paramref name="folderId"/>) or, with null, on its agent's loose chats.</summary>
+    [JSInvokable]
+    public Task MoveChat(string machine, string profile, string sessionId, string? folderId)
+    {
+        if (folderId is { } id) Layout.Update(l => l.WithFolderOpen(machine, id, true));
+        return Folders.RunChatsAsync(folderId is null ? "take a chat out of its folder" : "move a chat to a folder", s => s.MoveAsync(machine, profile, sessionId, folderId));
+    }
+}

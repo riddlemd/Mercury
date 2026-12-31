@@ -1491,6 +1491,10 @@ internal static class SelfCheck
         if (agentFolders is not null && pool is not null)
             await SelfCheckFolders.RunAsync(window, agentFolders, pool, layout, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
 
+        // Chat folders inside an agent on this device's real chat folders file, restored exactly afterwards (never touches a chat itself).
+        if (agentFolders is not null && pool is not null)
+            await SelfCheckChatFolders.RunAsync(window, agentFolders, pool, layout, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+
         // Settings › Machines › Name in collab groups and the name-mismatch mark, on staged facts and a recording config write.
         if (health is not null)
             await SelfCheckMachineName.RunAsync(health, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);

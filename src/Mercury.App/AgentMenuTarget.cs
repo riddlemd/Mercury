@@ -8,4 +8,4 @@ namespace Mercury.App;
 /// <param name="Expanded">Its card showed its chats.</param>
 /// <param name="OtherOpenKeys">The keys of this machine's other agents whose cards showed chats.</param>
 /// <param name="Searching">The panel's search was on.</param>
-public sealed record AgentMenuTarget(GatewayHost Host, ProfileSessions State, string Key, bool Expanded, IReadOnlyList<string> OtherOpenKeys, bool Searching);
+public sealed record AgentMenuTarget(GatewayHost Host, ProfileSessions State, string Key, bool Expanded, IReadOnlyList<string> OtherOpenKeys, bool Searching, bool ChatFolders = false);

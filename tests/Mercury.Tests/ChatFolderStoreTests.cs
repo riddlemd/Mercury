@@ -210,6 +210,29 @@ public class ChatFolderStoreTests
     }
 
     [Fact]
+    public async Task Given_a_chat_that_is_gone_When_a_change_alters_nothing_Then_nothing_is_pruned_or_written()
+    {
+        // Given
+        var files = Machine("coder");
+        var live = new HashSet<string> { "s1", "gone" };
+        var store = Make(files, (_, _) => live);
+        await store.RefreshAsync();
+        var id = (await store.CreateAsync("laptop", "coder", "Research")).Id!;
+        await store.MoveAsync("laptop", "coder", "gone", id);
+        await store.MoveAsync("laptop", "coder", "s1", id);
+        live.Remove("gone");
+        var writes = files.Writes.Count;
+
+        // When: s1 is already last in that folder
+        var error = await store.MoveAsync("laptop", "coder", "s1", id);
+
+        // Then
+        Assert.Null(error);
+        Assert.Equal(writes, files.Writes.Count);
+        Assert.Equal(["gone", "s1"], store.Folders("laptop", "coder")[0].Chats);
+    }
+
+    [Fact]
     public async Task Given_an_agent_whose_chat_list_is_not_complete_When_written_Then_nothing_is_pruned()
     {
         // Given

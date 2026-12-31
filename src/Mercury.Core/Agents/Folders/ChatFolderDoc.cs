@@ -87,15 +87,14 @@ public sealed class ChatFolderDoc : IFolderFile<ChatFolderDoc>
     }
 
     /// <summary>
-    /// Applies <paramref name="change"/> to the agent's folders. Nothing changed: this document, as it was (no entry made, no key moved).
-    /// <paramref name="create"/> makes an entry for an agent that has none (under its id when it has one).
+    /// Applies <paramref name="change"/> to the agent's folders (an empty list when it has no entry yet). Nothing changed: this document,
+    /// as it was (no entry made, no key moved). A change on an agent with no entry makes one, under its id when it has one.
     /// </summary>
-    private ChatFolderDoc Edit(AgentRef agent, Action<JsonArray> change, bool create = false)
+    private ChatFolderDoc Edit(AgentRef agent, Action<JsonArray> change)
     {
         var root = (JsonObject)_root.DeepClone();
         if (root["agents"] is not JsonObject agents) root["agents"] = agents = [];
         var key = KeyOf(agents, agent);
-        if (key is null && !create) return this;
         var entry = key is null ? new JsonObject { ["folders"] = new JsonArray() } : agents[key] as JsonObject;
         if (entry is null) return this; // A malformed entry is left alone.
         if (entry["folders"] is not JsonArray folders) entry["folders"] = folders = [];
@@ -124,7 +123,7 @@ public sealed class ChatFolderDoc : IFolderFile<ChatFolderDoc>
         var folder = new JsonObject { ["id"] = id, ["name"] = name };
         SetChats(folder, []);
         folders.Add(folder);
-    }, create: true);
+    });
 
     /// <summary>Changes the display name only; a blank name keeps the old one.</summary>
     public ChatFolderDoc Rename(AgentRef agent, string id, string name) => string.IsNullOrWhiteSpace(name) ? this : Edit(agent, folders =>
@@ -171,7 +170,7 @@ public sealed class ChatFolderDoc : IFolderFile<ChatFolderDoc>
     /// <summary>An agent renamed by profile name: its name-keyed entry reads as the new name (an id-keyed one needs nothing).</summary>
     public ChatFolderDoc RenameAgent(string from, string to)
     {
-        if (!Agents(_root).ContainsKey(from) || Agents(_root).ContainsKey(to)) return this;
+        if (!Agents(_root).ContainsKey(from) || Agents(_root).ContainsKey(to)) return this; // Never merges into an entry already there.
         var root = (JsonObject)_root.DeepClone();
         Rekey((JsonObject)root["agents"]!, from, to);
         return new ChatFolderDoc(root);
