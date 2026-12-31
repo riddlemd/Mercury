@@ -1368,10 +1368,6 @@ body.resizing .preview-pane { pointer-events: none; }
 .group-name { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13.5px; font-weight: 650; }
 .group-row.unread .group-name { color: var(--foreground); }
 .group-error { flex: none; font-size: 11.5px; color: var(--destructive); }
-.group-faces { display: flex; flex: none; align-items: center; padding-right: 2px; }
-.group-face { position: relative; width: 22px; height: 22px; margin-left: -5px; box-shadow: 0 0 0 2px var(--sidebar-background); font-size: 11px; }
-.group-row.active .group-face { box-shadow: 0 0 0 2px var(--accent); }
-.group-face:first-child { margin-left: 0; }
 .member-dot { position: absolute; z-index: 1; right: -2px; bottom: -2px; width: 8px; height: 8px; border-radius: 50%; box-shadow: 0 0 0 2px var(--sidebar-background); background: color-mix(in srgb, var(--muted-foreground) 60%, transparent); }
 .member-dot.online { background: var(--success); }
 .member-dot.working { background: var(--warning); animation: device-pulse 1.2s ease-in-out infinite; }
@@ -2177,3 +2173,7 @@ button.agent-msg-who:disabled { opacity: .6; cursor: progress; }
 .agent-msg-more { align-self: flex-start; padding: 2px 0; border: 0; background: none; color: var(--primary); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
 .agent-msg-more:hover { text-decoration: underline; }
 .agent-msg-note { color: var(--destructive); font-size: 12px; }
+
+/* ---- Collab group row: online/total count and working pill (replaces member faces) ---- */
+.group-presence { display: flex; flex: none; align-items: center; gap: 6px; margin-right: -2px; }
+.group-online { min-width: 34px; padding-right: 0; text-align: right; color: var(--muted-foreground); }

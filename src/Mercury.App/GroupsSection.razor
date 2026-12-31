@@ -53,12 +53,6 @@
           }
           else
           {
-            <span class="group-faces">
-              @foreach (var view in group.Members)
-              {
-                <span class="avatar group-face" style="--avatar: @(view.Color ?? "var(--muted-foreground)")" data-member="@view.Member.Profile" data-state="@view.Dot">@view.Initial<i class="member-dot @view.Dot"></i></span>
-              }
-            </span>
           }
           @{ var looping = group.Entry.Error is null ? Groups.LoopingThreads(group.Key).Count : 0; }
           @if (looping > 0)
@@ -68,6 +62,18 @@
           @if (unread)
           {
             <span class="group-unread" aria-label="New messages between members"></span>
+          }
+          @if (group.Entry.Error is null)
+          {
+            @* A count, not a face per member: it stays one width however large the group grows. *@
+            var presence = GroupPresence.Of(group.Members);
+            <span class="group-presence" data-group-presence="@presence.Label" aria-label="@presence.Description">
+              @if (presence.Working > 0)
+              {
+                <span class="working-badge" data-group-working title="@presence.Working working">@presence.Working</span>
+              }
+              <span class="count group-online">@presence.Label</span>
+            </span>
           }
           @* No ⋯: the group's actions open on right-click (or Shift+F10), as a machine's and an agent's do. *@
         </div>
@@ -150,7 +156,7 @@
 
     private static string Tip(GroupState g) => g.Entry.Error is { } error
         ? $"{g.Entry.Name}: {error}"
-        : $"{g.Entry.Name}\n" + string.Join("\n", g.Members.Select(m => $"{m.Member.Label} · {m.StateText}"));
+        : $"{g.Entry.Name} · {GroupPresence.Of(g.Members).Description}\n" + string.Join("\n", g.Members.Select(m => $"{m.Member.Label} · {m.StateText}"));
 
     public void Dispose()
     {
