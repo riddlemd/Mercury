@@ -1,5 +1,5 @@
 @using Mercury.Core.Sessions
-@* A bot's permanent chat, pinned first in its card: the agent's orb, the bold label, the last message under it, a pin, the
+@* A bot's permanent chat, pinned first in its card: the agent's orb, the bold label, a pin, the
    chat's state (working, needs you, unread) and when it last moved. Clicking opens (or first creates) the chat in its tab. *@
 <div class="bot-chat-row @(Active ? "active" : "") @(Unread ? "unread" : "") @(MenuOpen ? "menu-open" : "") @(Busy ? "busy" : "")"
      role="button" tabindex="0" data-bot-chat="@Row.Profile" aria-busy="@(Busy ? "true" : null)" title="@Row.Label · @Row.Line"
@@ -10,7 +10,6 @@
       <svg class="row-pin bot-chat-pin" viewBox="0 0 24 24" aria-label="Pinned"><path d="M9 4h6l-1 6 4 4H6l4-4zM12 14v6"/></svg>
       <span class="row-meta @StatusClass">@(Status is SessionStatus.Working or SessionStatus.Starting ? "Working" : Status == SessionStatus.Waiting ? "Needs you" : TimeLabel)</span>
     </span>
-    <span class="bot-chat-line">@Row.Line</span>
   </span>
   @switch (Status)
   {
