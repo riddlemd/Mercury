@@ -2,6 +2,7 @@
   @* A right-click (or Shift+F10 / the context-menu key, which mercury.js turns into the same event) opens the agent's actions. *@
   <div class="profile-head @(AgentMenuOpen ? "menu-open" : "")" role="button" tabindex="0" aria-expanded="@(Expanded ? "true" : "false")" aria-haspopup="menu" data-sort-handle data-context-menu
        @onclick="OnToggle" @oncontextmenu="e => OnAgentMenu.InvokeAsync((e.ClientX, e.ClientY))" @oncontextmenu:preventDefault>
+    <svg class="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
     <span class="avatar" style="--avatar: @State.Profile.Color">@Initial</span>
     <span class="profile-label">@State.Profile.Label</span>
     @* The count's slot holds the new-chat +: hovering the count swaps it for the button, as a chat row's time does. *@
@@ -21,7 +22,6 @@
         <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
       </button>
     </span>
-    <svg class="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
   </div>
   @* The bot's permanent chat is the agent's main chat (Hermes desktop's agent row opens it): pinned first, outside the reorderable list, shown with no other chats; it collapses with the card like the rest (a search shows it only on a match). *@
   @{

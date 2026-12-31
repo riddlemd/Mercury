@@ -59,12 +59,18 @@ body.sorting .panel-body { pointer-events: none; }
 .sort-folding > [data-sort-item] [data-sort-body] { display: none; }
 
 /* Profile (agent) cards */
-.profile-card { margin: 0 0 6px; }
-.profile-head { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 6px 0 8px; border: 1px solid var(--border); border-radius: 9px; background: var(--muted); cursor: pointer; user-select: none; }
-.profile-head:hover { border-color: var(--muted-foreground); }
-.profile-head:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+/* Agent row: flat like a folder row; an open agent and its chats form one soft muted block. */
+.profile-card { margin: 0; }
+.profile-card.open { margin: 2px 0 4px; border-radius: 9px; background: var(--muted); }
+.profile-head { display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 6px 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--foreground); font-size: 13px; font-weight: 500; cursor: pointer; user-select: none; }
+.profile-head:hover { background: var(--muted); }
+.profile-card.open > .profile-head { font-weight: 600; }
+.profile-card.open > .profile-head:hover { background: color-mix(in srgb, var(--foreground) 5%, transparent); }
+.profile-head .chevron { flex: none; }
+.profile-head .avatar { width: 18px; height: 18px; font-size: 10px; }
+.profile-head:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .avatar { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 50%; background: var(--avatar); color: #0b0d10; font-size: 11px; font-weight: 700; }
-.profile-label { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; }
+.profile-label { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* The plain count and the working pill share one box, so their digits line up down the list; only the fill differs. */
 .count, .working-badge { box-sizing: border-box; min-width: 20px; padding: 0 5px; border-radius: 9px; font-size: 11px; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
 .count { color: var(--muted-foreground); }
@@ -80,7 +86,12 @@ body.sorting .panel-body { pointer-events: none; }
 .profile-end:hover .count, .profile-end:hover .working-badge, .profile-end:focus-within .count, .profile-end:focus-within .working-badge { visibility: hidden; }
 .chevron { width: 15px; height: 15px; color: var(--muted-foreground); transform: rotate(-90deg); transition: transform .12s ease; }
 .profile-card.open .chevron { transform: none; }
-.session-list { display: flex; flex-direction: column; gap: 1px; padding: 4px 0 2px; }
+.session-list { display: flex; flex-direction: column; gap: 1px; padding: 0 0 4px; }
+/* An open agent's chats line up under its name, inside the block; hover is a touch stronger than the row's on the muted fill. */
+.profile-card.open > :not(.profile-head) { margin-left: 47px; margin-right: 4px; }
+.profile-card.open .session-row:hover, .profile-card.open .bot-chat-row:hover { background: color-mix(in srgb, var(--foreground) 6%, transparent); }
+.profile-card.open .session-row.active, .profile-card.open .bot-chat-row.active { background: var(--accent); }
+.profile-card.open > .bot-chat-row { margin-top: 0; margin-left: 47px; padding-left: 8px; }
 
 /* Session rows */
 .session-row { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 7px; color: var(--foreground); cursor: pointer; user-select: none; contain: layout paint; }
@@ -749,7 +760,7 @@ body.sorting .statusbar { pointer-events: none; }
 .agent-swatch:hover { transform: scale(1.12); }
 .agent-swatch:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .agent-swatch.picked { box-shadow: 0 0 0 2px var(--card), 0 0 0 3.5px currentColor; }
-.profile-head.menu-open { background: var(--accent); }
+.profile-head.menu-open, .profile-card.open > .profile-head.menu-open { background: var(--accent); }
 .chat-actions-menu hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--border); }
 /* Appearance: 12 swatches in two rows of six, then "No color", as the reference client's picker. */
 .chat-actions-menu .submenu-chevron { width: 13px; height: 13px; margin-left: auto; }

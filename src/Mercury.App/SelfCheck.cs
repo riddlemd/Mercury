@@ -452,6 +452,31 @@ internal static class SelfCheck
                 """).ConfigureAwait(false);
             Check(slot.StartsWith("0|1|", StringComparison.Ordinal) && slot.EndsWith("same-slot", StringComparison.Ordinal),
                 $"a profile's + is hidden until wanted and then sits in the count's slot beside the chevron ('{slot}')");
+            // Agent rows are flat like folder rows (30px, no border); an open agent and its chats form one muted block; the + replaces the count on hover/focus.
+            var flat = await Js("""
+                (async () => {
+                  const wait = () => new Promise(z => setTimeout(z, 250));
+                  const cards = [...document.querySelectorAll('.profile-card')];
+                  let closed = cards.find(c => !c.classList.contains('open'));
+                  if (!closed) { cards[0].querySelector('.profile-head').click(); await wait(); closed = cards.find(c => !c.classList.contains('open')); }
+                  const head = closed.querySelector('.profile-head'), cs = getComputedStyle(head);
+                  const folder = document.querySelector('.folder-head');
+                  const sameAsFolder = folder ? Math.round(folder.getBoundingClientRect().height) === Math.round(head.getBoundingClientRect().height) : true;
+                  const flatRow = Math.round(head.getBoundingClientRect().height) === 30 && cs.borderTopWidth === '0px' && cs.backgroundColor === 'rgba(0, 0, 0, 0)';
+                  let open = document.querySelector('.profile-card.open');
+                  if (!open) { cards[0].querySelector('.profile-head').click(); await wait(); open = document.querySelector('.profile-card.open'); }
+                  const muted = getComputedStyle(document.documentElement).getPropertyValue('--muted').trim();
+                  const probe = document.createElement('i'); probe.style.background = 'var(--muted)'; document.body.appendChild(probe);
+                  const mutedRgb = getComputedStyle(probe).backgroundColor; probe.remove();
+                  const block = getComputedStyle(open).backgroundColor === mutedRgb && getComputedStyle(open).borderTopLeftRadius === '9px';
+                  const plus = head.querySelector('.profile-new'), before = getComputedStyle(plus).opacity;
+                  plus.focus();
+                  const after = getComputedStyle(plus).opacity;
+                  plus.blur();
+                  return [flatRow, sameAsFolder, block, before + '>' + after].join('|');
+                })()
+                """).ConfigureAwait(false);
+            Check(flat == "true|true|true|0>1", $"a closed agent row is flat (30px, no border, a folder row's height), an open agent is a muted block, and the + replaces the count on focus ('{flat}')");
             // Dragging an agent's header down one place (past the next card) reorders the cards and saves the order; the drop opens nothing.
             var dragged = await Js("""
                 (async () => {
