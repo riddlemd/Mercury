@@ -59,7 +59,7 @@ internal static class SelfCheckChatter
         string[] loopTalk = ["Please run the smoke test on the Windows build.", "Smoke test is green, 12 of 12 pass.", "Thanks!", "You're welcome", "Great, thanks", "Agreed", "Sounds good 👍"];
         try
         {
-            await Q("(async () => { const t = performance.now(); let e; while (!(e = document.querySelector('.group-row[data-group=chatter]')) && performance.now() - t < 8000) await new Promise(r => setTimeout(r, 50)); e?.click(); return e ? 'ok' : 'missing'; })()", v => v == "ok", 1).ConfigureAwait(false);
+            await Q(SelfCheckConnections.OpenGroup("chatter"), v => v == "ok", 1).ConfigureAwait(false);
 
             // 1. A Result followed by five acknowledgements: chips, the fold line, the Loop pill, the meter, the banner and the red dot.
             Talk(now, loopTalk);

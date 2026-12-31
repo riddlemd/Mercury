@@ -158,10 +158,20 @@ agent of that profile shows *no agent … on …*.
 
 ## What Mercury shows
 
-* **Chats panel › Groups** (above the machines, because a group spans them): one row per group, the members' faces with a
-  status dot (green online, pulsing amber working, grey offline/not connected), and a blue dot when a new
-  member-to-member exchange arrived since the group was last shown. Absent while no machine can hold the store and the store
-  has no group. The panel's search matches group and member names.
+* **Chats panel › Groups** (above the machines, because a group spans them): one 30 px row per group, built like an agent's
+  (chevron, a group icon where the avatar goes, the name, an end slot). The end slot holds a blue dot when a new member-to-member
+  exchange arrived since the group was last shown, a working pill only while a member works, and members online out of total.
+  A group that can't be read says so instead. Clicking the row (or Enter / Space) opens it like a folder, in the same soft block
+  as an open agent; the choice is remembered per computer with the agent folders' open/closed setting, and a new group starts
+  closed. Inside, top to bottom: a pinned **Group chat** row (opens the group's tab, shows the blue dot, active while that tab is
+  shown), then one two-line row per member in the group file's order: the agent's face with a status dot (green online, amber
+  working, grey offline or not connected), the agent's name over its machine, and on the right *Working* or *Offline* when the
+  member isn't idle and online. Members Mercury can't reach are dimmed; the tooltip and screen-reader text read
+  "<agent> on <machine> · <state>". Clicking a member opens that agent's Bot Chat on its machine; if the machine isn't connected
+  nothing opens and a one-line note says so. There is no + on a group row: a thread starts from the message box on the group's own
+  tab, so there is nothing to start from outside it. A search that matches only a member's name or machine opens the group
+  and lists just the matching members. Right-click opens the group's actions; rows reorder by dragging. Absent while no machine
+  can hold the store and the store has no group.
 * **The group's tab** (one tab per group, a page, not a chat): header (name, goal, repo), a member strip (name, machine,
   tags as pills, status, **Open Bot Chat**), the **Board** (the file's body, shown read-only: a long board is clamped with
   **Show all** / **Show less**; Mercury reads the store every two minutes and soon after a machine connects), the **Conversation**, and a composer.

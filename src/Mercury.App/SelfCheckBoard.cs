@@ -76,7 +76,7 @@ internal static class SelfCheckBoard
             await store.Engine.CreateAsync(text, "local", () => "b0a4d0").ConfigureAwait(false);
             await store.RefreshAsync().ConfigureAwait(false);
             await Need($".group-row[data-group={Key}]", "the group's row in the panel").ConfigureAwait(false);
-            await Click($".group-row[data-group={Key}]").ConfigureAwait(false);
+            await Q(SelfCheckConnections.OpenGroup(Key), v => v == "ok", 1).ConfigureAwait(false);
             await Need($"{Pane}[data-group-view={Key}] [data-action=group-settings]", "the group's settings gear").ConfigureAwait(false);
             await Click($"{Pane}[data-group-view={Key}] [data-action=group-settings]").ConfigureAwait(false);
             await Click($"{Pane}[data-gs-section=board]").ConfigureAwait(false);

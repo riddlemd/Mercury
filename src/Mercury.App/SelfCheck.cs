@@ -52,8 +52,8 @@ internal static class SelfCheck
         // Enter on "New chat" opens a tab. Local data only here: the content search is covered by Core tests and the capture proof.
         await page.ExecuteJavaScriptAsync("document.querySelector('.tabpane.active .composer-input')?.focus()").ConfigureAwait(false);
         await page.ExecuteJavaScriptAsync("mercuryPalette.toggle()").ConfigureAwait(false);
-        var opened = await Js("document.querySelector('.palette .palette-row') ? document.activeElement.id + '|' + [...document.querySelectorAll('.palette-heading')].map(h => h.textContent).join(',') : ''", v => v.Length > 0).ConfigureAwait(false);
-        Check(opened.StartsWith("palette-input|", StringComparison.Ordinal) && opened.Contains("Actions", StringComparison.Ordinal), $"the command palette opens with its box focused and the actions listed ('{opened}')");
+        var unfolded = await Js("document.querySelector('.palette .palette-row') ? document.activeElement.id + '|' + [...document.querySelectorAll('.palette-heading')].map(h => h.textContent).join(',') : ''", v => v.Length > 0).ConfigureAwait(false);
+        Check(unfolded.StartsWith("palette-input|", StringComparison.Ordinal) && unfolded.Contains("Actions", StringComparison.Ordinal), $"the command palette opens with its box focused and the actions listed ('{unfolded}')");
         await page.ExecuteJavaScriptAsync("(() => { const i = document.querySelector('#palette-input'); i.value = 'settings'; i.dispatchEvent(new Event('input', { bubbles: true })); })()").ConfigureAwait(false);
         var paletteFiltered = await Js("document.querySelector('.palette-row.active .palette-title')?.textContent ?? ''", v => v == "Settings").ConfigureAwait(false);
         Check(paletteFiltered == "Settings", $"typing filters it and highlights the best match ('{paletteFiltered}')");
@@ -209,7 +209,7 @@ internal static class SelfCheck
         tabs.Activate(first);
         await Js($"document.querySelector('.tabpane.active')?.dataset.tab", v => v == first.ToString()).ConfigureAwait(false);
 
-        // The preview pane: a page opened in it runs in a sandboxed frame that can't reach this page, the pane's width
+        // The preview pane: a page unfolded in it runs in a sandboxed frame that can't reach this page, the pane's width
         // follows its grip and is recorded, opening it leaves the transcript alone, and tabs still switch fast beside it.
         if (preview is not null)
         {
@@ -227,7 +227,7 @@ internal static class SelfCheck
             preview.Open(new Mercury.Core.Preview.PreviewTarget(Mercury.Core.Preview.PreviewKind.Html, pagePath, "page.html", pagePath), first);
             var sandbox = await Js("document.querySelector('.preview-pane iframe.pv-frame')?.getAttribute('sandbox') ?? ''", v => v.Length > 0).ConfigureAwait(false);
             var isolated = await Js("window.__iso ?? ''", v => v.Length > 0).ConfigureAwait(false);
-            Check(sandbox == "allow-scripts" && isolated == "blocked:SecurityError", $"a page opened in the preview pane runs sandboxed and can't reach the app's page (sandbox '{sandbox}', parent.document: '{isolated}')");
+            Check(sandbox == "allow-scripts" && isolated == "blocked:SecurityError", $"a page unfolded in the preview pane runs sandboxed and can't reach the app's page (sandbox '{sandbox}', parent.document: '{isolated}')");
             var untouched = await Js("String(window.__mutations)").ConfigureAwait(false);
             Check(untouched == "0", $"opening the pane leaves the transcript alone ({untouched} changes)");
             var paneSwitchMs = await Js($$"""
@@ -436,9 +436,9 @@ internal static class SelfCheck
             var minimized = await Js("String(document.querySelectorAll(" + LocalCards + ").length)", v => v == "0", 30).ConfigureAwait(false);
             var stored = layout.Layout.IsDeviceCollapsed(ShellLayout.LocalDevice);
             await page.ExecuteJavaScriptAsync("document.querySelector('.device-header[data-device=local]').click()").ConfigureAwait(false);
-            var reopened = await Js("String(document.querySelectorAll(" + LocalCards + ").length)", v => v == cards, 30).ConfigureAwait(false);
-            Check(minimized == "0" && stored && reopened == cards && !layout.Layout.IsDeviceCollapsed(ShellLayout.LocalDevice),
-                $"This device's header minimizes its profiles and expands them again ({cards} → {minimized} → {reopened})");
+            var reunfolded = await Js("String(document.querySelectorAll(" + LocalCards + ").length)", v => v == cards, 30).ConfigureAwait(false);
+            Check(minimized == "0" && stored && reunfolded == cards && !layout.Layout.IsDeviceCollapsed(ShellLayout.LocalDevice),
+                $"This device's header minimizes its profiles and expands them again ({cards} → {minimized} → {reunfolded})");
             // A card's count sits beside the chevron; the new-chat + takes its place on hover (shown here by focus).
             var slot = await Js("""
                 (() => {
@@ -575,7 +575,7 @@ internal static class SelfCheck
                   const picker = await wait(() => { const m = document.querySelector('[data-row="default-model"] .route-menu.models'); return m && m.querySelector('.route-group[data-vendor]') && m.querySelector('[data-model]') ? m.querySelectorAll('.route-group').length + ':' + (document.activeElement === m.querySelector('.route-search')) : null; }, 5000) || 'no menu';
                   key(document.querySelector('[data-row="default-model"] .route-search'), 'Escape');
                   const pickerClosed = !!await wait(() => !document.querySelector('[data-row="default-model"] .route-menu'), 3000);
-                  // Compression's picker leads with its "Auto (main model)" row; opened and closed only.
+                  // Compression's picker leads with its "Auto (main model)" row; unfolded and closed only.
                   document.querySelector('[data-row="compression-model"] .model-field-button')?.click();
                   const auto = await wait(() => document.querySelector('[data-row="compression-model"] .route-menu [data-model-auto]')?.textContent.trim(), 5000) || 'no auto row';
                   key(document.querySelector('[data-row="compression-model"] .route-search'), 'Escape');
@@ -797,7 +797,7 @@ internal static class SelfCheck
                   if (!menu) return 'no menu';
                   const labels = [...menu.querySelectorAll('[role=menuitem]')].map(b => b.textContent.trim());
                   const update = labels.find(l => l.startsWith('Update Hermes')) ?? '';
-                  const opened = header.classList.contains('menu-open');
+                  const unfolded = header.classList.contains('menu-open');
                   document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
                   document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
                   const closed = await wait(() => !document.querySelector('.machine-actions-menu'), 3000);
@@ -808,7 +808,7 @@ internal static class SelfCheck
                   const shown = !!row && document.querySelector('.settings-area-btn[data-area="machines"]')?.getAttribute('aria-current') === 'true';
                   document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
                   await wait(() => !document.querySelector('.settings-page'), 3000);
-                  return [waiting, update, labels.includes('New chat on This device'), labels.at(-1), opened, !!closed, !!again, shown].join('|');
+                  return [waiting, update, labels.includes('New chat on This device'), labels.at(-1), unfolded, !!closed, !!again, shown].join('|');
                 })()
                 """).ConfigureAwait(false);
             var mm = machineMenu.Split('|');
@@ -875,27 +875,27 @@ internal static class SelfCheck
                       wait();
                     })
                     """).ConfigureAwait(false);
-                Check(!transcriptMs.StartsWith("timeout", StringComparison.Ordinal), $"the opened chat's transcript paints its messages ({transcriptMs.Replace("|", " ms, ", StringComparison.Ordinal)} bubbles)");
+                Check(!transcriptMs.StartsWith("timeout", StringComparison.Ordinal), $"the unfolded chat's transcript paints its messages ({transcriptMs.Replace("|", " ms, ", StringComparison.Ordinal)} bubbles)");
                 var atBottom = await Js("""
                     (() => { const s = document.querySelector('.tabpane.active .transcript'); return String(Math.abs(s.scrollHeight - s.scrollTop - s.clientHeight) < 4); })()
                     """, v => v == "true", 30).ConfigureAwait(false);
-                Check(atBottom == "true", "a freshly opened transcript sits at its latest message");
+                Check(atBottom == "true", "a freshly unfolded transcript sits at its latest message");
 
                 // Away and back: the transcript must still be there, untouched, with no skeleton or reload in between.
-                var openedTab = tabs.Active!.Id;
-                var resumesBefore = hub.Get(openedTab)?.State;
+                var unfoldedTab = tabs.Active!.Id;
+                var resumesBefore = hub.Get(unfoldedTab)?.State;
                 await page.ExecuteJavaScriptAsync($"document.querySelector('.tab[data-tab=\"{first}\"]').click()").ConfigureAwait(false);
                 await Js($"document.querySelector('.tabpane.active')?.dataset.tab", v => v == first.ToString()).ConfigureAwait(false);
-                // Measured on the first frame that shows the opened tab's pane (its click is a round trip to .NET, which can
+                // Measured on the first frame that shows the unfolded tab's pane (its click is a round trip to .NET, which can
                 // take two frames in headless runs; the paint time is bounded separately below), so a late switch can't read as a reload.
                 var backAgain = await Js($$"""
                     new Promise(done => {
-                      const before = document.querySelectorAll('.tabpane[data-tab="{{openedTab}}"] .message').length;
+                      const before = document.querySelectorAll('.tabpane[data-tab="{{unfoldedTab}}"] .message').length;
                       const t0 = performance.now();
-                      document.querySelector('.tab[data-tab="{{openedTab}}"]').click();
+                      document.querySelector('.tab[data-tab="{{unfoldedTab}}"]').click();
                       const wait = () => {
                         const pane = document.querySelector('.tabpane.active');
-                        if (pane?.dataset.tab === '{{openedTab}}')
+                        if (pane?.dataset.tab === '{{unfoldedTab}}')
                           return requestAnimationFrame(() => done(pane.dataset.tab + '|' + before + '|' + pane.querySelectorAll('.message').length + '|' + (pane.querySelector('.transcript-skeleton') ? 'skeleton' : 'none') + '|' + Math.round(performance.now() - t0)));
                         if (performance.now() - t0 > 5000) return done('timeout');
                         requestAnimationFrame(wait);
@@ -904,9 +904,9 @@ internal static class SelfCheck
                     })
                     """).ConfigureAwait(false);
                 var parts = backAgain.Split('|');
-                Check(parts.Length == 5 && parts[0] == openedTab.ToString() && parts[1] == parts[2] && parts[1] != "0" && parts[3] == "none" && resumesBefore == ChatLoadState.Ready,
-                    $"switching back to an opened chat shows the same bubbles once painted, no reload ('{backAgain}')");
-                Check(parts.Length == 5 && int.TryParse(parts[4], out var backMs) && backMs < 150, $"switching back to an opened chat paints quickly ({(parts.Length == 5 ? parts[4] : backAgain)} ms)");
+                Check(parts.Length == 5 && parts[0] == unfoldedTab.ToString() && parts[1] == parts[2] && parts[1] != "0" && parts[3] == "none" && resumesBefore == ChatLoadState.Ready,
+                    $"switching back to an unfolded chat shows the same bubbles once painted, no reload ('{backAgain}')");
+                Check(parts.Length == 5 && int.TryParse(parts[4], out var backMs) && backMs < 150, $"switching back to an unfolded chat paints quickly ({(parts.Length == 5 ? parts[4] : backAgain)} ms)");
                 var highlighted = await Js($"document.querySelector('.session-row.active')?.dataset.session ?? ''", v => v == sessionId).ConfigureAwait(false);
                 Check(highlighted == sessionId, "the open tab's session is highlighted in the panel");
                 await page.ExecuteJavaScriptAsync(clickRow).ConfigureAwait(false);
@@ -924,8 +924,8 @@ internal static class SelfCheck
                 Check(filtered == "0" && restored != "0", $"search filters the rows and clearing it brings them back ({filtered} -> {restored})");
 
                 // A window of its own has a separate service container: a service its components inject but it lacks renders it empty.
-                // Runs on the opened existing chat (no prompt sent), so the plain self-check catches that break.
-                if (windows is not null && tabs.Find(openedTab)?.Session is { } liveRef)
+                // Runs on the unfolded existing chat (no prompt sent), so the plain self-check catches that break.
+                if (windows is not null && tabs.Find(unfoldedTab)?.Session is { } liveRef)
                 {
                     var own = windows.Open(liveRef, "Self-check window");
                     var moved = await PollStore(() => tabs.FindBySession(liveRef) is null).ConfigureAwait(false);
@@ -1118,7 +1118,7 @@ internal static class SelfCheck
                 }
                 else Console.WriteLine($"     busy mode is {busyMode?.ToString() ?? "unread"}: a mid-turn Enter queues, covered by the queue checks");
 
-                // Chat actions. The menu is only opened and read on a panel row (the user's chats are never acted on);
+                // Chat actions. The menu is only unfolded and read on a panel row (the user's chats are never acted on);
                 // "New window" runs on the hidden test chat, which moves out of the tabs, renders alone, and comes back.
                 var items = await Js("""
                     (() => {
@@ -1208,7 +1208,41 @@ internal static class SelfCheck
                 var presence = await Js("(() => { const p = document.querySelector('.group-row[data-group=studio] [data-group-presence]'); return p ? p.dataset.groupPresence + '|' + p.getAttribute('aria-label') + '|' + !!p.querySelector('[data-group-working]') + '|' + document.querySelectorAll('.group-row .group-face').length : ''; })()", v => v.Length > 0, 100).ConfigureAwait(false);
                 Check(presence is "1/2|1 of 2 members online|false|0" or "1/2|1 of 2 members online, 1 working|true|0",
                     $"the group row shows members online out of total (connected agent up, unknown machine not), a working pill only while one works, and no member faces ('{presence}')");
-                await page.ExecuteJavaScriptAsync("document.querySelector('.group-row[data-group=studio]').click()").ConfigureAwait(false);
+                var shape = await Js("""
+                    (() => {
+                      const r = document.querySelector('.group-row[data-group=studio]');
+                      const a = document.querySelector('.profile-head');
+                      if (!r) return '';
+                      return [Math.round(r.getBoundingClientRect().height), a ? Math.round(a.getBoundingClientRect().height) : 'none', getComputedStyle(r).borderTopWidth, r.getAttribute('aria-expanded'),
+                        !!document.querySelector('[data-group-card=studio] .group-chat-row')].join('|');
+                    })()
+                    """, v => v.Length > 0, 100).ConfigureAwait(false);
+                Check(shape is "30|30|0px|false|false" or "30|none|0px|false|false", $"a closed group row is 30 px with no border, as tall as an agent row, and shows no members ('{shape}')");
+                var groupBlock = await Js("""
+                    (async () => {
+                      document.querySelector('.group-row[data-group=studio]').click();
+                      const t = performance.now();
+                      while (document.querySelectorAll('[data-group-card=studio] .group-mem').length < 2 && performance.now() - t < 3000) await new Promise(r => setTimeout(r, 50));
+                      const card = document.querySelector('[data-group-card=studio]');
+                      const members = [...card.querySelectorAll('.group-mem')];
+                      const off = members.find(m => m.classList.contains('off'));
+                      const on = members.find(m => !m.classList.contains('off'));
+                      const lines = m => m ? m.querySelectorAll('.group-mem-name, .group-mem-machine').length + ':' + m.querySelector('.group-mem-machine')?.textContent : 'none';
+                      const dot = on?.querySelector('.group-mem-dot')?.className.replace('group-mem-dot ', '') ?? '';
+                      return [card.classList.contains('open'), card.querySelector('.group-row').getAttribute('aria-expanded'), getComputedStyle(card).backgroundColor !== 'rgba(0, 0, 0, 0)',
+                        !!card.querySelector('.group-chat-row'), members.length, Math.round(card.querySelector('.group-chat-row').getBoundingClientRect().height),
+                        lines(on), dot, lines(off), off?.querySelector('.group-mem-state')?.textContent ?? '', off ? getComputedStyle(off.querySelector('.avatar')).opacity : '', off?.getAttribute('aria-label') ?? ''].join('|');
+                    })()
+                    """, v => v.Length > 0, 100).ConfigureAwait(false);
+                var blockParts = groupBlock.Split('|');
+                Check(blockParts.Length == 12 && blockParts[0] == "true" && blockParts[1] == "true" && blockParts[2] == "true" && blockParts[3] == "true" && blockParts[4] == "2" && blockParts[5] == "32"
+                    && blockParts[6].StartsWith("2:", StringComparison.Ordinal) && blockParts[6].Length > 2 && blockParts[7] is "online" or "working",
+                    $"clicking the group opens a soft block with a Group chat row and one two-line row per member, the connected one with its machine and a live dot ('{groupBlock}')");
+                Check(blockParts.Length == 12 && blockParts[8] == "2:Nowhere" && blockParts[9] == "Offline" && double.Parse(blockParts[10], System.Globalization.CultureInfo.InvariantCulture) < 1 && blockParts[11].Contains("Nowhere", StringComparison.Ordinal),
+                    $"the member on an unknown machine is dimmed, says Offline and names its machine for screen readers ('{groupBlock}')");
+                await page.ExecuteJavaScriptAsync(SelfCheckConnections.OpenGroup("studio")).ConfigureAwait(false);
+                var chatActive = await Js("document.querySelector('[data-group-card=studio] .group-chat-row')?.classList.contains('active') ? 'active' : 'idle'", v => v == "active", 100).ConfigureAwait(false);
+                Check(chatActive == "active" && tabs.Active?.Group == "studio", $"clicking Group chat opens the group tab and marks the row active ({chatActive})");
                 var view = await Js("""
                     (async () => {
                       const v = document.querySelector('.tabpane.active [data-group-view=studio]');
@@ -1259,8 +1293,18 @@ internal static class SelfCheck
                     """, v => v.Length > 0, 100).ConfigureAwait(false);
                 Check(tagEdit == "macos|true|macos,linux/macos|macos|closed", $"a member row's pencil opens its tag box with its tags; a picked tag is held in the box (the row still shows the saved tags) until Save, Cancel puts it back, and the pencil closes it ('{tagEdit}')");
                 var tabCount = tabs.Tabs.Count(t => t.Group == "studio");
-                await page.ExecuteJavaScriptAsync("document.querySelector('.group-row[data-group=studio]').click()").ConfigureAwait(false);
+                await page.ExecuteJavaScriptAsync(SelfCheckConnections.OpenGroup("studio")).ConfigureAwait(false);
                 Check(tabCount == 1 && tabs.Tabs.Count(t => t.Group == "studio") == 1, "opening the group twice keeps one tab");
+                var closedAgain = await Js("""
+                    (async () => {
+                      document.querySelector('.group-row[data-group=studio]').click();
+                      const t = performance.now();
+                      while (document.querySelector('[data-group-card=studio] .group-chat-row') && performance.now() - t < 3000) await new Promise(r => setTimeout(r, 50));
+                      const r = document.querySelector('.group-row[data-group=studio]');
+                      return [document.querySelector('[data-group-card=studio]').classList.contains('open'), r.getAttribute('aria-expanded'), Math.round(r.getBoundingClientRect().height), document.querySelectorAll('[data-group-card=studio] .group-mem').length].join('|');
+                    })()
+                    """, v => v.Length > 0, 100).ConfigureAwait(false);
+                Check(closedAgain == "false|false|30|0", $"clicking the group again folds it back to a plain 30 px row ('{closedAgain}')");
                 await Js(SelfCheckConnections.Wait(".tabpane.active [data-group-tab=conversation]"), v => v == "ok", 5).ConfigureAwait(false);
                 await Task.Delay(150).ConfigureAwait(false);
                 await page.ExecuteJavaScriptAsync("""

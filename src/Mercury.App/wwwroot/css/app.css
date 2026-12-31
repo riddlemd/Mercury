@@ -1361,17 +1361,15 @@ body.resizing .preview-pane { pointer-events: none; }
 /* ---- Collaboration groups ---- */
 .tab-group-glyph { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; color: var(--muted-foreground); }
 .groups-glyph { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.group-row { display: flex; align-items: center; gap: 8px; min-height: 38px; margin: 0 0 4px; padding: 5px 8px; border-radius: 8px; color: var(--foreground); cursor: pointer; user-select: none; }
+.group-row { display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 6px 0 8px; border-radius: 8px; color: var(--foreground); font-size: 13px; font-weight: 500; cursor: pointer; user-select: none; }
 .group-row:hover { background: var(--muted); }
 .group-row.active { background: var(--accent); }
 .group-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-.group-name { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13.5px; font-weight: 650; }
-.group-row.unread .group-name { color: var(--foreground); }
+.group-name { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .group-error { flex: none; font-size: 11.5px; color: var(--destructive); }
 .member-dot { position: absolute; z-index: 1; right: -2px; bottom: -2px; width: 8px; height: 8px; border-radius: 50%; box-shadow: 0 0 0 2px var(--sidebar-background); background: color-mix(in srgb, var(--muted-foreground) 60%, transparent); }
 .member-dot.online { background: var(--success); }
 .member-dot.working { background: var(--warning); animation: device-pulse 1.2s ease-in-out infinite; }
-.group-row.active .member-dot { box-shadow: 0 0 0 2px var(--accent); }
 .group-unread { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--primary); }
 
 .group-view { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--background); }
@@ -1485,7 +1483,7 @@ span.group-repo { color: var(--muted-foreground); }
 /* ---- Collab settings ---- */
 /* Collab Groups rows in the chats panel: the + in the header, a row's ⋯ in its end slot, a dragged row's list. */
 .groups-rows { display: block; }
-.group-row.sort-dragging { z-index: 5; box-shadow: 0 6px 18px rgba(0, 0, 0, .25); background: var(--accent); }
+.group-card.sort-dragging { z-index: 5; box-shadow: 0 6px 18px rgba(0, 0, 0, .25); background: var(--accent); }
 /* The group page's header: the name and the gear. */
 .group-title-row { display: flex; align-items: center; gap: 8px; }
 .group-title-row h2 { margin: 0 0 4px; }
@@ -2174,6 +2172,34 @@ button.agent-msg-who:disabled { opacity: .6; cursor: progress; }
 .agent-msg-more:hover { text-decoration: underline; }
 .agent-msg-note { color: var(--destructive); font-size: 12px; }
 
-/* ---- Collab group row: online/total count and working pill (replaces member faces) ---- */
-.group-presence { display: flex; flex: none; align-items: center; gap: 6px; margin-right: -2px; }
-.group-online { min-width: 34px; padding-right: 0; text-align: right; color: var(--muted-foreground); }
+/* ---- Collab group rows open like an agent's: a soft block with a Group chat row and a two-line row per member ---- */
+.group-card { margin: 0; }
+.group-card.open { margin: 2px 0 4px; border-radius: 9px; background: var(--muted); }
+.group-card.open > .group-row { font-weight: 600; }
+.group-card.open > .group-row:hover { background: color-mix(in srgb, var(--foreground) 5%, transparent); }
+.group-card.open > .group-row.menu-open, .group-row.menu-open { background: var(--accent); }
+.group-card .chevron { flex: none; }
+.group-card.open > .group-row .chevron { transform: none; }
+.group-row:focus-visible, .group-mem:focus-visible, .group-chat-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.group-icon { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; flex: none; border-radius: 5px; background: color-mix(in srgb, var(--primary) 22%, transparent); color: var(--primary); }
+.group-icon svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.group-end { display: flex; flex: none; align-items: center; gap: 6px; }
+.group-presence { display: flex; flex: none; align-items: center; gap: 6px; }
+.group-online { min-width: 30px; padding-right: 0; text-align: right; }
+.group-card.open > :not(.group-row) { margin-left: 4px; margin-right: 4px; }
+.group-card.open > .group-chat-row { margin-top: 0; margin-bottom: 0; padding-left: 8px; }
+.group-card.open > :last-child { margin-bottom: 4px; }
+.group-card.open .group-chat-row:hover, .group-card.open .group-mem:hover { background: color-mix(in srgb, var(--foreground) 6%, transparent); }
+.group-card.open .group-chat-row.active { background: var(--accent); }
+.group-mem { display: flex; align-items: center; gap: 7px; height: 38px; padding: 0 6px 0 8px; border-radius: 7px; color: var(--foreground); font-size: 12.5px; cursor: pointer; user-select: none; }
+.group-mem .avatar { position: relative; overflow: visible; width: 18px; height: 18px; font-size: 10px; }
+.group-mem.off .avatar { opacity: .45; }
+.group-mem.off .group-mem-name { color: var(--muted-foreground); }
+.group-mem-dot { position: absolute; right: -2px; bottom: -2px; width: 7px; height: 7px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--muted); background: var(--muted-foreground); }
+.group-mem-dot.online { background: var(--success); }
+.group-mem-dot.working { background: var(--warning); animation: device-pulse 1.2s ease-in-out infinite; }
+.group-mem-text { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; line-height: 1.2; }
+.group-mem-name, .group-mem-machine { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.group-mem-machine { font-size: 11px; color: var(--muted-foreground); }
+.group-mem-state { flex: none; font-size: 11px; color: var(--muted-foreground); white-space: nowrap; }
+.group-mem-state.working { color: var(--warning); }

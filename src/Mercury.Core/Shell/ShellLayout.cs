@@ -164,6 +164,15 @@ public sealed record ShellLayout
 
     public ShellLayout WithFolderOpen(string device, string folderId, bool open) => this with { FolderOpen = FolderOpen.SetItem(FolderKey(device, folderId), open) };
 
+    /// <summary>Whether a Collab Group is open in the left pane. Unlike a folder, a group with no saved choice is closed: the
+    /// pane lists groups compactly until the person looks inside one.</summary>
+    public bool IsGroupOpen(string groupKey) => FolderOpen.GetValueOrDefault(GroupOpenKey(groupKey), false);
+
+    public ShellLayout WithGroupOpen(string groupKey, bool open) => this with { FolderOpen = FolderOpen.SetItem(GroupOpenKey(groupKey), open) };
+
+    // Shares the folders' open/closed setting; the prefix can't be a machine id, so a group never collides with a folder.
+    private static string GroupOpenKey(string groupKey) => FolderKey("@group", groupKey);
+
     /// <summary>The drag list of a machine's folders (the ids reorder them).</summary>
     public static string FoldersList(string device) => $"folders:{device}";
 

@@ -1,5 +1,8 @@
 @implements IDisposable
+@using Mercury.Core.Agents
 @using Mercury.Core.Groups
+@using Mercury.Core.Gateway
+@using Mercury.Core.Sessions
 @inject GroupsService Groups
 @inject TabStore Tabs
 @inject ShellLayoutStore Layout
@@ -43,40 +46,71 @@
         var active = Tabs.Active?.Group == group.Key;
         var unread = Groups.Watch.IsUnread(group.Key, group.Newest, active, group.Read);
         var menuOpen = _menu?.Key == group.Key;
-        <div @key="group.Key" class="group-row @(active ? "active" : "") @(unread ? "unread" : "") @(group.Entry.Error is not null ? "broken" : "") @(menuOpen ? "menu-open" : "")" role="button" tabindex="0"
-             data-group="@group.Key" data-sort-item="@group.Key" data-sort-handle data-context-menu aria-haspopup="menu" title="@Tip(group)"
-             @onclick="() => Open(group)" @onkeydown="e => Key(e, group)" @oncontextmenu="e => ShowMenu(group, e.ClientX, e.ClientY)" @oncontextmenu:preventDefault>
-          <span class="group-name">@group.Entry.Name</span>
-          @if (group.Entry.Error is { } error)
-          {
-            <span class="group-error">can't read this group</span>
-          }
-          else
-          {
-          }
-          @{ var looping = group.Entry.Error is null ? Groups.LoopingThreads(group.Key).Count : 0; }
-          @if (looping > 0)
-          {
-            <span class="group-loop-dot" data-group-loop title="@(looping == 1 ? "1 thread looping" : $"{looping} threads looping")" aria-label="@(looping == 1 ? "1 thread looping" : $"{looping} threads looping")"></span>
-          }
-          @if (unread)
-          {
-            <span class="group-unread" aria-label="New messages between members"></span>
-          }
-          @if (group.Entry.Error is null)
-          {
-            @* A count, not a face per member: it stays one width however large the group grows. *@
-            var presence = GroupPresence.Of(group.Members);
-            <span class="group-presence" data-group-presence="@presence.Label" aria-label="@presence.Description">
-              @if (presence.Working > 0)
+        var search = Search(group);
+        var isOpen = search.ForceOpen || Layout.Layout.IsGroupOpen(group.Key);
+        var broken = group.Entry.Error is not null;
+        <section @key="group.Key" class="group-card @(isOpen ? "open" : "")" data-group-card="@group.Key" data-sort-item="@group.Key">
+          <div class="group-row @(active && !isOpen ? "active" : "") @(unread ? "unread" : "") @(broken ? "broken" : "") @(menuOpen ? "menu-open" : "")" role="button" tabindex="0"
+               aria-expanded="@(isOpen ? "true" : "false")" data-group="@group.Key" data-sort-handle data-context-menu aria-haspopup="menu" title="@Tip(group)"
+               @onclick="() => Toggle(group, isOpen)" @onkeydown="e => Key(e, group, isOpen)" @oncontextmenu="e => ShowMenu(group, e.ClientX, e.ClientY)" @oncontextmenu:preventDefault>
+            <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            <span class="group-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c.8-3.6 3.2-5.5 6-5.5s5.2 1.9 6 5.5"/><circle cx="17" cy="9" r="2.6"/><path d="M16 14.6c2.6.2 4.4 2 5 5"/></svg></span>
+            <span class="group-name">@group.Entry.Name</span>
+            @{ var looping = broken ? 0 : Groups.LoopingThreads(group.Key).Count; }
+            @if (looping > 0)
+            {
+              <span class="group-loop-dot" data-group-loop title="@(looping == 1 ? "1 thread looping" : $"{looping} threads looping")" aria-label="@(looping == 1 ? "1 thread looping" : $"{looping} threads looping")"></span>
+            }
+            <span class="group-end">
+              @if (group.Entry.Error is { } error)
               {
-                <span class="working-badge" data-group-working title="@presence.Working working">@presence.Working</span>
+                <span class="group-error">can't read this group</span>
               }
-              <span class="count group-online">@presence.Label</span>
+              @if (unread)
+              {
+                <span class="group-unread" aria-label="New messages between members"></span>
+              }
+              @if (!broken)
+              {
+                @* A count, not a face per member: it stays one width however large the group grows. *@
+                var presence = GroupPresence.Of(group.Members);
+                <span class="group-presence" data-group-presence="@presence.Label" aria-label="@presence.Description">
+                  @if (presence.Working > 0)
+                  {
+                    <span class="working-badge" data-group-working title="@presence.Working working">@presence.Working</span>
+                  }
+                  <span class="count frac group-online">@presence.Label</span>
+                </span>
+              }
             </span>
+            @* No ⋯: the group's actions open on right-click (or Shift+F10), as a machine's and an agent's do. No +: starting a thread happens from the group's own composer, which has no entry point outside it. *@
+          </div>
+          @if (isOpen)
+          {
+            @* The group's own page stays one click away, the way an agent's Bot Chat does. *@
+            <div class="bot-chat-row group-chat-row @(active ? "active" : "") @(unread ? "unread" : "")" role="button" tabindex="0" data-group-chat="@group.Key"
+                 title="@group.Entry.Name group chat" @onclick="() => Open(group)" @onkeydown="e => ChatKey(e, group)">
+              <span class="bot-chat-text"><span class="bot-chat-top"><span class="bot-chat-title">Group chat</span></span></span>
+              @if (unread) { <span class="bot-chat-unread" aria-label="New messages between members"></span> }
+            </div>
+            @foreach (var view in search.Members)
+            {
+              var row = new GroupMemberRow(view);
+              <div @key="view.Member.Label" class="group-mem @(row.Dimmed ? "off" : "")" role="button" tabindex="0" data-group-member="@view.Member.Profile" data-state="@row.Dot"
+                   title="@row.Tooltip" aria-label="@row.Label" @onclick="() => OpenMember(row)" @onkeydown="e => MemberKey(e, row)">
+                <span class="avatar" style="--avatar: @(view.Color is { Length: > 0 } color ? color : ProfileInfo.FallbackColor(view.Member.Profile))" aria-hidden="true">@view.Initial<i class="group-mem-dot @row.Dot"></i></span>
+                <span class="group-mem-text">
+                  <span class="group-mem-name">@row.Name</span>
+                  <span class="group-mem-machine">@row.Machine</span>
+                </span>
+                @if (row.StateWord.Length > 0)
+                {
+                  <span class="group-mem-state @row.Dot">@row.StateWord</span>
+                }
+              </div>
+            }
           }
-          @* No ⋯: the group's actions open on right-click (or Shift+F10), as a machine's and an agent's do. *@
-        </div>
+        </section>
       }
       </div>
     }
@@ -124,9 +158,26 @@
         if (_slot.Expire(ticket)) StateHasChanged();
     }
 
-    private bool Matches(GroupState g) => Filter.Length == 0
-        || g.Entry.Name.Contains(Filter, StringComparison.CurrentCultureIgnoreCase)
-        || g.Members.Any(m => m.Member.Label.Contains(Filter, StringComparison.CurrentCultureIgnoreCase));
+    private GroupSearchResult Search(GroupState g) => GroupSearch.Of(g.Entry.Name, g.Members, Filter);
+
+    private bool Matches(GroupState g) => Search(g).Shown;
+
+    // A click on the row folds it; the group's own page opens from its Group chat row.
+    private void Toggle(GroupState group, bool open) => Layout.Update(l => l.WithGroupOpen(group.Key, !open));
+
+    private async Task OpenMember(GroupMemberRow row)
+    {
+        if (!row.CanOpen)
+        {
+            await Notice((row.CannotOpenNote, true));
+            return;
+        }
+        try { await Groups.OpenBotChatAsync(row.View); }
+        catch (Exception e) when (e is BotChatException or GatewayRpcException or GatewayDisconnectedException)
+        {
+            await Notice((e.Message, true));
+        }
+    }
 
     protected override void OnInitialized()
     {
@@ -149,9 +200,19 @@
 
     private void Open(GroupState group) => Tabs.OpenGroup(group.Key, group.Entry.Name);
 
-    private void Key(KeyboardEventArgs e, GroupState group)
+    private void Key(KeyboardEventArgs e, GroupState group, bool open)
+    {
+        if (e.Key is "Enter" or " ") Toggle(group, open);
+    }
+
+    private void ChatKey(KeyboardEventArgs e, GroupState group)
     {
         if (e.Key is "Enter" or " ") Open(group);
+    }
+
+    private async Task MemberKey(KeyboardEventArgs e, GroupMemberRow row)
+    {
+        if (e.Key is "Enter" or " ") await OpenMember(row);
     }
 
     private static string Tip(GroupState g) => g.Entry.Error is { } error

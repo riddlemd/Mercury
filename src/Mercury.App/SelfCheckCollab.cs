@@ -38,10 +38,10 @@ internal static class SelfCheckCollab
         var tabsBefore = tabs.Tabs.Count;
         try
         {
-            await Q("(async () => { const t = performance.now(); let e; while (!(e = document.querySelector('.group-row[data-group=broadcast]')) && performance.now() - t < 8000) await new Promise(r => setTimeout(r, 50)); e?.click(); return e ? 'ok' : 'missing'; })()", v => v == "ok", 1).ConfigureAwait(false);
+            var openedBroadcast = await Q(SelfCheckConnections.OpenGroup("broadcast"), v => v == "ok", 1).ConfigureAwait(false);
             const string View = ".tabpane.active [data-group-view=broadcast]";
             var options = await Q($"document.querySelector('{View} [data-group-to]') ? [...document.querySelectorAll('{View} [data-group-to] option')].map(o => (o.disabled ? 'x' : 'o')).join('') : ''", v => v.Length >= 4, 200).ConfigureAwait(false);
-            check(options == "oooo", $"the group's Message list has each member and a selectable All members ('{options}')");
+            check(options == "oooo", $"the group's Message list has each member and a selectable All members ('{options}', opened: {openedBroadcast})");
             var first = await Q($"document.querySelector('{View} [data-group-to]').value", null, 1).ConfigureAwait(false);
             check(first.StartsWith(localAgent + "@", StringComparison.Ordinal), $"the first member is chosen by default ('{first}')");
 
@@ -144,7 +144,7 @@ internal static class SelfCheckCollab
         const string Threads = View + " [data-thread]";
         try
         {
-            await Q("(async () => { const t = performance.now(); let e; while (!(e = document.querySelector('.group-row[data-group=threads]')) && performance.now() - t < 8000) await new Promise(r => setTimeout(r, 50)); e?.click(); return e ? 'ok' : 'missing'; })()", v => v == "ok", 1).ConfigureAwait(false);
+            await Q(SelfCheckConnections.OpenGroup("threads"), v => v == "ok", 1).ConfigureAwait(false);
             string Compose(string to, string text) => $$"""
                 (() => { const v = document.querySelector('{{View}}'); const sel = v.querySelector('[data-group-to]'); sel.value = '{{to}}'; sel.dispatchEvent(new Event('change', { bubbles: true }));
                   const box = v.querySelector('[data-group-input]'); box.value = '{{text}}'; box.dispatchEvent(new Event('input', { bubbles: true })); return 'ok'; })()
@@ -418,7 +418,7 @@ internal static class SelfCheckCollab
             (async () => {
               const list = document.querySelector('.groups-rows[data-sort="groups"]');
               const ids = () => [...list.children].map(c => c.dataset.sortItem).join(',');
-              const first = list.children[0], r = first.getBoundingClientRect();
+              const first = list.children[0].querySelector('[data-sort-handle]'), r = first.getBoundingClientRect();
               const before = ids(), active = document.querySelector('.tabpane.active')?.dataset.tab ?? '';
               const o = y => ({ bubbles: true, cancelable: true, clientX: r.left + 20, clientY: y, button: 0, pointerId: 1, isPrimary: true });
               first.dispatchEvent(new PointerEvent('pointerdown', o(r.top + 5)));

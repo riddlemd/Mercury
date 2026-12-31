@@ -45,7 +45,7 @@ internal static class SelfCheckStore
             check(made is null && mac.Exists(StorePaths.GroupFile(mac.Home, Key)) && far.Exists(StorePaths.GroupFile(far.Home, Key)),
                 $"a new store group is written to its home and mirrored to the other member's machine ({made})");
 
-            await Click($".group-row[data-group={Key}]").ConfigureAwait(false);
+            await Q(SelfCheckConnections.OpenGroup(Key), v => v == "ok", 1).ConfigureAwait(false);
             var line = await Q($"(() => {{ const l = document.querySelector('{Pane}[data-group-view={Key}] [data-store-line=store]'); return l ? l.dataset.storeHome + '|' + l.dataset.storeRev + '|' + l.textContent.replace(/\\s+/g, ' ').trim() : ''; }})()",
                 v => v.Length > 0).ConfigureAwait(false);
             check(line == $"{host}|1|", $"the group page knows the store home and rev but shows no store line under the title ('{line}')");

@@ -46,6 +46,12 @@ internal static class SelfCheckConnections
     internal static string Wait(string selector) =>
         "(async () => { const t = performance.now(); let e; while (!(e = document.querySelector('" + selector + "')) && performance.now() - t < 5000) await new Promise(r => setTimeout(r, 50)); e?.click(); return e ? 'ok' : 'missing'; })()";
 
+    // Opens a group's own tab from the panel: a group row folds open, and its Group chat row is what opens the tab.
+    internal static string OpenGroup(string key) =>
+        "(async () => { const wait = async (sel) => { const t = performance.now(); let e; while (!(e = document.querySelector(sel)) && performance.now() - t < 8000) await new Promise(r => setTimeout(r, 50)); return e; };"
+        + " const chatSel = '.group-chat-row[data-group-chat=" + key + "]'; const row = await wait('.group-row[data-group=" + key + "]'); if (!row) return 'no row';"
+        + " if (!document.querySelector(chatSel)) row.click(); const chat = await wait(chatSel); chat?.click(); return chat ? 'ok' : 'no chat row'; })()";
+
     public static MemoryWorld World(string localProfile) => new MemoryWorld(localProfile).Started();
 
     public static async Task RunAsync(BrowserWindow window, MemoryWorld world, string localProfile, Func<string, Func<string, bool>?, int, Task<string>> js, Action<bool, string> check)
