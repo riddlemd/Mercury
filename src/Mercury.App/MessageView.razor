@@ -7,17 +7,7 @@
   {
     @if (att.Kind == AttributionKind.Agent)
     {
-      @* Hermes desktop's agent relay note: a quiet centred line, the delivered text one click away. *@
-      <div class="agent-note" data-attribution="agent">
-        <span class="agent-note-line"><span class="agent-note-glyph" aria-hidden="true">🤖</span><span>Message from @AgentLabels.Sender(att.Sender, att.Handle, Pool.AgentPlaces())</span></span>
-        @if (att.Body.Length > 0)
-        {
-          <details class="agent-note-body">
-            <summary>show message</summary>
-            <div class="agent-note-text">@att.Body</div>
-          </details>
-        }
-      </div>
+      <AgentMessageCard Card="AgentCard.From(att)" At="Message.Timestamp" />
     }
     else
     {
@@ -108,6 +98,14 @@
         <TextPartView Part="part" Version="part.Version" Streaming="false" />
       }
     </div>
+  }
+  else if (Message.Notice is not null && AgentCard.Replies(Message.DeliveryReply) is { Count: > 0 } answers)
+  {
+    @* An answer to a message we sent that no letter card took in: as visible as a message sent to us. *@
+    @foreach (var answer in answers)
+    {
+      <AgentMessageCard Card="answer" At="Message.Timestamp" />
+    }
   }
   else if (Message.Notice is { } notice)
   {
@@ -233,6 +231,7 @@
         ChatRole.User when Attributed is { Kind: AttributionKind.Agent } => "from-agent",
         ChatRole.User when Attributed is not null => "from-other",
         ChatRole.User => "from-user",
+        ChatRole.System when Message.Notice is not null && AgentCard.Replies(Message.DeliveryReply).Count > 0 => "from-agent",
         ChatRole.System => "from-system",
         _ => "from-assistant",
     };

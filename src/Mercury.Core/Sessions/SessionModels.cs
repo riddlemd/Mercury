@@ -29,7 +29,7 @@ public sealed record SessionRow(
     DateTimeOffset LastActive, int MessageCount, bool Pinned, bool Unread)
 {
     public string DisplayTitle => !string.IsNullOrWhiteSpace(Title) ? Title!
-        : !string.IsNullOrWhiteSpace(Preview) ? Preview! : "New chat";
+        : !string.IsNullOrWhiteSpace(Preview) ? Mercury.Core.Chat.AgentCard.Summary(Preview) ?? Preview! : "New chat";
 
     /// <summary>The gateway the row's chat lives on; <c>local</c> is this device.</summary>
     public string Gateway { get; init; } = Mercury.Core.Gateway.GatewayPool.LocalId;

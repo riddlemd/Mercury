@@ -1,0 +1,57 @@
+using System.Text.Json.Nodes;
+using Mercury.Core.Chat;
+using Mercury.Core.Gateway;
+using Mercury.Core.Tabs;
+
+namespace Mercury.App;
+
+/// <summary>
+/// The self-check's agent-message steps: another agent's message arriving under the gateway's notification kind, and the
+/// answer to a message we sent arriving as a finished background process, each drawn through the real message view on a
+/// session-less tab (no gateway involved). Both must read as a card with the sender's name and the body already open.
+/// </summary>
+internal static class SelfCheckAgentMessages
+{
+    private const string Incoming = "Message from 🤖 Scribe (@scribe): [no reply needed] Release notes are drafted.\n\n- three fixes\n- one **breaking** change\n\nConstraints: read only.";
+
+    public static async Task RunAsync(TabStore tabs, ChatHub hub, Guid back, Func<string, Func<string, bool>?, int, Task<string>> js, Action<bool, string> check)
+    {
+        var tab = tabs.NewChat(tabs.Tabs[0].Profile);
+        await js("document.querySelector('.tabpane.active')?.dataset.tab", v => v == tab.Id.ToString(), 100).ConfigureAwait(false);
+        if (hub.Get(tab.Id) is not { } chat)
+        {
+            check(false, "the agent-message check found its new chat's session");
+            return;
+        }
+        var reply = new JsonObject { ["outcome"] = "@scribe answered.", ["reply"] = "Both files are updated.", ["status"] = "settled", ["delivery_id"] = "d1" }.ToJsonString();
+        chat.ApplySynthetic(
+        [
+            Start("t-in", "internal_notification", Incoming),
+            new("message.complete", "agent-check", new JsonObject { ["text"] = "Noted." }),
+            Start("t-reply", "process_complete", $"[IMPORTANT: Background process proc_aa11bb22cc33 completed normally (exit code 0).\nCommand: python3 dm_delivery.py --run-delivery query-file /tmp/x hermes -p scribe\nOutput:\n{reply}\n]"),
+            new("message.complete", "agent-check", new JsonObject { ["text"] = "Thanks." }),
+        ]);
+
+        var cards = await js("""
+            (() => {
+              const cards = [...document.querySelectorAll('.tabpane.active [data-agent-message]')];
+              if (cards.length < 2) return '';
+              return cards.map(c => [c.querySelector('.agent-msg-title')?.textContent.trim(), c.querySelector('.agent-msg-tag')?.textContent.trim() ?? '-',
+                c.querySelector('.agent-msg-body')?.textContent.replace(/\s+/g, ' ').trim(), c.querySelector('.agent-msg-body')?.classList.contains('clamped') ? 'clamped' : 'open',
+                c.querySelector('.agent-msg-body li') ? 'list' : 'flat'].join('|')).join('\n') + '\n' + document.querySelectorAll('.tabpane.active .gateway-notice').length;
+            })()
+            """, v => v.Length > 0, 100).ConfigureAwait(false);
+        var lines = cards.Split('\n');
+        check(lines.Length == 3 && lines[0].StartsWith("Message from Scribe|No reply needed|Release notes are drafted.", StringComparison.Ordinal)
+                && lines[0].EndsWith("|open|list", StringComparison.Ordinal), $"another agent's message is a card with its sender, a no-reply tag and the body open and rendered ('{lines[0]}')");
+        check(lines.Length == 3 && lines[1] == "Reply from scribe|-|Both files are updated.|open|flat", $"an answer to a message we sent is a card titled Reply from the agent (its handle when no roster lists it) ('{(lines.Length > 1 ? lines[1] : cards)}')");
+        check(lines.Length == 3 && lines[2] == "0", "neither shows as a quiet notice line");
+
+        tabs.Close(tab.Id);
+        tabs.Activate(back);
+        await js($"document.querySelector('.tabpane.active')?.dataset.tab", v => v == back.ToString(), 100).ConfigureAwait(false);
+    }
+
+    private static GatewayEvent Start(string turn, string kind, string text) =>
+        new("message.start", "agent-check", new JsonObject { ["turn_id"] = turn, ["display_kind"] = kind, ["text"] = text });
+}

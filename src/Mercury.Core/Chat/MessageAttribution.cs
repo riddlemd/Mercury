@@ -12,7 +12,7 @@ public enum AttributionKind
 }
 
 /// <summary>Who really wrote a user row that isn't the person's own message, and the text without the label.</summary>
-public sealed record Attribution(AttributionKind Kind, string Sender, string Body, string? Handle = null);
+public sealed record Attribution(AttributionKind Kind, string Sender, string Body, string? Handle = null, bool NoReplyNeeded = false);
 
 /// <summary>
 /// User rows written by someone other than the person at this desk. Two shapes reach a chat as user rows:
@@ -28,6 +28,10 @@ public static partial class MessageAttribution
     [GeneratedRegex(@"^(?:Message from (?:🤖\s*)?([^:\n]{1,64}?)(?:\s*\(@([a-z0-9][a-z0-9_-]{0,63})(?:@[a-zA-Z0-9][a-zA-Z0-9_-]{0,63})?\))?:\s*|\[Message from agent '([^']{1,64})'\]\s*)([\s\S]*)$")]
     private static partial Regex AgentMessage();
 
+    // Senders open a message with this tag when they expect no answer; the card shows it as a tag instead of body text.
+    [GeneratedRegex(@"^\[\s*no reply needed\s*\]\s*", RegexOptions.IgnoreCase)]
+    private static partial Regex NoReplyTag();
+
     [GeneratedRegex(@"^\[([^\[\]\r\n]{1,80})\] ([\s\S]+)$")]
     private static partial Regex SenderLabel();
 
@@ -38,8 +42,10 @@ public static partial class MessageAttribution
         if (AgentMessage().Match(text) is { Success: true } relay)
         {
             var sender = (relay.Groups[1].Success ? relay.Groups[1].Value : relay.Groups[3].Value).Trim();
-            return new Attribution(AttributionKind.Agent, sender.Length > 0 ? sender : "agent", relay.Groups[4].Value.Trim(),
-                relay.Groups[2].Success ? relay.Groups[2].Value : null);
+            var body = relay.Groups[4].Value.Trim();
+            var tag = NoReplyTag().Match(body);
+            return new Attribution(AttributionKind.Agent, sender.Length > 0 ? sender : "agent", tag.Success ? body[tag.Length..] : body,
+                relay.Groups[2].Success ? relay.Groups[2].Value : null, tag.Success);
         }
         if (messagingChat && SenderLabel().Match(text) is { Success: true } labelled)
         {

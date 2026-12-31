@@ -93,9 +93,17 @@ public static class TranscriptBuilder
         }
     }
 
-    /// <summary>A gateway notice: one line (<see cref="ChatMessage.Notice"/>) with the result, if any, as its text.</summary>
+    /// <summary>A gateway notice: one line (<see cref="ChatMessage.Notice"/>) with the result, if any, as its text. Another
+    /// agent's message arrives under the same display kind (older rows carry nothing else to tell them apart), so it is
+    /// told by its text and built as the message it is.</summary>
     public static ChatMessage NoticeMessage(string id, string kind, JsonNode? displayMetadata, string? content, long? rowId, DateTimeOffset? stamp)
     {
+        if (content is not null && MessageAttribution.Of(content, messagingChat: false) is { Kind: AttributionKind.Agent })
+        {
+            var incoming = new ChatMessage { Id = id, Role = ChatRole.User, RowId = rowId, Timestamp = stamp };
+            incoming.Parts.Add(new TextPart { Text = content.Trim() });
+            return incoming;
+        }
         var notice = new ChatMessage { Id = id, Role = ChatRole.System, RowId = rowId, Timestamp = stamp, Notice = GatewayNotice.Title(kind, displayMetadata) };
         if (GatewayNotice.Body(content) is { } body) notice.Parts.Add(new TextPart { Text = body, Sealed = true });
         notice.DeliveryReply = AgentDelivery.ParseReplyNotice(content);

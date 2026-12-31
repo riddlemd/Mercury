@@ -1,0 +1,70 @@
+@inject GatewayPool Pool
+@inject TabStore Tabs
+@inject ChatHub Hub
+@inject ChatWindows Windows
+@using Mercury.Core.Agents
+@* Another agent's message to this chat, or its answer to ours: a left-aligned card with the sender's orb, expanded, so it
+   is never mistaken for background noise or for the person's own bubble. *@
+@{
+  var agent = Pool.FindAgent(Card.Handle, Card.IsReply ? Card.Sender : null);
+  var name = agent?.Profile.Label ?? (Card.IsReply ? Card.Sender : AgentLabels.Sender(Card.Sender, Card.Handle, Pool.AgentPlaces()));
+  var color = agent?.Profile.Color is { Length: > 0 } c ? c : ProfileInfo.FallbackColor(name);
+  var glyph = AgentAppearance.Letter(agent?.Profile.Glyph, name);
+  var long_ = AgentCard.Collapses(Card.Body);
+}
+<article class="agent-msg @(Card.IsReply ? "reply" : "")" style="--agent-accent: @color" data-agent-message data-sender="@name">
+  <header class="agent-msg-head">
+    @if (agent is not null)
+    {
+      <button type="button" class="agent-msg-who" title="Open @name's Bot Chat" disabled="@_opening" @onclick="() => OpenAsync(agent)">
+        <span class="agent-orb" style="--orb: @color; --orb-size: 26px" aria-hidden="true">@glyph</span>
+        <span class="agent-msg-title">@((Card with { Sender = name }).Title)</span>
+      </button>
+    }
+    else
+    {
+      <span class="agent-msg-who">
+        <span class="agent-orb" style="--orb: @color; --orb-size: 26px" aria-hidden="true">@glyph</span>
+        <span class="agent-msg-title">@((Card with { Sender = name }).Title)</span>
+      </span>
+    }
+    @if (Card.NoReplyNeeded)
+    {
+      <span class="agent-msg-tag">No reply needed</span>
+    }
+    <span class="agent-msg-time"><HoverTime At="At" /></span>
+  </header>
+  <div class="agent-msg-body markdown @(long_ && !_open ? "clamped" : "")">@((MarkupString)MarkdownRenderer.ToHtml(Card.Body))</div>
+  @if (long_)
+  {
+    <button type="button" class="agent-msg-more" aria-expanded="@(_open ? "true" : "false")" @onclick="() => _open = !_open">@(_open ? "Show less" : "Show more")</button>
+  }
+  @if (_note is not null)
+  {
+    <div class="agent-msg-note">@_note</div>
+  }
+</article>
+
+@code {
+    [Parameter, EditorRequired] public AgentCard Card { get; set; } = null!;
+    [Parameter] public DateTimeOffset? At { get; set; }
+
+    private bool _open;
+    private bool _opening;
+    private string? _note;
+
+    // The same open path as the agent card's Bot Chat row: focus its tab or window, else look it up and create it. Never sends.
+    private async Task OpenAsync(KnownAgent agent)
+    {
+        if (Pool.Find(agent.Gateway) is not { Chats.BotChats: { } client } host) { _note = "Not connected to that machine"; return; }
+        _opening = true;
+        _note = null;
+        try
+        {
+            var hint = host.Chats?.Catalog?.Find(agent.Profile.Name)?.Profile.BotChat;
+            await new BotChatOpener(client, Tabs, Windows.TryFocus, Hub.ReloadAsync).OpenAsync(agent.Gateway, agent.Profile.Name, hint);
+        }
+        catch (Exception e) when (e is not OperationCanceledException) { _note = e.Message; }
+        finally { _opening = false; }
+    }
+}

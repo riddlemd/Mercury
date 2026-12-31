@@ -92,6 +92,10 @@ public sealed class GatewayPool : IAsyncDisposable
         return AgentLabels.Shares(chat.Gateway, chat.Profile, AgentPlaces()) ? MachineName(host) : null;
     }
 
+    /// <summary>The agent a message's sender is, searched on every machine; null when none lists it.</summary>
+    public Chat.KnownAgent? FindAgent(string? handle, string? name) =>
+        Chat.AgentCard.Resolve(handle, name, _hosts.SelectMany(h => (h.Chats?.Catalog?.Profiles ?? []).Select(p => (h.Id, p.Profile))));
+
     /// <summary>The agent <paramref name="chat"/> belongs to, from its machine's last roster (kept while the machine is offline).</summary>
     public Sessions.ChatOwner? OwnerOf(Tabs.SessionRef? chat) =>
         chat is null || Find(chat.Gateway) is not { } host ? null
