@@ -23,7 +23,7 @@ public sealed record AgentRef(string? Id, string Profile)
 /// "members":[…]}]}</c>. Every operation returns a new document and keeps what it doesn't know (other top-level keys and other
 /// keys on a folder), so a newer Mercury's additions survive an older one's write. Folders are found by id, never by name.
 /// </summary>
-public sealed class FolderDoc
+public sealed class FolderDoc : IFolderFile<FolderDoc>
 {
     public const int Version = 1;
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
