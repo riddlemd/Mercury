@@ -1,0 +1,37 @@
+namespace Mercury.Core.Shell;
+
+/// <summary>A rectangle in screen DIPs (device-independent pixels: points on macOS, the same unit Riftway reports for window bounds and display work areas).</summary>
+public readonly record struct WindowRect(int X, int Y, int Width, int Height);
+
+/// <summary>
+/// What the main window remembers between launches: its normal (restored) bounds and whether it was maximized.
+/// Full screen is not kept: Hermes desktop doesn't restore it either, and a window that reopens full screen is
+/// jarring after the Mac or a display woke up differently.
+/// </summary>
+public sealed record WindowState(int? X, int? Y, int Width, int Height, bool Maximized);
+
+/// <summary>Where and how big to open the window, in DIPs. A null position means "centre it" (no display known to centre on).</summary>
+public sealed record WindowPlacement(int? X, int? Y, int Width, int Height, bool Maximized);
+
+public static class WindowDefaults
+{
+    public const int Width = 1400;
+    public const int Height = 900;
+    public const int MinWidth = 720;
+    public const int MinHeight = 480;
+
+    /// <summary>How much of the window must sit over a work area on each axis before a saved position is trusted, so the title bar stays grabbable (Hermes desktop's <c>MIN_VISIBLE</c>).</summary>
+    public const int MinVisible = 48;
+}
+
+public static class WindowCapture
+{
+    /// <summary>
+    /// The state to save from a live window's normal bounds. A minimized window saves nothing (its bounds are a
+    /// parking spot, and it should reopen as it was last seen), and neither does one with no size yet.
+    /// </summary>
+    public static WindowState? From(WindowRect normalBounds, bool maximized, bool minimized) =>
+        minimized || normalBounds.Width <= 0 || normalBounds.Height <= 0
+            ? null
+            : new WindowState(normalBounds.X, normalBounds.Y, normalBounds.Width, normalBounds.Height, maximized);
+}

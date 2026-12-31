@@ -42,6 +42,7 @@ foreach (var session in options.Open) tabs.OpenSession(session, session.SessionI
 
 var services = new ServiceCollection();
 services.AddRiftwayBlazor();
+services.AddSingleton(new Mercury.Core.Shell.WindowStateStore(options.SavesWindowState ? Mercury.Core.Shell.WindowStateStore.FileIn(Path.GetDirectoryName(layoutPath)!) : null));
 services.AddSingleton<MainWindow>();
 services.AddSingleton(new WindowRole(Detached: false));
 services.AddSingleton(new CaptureRun(options.Capture is not null));
@@ -146,6 +147,8 @@ app.Ready += (_, _) =>
     if (!options.Headless && File.Exists(AppIcon.Png)) app.Dock.SetIcon(AppIcon.Png);
     AppMenu.Install(tabs, layout, hub, provider.GetRequiredService<ChatWindows>(), provider.GetRequiredService<Mercury.Core.Agents.AgentsPageState>(), provider.GetRequiredService<Mercury.Core.CommandCenter.CommandPaletteState>(), previewPane);
     var window = provider.GetRequiredService<MainWindow>().Open(options.Headless);
+    if (options.SavesWindowState) WindowStateSaver.Attach(window, app, provider.GetRequiredService<Mercury.Core.Shell.WindowStateStore>());
+    if (options.WindowProbe is { } probe) _ = Task.Run(() => WindowProbe.RunAsync(window, app, probe));
     attention.AttachMain(window);
     gateway.KeepConnected();
     pool.Start();
@@ -178,7 +181,9 @@ app.Ready += (_, _) =>
     {
         try
         {
+            // After the main run: it moves and resizes the window, which the steps above must not see.
             Environment.ExitCode = await SelfCheck.RunAsync(window, gateway, tabs, layout, hub, options.ExpectGateway, options.LiveTurn, options.LiveApproval, provider.GetRequiredService<ChatWindows>(), pool, previewPane, provider.GetRequiredService<GroupsService>(), provider.GetRequiredService<MercuryPluginService>(), provider.GetRequiredService<BoardTabService>(), provider.GetRequiredService<CollabRequestService>(), provider.GetRequiredService<GatewayHealthService>(), provider.GetRequiredService<AgentFolderService>(), attention).ConfigureAwait(false);
+            if (!await SelfCheckWindow.RunAsync(window, options.DataDir).ConfigureAwait(false) && Environment.ExitCode == 0) Environment.ExitCode = 1;
         }
         finally
         {

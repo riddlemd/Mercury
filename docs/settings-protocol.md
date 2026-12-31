@@ -25,6 +25,30 @@ numbers drift. `D/` = `apps/desktop/src/`.
 | Machines | Saved connections | `GatewayPool.Hosts` state | read-only list |
 | About | Mercury / Riftway / .NET / Hermes | assembly versions; Hermes from `GET /api/status` `version` per machine | read-only facts |
 
+## Window position (this computer only)
+
+The main window opens the way it was when you closed it: same place, same size, same display, and maximized if it was
+maximized. It is kept in `window-state.json` beside `layout.json`, never synced to other machines. It is a file of its own
+because a `layout.json` write redraws the page (a window drag must not), and because that file's reader drops fields it
+doesn't know; `window-state.json` keeps unknown fields when it is rewritten.
+
+- **When it saves:** about half a second after you stop moving or resizing, after maximize, un-maximize and full-screen
+  changes, and straight away on close or quit, so quitting right after a drag still keeps it.
+- **What it keeps:** the window's normal bounds (where it returns to when un-maximized) and the maximized flag. A window that
+  is minimized when you quit saves nothing, so it reopens as it was last seen, never minimized. Full screen is not restored,
+  as in Hermes desktop (`electron/window-state.ts`): a window in full screen reopens windowed.
+- **Off-screen safety** (`WindowPlacer`, same rule as Hermes desktop): the saved place is trusted only if at least 48 px of
+  the window sits over some display's usable area on both axes (the display with the most overlap wins); it is then pulled
+  fully onto that display and shrunk if bigger. Otherwise (a display was unplugged) the window is centred on the main display.
+  It is never smaller than 720 x 480. With nothing saved, or a file that can't be read, it opens 1400 x 900 centred.
+  All numbers are device-independent pixels (points on a Mac), as Riftway reports them, so a Retina display counts at half
+  its pixel size and a display left of or above the main one has negative coordinates.
+- **Not saved:** headless and self-check runs neither read nor write it (they keep the fixed 1400 x 900 size). Chats opened in
+  their own window keep a fixed 960 x 820, as Hermes desktop's chat windows do.
+- **Trying it without touching your layout:** `Mercury --window-probe <open|maximize|set:X,Y,W,H> --data-dir <folder>` opens a
+  real window on a throwaway folder, does that one thing, prints the bounds and quits straight away. Run it twice on one
+  folder to see the restore. `MERCURY_DATA_DIR` moves the whole data folder the same way.
+
 ## Agent page: areas and their backing
 
 Every request names the agent in `?profile=`; on this device the ticket is minted for that agent's home (the page
