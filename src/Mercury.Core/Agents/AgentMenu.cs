@@ -6,7 +6,7 @@ namespace Mercury.Core.Agents;
 public enum AgentMenuAction
 {
     NewChat, OpenSettings, EditInstructions, ModelAndReasoning, Rename, Color, Duplicate,
-    ToggleChats, CollapseOthers, CopyPath, Delete,
+    ToggleChats, CollapseOthers, CopyPath, Delete, NewFolder,
 }
 
 /// <summary>One menu row. A row that can't run now stays listed, disabled, with <see cref="Reason"/> as its tooltip.</summary>
@@ -21,8 +21,9 @@ public sealed record AgentMenuItem(AgentMenuAction Action, string Label, int Gro
 /// <param name="Expanded">Its card shows its chats now.</param>
 /// <param name="OtherExpanded">Other agents of the same machine whose cards show chats.</param>
 /// <param name="Searching">The panel's search is on, which opens every card.</param>
+/// <param name="ChatFolders">Its machine's chat folders file can be read and written, so the menu offers New folder.</param>
 public sealed record AgentMenuContext(string Label, string Machine, bool IsDefault, bool IsLocal, bool Online, string? Path,
-    bool Expanded, int OtherExpanded, bool Searching);
+    bool Expanded, int OtherExpanded, bool Searching, bool ChatFolders = false);
 
 /// <summary>The agent right-click menu's rows and the rules for which can run (reference client: the agent row's menu).</summary>
 public static class AgentMenu
@@ -34,6 +35,7 @@ public static class AgentMenu
         return
         [
             new(AgentMenuAction.NewChat, "New chat", 0, c.Online, offline),
+            .. (IEnumerable<AgentMenuItem>)(c.ChatFolders && c.Online ? [new(AgentMenuAction.NewFolder, "New folder", 0, true)] : []),
             new(AgentMenuAction.OpenSettings, "Agent settings", 1, c.Online, offline),
             new(AgentMenuAction.EditInstructions, "Edit instructions…", 1, c.Online, offline),
             new(AgentMenuAction.ModelAndReasoning, "Model & reasoning…", 1, c.Online, offline),

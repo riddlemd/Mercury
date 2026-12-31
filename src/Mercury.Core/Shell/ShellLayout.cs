@@ -152,8 +152,8 @@ public sealed record ShellLayout
     /// <summary>A source group's own drag list: its chats reorder among themselves only.</summary>
     public static string SourceList(string device, string profile, string group) => $"{ChatsList(device, profile)}#{group}";
 
-    /// <summary>Agent folders the person closed (false) or opened (true) on this computer, by <see cref="FolderKey"/>: host and the
-    /// folder's id, never its name. The folders themselves live on their machine; only this view state stays here.</summary>
+    /// <summary>Agent and chat folders the person closed (false) or opened (true) on this computer, by <see cref="FolderKey"/>: host and the
+    /// folder's id (a guid, so the two kinds never clash), never its name. The folders themselves live on their machine; only this view state stays here.</summary>
     public System.Collections.Immutable.ImmutableDictionary<string, bool> FolderOpen { get; init; } =
         System.Collections.Immutable.ImmutableDictionary<string, bool>.Empty;
 
@@ -177,6 +177,20 @@ public sealed record ShellLayout
         if (!list.StartsWith("folder:", StringComparison.Ordinal)) return null;
         var rest = list["folder:".Length..];
         var at = rest.LastIndexOf('/');
+        return at > 0 && at < rest.Length - 1 ? (rest[..at], rest[(at + 1)..]) : null;
+    }
+
+    /// <summary>The drag list of one agent's chat folders (the ids reorder them on the machine).</summary>
+    public static string ChatFoldersList(string device, string profile) => $"chatfolders:{device}/{profile}";
+
+    /// <summary>The drag list of one chat folder's chats; their order is this computer's view state, like the agent's other chats.</summary>
+    public static string ChatFolderList(string device, string profile, string folderId) => $"chatfolder:{device}/{profile}/{folderId}";
+
+    public static (string Device, string Profile)? ParseChatFoldersList(string list)
+    {
+        if (!list.StartsWith("chatfolders:", StringComparison.Ordinal)) return null;
+        var rest = list["chatfolders:".Length..];
+        var at = rest.IndexOf('/');
         return at > 0 && at < rest.Length - 1 ? (rest[..at], rest[(at + 1)..]) : null;
     }
 
