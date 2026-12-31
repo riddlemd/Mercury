@@ -87,14 +87,11 @@ body.sorting .panel-body { pointer-events: none; }
 .chevron { width: 15px; height: 15px; color: var(--muted-foreground); transform: rotate(-90deg); transition: transform .12s ease; }
 .profile-card.open .chevron { transform: none; }
 .session-list { display: flex; flex-direction: column; gap: 1px; padding: 0 0 4px; }
-/* An open agent's chats line up under its name, inside the block; hover is a touch stronger than the row's on the muted fill. */
-.profile-card.open > :not(.profile-head) { margin-left: 47px; margin-right: 4px; }
+/* An open agent's chats sit inside the block with a small inset; the inset matches the right side, which puts titles under the agent's avatar rather than its name. */
+.profile-card.open > :not(.profile-head) { margin-left: 4px; margin-right: 4px; }
 .profile-card.open .session-row:hover, .profile-card.open .bot-chat-row:hover { background: color-mix(in srgb, var(--foreground) 6%, transparent); }
 .profile-card.open .session-row.active, .profile-card.open .bot-chat-row.active { background: var(--accent); }
-/* A chat row's title sits after a ~10px status slot, so its list starts that much earlier to put titles under the agent name. */
-.profile-card.open > .session-list { margin-left: 37px; }
-.profile-card.open .session-row { padding-left: 0; }
-.profile-card.open > .bot-chat-row { margin-top: 0; margin-left: 47px; padding-left: 8px; }
+.profile-card.open > .bot-chat-row { margin-top: 0; }
 
 /* Session rows */
 .session-row { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 7px; color: var(--foreground); cursor: pointer; user-select: none; contain: layout paint; }
