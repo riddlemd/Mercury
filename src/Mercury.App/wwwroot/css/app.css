@@ -2154,7 +2154,9 @@ span.group-repo { color: var(--muted-foreground); }
 .chat-folder { margin: 0 0 1px; border-radius: 8px; }
 .profile-card.open .chat-folder > .folder-head:hover, .profile-card.open .chat-folder > .folder-head.menu-open { background: color-mix(in srgb, var(--foreground) 6%, transparent); }
 .profile-card.open .chat-folder:not(.open) > .folder-head .chevron { transform: rotate(-90deg); }
-.chat-folder > .folder-body { padding-left: 12px; padding-bottom: 2px; }
+/* Chats in a folder start under the folder's icon, not its name, as an open agent's chats start under its avatar. */
+.chat-folder > .folder-body { padding-left: 0; padding-bottom: 2px; }
+.chat-folder > .folder-body .session-row { padding-left: 0; }
 .chat-folder.drop-into > .folder-head { background: color-mix(in srgb, var(--primary) 18%, transparent); color: var(--foreground); outline: 1px dashed var(--primary); outline-offset: -1px; }
 .profile-card.open > .session-list.with-folders { min-height: 8px; border-radius: 7px; }
 .profile-card.open > .session-list.with-folders.drop-into { outline: 1px dashed var(--primary); outline-offset: -1px; min-height: 30px; }

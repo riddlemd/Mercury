@@ -134,17 +134,17 @@ internal static class SelfCheckChatFolders
             var row = await js($"{card}?.querySelector('[data-chat-folder=\"{id}\"] [data-folder-name]')?.textContent.trim() ?? ''", v => v == "Self-check renamed", 60).ConfigureAwait(false);
             check(renamed == "ok" && newName is not null && row == "Self-check renamed", $"Rename in the folder's menu saves the new name, same id ({renamed}, '{row}')");
 
-            // Inside the agent's soft block, a foldered chat's title lines up under the folder's name (measured, not judged by eye).
+            // Inside the agent's soft block, a foldered chat's title lines up under the folder's icon (measured, not judged by eye).
             var align = await js($$"""
                 (() => {
                   const f = {{card}}.querySelector('[data-chat-folder="{{id}}"]');
-                  const name = f?.querySelector('.folder-head [data-folder-name]')?.getBoundingClientRect().left;
+                  const name = f?.querySelector('.folder-head svg:not(.chevron)')?.getBoundingClientRect().left;
                   const title = f?.querySelector('.folder-body .row-title')?.getBoundingClientRect().left;
                   const block = {{card}}.getBoundingClientRect(), head = f?.querySelector('.folder-head').getBoundingClientRect();
                   return [Math.round(title - name), head.left >= block.left, head.right <= block.right].join('|');
                 })()
                 """, null, 1).ConfigureAwait(false);
-            check(align is "0|true|true" or "1|true|true" or "-1|true|true", $"a foldered chat's title lines up under the folder name and the folder row stays inside the agent's block ('{align}')");
+            check(align is "0|true|true" or "1|true|true" or "-1|true|true", $"a foldered chat's title lines up under the folder icon and the folder row stays inside the agent's block ('{align}')");
 
             if (shots is not null) await ShotsAsync(window, js, card, shots).ConfigureAwait(false);
 
