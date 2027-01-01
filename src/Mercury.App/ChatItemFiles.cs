@@ -19,6 +19,12 @@ internal static class ChatItemFiles
         return new ToolFile(value).Local(s_home);
     }
 
+    /// <summary>The path a remote chat's item names, as its machine reads it: a <c>file://</c> address's path, anything else as
+    /// written (its gateway resolves <c>~</c> and a path relative to the chat's folder).</summary>
+    public static string RemotePath(ChatItem item) =>
+        item.Value.StartsWith("file://", StringComparison.OrdinalIgnoreCase) && Uri.TryCreate(item.Value, UriKind.Absolute, out var uri) && uri.IsFile
+            ? Uri.UnescapeDataString(uri.AbsolutePath) : item.Value;
+
     /// <summary>Why a file can't be opened from here, or null: a file on another machine (unless the pane can load it) or gone from this one.</summary>
     public static string? Problem(ChatItem item, string? cwd, string? remoteGateway)
     {

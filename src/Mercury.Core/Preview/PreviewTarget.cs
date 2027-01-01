@@ -141,10 +141,9 @@ public static partial class PreviewTargets
     public static bool OpensInPane(string path) => Classify(path) is not null;
 
     /// <summary>
-    /// Why a file a reply names can't be opened, or null. A file the pane shows isn't opened on this Mac, so a remote
-    /// chat's page or image loads through its gateway instead of being refused; anything else keeps
-    /// <see cref="ReplyFiles.Problem"/>'s answer.
+    /// Why a file a reply names can't be opened, or null (<see cref="ReplyFiles.Problem"/>): a remote chat's file, shown in
+    /// the pane or not, is fetched through its gateway when it is opened, so nothing here refuses it up front.
     /// </summary>
     public static string? FileProblem(string path, string? remoteGateway, string home, Func<string, bool> exists) =>
-        remoteGateway is not null && OpensInPane(path) ? null : ReplyFiles.Problem(path, remoteGateway, home, exists);
+        ReplyFiles.Problem(path, remoteGateway, home, exists);
 }

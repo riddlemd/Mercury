@@ -211,7 +211,7 @@ public class PreviewTargetsTests
     }
 
     [Fact]
-    public void Given_a_remote_chat_When_a_page_or_image_link_is_checked_Then_it_loads_through_the_gateway_but_other_files_stay_refused()
+    public void Given_a_remote_chat_When_any_file_link_is_checked_Then_none_is_refused_here_while_a_local_one_still_is_checked()
     {
         // Given / When
         var page = PreviewTargets.FileProblem("/srv/site/index.html", "studio", Home, _ => false);
@@ -222,7 +222,7 @@ public class PreviewTargetsTests
         // Then
         Assert.Null(page);
         Assert.Null(image);
-        Assert.Contains("studio", doc);
+        Assert.Null(doc);
         Assert.Contains("any more", local);
     }
 }

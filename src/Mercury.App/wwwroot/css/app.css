@@ -2194,7 +2194,7 @@ button.agent-msg-who:disabled { opacity: .6; cursor: progress; }
 .group-card.open .group-chat-row.active { background: var(--accent); }
 .group-mem { display: flex; align-items: center; gap: 7px; height: 38px; padding: 0 6px 0 8px; border-radius: 7px; color: var(--foreground); font-size: 12.5px; cursor: pointer; user-select: none; }
 .group-mem .avatar { position: relative; overflow: visible; width: 18px; height: 18px; font-size: 10px; }
-.group-mem.off .avatar { opacity: .45; }
+/* An offline member's face is not faded: fading it faded its grey status dot too, which then read as green over the face. */
 .group-mem.off .group-mem-name { color: var(--muted-foreground); }
 .group-mem-dot { position: absolute; right: -2px; bottom: -2px; width: 7px; height: 7px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--muted); background: var(--muted-foreground); }
 .group-mem-dot.online { background: var(--success); }

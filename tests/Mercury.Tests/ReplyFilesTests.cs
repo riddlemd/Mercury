@@ -121,16 +121,16 @@ public class ReplyFilesTests
     }
 
     [Fact]
-    public void Given_a_chat_on_another_machine_When_asking_whether_its_file_opens_Then_it_names_that_machine()
+    public void Given_a_chat_on_another_machine_When_asking_whether_its_file_opens_Then_nothing_here_refuses_it()
     {
-        // Given
-        var exists = (string _) => true;
+        // Given: this machine's disk says nothing about another machine's file (it is fetched from there when opened)
+        var exists = (string _) => false;
 
         // When
         var problem = ReplyFiles.Problem("/w/a.txt", "desk", "/home/me", exists);
 
         // Then
-        Assert.Equal("On desk: open it on that machine", problem);
+        Assert.Null(problem);
     }
 
     [Fact]

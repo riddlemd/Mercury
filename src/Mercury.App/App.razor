@@ -9,6 +9,7 @@
 @inject PreviewPaneState PreviewState
 @inject PreviewHost PreviewHost
 @inject PreviewLoader PreviewFiles
+@inject RemoteFiles RemoteFiles
 
 <div class="window @(WindowCaption.Drawn ? "caption-buttons" : "")">
 @if (Role.Detached)
@@ -238,6 +239,11 @@ else
     [JSInvokable]
     public async Task<string?> OpenFile(string path, string tabId, bool reveal)
     {
+        // A remote chat's file that the pane doesn't show (or one to reveal) is brought over from its machine and opened here.
+        if (RemoteOf(tabId) is not null && (reveal || !PreviewTargets.OpensInPane(path)))
+            return Guid.TryParse(tabId, out var remoteTab) && PreviewHost.OriginFor(remoteTab) is { } origin
+                ? await RemoteFiles.OpenAsync(origin, path, reveal)
+                : "That chat isn't open any more";
         if (!reveal && PreviewTargets.OpensInPane(path))
         {
             if (PreviewTargets.FileProblem(path, RemoteOf(tabId), s_home, Exists) is { } blocked) return blocked;
@@ -262,6 +268,8 @@ else
     [JSInvokable]
     public async Task<string?> FileThumb(string path, string tabId)
     {
+        if (RemoteOf(tabId) is not null)
+            return Guid.TryParse(tabId, out var remoteTab) && PreviewHost.OriginFor(remoteTab) is { } origin ? await RemoteFiles.ThumbAsync(origin, path) : null;
         if (ReplyFiles.Problem(path, RemoteOf(tabId), s_home, Exists) is not null) return null;
         var local = new ToolFile(path).Local(s_home)!;
         try
