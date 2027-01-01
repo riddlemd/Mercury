@@ -50,9 +50,28 @@ Whether an agent has it on is read with `plugins.manage {action:"list", profile}
 version from that agent's installed `plugin.yaml`.
 
 **Restart:** a fresh install or turn-on needs none (tools and prompt sections apply to sessions started afterwards;
-`hermes_cli/plugins_activation.py`). Mercury says a gateway restart is needed when Hermes answers `restart_required`, and after every
-**update** (a running gateway keeps the old module loaded). Mercury restarts a gateway only when it can come back by itself and
-nothing is running on it (`Mercury.Core/Gateway/Health/SafeGatewayRestart.cs`):
+`hermes_cli/plugins_activation.py`). A gateway restart is needed when Hermes answers `restart_required`, and after every
+**update**: a running gateway keeps the old module loaded. Hermes can reload plugins in a running gateway (the control-socket
+`reload-plugins` verb, `gateway/run_plugin_rewire.py`; a forced `discover_and_load` purges and re-imports directory plugins,
+`hermes_cli/plugins.py`), but no dashboard route or RPC reaches it for a plugin that is already on: `plugins.manage` `toggle` with
+`enable:true` on an enabled plugin answers `unchanged` and reloads nothing (`hermes_cli/plugins_cmd.py`
+`dashboard_set_agent_plugin_enabled`), and `plugins.manage` `update` only serves git and catalog installs. So an update restarts the
+gateway.
+
+**One confirm, restart included.** The update's confirm (and the gate card, which is its own confirm) says up front what happens to the
+gateway: "Its gateway restarts once no agent there is working." when a service brings it back, otherwise that the person restarts it
+on that machine afterwards. Opening the confirm reads the restart plan (`MachinePlugin.ReadPlanAsync`; the gate card asks once through
+`EnsurePlanRead`). After installing, Mercury restarts on its own with no second question when the plan is Ready, and holds the restart
+with the commands when it is NeedsService or Unknown:
+
+1. Update (or the gate card's Update), then confirm.
+2. Installing…
+3. "Waiting for agents on Studio to finish…" with what runs ("Still running: Fix login, Nightly digest"), **Restart now** (interrupts
+   them) and **Cancel** (the restart stays owed; the card offers **Restart when idle**). Skipped entirely when the machine is idle.
+4. Restarting…, then "Plugin v0.6.0 installed · gateway restarted", which clears itself after a few seconds. Failures and held
+   restarts stay until dismissed.
+
+The rules live in `Mercury.Core/Plugin/IdleRestart.cs` and `MachinePlugin.cs`:
 
 - The machine must have a gateway **service** (launchd plist, systemd unit, Windows scheduled task): read from
   `GET /api/gateway/migrate/plan`, the default profile's `services[]` (`hermes_cli/gateway_migrate.py` `_installed_services`).
@@ -62,10 +81,27 @@ nothing is running on it (`Mercury.Core/Gateway/Health/SafeGatewayRestart.cs`):
   relay then starts a sessions-only stand-in (no platforms, no cron ticker). So Mercury leaves it running, the result card names the
   fix (`hermes gateway install`, then `hermes gateway start`, run on that machine), and the machine stays "restart needed".
   A machine whose plan can't be read (older Hermes, an error) is treated the same way ("unknown": Mercury doesn't restart, it says so).
-- No chat may run: `GET /api/status` `gateway_busy` / `active_agents`. `POST /api/gateway/restart` always passes `--interrupt`
-  (`hermes_cli/web_routers/actions.py`) and Hermes has no gentler route (`POST /api/gateway/drain` only marks the gateway as
-  draining), so Mercury waits (looking every 5 s, up to 10 min) and reads again right before the call. A turn that starts in
-  that last gap is still interrupted; Hermes offers no way to close it.
+  The service is read again on every look while waiting, and even **Restart now** never restarts a gateway without one.
+- **Idle rule.** `POST /api/gateway/restart` always passes `--interrupt` (`hermes_cli/web_routers/actions.py`
+  `restart_gateway`; `hermes_cli/web_server.py` `_spawn_gateway_restart`) and takes no wait-for-idle option. Hermes's own
+  restart-when-idle (`gateway/restart_when_idle.py`, used by SIGUSR1, `/restart` and `hermes gateway restart` without
+  `--interrupt`) isn't reachable from the dashboard, and `POST /api/gateway/drain` only marks the gateway as draining (it refuses new
+  turns; it never restarts). So Mercury waits itself, looking every 5 s, and the machine counts as busy when any of these sees work
+  (`MachineWork.From`, the largest count wins):
+  - `GET /api/hermes/update/active-work` (`hermes_cli/web_routers/update_wait.py` `collect_update_active_work`): every unit the
+    gateway's own restart wait holds for, across all of the install's profiles: chat turns from any source (desktop, Mercury,
+    messaging platforms), running cron jobs (restart-safe ones left out), background subagents, watched background processes and queued
+    completion notices (`gateway/run_shutdown.py` `_describe_active_work`). Its titles name what runs. An older Hermes without the
+    route (404) falls back to the two below; any other failure counts that look as busy.
+  - `GET /api/status` `gateway_busy` / `active_agents` (turns only).
+  - Mercury's own view: chats it has open on that machine that are working (turn, subagents or background processes,
+    `ChatHub.WorkingOn`).
+
+  Blind spots: with the work list, a turn that starts between the idle look and the restart call is still interrupted (Hermes offers no
+  way to close that gap). On an older Hermes without it, cron runs, subagents and background processes in chats Mercury doesn't follow
+  aren't seen.
+- **Cap.** After 30 minutes of busy looks the wait stops and asks: "Agents on Studio are still working after 30 minutes." with
+  **Keep waiting** (a new wait), **Restart now** and **Later** (the restart stays owed).
 - A new gateway must come back: the call only starts the restart, and the old gateway keeps answering while it winds down (on
   Windows for about two minutes) before nothing may start another. Mercury remembers `gateway_pid` from `GET /api/status` just before
   the call and looks every 5 s for up to 3 min ("Waiting for the gateway to come back…") until the gateway runs with a different pid
@@ -73,8 +109,22 @@ nothing is running on it (`Mercury.Core/Gateway/Health/SafeGatewayRestart.cs`):
   does, the card fails in plain words naming the machine and the command to run on it: `schtasks /Run /TN Hermes_Gateway` for a
   Windows service, `hermes gateway start` otherwise. The machine stays "restart needed".
 
-The result offers **Restart gateway…** in the panel and in Settings only when a service exists; it asks once ("Waits for running chats
-to finish first.") and shows the waiting in its progress line.
+Each phase change, the running count while waiting (and whether it came from Hermes's list or the status), and the outcome go to
+Mercury's `peer-links.log` (`mercury-plugin waitingforidle running=2 source=hermes`, `mercury-plugin done … restarted=True`).
+
+**Update all.** When two or more machines are out of date, Settings › Machines › Hermes versions and each machine's gate card offer
+**Update all (N machines)** (`Mercury.Core/Plugin/PluginUpdateAll.cs`). One confirm lists the machines ("Studio: v0.5.3 → v0.6.0");
+then every machine runs the flow above on its own, side by side, with one line each (Updating…, Waiting for agents to finish,
+Restarting gateway…, Done, or "Needs you: <why>": a failure, no service, agents still working at the cap, a skipped restart), and one
+summary at the end ("Updated 1 of 2 machines. Laptop needs you."). The confirm and lines show at the top of Settings › Machines and at
+the top of the chats panel only while an Update all is asked for or running.
+
+**Automatic updates** (Settings › Machines › Keep the Mercury plugin up to date automatically; `layout.json` `PluginAutoUpdate`, off
+by default): a machine read as out of date whose gateway has a service is updated and restarted by the same idle rule without asking
+(`PluginAutoUpdate`). Each machine is tried once per bundled version while it stays out of date, so a failure never loops; only a read
+that finds it current (or not installed, or turned off) clears that. Machines without a service, or whose confirm the person already
+opened, are left to the person. It runs only while Mercury is open, and never under `--self-check` except on its fakes. Mercury has no
+app-wide Activity log, so the outcome goes to `peer-links.log` (`mercury-plugin auto …`) and the machine's card.
 
 ## Group rules
 

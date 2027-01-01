@@ -25,7 +25,10 @@ public class PluginUpdateFlowTests
         public Func<Task>? BeforeEnable { get; set; }
         public int Reads { get; private set; }
 
-        public Task<IReadOnlyList<PluginProfile>> ProfilesAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<PluginProfile>>(Profiles);
+        public string? ProfilesFail { get; set; }
+
+        public Task<IReadOnlyList<PluginProfile>> ProfilesAsync(CancellationToken ct) =>
+            ProfilesFail is { } why ? throw new MachineFilesException(why) : Task.FromResult<IReadOnlyList<PluginProfile>>(Profiles);
 
         public Task<bool> IsOnAsync(string profile, CancellationToken ct) => Task.FromResult(true);
 
@@ -36,10 +39,14 @@ public class PluginUpdateFlowTests
             return false;
         }
 
-        public Task<GatewayFacts> GatewayAsync(CancellationToken ct)
+        /// <summary>While set, a gateway read waits for it (a slow machine).</summary>
+        public Task? GatewayHold { get; set; }
+
+        public async Task<GatewayFacts> GatewayAsync(CancellationToken ct)
         {
             Reads++;
-            return Task.FromResult(LaterFacts.Count > 0 ? LaterFacts.Dequeue() : Gateway);
+            if (GatewayHold is { } hold) await hold;
+            return LaterFacts.Count > 0 ? LaterFacts.Dequeue() : Gateway;
         }
 
         public Task RestartAsync(CancellationToken ct)
@@ -235,6 +242,36 @@ public class PluginUpdateFlowTests
         Assert.Equal(0, machine.Restarts);
     }
 
+    [Fact]
+    public async Task Given_cancel_and_restart_now_pressed_together_When_the_wait_ends_Then_cancel_wins_and_nothing_restarts()
+    {
+        // Given
+        var machine = new FlowMachine { Work = () => Busy("Long job") };
+        var restart = Idle(machine, new FakeTime());
+        restart.Waiting = _ => { restart.Cancel(); restart.RestartNow(); };
+        // When
+        var outcome = await restart.RunAsync();
+        // Then
+        Assert.Equal(IdleRestartOutcome.Cancelled, outcome);
+        Assert.Equal(0, machine.Restarts);
+    }
+
+    [Fact]
+    public async Task Given_a_long_poll_When_restart_now_is_pressed_Then_the_wait_is_cut_short()
+    {
+        // Given: a look that would wait forever until the restart is asked for
+        var machine = new FlowMachine { Work = () => Busy("Long job") };
+        var restart = new IdleRestart(machine.GatewayAsync, machine.ActiveWorkAsync, () => 0, machine.RestartAsync,
+            (_, ct) => machine.Restarts == 0 ? Task.Delay(Timeout.Infinite, ct) : Task.CompletedTask) { MaxBackPolls = 3 };
+        restart.Waiting = _ => restart.RestartNow();
+        // When
+        var run = restart.RunAsync();
+        var finished = await Task.WhenAny(run, Task.Delay(3000)) == run;
+        // Then
+        Assert.True(finished);
+        Assert.Equal(1, machine.Restarts);
+    }
+
     [Theory]
     [InlineData(GatewaySupervision.None, IdleRestartOutcome.NoService)]
     [InlineData(GatewaySupervision.Unknown, IdleRestartOutcome.ServiceUnknown)]
@@ -341,12 +378,18 @@ public class PluginUpdateFlowTests
         var (machine, plugin, _) = await OutdatedAsync();
         machine.LaterWork.Enqueue(() => Busy("Fix login"));
         var waitingTexts = new List<string>();
-        plugin.Changed += () => { if (plugin.Phase == PluginPhase.WaitingForIdle && plugin.Work is not null) waitingTexts.Add(PluginWording.WaitingText(plugin) + " / " + PluginWording.WorkDetail(plugin.Work)); };
+        var workWhileRestarting = false;
+        plugin.Changed += () =>
+        {
+            if (plugin.Phase == PluginPhase.WaitingForIdle && plugin.Work is not null) waitingTexts.Add(PluginWording.WaitingText(plugin) + " / " + PluginWording.WorkDetail(plugin.Work));
+            if (plugin.Phase == PluginPhase.Restarting && plugin.Work is not null) workWhileRestarting = true;
+        };
         // When
         plugin.RequestInstall();
         await plugin.ConfirmAsync();
         // Then
         Assert.Contains("Waiting for agents on Studio to finish… / Still running: Fix login", waitingTexts);
+        Assert.False(workWhileRestarting);
         Assert.Equal(1, machine.Restarts);
         Assert.Null(plugin.Work);
     }
@@ -359,12 +402,18 @@ public class PluginUpdateFlowTests
         // Given
         var machine = new FlowMachine { Gateway = new GatewayFacts { Supervision = supervision } };
         var (_, plugin, _) = await OutdatedAsync(machine: machine);
+        var phases = new HashSet<PluginPhase>();
+        plugin.Changed += () => phases.Add(plugin.Phase);
         // When
         plugin.RequestInstall();
         await plugin.ConfirmAsync();
+        var reads = machine.Reads;
         await plugin.RestartWhenIdleAsync();
         await plugin.RestartNow();
-        // Then
+        // Then: no wait starts, and asking again reads nothing
+        Assert.DoesNotContain(PluginPhase.WaitingForIdle, phases);
+        Assert.DoesNotContain(PluginPhase.Restarting, phases);
+        Assert.Equal(reads, machine.Reads);
         Assert.Equal(0, machine.Restarts);
         Assert.Equal(PluginPhase.Done, plugin.Phase);
         Assert.True(plugin.RestartNeeded);
@@ -377,11 +426,20 @@ public class PluginUpdateFlowTests
         // Given
         var (machine, plugin, _) = await OutdatedAsync();
         machine.Work = () => Busy("Long job");
-        plugin.Changed += () => { if (plugin.Phase == PluginPhase.WaitingForIdle && plugin.Work is not null) plugin.CancelWait(); };
+        var stayed = false;
+        plugin.Changed += () =>
+        {
+            if (plugin.Phase != PluginPhase.WaitingForIdle || plugin.Work is null) return;
+            plugin.Dismiss();
+            plugin.RequestInstall();
+            stayed = plugin.Phase == PluginPhase.WaitingForIdle;
+            plugin.CancelWait();
+        };
         plugin.RequestInstall();
         // When
         await plugin.ConfirmAsync();
         // Then
+        Assert.True(stayed);
         Assert.Equal(0, machine.Restarts);
         Assert.Equal(PluginPhase.Done, plugin.Phase);
         Assert.True(plugin.RestartNeeded);
@@ -560,6 +618,60 @@ public class PluginUpdateFlowTests
         // Then
         Assert.Equal(PluginPhase.Done, heldPlugin.Phase);
         Assert.Equal(PluginPhase.Failed, failedPlugin.Phase);
+        // And a gateway that didn't come back isn't asked to restart again from the card
+        await failedPlugin.RestartWhenIdleAsync();
+        Assert.Equal(1, stuck.Restarts);
+    }
+
+    [Fact]
+    public async Task Given_one_agent_refuses_the_write_When_an_update_is_confirmed_Then_it_fails_and_the_gateway_is_not_restarted()
+    {
+        // Given
+        var (machine, plugin, _) = await OutdatedAsync();
+        machine.Memory.Fail = (op, path) => op == "write" && path.Contains("scribe", StringComparison.Ordinal) ? "disk full" : null;
+        plugin.RequestInstall();
+        // When
+        await plugin.ConfirmAsync();
+        // Then
+        Assert.Equal(PluginPhase.Failed, plugin.Phase);
+        Assert.Equal(0, machine.Restarts);
+        Assert.Contains("scribe", plugin.Error);
+    }
+
+    [Fact]
+    public async Task Given_a_gate_card_for_an_update_When_it_shows_Then_the_restart_plan_is_read_once_and_a_fresh_install_reads_none()
+    {
+        // Given
+        var (outdated, updating, _) = await OutdatedAsync();
+        var fresh = new FlowMachine();
+        var installing = new MachinePlugin("laptop", "Laptop", () => fresh, "0.2.0", Package);
+        await installing.CheckAsync();
+        // When
+        updating.EnsurePlanRead();
+        updating.EnsurePlanRead();
+        installing.EnsurePlanRead();
+        // Then
+        Assert.Equal(1, outdated.Reads);
+        Assert.Equal(RestartPlan.Ready, updating.RestartPlan);
+        Assert.Equal(0, fresh.Reads);
+    }
+
+    [Fact]
+    public async Task Given_a_slow_machine_When_the_gate_card_redraws_before_its_plan_arrives_Then_the_plan_is_still_read_once()
+    {
+        // Given
+        var (machine, plugin, _) = await OutdatedAsync();
+        var slow = new TaskCompletionSource();
+        machine.GatewayHold = slow.Task;
+        // When
+        plugin.EnsurePlanRead();
+        plugin.EnsurePlanRead();
+        var reads = machine.Reads;
+        slow.SetResult();
+        for (var i = 0; i < 100 && plugin.RestartPlan == RestartPlan.Unread; i++) await Task.Delay(10);
+        // Then
+        Assert.Equal(1, reads);
+        Assert.Equal(RestartPlan.Ready, plugin.RestartPlan);
     }
 
     [Fact]
@@ -666,10 +778,13 @@ public class PluginUpdateFlowTests
         var run = updateAll.ConfirmAsync();
         var parallel = await Task.WhenAny(bothInside.Task, Task.Delay(2000)) == bothInside.Task;
         var midway = updateAll.Lines.Select(l => l.Step).ToList();
+        updateAll.Request();
+        var stillRunning = updateAll.Phase;
         release.SetResult();
         await run;
         // Then
         Assert.True(parallel);
+        Assert.Equal(UpdateAllPhase.Running, stillRunning);
         Assert.All(midway, s => Assert.Equal(MachineStep.Updating, s));
         Assert.Equal(UpdateAllPhase.Finished, updateAll.Phase);
         Assert.All(all, a => Assert.Equal(1, a.Machine.Restarts));
@@ -678,6 +793,29 @@ public class PluginUpdateFlowTests
         // And dismissing clears it
         updateAll.Dismiss();
         Assert.Equal(UpdateAllPhase.None, updateAll.Phase);
+    }
+
+    [Fact]
+    public async Task Given_more_machines_go_out_of_date_while_update_all_runs_When_it_is_asked_again_Then_the_running_list_is_kept()
+    {
+        // Given
+        var (all, updateAll) = await FleetAsync(outdated: 2, current: 2);
+        var release = new TaskCompletionSource();
+        foreach (var (machine, _) in all.Take(2)) machine.BeforeEnable = () => release.Task;
+        updateAll.Request();
+        var run = updateAll.ConfirmAsync();
+        foreach (var (machine, plugin) in all.Skip(2))
+        {
+            machine.Install("0.1.0");
+            await plugin.CheckAsync();
+        }
+        // When
+        updateAll.Request();
+        // Then
+        Assert.Equal(UpdateAllPhase.Running, updateAll.Phase);
+        Assert.Equal(["Studio", "Laptop"], updateAll.Machines.Select(m => m.Label));
+        release.SetResult();
+        await run;
     }
 
     [Fact]
@@ -837,11 +975,40 @@ public class PluginUpdateFlowTests
         var (machine, plugin, _) = await OutdatedAsync();
         var auto = new PluginAutoUpdate { Enabled = true };
         plugin.RequestInstall();
+        var reads = machine.Reads;
         // When
         await auto.ConsiderAsync(plugin);
         // Then
         Assert.Empty(machine.Enabled);
         Assert.Equal(PluginPhase.Confirm, plugin.Phase);
+        Assert.Equal(reads, machine.Reads);
+        // And once the person closes the confirm, the automatic update still gets its one try
+        plugin.Dismiss();
+        await auto.ConsiderAsync(plugin);
+        Assert.Equal(["default", "scribe"], machine.Enabled);
+    }
+
+    [Fact]
+    public async Task Given_a_failed_automatic_update_When_a_later_read_fails_Then_that_proves_nothing_and_it_is_still_not_retried()
+    {
+        // Given
+        var (machine, plugin, _) = await OutdatedAsync();
+        var tries = 0;
+        machine.Memory.Fail = (op, _) => op == "write" && ++tries > 0 ? "disk full" : null;
+        var auto = new PluginAutoUpdate { Enabled = true };
+        await auto.ConsiderAsync(plugin);
+        plugin.Dismiss();
+        var first = tries;
+        machine.ProfilesFail = "no answer";
+        await plugin.CheckAsync();
+        await auto.ConsiderAsync(plugin);
+        machine.ProfilesFail = null;
+        await plugin.CheckAsync();
+        // When
+        await auto.ConsiderAsync(plugin);
+        // Then
+        Assert.Equal(PluginState.Outdated, plugin.State);
+        Assert.Equal(first, tries);
     }
 
     [Fact]

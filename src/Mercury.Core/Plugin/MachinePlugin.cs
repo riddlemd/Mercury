@@ -480,7 +480,7 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
     // A result with nothing left to do goes away by itself; anything that needs the person (a held restart, a failure) stays.
     private void ClearLater()
     {
-        if (DoneClearAfter is not { } after || Phase != PluginPhase.Done || RestartNeeded || RestartNote is not null) return;
+        if (DoneClearAfter is not { } after) return;
         var ticket = Interlocked.Increment(ref _doneTicket);
         _ = Task.Delay(after).ContinueWith(_ =>
         {
