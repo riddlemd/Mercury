@@ -302,6 +302,60 @@ class SendTests(unittest.TestCase):
         # Then
         self.assertIn("(@scribe): hello", self.hermes.calls[0]["content"])
 
+    def test_given_a_member_on_this_machine_when_sending_then_the_text_ends_with_the_this_machine_line_before_the_ref(self):
+        # Given / When
+        self.send(target="tower/helper", message="hello", expecting="ok")
+        # Then
+        content = self.hermes.calls[0]["content"]
+        self.assertIn("hello\n\nReply needed: ok\n\nReply to: scribe (this machine)\n\n(ref am-", content)
+        self.assertEqual(self.hermes.calls[0]["body"], "hello\n\nReply needed: ok")
+
+    def test_given_a_notify_only_local_message_when_sending_then_it_also_carries_the_this_machine_line(self):
+        # Given / When
+        self.send(target="tower/helper", message="fyi", expects_reply="false")
+        # Then
+        self.assertIn("[no reply needed] fyi\n\nReply to: scribe (this machine)\n\n(ref am-", self.hermes.calls[0]["content"])
+
+    def test_given_a_local_member_when_the_sender_is_the_default_profile_then_the_line_names_its_routing_handle(self):
+        # Given: Hermes routes the default profile as 'hermes'
+        self.hermes.handle = lambda name, names: "hermes" if name == "default" else name
+        self.store.add("studio-1a2b3c", "default", rules="Be kind.", name="Studio")
+        tool = agent_message.Tool(lambda: self.store.root, lambda: "default", lambda: self.hermes, hostname_fn=lambda: "Tower")
+        self.store.group_md("studio-1a2b3c", GROUP.replace("profile: scribe", "profile: default").replace("tower/scribe", "tower/default"))
+        # When
+        tool.send({"target": "tower/helper", "message": "hello"})
+        # Then
+        self.assertIn("\n\nReply to: hermes (this machine)\n\n(ref ", self.hermes.calls[0]["content"])
+
+    def test_given_a_member_on_a_peer_when_sending_then_no_this_machine_line_is_added(self):
+        # Given / When
+        self.send(target="box/painter", message="hello")
+        # Then
+        self.assertNotIn("Reply to", self.hermes.calls[0]["content"])
+
+    def test_given_the_local_line_would_pass_hermess_limit_when_sending_then_the_plain_message_still_goes(self):
+        # Given: FakeHermes allows 200 characters
+        message = "x" * (200 - len("\n\nReply to: scribe (this machine)") + 1)
+        # When
+        answer = self.send(target="tower/helper", message=message)
+        # Then
+        self.assertEqual(answer, self.hermes.ack)
+        self.assertNotIn("Reply to", self.hermes.calls[0]["content"])
+
+    def test_given_the_local_line_fits_hermess_limit_exactly_when_sending_then_it_is_added(self):
+        # Given: FakeHermes allows 200 characters
+        message = "x" * (200 - len("\n\nReply to: scribe (this machine)"))
+        # When
+        self.send(target="tower/helper", message=message)
+        # Then
+        self.assertIn("Reply to: scribe (this machine)", self.hermes.calls[0]["content"])
+
+    def test_given_the_message_already_has_a_reply_to_line_when_sending_locally_then_none_is_added(self):
+        # Given / When
+        self.send(target="tower/helper", message="hello\nReply to: scribe (this machine)")
+        # Then
+        self.assertEqual(self.hermes.calls[0]["content"].lower().count("reply to:"), 1)
+
     def test_given_expects_reply_false_when_sending_then_it_goes_notify_only_with_the_marker(self):
         # Given / When
         self.send(target="tower/helper", message="fyi", expects_reply="false")

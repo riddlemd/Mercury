@@ -7,7 +7,7 @@
   {
     @if (att.Kind == AttributionKind.Agent)
     {
-      <AgentMessageCard Card="AgentCard.From(att)" At="Message.Timestamp" />
+      <AgentMessageCard Card="AgentCard.From(att)" At="Message.Timestamp" Gateway="@(Tab?.Gateway ?? GatewayPool.LocalId)" />
     }
     else
     {

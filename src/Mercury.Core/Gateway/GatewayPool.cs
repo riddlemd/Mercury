@@ -101,14 +101,15 @@ public sealed class GatewayPool : IAsyncDisposable
     public Func<IEnumerable<(string HostId, string Name)>>? MachineAliases { get; set; }
 
     /// <summary>An incoming agent message's sender, placed by the machine its stamp or <c>Reply to:</c> line names
-    /// (<see cref="Chat.AgentCard.ResolveSender"/>).</summary>
-    public Chat.SenderView FindSender(string? handle, string? name, string? machine)
+    /// (<see cref="Chat.AgentCard.ResolveSender"/>). <paramref name="sameMachineGateway"/> is the chat's own machine, used when the
+    /// message says its sender is on the same machine.</summary>
+    public Chat.SenderView FindSender(string? handle, string? name, string? machine, string? sameMachineGateway = null)
     {
-        if (SenderPlaces?.Invoke() is { } fake) return Chat.AgentCard.ResolveSender(handle, name, machine, fake.Agents, fake.Machines);
+        if (SenderPlaces?.Invoke() is { } fake) return Chat.AgentCard.ResolveSender(handle, name, machine, fake.Agents, fake.Machines, sameMachineGateway);
         var aliases = (MachineAliases?.Invoke() ?? []).ToList();
         var machines = _hosts.Select(h => new Chat.SenderMachine(h.Id, MachineName(h),
             [MachineName(h), h.Label, .. aliases.Where(a => a.HostId == h.Id).Select(a => a.Name)]));
-        return Chat.AgentCard.ResolveSender(handle, name, machine, _hosts.SelectMany(h => (h.Chats?.Catalog?.Profiles ?? []).Select(p => (h.Id, p.Profile))), machines);
+        return Chat.AgentCard.ResolveSender(handle, name, machine, _hosts.SelectMany(h => (h.Chats?.Catalog?.Profiles ?? []).Select(p => (h.Id, p.Profile))), machines, sameMachineGateway);
     }
 
     /// <summary>Replaces the machines and agents a sender is placed among; the self-check sets fake ones so its cards don't depend

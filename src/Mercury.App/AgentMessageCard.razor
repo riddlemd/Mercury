@@ -8,7 +8,7 @@
 @{
   // A reply answers our own call, so its sender is placed as before; an incoming message is placed by the machine it names
   // and never guessed when its handle lives on several machines.
-  var sender = Card.IsReply ? new SenderView(Pool.FindAgent(Card.Handle, Card.Sender), null, false) : Pool.FindSender(Card.Handle, null, Card.Machine);
+  var sender = Card.IsReply ? new SenderView(Pool.FindAgent(Card.Handle, Card.Sender), null, false) : Pool.FindSender(Card.Handle, null, Card.Machine, Card.ThisMachine ? Gateway : null);
   var agent = sender.Agent;
   var name = agent?.Profile.Label ?? (Card.IsReply || sender.Machine is not null || sender.MachineUnknown ? Card.Sender : AgentLabels.Sender(Card.Sender, Card.Handle, Pool.AgentPlaces()));
   var color = agent?.Profile.Color is { Length: > 0 } c ? c : ProfileInfo.FallbackColor(name);
@@ -63,6 +63,9 @@
 @code {
     [Parameter, EditorRequired] public AgentCard Card { get; set; } = null!;
     [Parameter] public DateTimeOffset? At { get; set; }
+
+    /// <summary>The machine this chat belongs to: where a message that says its sender is on the same machine came from.</summary>
+    [Parameter] public string? Gateway { get; set; }
 
     private bool _open;
     private bool _opening;
