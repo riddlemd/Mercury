@@ -105,7 +105,7 @@ services.AddSingleton(sp => new GroupConnectionsService(sp.GetRequiredService<Ga
 // is a plugin-ready fake, so its other steps run as before; its plugin step swaps in a fake that lacks it.
 if (options.SelfCheck) MercuryPluginService.CheckMachine = host => new SelfCheckPlugin.ReadyMachine(host);
 services.AddSingleton(sp => new MercuryPluginService(sp.GetRequiredService<GatewayPool>(),
-    new Mercury.Core.Plugin.PluginReadyMemory(options.Ephemeral && options.DataDir is null ? null : Mercury.Core.Plugin.PluginReadyMemory.FileIn(Path.GetDirectoryName(layoutPath)!))));
+    new Mercury.Core.Plugin.PluginReadyMemory(options.Ephemeral && options.DataDir is null ? null : Mercury.Core.Plugin.PluginReadyMemory.FileIn(Path.GetDirectoryName(layoutPath)!)), layout));
 // Every agent gets a Bot Chat when its machine connects (docs/bot-chat-protocol.md). A self-check or headless run reaches the user's
 // real machines, so it creates none.
 if (options.Ephemeral) BotChatDefaultsService.Off = true;
@@ -131,6 +131,8 @@ var pool = provider.GetRequiredService<GatewayPool>();
 var plugins = provider.GetRequiredService<MercuryPluginService>();
 // A gated machine's chats get no session (no chat traffic) until its gate opens.
 hub.Blocked = plugins.Blocks;
+// A plugin update's gateway restart also waits for the chats Mercury has open on that machine.
+plugins.WorkingOn = hub.WorkingOn;
 plugins.GateOpened += hub.Reopen;
 provider.GetRequiredService<GroupsService>().WatchGate(plugins);
 provider.GetRequiredService<AgentFolderService>();

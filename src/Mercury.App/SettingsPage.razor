@@ -188,6 +188,7 @@
             "version-riftway" => @<span class="setting-value">@s_riftway</span>,
             "version-dotnet" => @<span class="setting-value">@Environment.Version.ToString(3)</span>,
             "machine-versions" => MachineVersions(),
+            "plugin-auto-update" => Toggle(row.Key, layout.PluginAutoUpdate, on => SaveApp(row.Key, l => l with { PluginAutoUpdate = on })),
             _ => @<span class="muted">—</span>,
         };
     }
@@ -229,7 +230,9 @@
         </ul>;
 
     private RenderFragment MachineVersions() =>
-        @<ul class="machine-list mver-list">
+        @<div class="mver-block">
+        <PluginUpdateAllPanel Offer="true" />
+        <ul class="machine-list mver-list">
           @foreach (var host in ManualOrder.Apply(Pool.Hosts, h => h.Id, Layout.Layout.OrderOf(ShellLayout.DevicesList)))
           {
             @if (Pool.Updates.Find(host.Id) is { } update)
@@ -245,7 +248,8 @@
               <MachineNameRow @key="@($"{host.Id}:name")" HostId="@host.Id" Label="@host.Label" />
             }
           }
-        </ul>;
+        </ul>
+        </div>;
 
     public void Dispose()
     {

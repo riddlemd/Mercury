@@ -1,10 +1,12 @@
 @implements IDisposable
 @using Mercury.Core.Plugin
+@inject MercuryPluginService Plugins
 
 @* The setup card of a gated machine, shown in place of its agents in the chats panel and in place of any of its chats: Mercury
    needs its plugin there. It lists each agent and what it lacks (not installed / vX → vY / turned off), with Install / Update /
-   Turn on, which opens the shared inline confirm (PluginFlow). While the first check runs it says so; a failed check offers
-   Check again. Rules: docs/mercury-plugin.md. *@
+   Turn on, which installs at once: the card is the confirm, so it also says when an update restarts the gateway. With two or more
+   machines out of date it offers Update all, whose confirm and lines show in the panel's banner spot. While the first check runs it
+   says so; a failed check offers Check again. Rules: docs/mercury-plugin.md. *@
 <div class="plugin-gate" data-plugin-gate="@Plugin.Id" data-gate="@Plugin.Gate.ToString().ToLowerInvariant()" data-state="@Plugin.State.ToString().ToLowerInvariant()" data-sort-body="@(InPanel ? "" : null)">
   @if (Plugin.Gate == PluginGate.Checking)
   {
@@ -20,6 +22,10 @@
     @if (Plugin.Phase is PluginPhase.None or PluginPhase.Failed)
     {
     <p class="muted plugin-gate-body">@PluginWording.GateBody</p>
+    @if (Plugin.State != PluginState.Failed && PluginWording.ConfirmRestart(Plugin) is { } restart)
+    {
+      <p class="muted plugin-gate-body" data-gate-restart>@restart</p>
+    }
     @if (Plugin.State == PluginState.Failed)
     {
       <p class="conn-warn" data-gate-error role="alert">@Plugin.Error</p>
@@ -39,6 +45,10 @@
           @* The card lists what changes, so the button installs: no second confirm repeating the list. *@
           <button class="btn primary" data-action="gate-install" @onclick="() => _ = Plugin.InstallAsync()">@PluginWording.Action(Plugin)</button>
         }
+        @if (Plugins.UpdateAll.Phase == UpdateAllPhase.None && Plugins.UpdateAll.Offered is { Count: >= 2 } all && all.Contains(Plugin))
+        {
+          <button class="btn" data-action="gate-update-all" @onclick="Plugins.UpdateAll.Request">@PluginWording.UpdateAllButton(all.Count)</button>
+        }
         <button class="btn quiet" data-action="gate-check" @onclick="() => _ = Plugin.CheckAsync()">Check again</button>
       </div>
     }
@@ -56,16 +66,24 @@
 
     protected override void OnParametersSet()
     {
+        Plugin.EnsurePlanRead();
         if (ReferenceEquals(_bound, Plugin)) return;
         if (_bound is not null) _bound.Changed -= OnChanged;
         _bound = Plugin;
         Plugin.Changed += OnChanged;
     }
 
-    private void OnChanged() => InvokeAsync(StateHasChanged);
+    private void OnChanged()
+    {
+        Plugin.EnsurePlanRead();
+        InvokeAsync(StateHasChanged);
+    }
+
+    protected override void OnInitialized() => Plugins.Changed += OnChanged;
 
     public void Dispose()
     {
+        Plugins.Changed -= OnChanged;
         if (_bound is not null) _bound.Changed -= OnChanged;
     }
 }

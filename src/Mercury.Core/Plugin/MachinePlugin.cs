@@ -41,6 +41,10 @@ public interface IPluginMachine
     Task<GatewayFacts> GatewayAsync(CancellationToken ct);
 
     Task RestartAsync(CancellationToken ct);
+
+    /// <summary>Hermes's list of what runs on the machine (<c>GET /api/hermes/update/active-work</c>); null when the machine has no such
+    /// route (an older Hermes). Other failures throw.</summary>
+    Task<Updates.ActiveWork?> ActiveWorkAsync(CancellationToken ct) => Task.FromResult<Updates.ActiveWork?>(null);
 }
 
 /// <summary>What Mercury may do about the gateway restart an install needs: <see cref="Unread"/> until the machine was asked,
@@ -50,7 +54,9 @@ public enum RestartPlan { Unread, Ready, NeedsService, Unknown }
 
 public enum PluginState { Unknown, Checking, NotInstalled, Outdated, TurnedOff, Current, Failed }
 
-public enum PluginPhase { None, Confirm, Installing, Done, Failed, ConfirmRestart, Restarting }
+/// <summary>Where the install flow is. <see cref="WaitingForIdle"/>: installed, the gateway restart waits for the machine's agents to
+/// finish; <see cref="StillBusy"/>: they were still working at the wait's cap, so the person decides.</summary>
+public enum PluginPhase { None, Confirm, Installing, Done, Failed, WaitingForIdle, Restarting, StillBusy }
 
 /// <summary>The machine menu's plugin row: its label and whether choosing it starts an install or update.</summary>
 public sealed record PluginMenuItem(string Label, bool Actionable);
@@ -60,7 +66,8 @@ public sealed record PluginMenuItem(string Label, bool Actionable);
 /// <c>plugin.yaml</c>) and whether Hermes has it on there. Any gap gates the machine (<see cref="Gate"/>) until the install/update
 /// flow, which asks first, writes the files into every profile that lacks the current version, turns the plugin on for each through
 /// Hermes, and says whether the gateway must restart (Hermes's answer, or an update: a running gateway keeps the old code loaded).
-/// A restart is offered after its own confirm. Rules: <c>docs/mercury-plugin.md</c>.
+/// That restart is part of the same confirm: it runs once the machine's agents are idle (<see cref="IdleRestart"/>), and only when a
+/// service brings the gateway back; otherwise it is held with the commands. Rules: <c>docs/mercury-plugin.md</c>.
 /// </summary>
 /// <param name="connected">Whether the machine is connected now; a connected machine not read yet is <see cref="PluginGate.Checking"/>.</param>
 public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?> machine, string? bundled = null, IReadOnlyList<PluginFile>? files = null, Func<bool>? connected = null)
@@ -112,7 +119,7 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
     /// <summary>The gateway must restart before new sessions get the installed version.</summary>
     public bool RestartNeeded { get; private set; }
 
-    /// <summary>The gateway was restarted by something other than this flow (the machine warning's button): no restart is owed any more.</summary>
+    /// <summary>The gateway was restarted by something other than this flow (the machine warning's button, another Mercury): no restart is owed any more.</summary>
     public void MarkRestarted()
     {
         if (!RestartNeeded) return;
@@ -127,9 +134,6 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
 
     /// <summary>How long to wait between looks at a busy gateway before restarting it.</summary>
     public TimeSpan RestartPoll { get; set; } = TimeSpan.FromSeconds(5);
-
-    /// <summary>How many looks at a busy gateway before the restart is given up.</summary>
-    public int RestartMaxPolls { get; set; } = 120;
 
     /// <summary>How many looks for a new gateway after the restart was asked for.</summary>
     public int RestartMaxBackPolls { get; set; } = 36;
@@ -274,13 +278,15 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
 
     private static string KnownKey(PluginProfile p) => p.Name + "\n" + p.Home;
 
-    private bool Busy => Phase is PluginPhase.Installing or PluginPhase.Restarting;
+    private bool Busy => Phase is PluginPhase.Installing or PluginPhase.WaitingForIdle or PluginPhase.Restarting;
 
-    /// <summary>Asks first: shows the confirm (nothing is written until <see cref="ConfirmAsync"/>).</summary>
+    /// <summary>Asks first: shows the confirm (nothing is written until <see cref="ConfirmAsync"/>). An update also reads whether a
+    /// service brings the gateway back, so the confirm can say up front what happens to the restart.</summary>
     public void RequestInstall()
     {
         if (Busy || State is not (PluginState.NotInstalled or PluginState.Outdated or PluginState.TurnedOff)) return;
-        Set(() => (Phase, Error) = (PluginPhase.Confirm, null));
+        Set(() => (Phase, Error, RestartNote, Restarted) = (PluginPhase.Confirm, null, null, false));
+        if (Pending.Any(c => c.GapFor(_bundled) == PluginGap.Outdated)) _ = ReadPlanAsync();
     }
 
     /// <summary>The setup card's button: the card already lists what changes, so pressing it is the confirm.</summary>
@@ -328,12 +334,16 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
         }
         await CheckAsync(ct).ConfigureAwait(false);
         var plan = restart && written.Count > 0 ? await PlanAsync(m, ct).ConfigureAwait(false) : RestartPlan.Unread;
+        // The confirm already said the gateway restarts once idle: no second question. Without a service it is held for the person.
+        var restartNext = failures.Count == 0 && restart && written.Count > 0 && plan == RestartPlan.Ready;
         Set(() =>
         {
             (Written, RestartNeeded, Progress, RestartPlan, RestartNote) = (written, restart && written.Count > 0, null, plan, null);
-            (Phase, Error) = failures.Count == 0 ? (PluginPhase.Done, (string?)null)
-                : (PluginPhase.Failed, $"Not installed for {string.Join("; ", failures)}");
+            (Phase, Error) = failures.Count > 0 ? (PluginPhase.Failed, $"Not installed for {string.Join("; ", failures)}")
+                : restartNext ? (PluginPhase.WaitingForIdle, (string?)null) : (PluginPhase.Done, null);
         });
+        if (restartNext) await RunRestartAsync(m, now: false, ct).ConfigureAwait(false);
+        else ClearLater();
     }
 
     /// <summary>Whether the gateway may be restarted for an install: only when a service brings it back. A gateway that can't be read
@@ -344,54 +354,138 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested) { return RestartPlan.Unknown; }
     }
 
-    private static RestartPlan ToPlan(GatewaySupervision supervision) => supervision switch
+    internal static RestartPlan ToPlan(GatewaySupervision supervision) => supervision switch
     {
         GatewaySupervision.Installed => RestartPlan.Ready,
         GatewaySupervision.None => RestartPlan.NeedsService,
         _ => RestartPlan.Unknown,
     };
 
-    /// <summary>Asks before restarting the gateway. Not asked at all when no service would bring it back.</summary>
-    public void RequestRestart()
+    /// <summary>What was running on the machine at the last look while the restart waits (null before the first look).</summary>
+    public MachineWork? Work { get; private set; }
+
+    /// <summary>How long the restart waits for busy agents before it stops and asks the person.</summary>
+    public TimeSpan WaitCap { get; set; } = TimeSpan.FromMinutes(30);
+
+    /// <summary>The wait between looks (tests replace it).</summary>
+    public Func<TimeSpan, CancellationToken, Task> Delay { get; set; } = Task.Delay;
+
+    public Func<DateTimeOffset> Clock { get; set; } = () => DateTimeOffset.UtcNow;
+
+    /// <summary>How many of Mercury's open chats on this machine are working (turn, subagents, background processes).</summary>
+    public Func<int>? MercuryWork { get; set; }
+
+    /// <summary>A finished update with nothing left to do clears itself after this long; null keeps it until dismissed.</summary>
+    public TimeSpan? DoneClearAfter { get; set; } = TimeSpan.FromSeconds(6);
+
+    /// <summary>The last install ended with its gateway restarted.</summary>
+    public bool Restarted { get; private set; }
+
+    private IdleRestart? _restart;
+    private int _doneTicket;
+
+    /// <summary>Reads whether Mercury may restart this machine's gateway (reads only) and keeps the answer in <see cref="RestartPlan"/>.</summary>
+    public async Task<RestartPlan> ReadPlanAsync(CancellationToken ct = default)
     {
-        if (!RestartNeeded || Busy || RestartPlan is RestartPlan.NeedsService or RestartPlan.Unknown) return;
-        Set(() => Phase = PluginPhase.ConfirmRestart);
+        if (machine() is not { } m) return RestartPlan;
+        var plan = await PlanAsync(m, ct).ConfigureAwait(false);
+        Set(() => RestartPlan = plan);
+        return plan;
     }
 
-    /// <summary>The confirm's Restart: waits until no chat runs on the machine, then restarts it (<see cref="SafeGatewayRestart"/>).
-    /// A gateway with no service, or whose supervisor can't be read, is left running and the install stays "restart needed".</summary>
-    public async Task ConfirmRestartAsync(CancellationToken ct = default)
+    private int _planAsked;
+
+    /// <summary>For a card that is itself the confirm (the gate card): reads the restart plan once while an update is pending, so the
+    /// card can say whether the gateway restarts by itself.</summary>
+    public void EnsurePlanRead()
     {
-        if (Phase != PluginPhase.ConfirmRestart || machine() is not { } m) return;
-        Set(() => (Phase, Progress, RestartNote) = (PluginPhase.Restarting, null, null));
+        if (RestartPlan != RestartPlan.Unread || !Pending.Any(c => c.GapFor(_bundled) == PluginGap.Outdated)) return;
+        if (Interlocked.Exchange(ref _planAsked, 1) == 0) _ = ReadPlanAsync();
+    }
+
+    // A restart is owed and the person may ask for it: after a cancelled wait, or when the wait hit its cap.
+    private bool CanAskRestart => RestartNeeded && RestartPlan is not (RestartPlan.NeedsService or RestartPlan.Unknown)
+        && Phase is PluginPhase.Done or PluginPhase.StillBusy;
+
+    /// <summary>Restarts the gateway once the machine's agents are idle (after a cancelled wait, or "Keep waiting" at the cap).</summary>
+    public Task RestartWhenIdleAsync(CancellationToken ct = default) =>
+        CanAskRestart && machine() is { } m ? RunRestartAsync(m, now: false, ct) : Task.CompletedTask;
+
+    /// <summary>Stops waiting and restarts now, interrupting whatever runs there. A gateway no service brings back is still never restarted.</summary>
+    public Task RestartNow()
+    {
+        if (Phase == PluginPhase.WaitingForIdle && _restart is { } running)
+        {
+            running.RestartNow();
+            return Task.CompletedTask;
+        }
+        return CanAskRestart && machine() is { } m ? RunRestartAsync(m, now: true) : Task.CompletedTask;
+    }
+
+    /// <summary>Stops waiting; the restart stays owed and the card says so, with a way to ask again.</summary>
+    public void CancelWait()
+    {
+        if (Phase == PluginPhase.WaitingForIdle && _restart is { } running) running.Cancel();
+        else if (Phase == PluginPhase.StillBusy) Set(() => (Phase, Work, RestartNote) = (PluginPhase.Done, null, PluginWording.RestartSkipped(label)));
+    }
+
+    private async Task RunRestartAsync(IPluginMachine m, bool now, CancellationToken ct = default)
+    {
+        var restart = new IdleRestart(m.GatewayAsync, m.ActiveWorkAsync, () => MercuryWork?.Invoke() ?? 0, m.RestartAsync, Delay, Clock)
+        {
+            Poll = RestartPoll, WaitCap = WaitCap, MaxBackPolls = RestartMaxBackPolls,
+            Waiting = work => Set(() => (Phase, Work, Progress) = (PluginPhase.WaitingForIdle, work, null)),
+            Restarting = () => Set(() => (Phase, Work, Progress) = (PluginPhase.Restarting, null, null)),
+            Progress = text => Set(() => Progress = text),
+        };
+        _restart = restart;
+        Set(() => (Phase, Work, Progress, RestartNote, Error, Restarted) = (now ? PluginPhase.Restarting : PluginPhase.WaitingForIdle, null, null, null, null, false));
         try
         {
-            RestartPlan plan = RestartPlan.Ready;
-            string? kind = null;
-            var restart = new SafeGatewayRestart(async token =>
-            {
-                var facts = await m.GatewayAsync(token).ConfigureAwait(false);
-                plan = ToPlan(facts.Supervision);
-                kind = facts.ServiceKind;
-                return facts;
-            }, m.RestartAsync) { Poll = RestartPoll, MaxPolls = RestartMaxPolls, MaxBackPolls = RestartMaxBackPolls, Progress = text => Set(() => Progress = text) };
-            var outcome = await restart.RunAsync(ct).ConfigureAwait(false);
-            if (outcome == RestartOutcome.NotBack)
-            {
-                Set(() => (Phase, Progress, Error, RestartNeeded, RestartPlan) = (PluginPhase.Failed, null, PluginWording.NotBack(label, kind), true, plan));
-                return;
-            }
+            var outcome = await restart.RunAsync(now, ct).ConfigureAwait(false);
             Set(() =>
             {
-                (Phase, Progress, Error) = (PluginPhase.Done, null, null);
-                (RestartNeeded, RestartPlan) = outcome == RestartOutcome.Restarted ? (false, RestartPlan) : (true, plan);
-                RestartNote = outcome == RestartOutcome.StillBusy ? PluginWording.StillBusy(label) : null;
+                (Progress, RestartPlan) = (null, restart.Plan);
+                switch (outcome)
+                {
+                    case IdleRestartOutcome.Restarted:
+                        (Phase, Work, RestartNeeded, Restarted) = (PluginPhase.Done, null, false, true);
+                        break;
+                    case IdleRestartOutcome.StillBusy:
+                        (Phase, Work) = (PluginPhase.StillBusy, restart.LastWork);
+                        break;
+                    case IdleRestartOutcome.Cancelled:
+                        (Phase, Work, RestartNote) = (PluginPhase.Done, null, PluginWording.RestartSkipped(label));
+                        break;
+                    case IdleRestartOutcome.NotBack:
+                        (Phase, Work, Error) = (PluginPhase.Failed, null, PluginWording.NotBack(label, restart.ServiceKind));
+                        break;
+                    default: // no service, or one that can't be read: held with the commands, never restarted
+                        (Phase, Work) = (PluginPhase.Done, null);
+                        break;
+                }
             });
+            ClearLater();
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            Set(() => (Phase, Progress, Error) = (PluginPhase.Failed, null, $"Couldn't restart the gateway on {label}: {e.Message}"));
+            Set(() => (Phase, Work, Progress, Error) = (PluginPhase.Failed, null, null, $"Couldn't restart the gateway on {label}: {e.Message}"));
         }
+        finally
+        {
+            _restart = null;
+        }
+    }
+
+    // A result with nothing left to do goes away by itself; anything that needs the person (a held restart, a failure) stays.
+    private void ClearLater()
+    {
+        if (DoneClearAfter is not { } after || Phase != PluginPhase.Done || RestartNeeded || RestartNote is not null) return;
+        var ticket = Interlocked.Increment(ref _doneTicket);
+        _ = Task.Delay(after).ContinueWith(_ =>
+        {
+            if (ticket == Volatile.Read(ref _doneTicket) && Phase == PluginPhase.Done && !RestartNeeded && RestartNote is null) Set(() => Phase = PluginPhase.None);
+        }, TaskScheduler.Default);
     }
 }
 
@@ -445,8 +539,6 @@ public static class PluginWording
 
     public const string GateBody = "Group rules and board tools come through this plugin. This machine's chats stay closed until it's installed.";
 
-    public const string RestartBody = "Waits for running chats to finish first.";
-
     public static string RestartNote(string machineLabel) => $"Restart the gateway on {machineLabel} to load it.";
 
     public static string StillBusy(string machineLabel) => $"Chats are still running on {machineLabel}, so its gateway wasn't restarted. Try again when they finish.";
@@ -475,4 +567,74 @@ public static class PluginWording
 
     public static string UnknownService(string machineLabel) =>
         $"Mercury couldn't tell how {machineLabel}'s gateway runs, so it won't restart it. Restart it yourself on {machineLabel}: hermes gateway restart.";
+
+    /// <summary>The confirm's question: install, update (to which version) or turn on, on which machine.</summary>
+    public static string ConfirmTitle(MachinePlugin plugin) => Action(plugin) switch
+    {
+        "Install" => $"Install the Mercury plugin on {plugin.Label}?",
+        "Update" => $"Update the Mercury plugin on {plugin.Label} to v{plugin.Bundled}?",
+        _ => $"Turn the Mercury plugin on for these agents on {plugin.Label}?",
+    };
+
+    /// <summary>What the confirm says about the gateway restart an update brings (the running gateway keeps the old code until it
+    /// restarts); null when none is expected.</summary>
+    public static string? ConfirmRestart(MachinePlugin plugin) => !Any(plugin, PluginGap.Outdated) ? null : plugin.RestartPlan switch
+    {
+        RestartPlan.NeedsService => $"Its gateway can't restart by itself, so you restart it on {plugin.Label} afterwards.",
+        RestartPlan.Unknown => $"Mercury can't tell how its gateway runs, so you restart it on {plugin.Label} afterwards.",
+        _ => "Its gateway restarts once no agent there is working.",
+    };
+
+    /// <summary>The line while the restart waits for the machine's agents.</summary>
+    public static string WaitingText(MachinePlugin plugin) => plugin.Work is null
+        ? $"Checking whether agents on {plugin.Label} are working…"
+        : $"Waiting for agents on {plugin.Label} to finish…";
+
+    private const int NamedUnits = 3;
+
+    /// <summary>What still runs, named when Hermes names it: "Still running: Fix login, Nightly digest and 2 more".</summary>
+    public static string WorkDetail(MachineWork work)
+    {
+        if (work.Labels.Count == 0) return $"{work.Count} running";
+        var named = string.Join(", ", work.Labels.Take(NamedUnits));
+        var more = Math.Max(work.Count, work.Labels.Count) - Math.Min(work.Labels.Count, NamedUnits);
+        return $"Still running: {named}" + (more > 0 ? $" and {more} more" : "");
+    }
+
+    public static string StillBusyAfter(string machineLabel, TimeSpan cap) => $"Agents on {machineLabel} are still working after {Duration(cap)}.";
+
+    private static string Duration(TimeSpan span) => span.TotalMinutes >= 1
+        ? (Math.Round(span.TotalMinutes) == 1 ? "1 minute" : $"{Math.Round(span.TotalMinutes):0} minutes")
+        : $"{Math.Round(span.TotalSeconds):0} seconds";
+
+    public static string RestartSkipped(string machineLabel) => $"Restart skipped: {machineLabel} keeps the old plugin until its gateway restarts.";
+
+    public const string RestartNowHint = "Restarts now and stops what its agents are doing.";
+
+    /// <summary>The done line: a few words, and whether the gateway was restarted.</summary>
+    public static string DoneText(MachinePlugin plugin) =>
+        plugin.Written.Count == 0 && !plugin.Restarted ? "Nothing to install"
+        : plugin.Restarted ? $"Plugin v{plugin.Bundled} installed · gateway restarted"
+        : $"Plugin v{plugin.Bundled} installed";
+
+    public static string UpdateAllButton(int machines) => $"Update all ({machines} machines)";
+
+    public static string UpdateAllTitle(int machines, string bundled) => $"Update the Mercury plugin on {machines} machines to v{bundled}?";
+
+    public const string UpdateAllBody = "Each gateway restarts once no agent on that machine is working.";
+
+    /// <summary>One machine in the Update all confirm: "Studio: v0.1.0 → v0.2.0".</summary>
+    public static string UpdateAllLine(MachinePlugin plugin) => $"{plugin.Label}: v{plugin.Installed} → v{plugin.Bundled}";
+
+    /// <summary>Why a machine needs the person after its update, in a few words; null when it needs nothing.</summary>
+    public static string? NeedsYou(MachinePlugin plugin) => plugin.Phase switch
+    {
+        PluginPhase.Failed => plugin.Error ?? "the update failed",
+        PluginPhase.StillBusy => $"agents still working after {Duration(plugin.WaitCap)}",
+        _ when !plugin.RestartNeeded => null,
+        _ when plugin.RestartPlan == RestartPlan.NeedsService => "no service brings its gateway back (run hermes gateway install, then hermes gateway start there)",
+        _ when plugin.RestartPlan == RestartPlan.Unknown => "restart its gateway yourself (hermes gateway restart)",
+        _ when plugin.RestartNote is not null => "restart skipped",
+        _ => null,
+    };
 }

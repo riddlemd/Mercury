@@ -51,7 +51,7 @@
         PluginState.NotInstalled => $"Not installed · v{Plugin.Bundled} available",
         PluginState.Outdated => $"v{Plugin.Installed} · v{Plugin.Bundled} available" + (Plugin.Pending.Any(c => c.Version is null) ? " (some agents don't have it)" : ""),
         PluginState.TurnedOff => $"v{Plugin.Installed} · turned off for some agents",
-        PluginState.Current => $"v{Plugin.Installed} · up to date" + (Plugin.Slow ? " · slow to answer, checking again" : ""),
+        PluginState.Current => $"v{Plugin.Installed} · " + (Plugin.RestartNeeded ? "loads when its gateway restarts" : "up to date") + (Plugin.Slow ? " · slow to answer, checking again" : ""),
         _ => Plugin.Error ?? "Couldn't check",
     };
 }

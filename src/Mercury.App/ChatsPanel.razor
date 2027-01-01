@@ -25,6 +25,7 @@
   @* Machines, a machine's agents and an agent's chats reorder by dragging (mercury.js); each list stays in its own
      container, so nothing moves to another machine or agent. A search shows a subset, so it pauses dragging. *@
   <div class="panel-body" id="chats-list" data-sort="@ShellLayout.DevicesList" data-sort-off="@(_filter.Length > 0 ? "true" : null)">
+    <PluginUpdateAllPanel />
     <GroupsSection Filter="@_filter" />
     @foreach (var host in ManualOrder.Apply(Pool.Hosts, h => h.Id, Layout.Layout.OrderOf(ShellLayout.DevicesList)))
     {
@@ -116,7 +117,8 @@
         }
         else
         {
-          @if (Plugins.Find(host.Id) is { Phase: Mercury.Core.Plugin.PluginPhase.Done or Mercury.Core.Plugin.PluginPhase.ConfirmRestart or Mercury.Core.Plugin.PluginPhase.Restarting or Mercury.Core.Plugin.PluginPhase.Failed } after && (after.RestartNeeded || after.Phase != Mercury.Core.Plugin.PluginPhase.Done))
+          @* The update's restart wait and result stay in the machine's section after its gate opens; a plain Done clears itself. *@
+          @if (Plugins.Find(host.Id) is { Phase: Mercury.Core.Plugin.PluginPhase.Done or Mercury.Core.Plugin.PluginPhase.WaitingForIdle or Mercury.Core.Plugin.PluginPhase.Restarting or Mercury.Core.Plugin.PluginPhase.StillBusy or Mercury.Core.Plugin.PluginPhase.Failed } after)
           {
             <div class="plugin-gate plugin-gate-after" data-plugin-after="@host.Id"><PluginFlow Plugin="after" /></div>
           }

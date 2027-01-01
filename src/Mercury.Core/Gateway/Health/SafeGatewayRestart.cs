@@ -46,15 +46,17 @@ public sealed class SafeGatewayRestart(Func<CancellationToken, Task<GatewayFacts
         }
         var oldPid = facts.GatewayPid;
         await restart(ct).ConfigureAwait(false);
-        return await WaitForNewGatewayAsync(oldPid, ct).ConfigureAwait(false);
+        return await NewGatewayAsync(read, _delay, Poll, MaxBackPolls, oldPid, Progress, ct).ConfigureAwait(false) ? RestartOutcome.Restarted : RestartOutcome.NotBack;
     }
 
-    private async Task<RestartOutcome> WaitForNewGatewayAsync(int? oldPid, CancellationToken ct)
+    /// <summary>After a restart was asked for: true once a new gateway answers, false when none did in <paramref name="maxBackPolls"/> looks.</summary>
+    internal static async Task<bool> NewGatewayAsync(Func<CancellationToken, Task<GatewayFacts>> read, Func<TimeSpan, CancellationToken, Task> delay,
+        TimeSpan poll, int maxBackPolls, int? oldPid, Action<string>? progress, CancellationToken ct)
     {
-        for (var polls = 0; polls < MaxBackPolls; polls++)
+        for (var polls = 0; polls < maxBackPolls; polls++)
         {
-            Progress?.Invoke("Waiting for the gateway to come back…");
-            await _delay(Poll, ct).ConfigureAwait(false);
+            progress?.Invoke("Waiting for the gateway to come back…");
+            await delay(poll, ct).ConfigureAwait(false);
             GatewayFacts now;
             try { now = await read(ct).ConfigureAwait(false); }
             // No answer means the old gateway is gone and the new one isn't up yet.
@@ -63,8 +65,8 @@ public sealed class SafeGatewayRestart(Func<CancellationToken, Task<GatewayFacts
             // Both pids known: only a different one is a new gateway. Otherwise the first look is likely still the old gateway winding
             // down, and an answer on a later look is the best evidence.
             var isNew = oldPid is { } before && now.GatewayPid is { } after ? before != after : polls >= 1;
-            if (isNew) return RestartOutcome.Restarted;
+            if (isNew) return true;
         }
-        return RestartOutcome.NotBack;
+        return false;
     }
 }

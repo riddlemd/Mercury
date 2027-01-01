@@ -1,14 +1,15 @@
 @using Mercury.Core.Plugin
 
-@* The Mercury plugin's install flow for one machine, shared by its gate card (chats panel, gated chats) and its row in Settings >
-   Machines: the inline confirm listing each agent it changes, progress, the result, and the gateway restart when one is needed
-   (asks again: it interrupts running chats). The parent re-renders on the plugin's Changed. Rules: docs/mercury-plugin.md. *@
+@* The Mercury plugin's install flow for one machine, shared by its gate card (chats panel, gated chats), the panel's box after the
+   gate opens, and its row in Settings > Machines: the inline confirm (which already says the gateway restarts once idle), progress,
+   the wait for the machine's agents with Restart now / Cancel, the result, and the held restart when no service brings the gateway
+   back. The parent re-renders on the plugin's Changed. Rules: docs/mercury-plugin.md. *@
 @switch (Plugin.Phase)
 {
   case PluginPhase.Confirm:
-    <div class="mver-confirm" data-confirm="plugin" role="group" aria-label="@Title()">
-      <strong>@Title()</strong>
-      <p>@PluginWording.ConfirmBody</p>
+    <div class="mver-confirm" data-confirm="plugin" role="group" aria-label="@PluginWording.ConfirmTitle(Plugin)">
+      <strong>@PluginWording.ConfirmTitle(Plugin)</strong>
+      <p>@PluginWording.ConfirmBody@(PluginWording.ConfirmRestart(Plugin) is { } restart ? " " + restart : "")</p>
       <ul class="mver-wait-units" data-plugin-plan>
         @foreach (var line in PluginWording.PlanLines(Plugin))
         {
@@ -27,20 +28,43 @@
       <span class="mver-progress-text">@(Plugin.Phase == PluginPhase.Restarting ? Plugin.Progress ?? $"Restarting the gateway on {Plugin.Label}…" : Plugin.Progress ?? "Installing…")</span>
     </div>
     break;
-  case PluginPhase.ConfirmRestart:
-    <div class="mver-confirm" data-confirm="plugin-restart" role="group" aria-label="Restart the gateway on @Plugin.Label?">
-      <strong>Restart the gateway on @Plugin.Label?</strong>
-      <p>@PluginWording.RestartBody</p>
+  case PluginPhase.WaitingForIdle:
+    <div class="mver-progress plugin-wait" data-plugin-wait role="status">
+      <span class="mver-spinner" aria-hidden="true"></span>
+      <span class="mver-progress-text">
+        <span data-wait-text>@PluginWording.WaitingText(Plugin)</span>
+        @if (Plugin.Work is { } work)
+        {
+          <span class="muted plugin-wait-detail" data-wait-detail>@PluginWording.WorkDetail(work)</span>
+        }
+      </span>
+    </div>
+    <div class="mver-confirm-actions plugin-wait-actions">
+      <button class="btn" data-action="cancel-wait" @onclick="Plugin.CancelWait">Cancel</button>
+      <button class="btn" data-action="restart-now" title="@PluginWording.RestartNowHint" @onclick="() => _ = Plugin.RestartNow()">Restart now</button>
+    </div>
+    break;
+  case PluginPhase.StillBusy:
+    <div class="mver-confirm" data-plugin-still-busy role="group" aria-label="@PluginWording.StillBusyAfter(Plugin.Label, Plugin.WaitCap)">
+      <strong>@PluginWording.StillBusyAfter(Plugin.Label, Plugin.WaitCap)</strong>
+      @if (Plugin.Work is { } still)
+      {
+        <p class="muted" data-wait-detail>@PluginWording.WorkDetail(still)</p>
+      }
       <div class="mver-confirm-actions">
-        <button class="btn" data-action="keep-gateway" @onclick="Plugin.Dismiss">Not now</button>
-        <button class="btn primary" data-action="confirm-restart" @onclick="() => _ = Plugin.ConfirmRestartAsync()">Restart gateway</button>
+        <button class="btn" data-action="restart-later" @onclick="Plugin.CancelWait">Later</button>
+        <button class="btn" data-action="restart-now" title="@PluginWording.RestartNowHint" @onclick="() => _ = Plugin.RestartNow()">Restart now</button>
+        <button class="btn primary" data-action="keep-waiting" @onclick="() => _ = Plugin.RestartWhenIdleAsync()">Keep waiting</button>
       </div>
     </div>
     break;
   case PluginPhase.Done:
     <div class="mver-result done" data-result="plugin-done" role="status">
-      <span>@(Plugin.Written.Count == 0 ? "Nothing to install" : $"Plugin v{Plugin.Bundled} installed")</span>
-      <button class="btn quiet" data-action="dismiss-plugin" @onclick="Plugin.Dismiss">Dismiss</button>
+      <span>@PluginWording.DoneText(Plugin)</span>
+      @if (Plugin.RestartNeeded || Plugin.DoneClearAfter is null)
+      {
+        <button class="btn quiet" data-action="dismiss-plugin" @onclick="Plugin.Dismiss">Dismiss</button>
+      }
     </div>
     @if (Plugin.RestartNeeded)
     {
@@ -54,11 +78,7 @@
           <p class="mver-note warn" data-plugin-restart-held="unknown">@PluginWording.UnknownService(Plugin.Label)</p>
           break;
         default:
-          @if (Plugin.RestartNote is { } note)
-          {
-            <p class="mver-note" data-plugin-restart-note>@note</p>
-          }
-          <p class="mver-note warn" data-plugin-restart>@PluginWording.RestartNote(Plugin.Label) <button class="btn" data-action="restart-gateway" @onclick="Plugin.RequestRestart">Restart gateway…</button></p>
+          <p class="mver-note warn" data-plugin-restart>@(Plugin.RestartNote ?? PluginWording.RestartNote(Plugin.Label)) <button class="btn" data-action="restart-gateway" @onclick="() => _ = Plugin.RestartWhenIdleAsync()">Restart when idle</button></p>
           break;
       }
     }
@@ -73,11 +93,4 @@
 
 @code {
     [Parameter, EditorRequired] public MachinePlugin Plugin { get; set; } = null!;
-
-    private string Title() => PluginWording.Action(Plugin) switch
-    {
-        "Install" => $"Install the Mercury plugin on {Plugin.Label}?",
-        "Update" => $"Update the Mercury plugin on {Plugin.Label} to v{Plugin.Bundled}?",
-        _ => $"Turn the Mercury plugin on for these agents on {Plugin.Label}?",
-    };
 }

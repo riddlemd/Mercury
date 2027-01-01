@@ -138,6 +138,9 @@ public static class SettingsCatalog
             ]),
             new("hermes-versions", "Hermes versions", "info",
             [
+                new("plugin-auto-update", "Keep the Mercury plugin up to date automatically",
+                    "Off asks before each update. On updates a machine's out-of-date plugin by itself and restarts its gateway once no agent there is working, only where a service brings the gateway back.",
+                    Keywords: "mercury plugin update automatic restart gateway"),
                 new("machine-versions", "Hermes on each machine",
                     "Checked when a machine connects. Updating waits for its running chats to finish, restarts Hermes there and reconnects.",
                     Keywords: "version update upgrade hermes machine channel stable canary", Below: true),

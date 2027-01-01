@@ -125,6 +125,10 @@ public sealed record ShellLayout
     /// <summary>The name other Mercury instances see for this one; blank means <c>Mercury on &lt;this machine&gt;</c>.</summary>
     public string InstanceName { get; init; } = "";
 
+    /// <summary>Settings › Machines › Keep the Mercury plugin up to date automatically. Off by default: an update restarts gateways,
+    /// which the person may not want done unasked.</summary>
+    public bool PluginAutoUpdate { get; init; }
+
     /// <summary>The list name of the chats panel's Collab Groups rows (a drag saves under it).</summary>
     public const string GroupsList = "groups";
 

@@ -170,6 +170,9 @@ public sealed class ChatHub : IDisposable
         SubagentsChanged?.Invoke();
     }
 
+    /// <summary>How many open chats on <paramref name="gateway"/> are working: a turn, or subagents or background processes after it.</summary>
+    public int WorkingOn(string gateway) => _byTab.Values.Count(e => e.Gateway == gateway && e.Session.Busy);
+
     /// <summary>The open chats with a child or a background process still working.</summary>
     public IReadOnlySet<SessionRef> WithSubagentsWorking()
     {

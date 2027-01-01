@@ -71,7 +71,9 @@ public class MachinePluginTests
     private static readonly IReadOnlyList<PluginFile> Package =
         [new("plugin.yaml", "name: mercury\nversion: \"0.2.0\"\n"), new("__init__.py", "VERSION = \"0.2.0\"\n"), new("rules.py", "# rules\n"), new("board.py", "# board\n")];
 
-    private static MachinePlugin Plugin(FakeMachine machine) => new("h1", "Tower", () => machine, "0.2.0", Package);
+    // A restart's waits take no real time, and a finished result stays put so each test reads it.
+    private static MachinePlugin Plugin(FakeMachine machine) =>
+        new("h1", "Tower", () => machine, "0.2.0", Package) { Delay = (_, _) => Task.CompletedTask, DoneClearAfter = null };
 
     [Fact]
     public async Task Given_no_profile_has_the_plugin_When_checked_Then_it_is_not_installed_and_the_menu_offers_install()
@@ -192,23 +194,6 @@ public class MachinePluginTests
     }
 
     [Fact]
-    public async Task Given_a_restart_is_needed_When_it_is_confirmed_without_being_asked_Then_nothing_restarts()
-    {
-        // Given
-        var machine = new FakeMachine();
-        foreach (var p in machine.Profiles) machine.Install(p.Home, "0.1.0");
-        var plugin = Plugin(machine);
-        await plugin.CheckAsync();
-        plugin.RequestInstall();
-        await plugin.ConfirmAsync();
-        // When
-        await plugin.ConfirmRestartAsync();
-        // Then
-        Assert.Equal(0, machine.Restarts);
-        Assert.True(plugin.RestartNeeded);
-    }
-
-    [Fact]
     public async Task Given_the_agents_cannot_be_listed_When_checked_Then_it_failed_with_the_reason()
     {
         // Given
@@ -287,7 +272,7 @@ public class MachinePluginTests
     }
 
     [Fact]
-    public async Task Given_hermes_says_a_restart_is_needed_When_installed_Then_the_result_says_so()
+    public async Task Given_hermes_says_a_restart_is_needed_When_installed_Then_the_gateway_is_restarted_without_a_second_confirm()
     {
         // Given
         var machine = new FakeMachine();
@@ -298,11 +283,13 @@ public class MachinePluginTests
         // When
         await plugin.ConfirmAsync();
         // Then
-        Assert.True(plugin.RestartNeeded);
+        Assert.Equal(1, machine.Restarts);
+        Assert.False(plugin.RestartNeeded);
+        Assert.True(plugin.Restarted);
     }
 
     [Fact]
-    public async Task Given_an_update_When_installed_Then_a_restart_is_needed_for_the_running_gateway_to_load_the_new_code()
+    public async Task Given_an_update_When_installed_Then_the_running_gateway_is_restarted_to_load_the_new_code()
     {
         // Given
         var machine = new FakeMachine();
@@ -313,7 +300,7 @@ public class MachinePluginTests
         // When
         await plugin.ConfirmAsync();
         // Then
-        Assert.True(plugin.RestartNeeded);
+        Assert.Equal(1, machine.Restarts);
         Assert.Equal("0.2.0", PluginManifest.Version(machine.Memory.Read(PluginPaths.File(machine.Profiles[0].Home, "plugin.yaml"))));
     }
 
@@ -352,27 +339,7 @@ public class MachinePluginTests
     }
 
     [Fact]
-    public async Task Given_a_restart_is_needed_When_it_is_requested_Then_it_asks_first_and_restarts_only_on_confirm()
-    {
-        // Given
-        var machine = new FakeMachine();
-        foreach (var p in machine.Profiles) machine.Install(p.Home, "0.1.0");
-        var plugin = Plugin(machine);
-        await plugin.CheckAsync();
-        plugin.RequestInstall();
-        await plugin.ConfirmAsync();
-        // When
-        plugin.RequestRestart();
-        var asked = (plugin.Phase, machine.Restarts);
-        await plugin.ConfirmRestartAsync();
-        // Then
-        Assert.Equal((PluginPhase.ConfirmRestart, 0), asked);
-        Assert.Equal(1, machine.Restarts);
-        Assert.False(plugin.RestartNeeded);
-    }
-
-    [Fact]
-    public async Task Given_no_restart_is_needed_When_a_restart_is_requested_Then_nothing_is_asked()
+    public async Task Given_no_restart_is_needed_When_a_restart_is_asked_for_Then_nothing_is_read_or_restarted()
     {
         // Given
         var machine = new FakeMachine();
@@ -381,9 +348,11 @@ public class MachinePluginTests
         plugin.RequestInstall();
         await plugin.ConfirmAsync();
         // When
-        plugin.RequestRestart();
+        await plugin.RestartWhenIdleAsync();
         // Then
         Assert.Equal(PluginPhase.Done, plugin.Phase);
+        Assert.Equal(0, machine.Reads);
+        Assert.Equal(0, machine.Restarts);
     }
 
     [Fact]
@@ -795,63 +764,17 @@ public class MachinePluginTests
         Assert.Equal("Mercury needs its plugin on Tower", PluginWording.GateTitle("Tower"));
     }
 
+    // An update (every agent had an older copy), confirmed: the flow installs, then restarts the gateway when a service brings it back.
     private static async Task<MachinePlugin> InstalledNeedingRestartAsync(FakeMachine machine)
     {
         foreach (var p in machine.Profiles) machine.Install(p.Home, "0.1.0");
         var plugin = Plugin(machine);
         plugin.RestartPoll = TimeSpan.Zero;
-        plugin.RestartMaxPolls = 3;
         plugin.RestartMaxBackPolls = 3;
         await plugin.CheckAsync();
         plugin.RequestInstall();
         await plugin.ConfirmAsync();
         return plugin;
-    }
-
-    [Fact]
-    public async Task Given_a_service_When_an_update_needs_a_restart_Then_a_restart_is_ready_to_ask()
-    {
-        // Given
-        var machine = new FakeMachine { Gateway = new GatewayFacts { Supervision = GatewaySupervision.Installed } };
-        // When
-        var plugin = await InstalledNeedingRestartAsync(machine);
-        // Then
-        Assert.True(plugin.RestartNeeded);
-        Assert.Equal(RestartPlan.Ready, plugin.RestartPlan);
-    }
-
-    [Fact]
-    public async Task Given_no_service_When_an_update_needs_a_restart_Then_the_install_holds_the_restart_and_asking_does_nothing()
-    {
-        // Given
-        var machine = new FakeMachine { Gateway = new GatewayFacts { Supervision = GatewaySupervision.None } };
-        var plugin = await InstalledNeedingRestartAsync(machine);
-        // When
-        plugin.RequestRestart();
-        var asked = plugin.Phase;
-        await plugin.ConfirmRestartAsync();
-        // Then
-        Assert.Equal(PluginPhase.Done, asked);
-        Assert.Equal(RestartPlan.NeedsService, plugin.RestartPlan);
-        Assert.Equal(PluginPhase.Done, plugin.Phase);
-        Assert.True(plugin.RestartNeeded);
-        Assert.Equal(0, machine.Restarts);
-    }
-
-    [Fact]
-    public async Task Given_an_unreadable_supervisor_When_an_update_needs_a_restart_Then_the_restart_is_held_for_the_person()
-    {
-        // Given
-        var machine = new FakeMachine { Gateway = new GatewayFacts { Supervision = GatewaySupervision.Unknown } };
-        var plugin = await InstalledNeedingRestartAsync(machine);
-        // When
-        plugin.RequestRestart();
-        var asked = plugin.Phase;
-        await plugin.ConfirmRestartAsync();
-        // Then
-        Assert.Equal(PluginPhase.Done, asked);
-        Assert.Equal(RestartPlan.Unknown, plugin.RestartPlan);
-        Assert.Equal(0, machine.Restarts);
     }
 
     [Fact]
@@ -861,10 +784,10 @@ public class MachinePluginTests
         var machine = new FakeMachine { GatewayFails = "no answer" };
         // When
         var plugin = await InstalledNeedingRestartAsync(machine);
-        plugin.RequestRestart();
-        await plugin.ConfirmRestartAsync();
+        await plugin.RestartNow();
         // Then
         Assert.Equal(RestartPlan.Unknown, plugin.RestartPlan);
+        Assert.True(plugin.RestartNeeded);
         Assert.Equal(0, machine.Restarts);
     }
 
@@ -884,15 +807,14 @@ public class MachinePluginTests
     }
 
     [Fact]
-    public async Task Given_the_service_was_removed_since_the_install_When_the_restart_is_confirmed_Then_it_is_held_back()
+    public async Task Given_the_service_was_removed_since_the_install_When_the_restart_would_run_Then_it_is_held_back()
     {
-        // Given
-        var machine = new FakeMachine();
-        var plugin = await InstalledNeedingRestartAsync(machine);
-        plugin.RequestRestart();
-        machine.Gateway = new GatewayFacts { Supervision = GatewaySupervision.None };
+        // Given: the confirm's look and the look after the install see a service; the restart's own look doesn't
+        var machine = new FakeMachine { Gateway = new GatewayFacts { Supervision = GatewaySupervision.None } };
+        machine.Later.Enqueue(new GatewayFacts());
+        machine.Later.Enqueue(new GatewayFacts());
         // When
-        await plugin.ConfirmRestartAsync();
+        var plugin = await InstalledNeedingRestartAsync(machine);
         // Then
         Assert.Equal(0, machine.Restarts);
         Assert.Equal(RestartPlan.NeedsService, plugin.RestartPlan);
@@ -902,21 +824,25 @@ public class MachinePluginTests
     }
 
     [Fact]
-    public async Task Given_a_running_chat_When_the_restart_is_confirmed_Then_it_waits_for_the_chat_and_then_restarts()
+    public async Task Given_an_older_hermes_with_only_the_turn_count_When_a_chat_runs_Then_the_restart_waits_for_it_and_then_restarts()
     {
-        // Given
+        // Given: no work list on this machine (the fake has none), so the status's busy flag decides
         var machine = new FakeMachine();
-        var plugin = await InstalledNeedingRestartAsync(machine);
-        plugin.RequestRestart();
-        machine.Later.Enqueue(new GatewayFacts { Busy = true, ActiveAgents = 1 });
         machine.Later.Enqueue(new GatewayFacts());
-        var said = new List<string?>();
-        plugin.Changed += () => said.Add(plugin.Progress);
+        machine.Later.Enqueue(new GatewayFacts());
+        machine.Later.Enqueue(new GatewayFacts { Busy = true, ActiveAgents = 1 });
+        var said = new List<string>();
+        var plugin = Plugin(machine);
+        plugin.Changed += () => { if (plugin.Phase == PluginPhase.WaitingForIdle && plugin.Work is { } w) said.Add(PluginWording.WorkDetail(w)); };
+        foreach (var p in machine.Profiles) machine.Install(p.Home, "0.1.0");
+        plugin.RestartPoll = TimeSpan.Zero;
+        await plugin.CheckAsync();
+        plugin.RequestInstall();
         // When
-        await plugin.ConfirmRestartAsync();
+        await plugin.ConfirmAsync();
         // Then
         Assert.Equal(1, machine.Restarts);
-        Assert.Contains("Waiting for 1 running chat to finish…", said);
+        Assert.Equal(["1 running"], said);
         Assert.False(plugin.RestartNeeded);
         Assert.Equal(PluginPhase.Done, plugin.Phase);
         Assert.Null(plugin.Progress);
@@ -926,7 +852,7 @@ public class MachinePluginTests
     public async Task Given_a_restart_is_owed_When_the_gateway_was_restarted_elsewhere_Then_none_is_owed_any_more()
     {
         // Given
-        var machine = new FakeMachine();
+        var machine = new FakeMachine { Gateway = new GatewayFacts { Supervision = GatewaySupervision.None } };
         var plugin = await InstalledNeedingRestartAsync(machine);
         var changes = 0;
         plugin.Changed += () => changes++;
@@ -954,37 +880,22 @@ public class MachinePluginTests
     }
 
     [Fact]
-    public async Task Given_the_gateway_cannot_be_read_When_the_restart_is_confirmed_Then_it_fails_with_the_reason_and_nothing_restarts()
+    public async Task Given_the_gateway_cannot_be_read_When_the_restart_runs_Then_it_fails_with_the_reason_and_nothing_restarts()
     {
         // Given
         var machine = new FakeMachine();
-        var plugin = await InstalledNeedingRestartAsync(machine);
-        plugin.RequestRestart();
-        machine.GatewayFails = "no answer";
+        foreach (var p in machine.Profiles) machine.Install(p.Home, "0.1.0");
+        var plugin = Plugin(machine);
+        plugin.Changed += () => { if (plugin.Phase == PluginPhase.WaitingForIdle) machine.GatewayFails = "no answer"; };
+        await plugin.CheckAsync();
+        plugin.RequestInstall();
         // When
-        await plugin.ConfirmRestartAsync();
+        await plugin.ConfirmAsync();
         // Then
         Assert.Equal(PluginPhase.Failed, plugin.Phase);
         Assert.Equal("Couldn't restart the gateway on Tower: no answer", plugin.Error);
         Assert.Equal(0, machine.Restarts);
-    }
-
-    [Fact]
-    public async Task Given_a_chat_that_never_ends_When_the_restart_is_confirmed_Then_nothing_restarts_and_it_says_so()
-    {
-        // Given
-        var machine = new FakeMachine();
-        var plugin = await InstalledNeedingRestartAsync(machine);
-        plugin.RequestRestart();
-        machine.Gateway = new GatewayFacts { Busy = true, ActiveAgents = 1 };
-        // When
-        await plugin.ConfirmRestartAsync();
-        // Then
-        Assert.Equal(0, machine.Restarts);
         Assert.True(plugin.RestartNeeded);
-        Assert.Equal(PluginPhase.Done, plugin.Phase);
-        Assert.Equal(PluginWording.StillBusy("Tower"), plugin.RestartNote);
-        Assert.Equal(1 + 1 + 3, machine.Reads);
     }
 
     [Theory]
@@ -992,17 +903,15 @@ public class MachinePluginTests
     [InlineData("launchd", "hermes gateway start")]
     [InlineData("systemd", "hermes gateway start")]
     [InlineData(null, "hermes gateway start")]
-    public async Task Given_a_gateway_that_never_comes_back_When_the_restart_is_confirmed_Then_it_fails_naming_the_machine_and_the_fix(string? kind, string command)
+    public async Task Given_a_gateway_that_never_comes_back_When_the_restart_runs_Then_it_fails_naming_the_machine_and_the_fix(string? kind, string command)
     {
         // Given
         var machine = new FakeMachine { Gateway = new GatewayFacts { ServiceKind = kind, GatewayPid = 7 } };
-        var plugin = await InstalledNeedingRestartAsync(machine);
-        plugin.RequestRestart();
         // When
-        await plugin.ConfirmRestartAsync();
-        // Then
+        var plugin = await InstalledNeedingRestartAsync(machine);
+        // Then: the confirm's look, the look after the install, the restart's look, then three looks for a new gateway
         Assert.Equal(1, machine.Restarts);
-        Assert.Equal(1 + 1 + 3, machine.Reads);
+        Assert.Equal(1 + 1 + 1 + 3, machine.Reads);
         Assert.Equal(PluginPhase.Failed, plugin.Phase);
         Assert.True(plugin.RestartNeeded);
         Assert.Contains("Tower", plugin.Error);
@@ -1011,15 +920,13 @@ public class MachinePluginTests
     }
 
     [Fact]
-    public async Task Given_a_new_gateway_after_the_restart_When_the_restart_is_confirmed_Then_it_is_done()
+    public async Task Given_a_new_gateway_after_the_restart_When_the_restart_runs_Then_it_is_done()
     {
         // Given
         var machine = new FakeMachine { Gateway = new GatewayFacts { GatewayPid = 7 } };
-        var plugin = await InstalledNeedingRestartAsync(machine);
-        plugin.RequestRestart();
         machine.OnRestart = () => machine.Gateway = new GatewayFacts { GatewayPid = 8 };
         // When
-        await plugin.ConfirmRestartAsync();
+        var plugin = await InstalledNeedingRestartAsync(machine);
         // Then
         Assert.Equal(PluginPhase.Done, plugin.Phase);
         Assert.False(plugin.RestartNeeded);
@@ -1050,7 +957,6 @@ public class MachinePluginTests
     public void Given_the_restart_words_When_read_Then_they_say_it_waits_and_name_the_fix_for_no_service()
     {
         // Given / When / Then
-        Assert.Equal("Waits for running chats to finish first.", PluginWording.RestartBody);
         Assert.Contains("hermes gateway install", PluginWording.NeedsService("Tower"));
         Assert.Contains("hermes gateway start", PluginWording.NeedsService("Tower"));
         Assert.Contains("Tower", PluginWording.UnknownService("Tower"));

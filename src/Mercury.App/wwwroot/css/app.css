@@ -2204,3 +2204,24 @@ button.agent-msg-who:disabled { opacity: .6; cursor: progress; }
 .group-mem-machine { font-size: 11px; color: var(--muted-foreground); }
 .group-mem-state { flex: none; font-size: 11px; color: var(--muted-foreground); white-space: nowrap; }
 .group-mem-state.working { color: var(--warning); }
+
+/* === Smooth plugin update: restart-when-idle wait, Update all, per-machine status lines (docs/mercury-plugin.md) === */
+.plugin-wait .mver-progress-text { display: flex; flex-direction: column; gap: 2px; white-space: normal; }
+.plugin-wait-detail { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plugin-wait-actions { padding-top: 2px; }
+/* The left pane is narrow: labelled buttons stack one per line there. */
+.chats-panel .plugin-gate-actions, .chats-panel .plugin-gate .mver-confirm-actions, .chats-panel .plugin-update-all .mver-confirm-actions { flex-direction: column; align-items: stretch; }
+.chats-panel .plugin-update-all { margin: 4px 8px 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; }
+.plugin-update-all { display: flex; flex-direction: column; gap: 6px; }
+.mver-block > .plugin-update-all, .mver-block > .update-all-offer { margin-bottom: 10px; }
+.update-all-offer { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+.update-all-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.update-all-line { display: grid; grid-template-columns: 14px minmax(0, auto) minmax(0, 1fr); align-items: center; gap: 6px; font-size: 12px; line-height: 1.35; }
+.update-all-line .mver-spinner { width: 11px; height: 11px; }
+.update-all-name { color: var(--foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.update-all-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.update-all-mark { font-size: 11px; text-align: center; }
+.update-all-line.done .update-all-mark { color: var(--success); }
+.update-all-line.needsyou .update-all-mark, .update-all-line.needsyou .update-all-text { color: var(--warning, #d29922); }
+.chats-panel .update-all-line .update-all-text { white-space: normal; }
+.mver-block > .plugin-update-all[data-update-all="running"], .mver-block > .plugin-update-all[data-update-all="finished"] { padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; }
