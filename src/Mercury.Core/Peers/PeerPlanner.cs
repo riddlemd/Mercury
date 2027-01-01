@@ -49,6 +49,9 @@ public sealed record PeerPlan(IReadOnlyList<PeerMachine> Machines, IReadOnlyList
 {
     public static PeerPlan Empty { get; } = new([], [], [], []);
 
+    /// <summary>How many of <see cref="Blocked"/>'s first lines only say a machine is offline (nothing is broken yet).</summary>
+    public int OfflineNotes { get; init; }
+
     /// <summary>The plan without its gateway restarts (the person ticked them off).</summary>
     public PeerPlan WithoutRestarts() => this with { Steps = [.. Steps.Where(s => s.Kind != PeerStepKind.RestartGateway)] };
 
@@ -61,6 +64,19 @@ public sealed record PeerPlan(IReadOnlyList<PeerMachine> Machines, IReadOnlyList
         !Links.Any(l => (l.From == hostId || l.To == hostId) && l.Status is not (LinkStatus.Linked or LinkStatus.Offline));
 
     public PeerMachine? Machine(string hostId) => Machines.FirstOrDefault(m => m.HostId == hostId);
+
+    /// <summary>What is wrong with the group's connections, one line each: a broken direction (an offline machine says nothing
+    /// yet, so it is not one) with its headline reason, then whatever blocks linking. Empty when all is well.</summary>
+    public IReadOnlyList<string> Problems()
+    {
+        string Name(string id) => Machine(id)?.Label ?? id;
+        return
+        [
+            .. Links.Where(l => l.Status is not (LinkStatus.Linked or LinkStatus.Offline))
+                .Select(l => $"{Name(l.From)} → {Name(l.To)}: {l.Label}" + (l.Reasons.Count > 0 ? $" ({l.Reasons[0]})" : "")),
+            .. Blocked.Skip(OfflineNotes),
+        ];
+    }
 }
 
 /// <summary>
@@ -81,6 +97,7 @@ public static class PeerPlanner
         var restarts = new List<PeerStep>();
         var prepared = new Dictionary<string, (bool Blocked, bool NewKey)>();
 
+        var offline = machines.Count(m => !StateOf(m).Online);
         foreach (var m in machines.Where(m => !StateOf(m).Online))
             blocked.Add(StateOf(m).Problem is { } why ? $"{m.Label}: {why}" : $"{m.Label} is offline: link it when it's back");
 
@@ -122,7 +139,7 @@ public static class PeerPlanner
                         $"Store {to.Label}'s API server key as {keyVar} (.env)", to.PeerName, to.HostId));
             }
         }
-        return new PeerPlan(machines, links, [.. prep, .. senders, .. restarts], blocked);
+        return new PeerPlan(machines, links, [.. prep, .. senders, .. restarts], blocked) { OfflineNotes = offline };
     }
 
     private static string OfflineReason(PeerMachine m, MachinePeerState s) => s.Problem is { } why ? $"{m.Label}: {why}" : $"{m.Label} is offline";

@@ -1801,6 +1801,7 @@ span.group-repo { color: var(--muted-foreground); }
 .agent-problem-mark { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--warning); cursor: pointer; vertical-align: middle; }
 .setting-label .agent-problem-mark { margin-left: 6px; }
 .agent-problem-mark:hover, .agent-problem-mark[aria-expanded="true"] { background: var(--border); }
+.group-row .group-link-problem { margin-left: -2px; }
 .agent-problem-mark:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .agent-problem-mark svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .agent-problem-popover { width: 300px; padding: 10px 12px; font-size: 12px; line-height: 1.4; font-weight: 400; cursor: default; user-select: text; white-space: normal; }

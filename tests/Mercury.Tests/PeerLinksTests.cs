@@ -116,6 +116,46 @@ public class PeerPlannerTests
     }
 
     [Fact]
+    public void Given_linked_machines_When_problems_are_asked_Then_there_are_none()
+    {
+        // When
+        var problems = PeerWorld.PlanAll(PeerWorld.Both, PeerWorld.Linked()).Problems();
+
+        // Then
+        Assert.Empty(problems);
+    }
+
+    [Fact]
+    public void Given_a_member_profile_without_a_key_When_problems_are_asked_Then_the_broken_direction_names_both_machines_and_why()
+    {
+        // Given: everything linked, but tower's member agent never got the API server key
+        var states = PeerWorld.Linked();
+        states["g1"] = states["g1"] with { ProfileKeys = new Dictionary<string, bool> { ["scribe-bot"] = false } };
+
+        // When
+        var problems = PeerWorld.PlanAll(PeerWorld.Both, states).Problems();
+
+        // Then
+        var line = Assert.Single(problems);
+        Assert.StartsWith("Studio → Tower: ", line);
+        Assert.Contains("scribe-bot", line);
+    }
+
+    [Fact]
+    public void Given_an_offline_machine_When_problems_are_asked_Then_it_is_not_a_problem()
+    {
+        // Given
+        var states = PeerWorld.Linked();
+        states["g1"] = MachinePeerState.Offline("g1");
+
+        // When
+        var problems = PeerWorld.PlanAll(PeerWorld.Both, states).Problems();
+
+        // Then
+        Assert.Empty(problems);
+    }
+
+    [Fact]
     public void Given_fresh_machines_When_planned_Then_each_direction_is_missing_and_the_plan_sets_up_both_sides_then_restarts()
     {
         // When

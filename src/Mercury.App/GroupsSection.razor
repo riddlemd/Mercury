@@ -56,6 +56,16 @@
             <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
             <span class="group-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c.8-3.6 3.2-5.5 6-5.5s5.2 1.9 6 5.5"/><circle cx="17" cy="9" r="2.6"/><path d="M16 14.6c2.6.2 4.4 2 5 5"/></svg></span>
             <span class="group-name">@group.Entry.Name</span>
+            @if (!broken && Connections.Get(group.Key).Plan.Problems() is { Count: > 0 } linkProblems)
+            {
+              @* A broken connection between the group's machines: the mark opens Group settings › Connections, where it is fixed. *@
+              var linkTip = "Connection problem — click to fix in Connections\n" + string.Join("\n", linkProblems);
+              <button type="button" class="agent-problem-mark group-link-problem" data-group-link-problem="@group.Key" title="@linkTip"
+                      aria-label="@(linkProblems.Count == 1 ? "1 connection problem" : $"{linkProblems.Count} connection problems")"
+                      @onclick="() => FixLinks(group)" @onclick:stopPropagation @onkeydown:stopPropagation>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 3 20h18zM12 10v5M12 17.5v.01"/></svg>
+              </button>
+            }
             @{ var looping = broken ? 0 : Groups.LoopingThreads(group.Key).Count; }
             @if (looping > 0)
             {
@@ -182,11 +192,33 @@
     protected override void OnInitialized()
     {
         Groups.Changed += OnChanged;
+        Connections.Changed += OnLinks;
+        ObserveLinks();
         Tabs.Changed += OnTabs;
         Layout.Changed += OnChanged;
     }
 
-    private void OnChanged() => InvokeAsync(StateHasChanged);
+    private void OnChanged()
+    {
+        ObserveLinks();
+        InvokeAsync(StateHasChanged);
+    }
+
+    private void OnLinks() => InvokeAsync(StateHasChanged);
+
+    // Each group's connections are read when its machines or their online state change (Observe compares, so this is cheap),
+    // never on a timer: the left pane can mark a broken one without its settings being open.
+    private void ObserveLinks()
+    {
+        foreach (var group in Groups.Groups.Where(g => g.Entry.Group is not null && g.Entry.Error is null))
+            Connections.Observe(group);
+    }
+
+    private void FixLinks(GroupState group)
+    {
+        Tabs.OpenGroup(group.Key, group.Entry.Name);
+        Groups.Request(group.Key, new GroupRequest("connections"));
+    }
 
     private Guid? _active;
 
@@ -222,6 +254,7 @@
     public void Dispose()
     {
         Groups.Changed -= OnChanged;
+        Connections.Changed -= OnLinks;
         Tabs.Changed -= OnTabs;
         Layout.Changed -= OnChanged;
     }
