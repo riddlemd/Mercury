@@ -2,7 +2,7 @@ using Mercury.Core.Shell;
 
 namespace Mercury.Tests;
 
-public class WindowFillTests
+public class WindowFullScreenTests
 {
     private static readonly WindowRect Primary = new(0, 25, 1470, 897);
     private static readonly WindowRect Left = new(-1280, 100, 1280, 720);
@@ -41,45 +41,22 @@ public class WindowFillTests
     }
 
     [Fact]
-    public void Given_a_maximized_window_When_placed_Then_it_fills_the_work_area_of_its_display_not_its_saved_size()
-    {
-        // When
-        var p = WindowPlacer.Resolve(new WindowState(0, 34, 1465, 917, true), [Primary]);
-
-        // Then
-        Assert.Equal(Primary, p.Fill);
-        Assert.True(p.Maximized);
-    }
-
-    [Fact]
-    public void Given_a_maximized_window_on_a_secondary_display_When_placed_Then_it_fills_that_display()
-    {
-        // When
-        var p = WindowPlacer.Resolve(new WindowState(-1200, 150, 1000, 600, true), [Primary, Left]);
-
-        // Then
-        Assert.Equal(Left, p.Fill);
-    }
-
-    [Fact]
-    public void Given_a_full_screen_window_When_placed_Then_it_fills_its_display_and_asks_for_full_screen()
+    public void Given_a_full_screen_window_When_placed_Then_it_asks_for_full_screen_at_its_normal_bounds()
     {
         // When
         var p = WindowPlacer.Resolve(new WindowState(100, 120, 1000, 700, false, FullScreen: true), [Primary]);
 
         // Then
-        Assert.True(p.FullScreen);
-        Assert.Equal(Primary, p.Fill);
+        Assert.Equal(new WindowPlacement(100, 120, 1000, 700, false, FullScreen: true), p);
     }
 
     [Fact]
-    public void Given_a_normal_window_When_placed_Then_nothing_is_filled()
+    public void Given_a_normal_window_When_placed_Then_it_does_not_ask_for_full_screen()
     {
         // When
         var p = WindowPlacer.Resolve(new WindowState(100, 120, 1000, 700, false), [Primary]);
 
         // Then
-        Assert.Null(p.Fill);
         Assert.False(p.FullScreen);
     }
 }

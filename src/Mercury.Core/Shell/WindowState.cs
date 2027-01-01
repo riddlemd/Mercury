@@ -9,9 +9,8 @@ public readonly record struct WindowRect(int X, int Y, int Width, int Height);
 /// </summary>
 public sealed record WindowState(int? X, int? Y, int Width, int Height, bool Maximized, bool FullScreen = false);
 
-/// <summary>Where and how big to open the window, in DIPs. A null position means "centre it" (no display known to centre on).
-/// <paramref name="Fill"/> is the work area a maximized or full-screen window opens over.</summary>
-public sealed record WindowPlacement(int? X, int? Y, int Width, int Height, bool Maximized, bool FullScreen = false, WindowRect? Fill = null);
+/// <summary>Where and how big to open the window, in DIPs. A null position means "centre it" (no display known to centre on).</summary>
+public sealed record WindowPlacement(int? X, int? Y, int Width, int Height, bool Maximized, bool FullScreen = false);
 
 public static class WindowDefaults
 {

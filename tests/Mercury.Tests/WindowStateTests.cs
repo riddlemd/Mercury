@@ -213,7 +213,7 @@ public class WindowPlacerTests
         var p = Place(new WindowState(-1200, 150, 1000, 600, true), Primary);
 
         // Then
-        Assert.Equal(new WindowPlacement(460, 240, 1000, 600, true, Fill: Primary), p);
+        Assert.Equal(new WindowPlacement(460, 240, 1000, 600, true), p);
     }
 
     [Fact]

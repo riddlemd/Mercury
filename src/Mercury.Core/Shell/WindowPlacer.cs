@@ -11,12 +11,8 @@ public static class WindowPlacer
     /// <param name="workAreas">Every display's work area, primary first.</param>
     public static WindowPlacement Resolve(WindowState? saved, IReadOnlyList<WindowRect> workAreas)
     {
-        var placed = Normal(saved, workAreas);
-        // A window's "maximized" normal bounds can be near-maximized (Riftway on macOS), so a filled window opens over
-        // its display's whole work area rather than at that saved size.
-        if (saved is null || !(saved.Maximized || saved.FullScreen) || workAreas.Count == 0) return placed with { FullScreen = saved?.FullScreen ?? false };
-        var fill = placed.X is { } px && placed.Y is { } py ? BestOverlap(new WindowRect(px, py, placed.Width, placed.Height), workAreas) ?? workAreas[0] : workAreas[0];
-        return placed with { FullScreen = saved.FullScreen, Fill = fill };
+        // Full screen rides along; the normal bounds and display safety are the same either way.
+        return Normal(saved, workAreas) with { FullScreen = saved?.FullScreen ?? false };
     }
 
     private static WindowPlacement Normal(WindowState? saved, IReadOnlyList<WindowRect> workAreas)
