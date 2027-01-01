@@ -97,9 +97,106 @@ class HookTests(unittest.TestCase):
         # Then
         self.assertEqual(directive, {"action": "modify", "args": {"message": "Check the build\n\nReply to: tower/scribe"}})
 
-    def test_given_a_local_target_when_message_agent_runs_then_nothing_changes(self):
+    def test_given_a_local_target_when_message_agent_runs_then_the_message_ends_with_the_senders_handle_on_this_machine(self):
+        # Given / When
+        directive = self.call(target="helper", message="hi")
+        # Then
+        self.assertEqual(directive, {"action": "modify", "args": {"message": "hi\n\nReply to: scribe (this machine)"}})
+
+    def test_given_a_local_target_written_with_an_at_sign_when_message_agent_runs_then_the_line_is_added(self):
+        # Given / When
+        directive = self.call(target="@helper", message="hi")
+        # Then
+        self.assertEqual(directive["args"]["message"], "hi\n\nReply to: scribe (this machine)")
+
+    def test_given_a_local_target_and_no_group_when_message_agent_runs_then_the_line_is_still_added(self):
+        # Given: a profile in no group still has a handle this machine answers to
+        hook = agent_message.ReplyTo(lambda: self.store.root, lambda: "helper", lambda: self.hermes, hostname_fn=lambda: "Tower")
+        # When
+        directive = hook(tool_name="message_agent", args={"target": "scribe", "message": "hi"})
+        # Then
+        self.assertEqual(directive["args"]["message"], "hi\n\nReply to: helper (this machine)")
+
+    def test_given_the_default_profile_when_it_messages_a_local_agent_then_the_line_uses_the_handle_hermes_routes_by(self):
+        # Given: Hermes's _handle names the default profile 'hermes'
+        self.hermes.handle = lambda name, names: "hermes" if name == "default" else name
+        hook = agent_message.ReplyTo(lambda: self.store.root, lambda: "default", lambda: self.hermes, hostname_fn=lambda: "Tower")
+        # When
+        directive = hook(tool_name="message_agent", args={"target": "helper", "message": "hi"})
+        # Then
+        self.assertEqual(directive["args"]["message"], "hi\n\nReply to: hermes (this machine)")
+
+    def test_given_the_handle_is_computed_from_the_roster_when_message_agent_runs_then_the_roster_names_are_passed(self):
+        # Given
+        seen = []
+        self.hermes.handle = lambda name, names: (seen.append((name, list(names))), name)[1]
+        # When
+        self.call(target="helper", message="hi")
+        # Then
+        self.assertEqual(seen, [("scribe", ["default", "scribe", "helper"])])
+
+    def test_given_a_fan_out_to_local_agents_when_message_agent_runs_then_the_line_is_added_once(self):
+        # Given / When
+        directive = self.call(target="helper, default", message="hi")
+        # Then
+        self.assertEqual(directive["args"]["message"], "hi\n\nReply to: scribe (this machine)")
+
+    def test_given_a_target_shaped_like_a_peer_route_on_an_unregistered_peer_when_message_agent_runs_then_nothing_changes(self):
         # Given / When / Then
+        self.assertIsNone(self.call(target="ghost/far", message="hi"))
+
+    def test_given_a_fan_out_mixing_a_bare_registered_peer_and_a_local_name_when_message_agent_runs_then_nothing_changes(self):
+        # Given / When / Then
+        self.assertIsNone(self.call(target="box, helper", message="hi"))
+        self.assertIsNone(self.call(target="@box, helper", message="hi"))
+
+    def test_given_a_fan_out_mixing_an_at_prefixed_peer_route_and_a_local_name_when_message_agent_runs_then_nothing_changes(self):
+        # Given / When / Then
+        self.assertIsNone(self.call(target="@box/painter, helper", message="hi"))
+
+    def test_given_an_empty_target_when_message_agent_runs_then_nothing_changes(self):
+        # Given / When / Then
+        self.assertIsNone(self.call(target=" , ", message="hi"))
+
+    def test_given_a_local_cancel_or_reply_to_line_or_empty_message_when_message_agent_runs_then_nothing_changes(self):
+        # Given / When / Then
+        self.assertIsNone(self.call(target="helper", message="hi", cancel="d-1"))
+        self.assertIsNone(self.call(target="helper", message="hi\nReply to: scribe (this machine)"))
+        self.assertIsNone(self.call(target="helper", message="  "))
+
+    def test_given_a_local_line_would_push_the_body_over_hermess_limit_when_message_agent_runs_then_nothing_changes(self):
+        # Given: FakeHermes allows 200 characters
+        message = "x" * (200 - len("\n\nReply to: scribe (this machine)") + 1)
+        # When / Then
+        self.assertIsNone(self.call(target="helper", message=message))
+        self.assertIsNotNone(self.call(target="helper", message=message[1:]))
+
+    def test_given_local_typed_constraints_when_message_agent_runs_then_the_body_limit_counts_them(self):
+        # Given
+        message = "x" * (200 - len("\n\nReply to: scribe (this machine)") - len("\n\nReply needed: ok") + 1)
+        # When / Then
+        self.assertIsNone(self.call(target="helper", message=message, expecting="ok"))
+        self.assertIsNotNone(self.call(target="helper", message=message[1:], expecting="ok"))
+
+    def test_given_reading_the_roster_fails_when_a_local_message_agent_runs_then_the_call_goes_ahead_unchanged(self):
+        # Given
+        def boom(root):
+            raise OSError("roster unreadable")
+        self.hermes.roster = boom
+        # When / Then
         self.assertIsNone(self.call(target="helper", message="hi"))
+
+    def test_given_hermes_without_the_pieces_when_a_local_message_agent_runs_then_nothing_changes(self):
+        # Given
+        hook = agent_message.ReplyTo(lambda: self.store.root, lambda: "scribe", lambda: None, hostname_fn=lambda: "Tower")
+        # When / Then
+        self.assertIsNone(hook(tool_name="message_agent", args={"target": "helper", "message": "hi"}))
+
+    def test_given_a_peer_target_when_message_agent_runs_then_the_line_is_still_the_peer_form(self):
+        # Given / When
+        directive = self.call(target="box/painter", message="hi")
+        # Then
+        self.assertNotIn("this machine", directive["args"]["message"])
 
     def test_given_a_peer_agent_in_no_shared_group_when_message_agent_runs_then_nothing_changes(self):
         # Given / When / Then
@@ -195,9 +292,16 @@ class RegisteredHookTests(unittest.TestCase):
         # Then
         self.assertEqual(directive, {"action": "modify", "args": {"message": "hi\n\nReply to: tower/scribe"}})
 
-    def test_given_a_local_a_non_member_or_a_cancel_when_the_registered_hook_runs_then_it_returns_none(self):
+    def test_given_a_local_target_when_the_registered_hook_runs_then_it_returns_the_this_machine_line(self):
+        # Given
+        self.hook._hermes = lambda: FakeHermes(peers=("box",))
+        # When
+        directive = self.hook(tool_name="message_agent", args={"target": "helper", "message": "hi"}, task_id="t")
+        # Then
+        self.assertEqual(directive, {"action": "modify", "args": {"message": "hi\n\nReply to: scribe (this machine)"}})
+
+    def test_given_a_non_member_peer_or_a_cancel_when_the_registered_hook_runs_then_it_returns_none(self):
         # Given / When / Then
-        self.assertIsNone(self.hook(tool_name="message_agent", args={"target": "helper", "message": "hi"}))
         self.assertIsNone(self.hook(tool_name="message_agent", args={"target": "box/stranger", "message": "hi"}))
         self.assertIsNone(self.hook(tool_name="message_agent", args={"target": "box/painter", "cancel": "d-1"}))
 

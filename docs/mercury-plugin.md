@@ -302,8 +302,9 @@ in Hermes is patched or replaced; if any piece it imports is missing the tool re
   (`Message from 🤖 Scribe (@laptop/scribe): `), so the receiver can message back by typing it; to a member on the same
   machine the bare handle stays (`docs/agent-delivery-protocol.md` § The sender's address).
 - **Reply address on `message_agent`.** A `pre_tool_call` hook adds a last line `Reply to: <the sender's reach>` to a Hermes
-  `message_agent` call whose targets are all group members on peers that know the sender by one reach; nothing else changes and any
-  doubt leaves the call alone (same section).
+  `message_agent` call whose targets are all group members on peers that know the sender by one reach, and (0.7.1) `Reply to:
+  <handle> (this machine)` to a call whose targets are all on this machine; nothing else changes and any doubt leaves the call
+  alone (same section).
 - **Answers that come later.** Every message carries `(ref am-<8 hex>)` at the end of its text (not in the guard's digest). The plugin
   keeps a ledger (`<root home>/mercury/agent-message/<profile>.json`, 3 days) of the runner each reply-expecting message started. Its
   `pre_llm_call` hook reads the wake turn's notice: when a peer's runner says the reply can't come back on its call (the peer kept the
@@ -392,6 +393,7 @@ chat (the same `terminal_tool(background, notify_on_complete)` wake `reply_keepe
   `plugins.hook_callback_timeout` (30 s) and then BLOCKS the call; the hook reads only local files and returns before any read for other
   tools, so it should never come close, but a hung disk would stall `message_agent` there.
 
+- This-machine line (plugin 0.7.1): unit-tested and swept with a fake Hermes; not run in a live gateway. A gateway still on an older plugin sends local messages with the bare handle and no line, and the card reads them as before.
 - Serve keeper (plugin 0.7.0): see [serve-keeper.md](serve-keeper.md) § Limits. It acts only once the gateway runs 0.7.0.
 
 - `collab_groups`: the watcher started from inside a tool call (Keeper starts its process from a hook), the always-on section in a real

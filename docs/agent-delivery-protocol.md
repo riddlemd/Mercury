@@ -43,11 +43,29 @@ profile.
   The address is the sender's reach from a group it shares with the target. The line is added only when every target is a
   peer route (`<peer>/<agent>`, or a bare registered peer, which reaches that peer's `default`), every one shares a group
   with the sender and all of them know the sender by the same reach (a fan-out carries one body). It is never added to a
-  local target, a non-member, a `cancel` call, a message that already has a `Reply to:` line, or when the longer body would
+  local target (which gets the line below instead), a non-member, a `cancel` call, a message that already has a `Reply to:` line, or when the longer body would
   pass Hermes's `MESSAGE_MAX_CHARS`. Any error leaves the call untouched. Typed `constraints`/`expecting` still follow the
   message in the delivered body, so the line is the message's last line, not always the body's.
+- **`message_agent` to agents on the sender's own machine** (plugin 0.7.1) gets a last line too, because a local stamp is
+  only the bare handle (`(@scribe)`), and a person with a `scribe` profile on two machines can't tell from the stamp which
+  one sent it:
+
+  ```
+  <message>
+
+  Reply to: scribe (this machine)
+  ```
+
+  `<handle>` is the sender's routing handle in `message_agent`, from Hermes's own `_handle(profile, roster names)` (the
+  default profile is `hermes`). The line says "the sender is on the same machine as the chat that got this", so it names no
+  machine. It is added only when every target is local (no `<peer>/<agent>` shape, no bare registered peer); a mixed local+peer
+  fan-out, a `cancel` call, an empty message, a message that already has a `Reply to:` line and a body that would pass
+  `MESSAGE_MAX_CHARS` are skipped, and any error leaves the call untouched. Peer behaviour is unchanged. Mercury's own
+  `agent_message` does the same for a member on this machine (its stamp is the bare handle there too): the line goes after the
+  body (and after any `Reply needed:` text), before the `(ref …)` tail, and is dropped when it would pass the limit.
 - **Mercury's card** reads the machine from either form, drops the `Reply to:` line from the shown body and shows
-  `on <Machine>` or, for a bare handle that more than one connected machine lists, `machine unknown` with no Bot Chat link
+  `on <Machine>`; for `Reply to: <handle> (this machine)` the machine is the one the chat belongs to, shown by its label, and the
+  click opens that machine's agent. Otherwise, for a bare handle that more than one connected machine lists, `machine unknown` with no Bot Chat link
   (`docs/chat-protocol.md` § C.2a). A bare stamp is what Hermes's `message_agent` and plugins older than 0.6.0 send, so it is
   read as a current form, not a migration.
 

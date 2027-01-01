@@ -148,6 +148,7 @@ def own_reach(member, members, me, root, hostname_fn=identity.hostname):
 
 
 REPLY_TO = "Reply to: "
+THIS_MACHINE = " (this machine)"
 _REPLY_TO_LINE = re.compile(r"^[ \t]*reply to:", re.IGNORECASE | re.MULTILINE)
 # Hermes's own peer-target shape (bots/dm_delivery.py _PEER_TARGET_RE), so a name counts as a peer exactly when Hermes sends it there.
 _PEER_TARGET = re.compile(r"^([a-z0-9][a-z0-9_-]{0,63})/([a-zA-Z0-9][a-zA-Z0-9_-]{0,63})$")
@@ -170,6 +171,19 @@ def peer_targets(target, peers):
         else:
             return None
     return found
+
+
+def all_local(target, peers):
+    """True when a ``message_agent`` target names only agents on this machine: at least one name, none of them a peer route (a
+    ``<peer>/<agent>`` shape, even on an unregistered peer, or a bare registered peer). A mixed fan-out is not local."""
+    names = [p.strip().lstrip("@") for p in str(target or "").split(",")]
+    names = [n for n in names if n]
+    return bool(names) and not any(_PEER_TARGET.match(n) or n.lower() in peers for n in names)
+
+
+def local_address(handle):
+    """What a local sender's last line says: its routing handle and that it is on the receiver's own machine."""
+    return "%s%s" % (handle, THIS_MACHINE)
 
 
 def has_reply_to(message):
@@ -213,15 +227,25 @@ class ReplyTo:
         if h is None:
             return None
         root, me = str(self._root()), self._profile()
-        targets = peer_targets(args.get("target"), h.peers(Path(root)))
+        peers = h.peers(Path(root))
+        targets = peer_targets(args.get("target"), peers)
         if not targets:
-            return None
+            if not all_local(args.get("target"), peers):
+                return None
+            # Local delivery: the stamp carries only a bare handle, which the receiver can't place when that handle lives on
+            # several of the person's machines, so say the sender is on the receiver's own machine.
+            names = [n for n, _d in h.roster(Path(root))]
+            return self._modify(h, args, message, local_address(h.handle(me, names)))
         members = group_members(root, me)
         # One body goes to every target of a fan-out, so the line is added only when all of them know the sender by one reach.
         addresses = {reply_address(peer, agent, members, me, root, self._hostname) for peer, agent in targets}
         if len(addresses) != 1 or None in addresses:
             return None
-        changed = with_reply_to(message, addresses.pop())
+        return self._modify(h, args, message, addresses.pop())
+
+    @staticmethod
+    def _modify(h, args, message, address):
+        changed = with_reply_to(message, address)
         if len(h.envelope(changed, args.get("constraints") or "", args.get("expecting") or "")) > h.max_chars:
             return None  # the tool would refuse the longer body; the plain message still goes
         return {"action": "modify", "args": {"message": changed}}
@@ -289,12 +313,17 @@ class Tool:
         # bare handle is the address message_agent resolves (it refuses '<this machine>/<profile>' as an unknown peer).
         who = (own_reach(found, members, me, str(root), self._hostname) if "/" in route else None) or h.handle(me, names)
         signature = "Message from \U0001F916 %s (@%s): " % (h.display_name(me, roster.get(me, Path(home)), names), who)
+        # A local delivery signs with the bare handle, so the body's last line says it came from this machine (as the hook does
+        # for message_agent); the guard's digest keeps the plain body, and a body the line would push past the limit goes without.
+        line = "\n\n" + REPLY_TO + local_address(who) if "/" not in route and not has_reply_to(message) else ""
+        if len(body + line) > h.max_chars:
+            line = ""
         ref = "am-" + secrets.token_hex(4)
         # The ref rides in the delivered text only, never in the guard's digest, so a repeated ask is still caught.
         tail = "\n\n(ref %s)" % ref
         try:
             raw = h.send_gated([route], reply, body,
-                               lambda wants: signature + ("" if wants else h.no_reply_marker + " ") + body + tail, sender)
+                               lambda wants: signature + ("" if wants else h.no_reply_marker + " ") + body + line + tail, sender)
         except Exception as exc:
             return _err("agent_message could not send: %s" % exc)
         try:
