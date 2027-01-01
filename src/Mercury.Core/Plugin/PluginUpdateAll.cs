@@ -84,6 +84,13 @@ public sealed class PluginUpdateAll(Func<IReadOnlyList<MachinePlugin>> plugins, 
         Raise();
     }
 
+    /// <summary>The Updates window's Update all: the window already lists every machine it covers, so the button is the confirm.</summary>
+    public Task StartAsync(CancellationToken ct = default)
+    {
+        Request();
+        return ConfirmAsync(ct);
+    }
+
     public void Cancel()
     {
         if (Phase != UpdateAllPhase.Confirm) return;

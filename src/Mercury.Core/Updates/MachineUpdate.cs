@@ -117,7 +117,7 @@ public sealed record UpdateTimings(TimeSpan PollStatus, TimeSpan ActionMax, Time
 /// receipt. A follow that loses the machine for good doesn't call the update failed until the receipt and the version have
 /// had their say. Rules in <c>docs/gateway-updates-protocol.md</c>.
 /// </summary>
-public sealed class MachineUpdate(string id, string label, Func<HermesUpdateClient?> client, Func<TimeSpan, CancellationToken, Task>? delay = null, UpdateTimings? timings = null)
+public sealed class MachineUpdate(string id, string label, Func<HermesUpdateClient?> client, Func<TimeSpan, CancellationToken, Task>? delay = null, UpdateTimings? timings = null) : IHermesUpdateFacts
 {
     private readonly Func<TimeSpan, CancellationToken, Task> _delay = delay ?? Task.Delay;
     private readonly UpdateTimings _timings = timings ?? UpdateTimings.Default;
@@ -227,6 +227,14 @@ public sealed class MachineUpdate(string id, string label, Func<HermesUpdateClie
             if (!Version.CanUpdate || Flow.Busy) return;
         }
         Set(flow: new UpdateFlowState(UpdatePhase.Confirm));
+    }
+
+    /// <summary>The Updates window's Update Hermes: its card already says what happens (Hermes restarts, chats on it stop), so the
+    /// button is the confirm. Returns when the update ends.</summary>
+    public Task UpdateAsync()
+    {
+        RequestUpdate();
+        return ConfirmAsync();
     }
 
     /// <summary>Drops the confirm card, or a finished update's result (done, failed, cancelled).</summary>
