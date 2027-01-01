@@ -12,6 +12,24 @@ or `peer/handle` (Mercury reads the last path part, `@`-suffix removed, lowercas
 withdrawal, not a message: it stays an ordinary tool step.
 `expects_reply: false` (or the string `"false"`) means no answer will come: the card says "No reply expected".
 
+## The sender's address (what the receiver sees)
+Both tools deliver `Message from 🤖 <display name> (@<handle>): <body>`. Hermes's `message_agent` signs with the bare
+profile handle (`tools/message_agent_tool.py` `signature`), and the peer route (`hermes peer dm`) carries nothing else
+about the sender's machine, so a receiver on another machine that later messages `@<handle>` reaches its own same-named
+profile.
+
+- **`agent_message` to a peer** signs with the sender's `reach` from a group it shares with the target
+  (`Message from 🤖 Scribe (@laptop/scribe): `): the reach that group file lists for the sender (its `machine/profile`
+  fallback when the entry has none). If no shared group lists the sender on this machine, the bare handle stays.
+- **`agent_message` to a profile on the same machine** keeps the bare handle: there it is the address `message_agent`
+  resolves, while `<this machine>/<profile>` is refused as an unknown peer.
+- Why `@machine/profile` and not `handle@machine`: the receiver's `agent_message` takes a reach as typed, and
+  `message_agent` routes `<peer>/<agent>` to the peer (`bots/dm_delivery.py` `_PEER_TARGET_RE` and `_dispatch`'s peer
+  branch); `handle@machine` goes to the Desktop relay roster there, which knows no peer names. Hermes's own stamp readers
+  still work: `bots/delivery_status.py` `_preview` cuts at the first `"): "`; `bots/relay.py` `qualify_sender_stamp`
+  rewrites only a slash-free handle (`_SENDER_STAMP_RE`) and leaves this stamp as it is, and only for Desktop-relayed DMs,
+  a route `agent_message` never takes.
+
 ## The ack (tool result)
 JSON, one of:
 - `{"status":"queued","delivery_id","to","process_id","reply_delivery","target_state","detail"}` for one target.

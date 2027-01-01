@@ -216,6 +216,9 @@ in Hermes is patched or replaced; if any piece it imports is missing the tool re
   (a unique profile name also works; members have no display name). `reach` `<machine>/<profile>` goes to the peer route when `<machine>` is a registered peer, to the
   local profile when that profile lives here; anything else is refused in plain words (not a member, no peer link, yourself, several
   targets).
+- **Signature.** To a member on another machine the message is signed with the sender's own `reach` from a group both share
+  (`Message from 🤖 Scribe (@laptop/scribe): `), so the receiver can message back by typing it; to a member on the same
+  machine the bare handle stays (`docs/agent-delivery-protocol.md` § The sender's address).
 - **Answers that come later.** Every message carries `(ref am-<8 hex>)` at the end of its text (not in the guard's digest). The plugin
   keeps a ledger (`<root home>/mercury/agent-message/<profile>.json`, 3 days) of the runner each reply-expecting message started. Its
   `pre_llm_call` hook reads the wake turn's notice: when a peer's runner says the reply can't come back on its call (the peer kept the

@@ -18,7 +18,7 @@ import time
 import types
 from pathlib import Path
 
-from . import rules
+from . import identity, rules
 
 TOOL = "agent_message"
 TOOLSET = "mercury"
@@ -139,6 +139,14 @@ def resolve(target, members, peers, local_profiles, me):
                   "another bot." % (member.get("reach"), machine))
 
 
+def own_reach(member, members, me, root, hostname_fn=identity.hostname):
+    """The sender's ``reach`` in a group it shares with ``member`` (the address that member's group file lists for it, so
+    the one the receiving machine can message back), or None when no shared group lists the sender on this machine."""
+    shared = {g for g, m in members if m is member}
+    mine = identity.my_members({"members": [m for g, m in members if g in shared]}, me, root, hostname_fn)
+    return next((str(m["reach"]) for m in mine if m.get("reach")), None)
+
+
 class Hermes:
     """The Hermes pieces the delivery needs, gathered once per call; ``load()`` is None when any is missing."""
 
@@ -163,8 +171,8 @@ class Hermes:
 class Tool:
     """The ``agent_message`` handler for one profile; ``root_fn``/``profile_fn`` name the machine's root home and the profile."""
 
-    def __init__(self, root_fn, profile_fn, hermes_fn=Hermes.load):
-        self._root, self._profile, self._hermes = root_fn, profile_fn, hermes_fn
+    def __init__(self, root_fn, profile_fn, hermes_fn=Hermes.load, hostname_fn=identity.hostname):
+        self._root, self._profile, self._hermes, self._hostname = root_fn, profile_fn, hermes_fn, hostname_fn
         self.ledger = Ledger(root_fn, profile_fn)
 
     def available(self):
@@ -178,7 +186,8 @@ class Tool:
         root, me = Path(str(self._root())), self._profile()
         roster = dict(h.roster(root))
         peers = h.peers(root)
-        route, found = resolve(args.get("target"), group_members(str(root), me), peers, set(roster), me)
+        members = group_members(str(root), me)
+        route, found = resolve(args.get("target"), members, peers, set(roster), me)
         if route is None:
             return _err(found)
         message = str(args.get("message") or "").strip()
@@ -195,8 +204,11 @@ class Tool:
         asker = types.SimpleNamespace(session_id=session_id, _turn_author=None)
         sender = h.Sender(home=home, root=root, me=me, roster_homes=roster, peers=peers, task_id=task_id, agent=asker,
                           teammates=[h.handle(n, names) for n in names if n != me])
-        signature = "Message from \U0001F916 %s (@%s): " % (h.display_name(me, roster.get(me, Path(home)), names),
-                                                         h.handle(me, names))
+        # Across machines the receiver's own same-named profile would win a bare @handle, so a peer delivery signs with the
+        # sender's reach, which both agent_message and message_agent ('<peer>/<agent>') take as typed. On this machine the
+        # bare handle is the address message_agent resolves (it refuses '<this machine>/<profile>' as an unknown peer).
+        who = (own_reach(found, members, me, str(root), self._hostname) if "/" in route else None) or h.handle(me, names)
+        signature = "Message from \U0001F916 %s (@%s): " % (h.display_name(me, roster.get(me, Path(home)), names), who)
         ref = "am-" + secrets.token_hex(4)
         # The ref rides in the delivered text only, never in the guard's digest, so a repeated ask is still caught.
         tail = "\n\n(ref %s)" % ref

@@ -193,13 +193,53 @@ class ResolveTests(unittest.TestCase):
         self.assertIn("several members", why)
 
 
+class OwnReachTests(unittest.TestCase):
+    """Which address the receiving machine has for the sender: the sender's reach in a group both share."""
+
+    def setUp(self):
+        self.store = Store()
+        self.members = [("Studio", m) for m in agent_message.parse_members(GROUP)]
+
+    def tearDown(self):
+        self.store.close()
+
+    def target(self, reach):
+        return next(m for _g, m in self.members if m["reach"] == reach)
+
+    def test_given_the_sender_on_this_machine_in_the_targets_group_when_asked_then_its_reach_is_the_address(self):
+        # Given / When
+        reach = agent_message.own_reach(self.target("box/painter"), self.members, "scribe", self.store.root, lambda: "tower.local")
+        # Then
+        self.assertEqual(reach, "tower/scribe")
+
+    def test_given_the_sender_only_in_another_group_when_asked_then_there_is_no_address(self):
+        # Given: the target's group lists no scribe; scribe is a member of Other only
+        others = [("Other", {"profile": "scribe", "machine": "Tower", "reach": "tower/scribe"}),
+                  ("Other", {"profile": "ink", "machine": "Box", "reach": "box/ink"})]
+        members = [(g, m) for g, m in self.members if m["profile"] != "scribe"] + others
+        # When
+        reach = agent_message.own_reach(self.target("box/painter"), members, "scribe", self.store.root, lambda: "Tower")
+        # Then
+        self.assertIsNone(reach)
+
+    def test_given_the_profile_listed_on_another_machine_only_when_asked_then_there_is_no_address(self):
+        # Given / When: this computer is Box, where no scribe member lives
+        reach = agent_message.own_reach(self.target("moon/far"), self.members, "scribe", self.store.root, lambda: "Box")
+        # Then
+        self.assertIsNone(reach)
+
+    def test_given_no_target_member_when_asked_then_there_is_no_address(self):
+        # Given / When / Then
+        self.assertIsNone(agent_message.own_reach(None, self.members, "scribe", self.store.root, lambda: "Tower"))
+
+
 class SendTests(unittest.TestCase):
     def setUp(self):
         self.store = Store()
         self.store.add("studio-1a2b3c", "scribe", rules="Be kind.", name="Studio")
         self.store.group_md("studio-1a2b3c", GROUP)
         self.hermes = FakeHermes()
-        self.tool = agent_message.Tool(lambda: self.store.root, lambda: "scribe", lambda: self.hermes)
+        self.tool = agent_message.Tool(lambda: self.store.root, lambda: "scribe", lambda: self.hermes, hostname_fn=lambda: "Tower")
 
     def tearDown(self):
         self.store.close()
@@ -232,6 +272,35 @@ class SendTests(unittest.TestCase):
         self.send(target="tower/helper", message="hello")
         # Then
         self.assertTrue(self.hermes.calls[0]["content"].startswith("Message from \U0001F916 Scribe (@scribe): hello"))
+
+    def test_given_a_member_on_a_peer_machine_when_sending_then_the_signature_names_the_senders_reach(self):
+        # Given: this computer is Tower, where the group lists the sender as tower/scribe
+        # When
+        self.send(target="box/painter", message="hello")
+        # Then
+        self.assertTrue(self.hermes.calls[0]["content"].startswith("Message from \U0001F916 Scribe (@tower/scribe): hello"))
+
+    def test_given_the_senders_member_entry_has_no_reach_when_sending_to_a_peer_then_the_signature_uses_machine_slash_profile(self):
+        # Given
+        self.store.group_md("studio-1a2b3c", GROUP.replace("    reach: tower/scribe\n", "").replace("machine: Tower\n    tags", "machine: TOWER\n    tags"))
+        # When
+        self.send(target="box/painter", message="hello")
+        # Then
+        self.assertIn("(@tower/scribe): hello", self.hermes.calls[0]["content"])
+
+    def test_given_the_sender_is_not_found_in_the_shared_group_when_sending_to_a_peer_then_the_bare_handle_stays(self):
+        # Given: this computer is none of the group's machines
+        tool = agent_message.Tool(lambda: self.store.root, lambda: "scribe", lambda: self.hermes, hostname_fn=lambda: "elsewhere")
+        # When
+        tool.send({"target": "box/painter", "message": "hello"})
+        # Then
+        self.assertTrue(self.hermes.calls[0]["content"].startswith("Message from \U0001F916 Scribe (@scribe): hello"))
+
+    def test_given_a_member_on_this_machine_when_sending_then_the_signature_keeps_the_bare_handle_the_receiver_routes_locally(self):
+        # Given / When
+        self.send(target="tower/helper", message="hello")
+        # Then
+        self.assertIn("(@scribe): hello", self.hermes.calls[0]["content"])
 
     def test_given_expects_reply_false_when_sending_then_it_goes_notify_only_with_the_marker(self):
         # Given / When

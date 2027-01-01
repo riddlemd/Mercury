@@ -14,7 +14,7 @@ public class MercuryPluginPackageTests
         var inModule = System.Text.RegularExpressions.Regex.Match(module, "^VERSION = \"([^\"]+)\"", System.Text.RegularExpressions.RegexOptions.Multiline).Groups[1].Value;
         // Then
         Assert.Equal(MercuryPluginPackage.Version, inModule);
-        Assert.Equal("0.5.3", inModule);
+        Assert.Equal("0.6.0", inModule);
     }
 
     [Fact]
