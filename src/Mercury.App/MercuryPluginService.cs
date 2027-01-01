@@ -61,6 +61,8 @@ public sealed class MercuryPluginService : IDisposable
             {
                 IsLocal = host.IsLocal,
                 MercuryWork = () => WorkingOn?.Invoke(host.Id) ?? 0,
+                // A restart keeps Mercury's own socket out of the gap (a connect there makes Hermes's session relay start a sessions-only gateway).
+                HoldReconnect = host.Service is { } service ? () => service.HoldReconnect("restart") : null,
             };
             plugin.Note += line => PeerLog.Write(host.Label, "mercury-plugin " + line);
             plugin.Remember(_ready.WasReady(host.Id, plugin.Bundled));
@@ -162,8 +164,8 @@ public sealed class MercuryPluginService : IDisposable
                 _checkedFor[host.Id] = (connection, agents);
             }
             if (Find(host.Id) is not { } plugin) continue;
-            if (fresh) plugin.Forget();
-            if (connection is not null) _ = plugin.CheckAsync();
+            // While that machine's restart flow runs nothing is read; the re-check is owed and runs when the flow ends.
+            _ = plugin.ConnectionChanged(connection is not null, fresh);
         }
     }
 

@@ -395,12 +395,12 @@ public static class UpdatesModel
             case PluginPhase.StillBusy:
                 return new(p, ItemKind.NeedsYou, InstalledTitle(p), null, null, [], [], [], true);
             case PluginPhase.PlatformDown:
-                return new(p, ItemKind.NeedsYou, InstalledTitle(p), null, PluginWording.PlatformDown(p) + ". Mercury retried once.", [], [ItemAction.RestartGateway], [], false);
+                return new(p, ItemKind.NeedsYou, InstalledTitle(p), null, PluginWording.PlatformDown(p) + ". Mercury retried once.", [], PluginWording.RestartOffered(p) ? [ItemAction.RestartGateway] : [], [], false);
             case PluginPhase.Failed:
                 return new(p, ItemKind.NeedsYou, pending ? NeededTitle(p) : InstalledTitle(p), null, p.Error ?? "The install failed.", [],
                     pending ? [NeedAction(p), ItemAction.Dismiss] : [ItemAction.Dismiss], p.Pending, false);
         }
-        if (p.Settled == PluginState.Failed && PluginWording.NeedsYou(p) is null)
+        if (p.Settled == PluginState.Failed)
             return new(p, ItemKind.NeedsYou, "Mercury plugin", null, p.Error ?? "The plugin couldn't be read.", [], [ItemAction.CheckAgain], [], false);
         // The restart an install owes: held for the person (no service to bring the gateway back) or skipped.
         var problem = p.RestartPlan switch
@@ -409,8 +409,7 @@ public static class UpdatesModel
             RestartPlan.Unknown => PluginWording.UnknownService(p.Label),
             _ => p.RestartNote ?? PluginWording.RestartNote(p.Label),
         };
-        var canRestart = p.RestartPlan is not (RestartPlan.NeedsService or RestartPlan.Unknown);
-        return new(p, ItemKind.NeedsYou, InstalledTitle(p), null, problem, [], canRestart ? [ItemAction.RestartGateway] : [], [], false);
+        return new(p, ItemKind.NeedsYou, InstalledTitle(p), null, problem, [], PluginWording.RestartOffered(p) ? [ItemAction.RestartGateway] : [], [], false);
     }
 
     private static HermesItem HermesItemOf(IHermesUpdateFacts u, H state)

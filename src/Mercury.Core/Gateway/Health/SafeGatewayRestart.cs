@@ -1,7 +1,7 @@
 namespace Mercury.Core.Gateway.Health;
 
 /// <summary>How a safe restart ended: done (a new gateway answered), held back, or asked for but no new gateway came up.</summary>
-public enum RestartOutcome { Restarted, NoService, ServiceUnknown, StillBusy, NotBack }
+public enum RestartOutcome { Restarted, NoService, ServiceUnknown, StillBusy, NotBack, SessionsOnly }
 
 /// <summary>
 /// Restarts a machine's gateway only when it can come back by itself and nothing is running on it. Hermes's own
@@ -25,6 +25,8 @@ public sealed class SafeGatewayRestart(Func<CancellationToken, Task<GatewayFacts
     /// <summary>How many looks, <see cref="Poll"/> apart, for a new gateway after the restart was asked for (about three minutes).</summary>
     public int MaxBackPolls { get; set; } = 36;
 
+    public Func<IDisposable>? HoldReconnect { get; set; }
+
     /// <summary>Called with a plain-words status while it waits.</summary>
     public Action<string>? Progress { get; set; }
 
@@ -45,14 +47,26 @@ public sealed class SafeGatewayRestart(Func<CancellationToken, Task<GatewayFacts
             facts = await read(ct).ConfigureAwait(false);
         }
         var oldPid = facts.GatewayPid;
+        // From the ask until the wait ends, Mercury's own socket stays out of the restart gap (see GatewayService.HoldReconnect).
+        using var hold = HoldReconnect?.Invoke();
         await restart(ct).ConfigureAwait(false);
-        return await NewGatewayAsync(read, _delay, Poll, MaxBackPolls, oldPid, Progress, ct).ConfigureAwait(false) ? RestartOutcome.Restarted : RestartOutcome.NotBack;
+        return await NewGatewayAsync(read, _delay, Poll, MaxBackPolls, oldPid, Progress, ct).ConfigureAwait(false) switch
+        {
+            GatewayBack.Whole => RestartOutcome.Restarted,
+            GatewayBack.SessionsOnly => RestartOutcome.SessionsOnly,
+            _ => RestartOutcome.NotBack,
+        };
     }
 
-    /// <summary>After a restart was asked for: true once a new gateway answers, false when none did in <paramref name="maxBackPolls"/> looks.</summary>
-    internal static async Task<bool> NewGatewayAsync(Func<CancellationToken, Task<GatewayFacts>> read, Func<TimeSpan, CancellationToken, Task> delay,
+    /// <summary>
+    /// After a restart was asked for: <see cref="GatewayBack.Whole"/> once a new full gateway answers, <see cref="GatewayBack.SessionsOnly"/> when
+    /// only the stand-in Hermes's session relay starts (<c>gateway run --sessions-only</c>: no platforms, so no api_server) answered by the
+    /// end, else <see cref="GatewayBack.None"/>. The stand-in holds the gateway lock, so its new pid is not the restart's doing.
+    /// </summary>
+    internal static async Task<GatewayBack> NewGatewayAsync(Func<CancellationToken, Task<GatewayFacts>> read, Func<TimeSpan, CancellationToken, Task> delay,
         TimeSpan poll, int maxBackPolls, int? oldPid, Action<string>? progress, CancellationToken ct)
     {
+        var standIn = false;
         for (var polls = 0; polls < maxBackPolls; polls++)
         {
             progress?.Invoke("Waiting for the gateway to come back…");
@@ -62,11 +76,16 @@ public sealed class SafeGatewayRestart(Func<CancellationToken, Task<GatewayFacts
             // No answer means the old gateway is gone and the new one isn't up yet.
             catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested) { continue; }
             if (!now.Running) continue;
+            standIn = now.SessionsOnly;
+            if (standIn) { progress?.Invoke("Waiting for the full gateway (only a sessions-only one answers)…"); continue; }
             // Both pids known: only a different one is a new gateway. Otherwise the first look is likely still the old gateway winding
             // down, and an answer on a later look is the best evidence.
             var isNew = oldPid is { } before && now.GatewayPid is { } after ? before != after : polls >= 1;
-            if (isNew) return true;
+            if (isNew) return GatewayBack.Whole;
         }
-        return false;
+        return standIn ? GatewayBack.SessionsOnly : GatewayBack.None;
     }
 }
+
+/// <summary>What a wait for the restarted gateway found.</summary>
+internal enum GatewayBack { None, SessionsOnly, Whole }

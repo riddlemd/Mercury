@@ -30,8 +30,16 @@ public class PluginUpdateFlowTests
         /// <summary>While set, listing the profiles (the first step of a plugin check) waits for it: a slow machine.</summary>
         public Task? ProfilesHold { get; set; }
 
+        /// <summary>How many times the profiles were listed (every plugin check lists them once per try).</summary>
+        public int ProfileReads { get; private set; }
+
+        /// <summary>Runs on each listing with its 1-based number, before it answers (a call that waits, or fails in its own way).</summary>
+        public Func<int, Task>? ProfilesStep { get; set; }
+
         public async Task<IReadOnlyList<PluginProfile>> ProfilesAsync(CancellationToken ct)
         {
+            var call = ++ProfileReads;
+            if (ProfilesStep is { } step) await step(call);
             if (ProfilesHold is { } hold) await hold;
             return ProfilesFail is { } why ? throw new MachineFilesException(why) : Profiles;
         }

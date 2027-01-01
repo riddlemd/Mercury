@@ -115,6 +115,38 @@ public class PeerBindTests
         Assert.Equal("100.64.1.2", tower.Env[PeerNames.ServerHost]);
     }
 
+    [Fact]
+    public async Task Given_a_restart_step_When_run_Then_the_reconnect_to_that_machine_is_held_from_the_restart_until_its_api_server_answers()
+    {
+        // Given
+        var events = new List<string>();
+        var tower = new MemoryPeerMachine("tower");
+        var step = new PeerStep(PeerStepKind.RestartGateway, "g1", "Tower", "restart", Url: "http://192.0.2.1:8642");
+        var plan = new PeerPlan(PeerWorld.Both, [], [step], []);
+        var executor = new PeerLinkExecutor(_ => tower, new OrderedProbe(events), _ => Task.FromResult(plan))
+        {
+            HoldReconnect = id => { events.Add("hold " + id); return new Release(events); },
+        };
+
+        // When
+        var result = await executor.LinkAsync(plan);
+
+        // Then
+        Assert.True(result.Ok);
+        Assert.Equal(["hold g1", "health", "release"], events);
+    }
+
+    private sealed class Release(List<string> events) : IDisposable
+    {
+        public void Dispose() => events.Add("release");
+    }
+
+    private sealed class OrderedProbe(List<string> events) : IPeerProbe
+    {
+        public Task<bool> HealthAsync(string url, CancellationToken ct) { events.Add("health"); return Task.FromResult(true); }
+        public Task<PeerLookup> LookupAsync(string url, string? profile, string key, CancellationToken ct) => Task.FromResult(new PeerLookup(200, null));
+    }
+
     private sealed class ProbeAll : IPeerProbe
     {
         public Task<bool> HealthAsync(string url, CancellationToken ct) => Task.FromResult(true);

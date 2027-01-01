@@ -113,6 +113,10 @@ public sealed class IdleRestart(
     /// <summary>Called when a platform stayed down and the one retry is about to wait for its turn.</summary>
     public Action<IReadOnlyList<PlatformBreak>>? Retrying { get; set; }
 
+    public Func<IDisposable>? HoldReconnect { get; set; }
+
+    public bool SessionsOnly { get; private set; }
+
     /// <summary>A line for the log about the verification.</summary>
     public Action<string>? Log { get; set; }
 
@@ -124,30 +128,47 @@ public sealed class IdleRestart(
     public async Task<IdleRestartOutcome> RunAsync(bool now = false, CancellationToken ct = default, IReadOnlySet<string>? expectedUp = null)
     {
         Broken = [];
+        SessionsOnly = false;
         var (facts, early) = await WaitForIdleAsync(now, ct).ConfigureAwait(false);
         if (early is { } stopped) return stopped;
+        // From the ask until the end of the check (the retry included) Mercury's own socket stays out of the restart gap: a connect there
+        // makes Hermes's session relay start a sessions-only gateway, which then holds the gateway lock against the full one.
+        using var hold = HoldReconnect?.Invoke();
         // Taken at the look that found the machine idle: a platform already down here isn't the restart's doing.
         IReadOnlySet<string> expected = new HashSet<string>(RestartVerify.UpBefore(facts!).Concat(expectedUp ?? Enumerable.Empty<string>()), StringComparer.Ordinal);
-        var outcome = await RestartOnceAsync(facts!, ct).ConfigureAwait(false);
-        if (outcome != IdleRestartOutcome.Restarted) return outcome;
-        var broken = await VerifyAsync(expected, ct).ConfigureAwait(false);
-        if (broken.Count == 0) return IdleRestartOutcome.Restarted;
+        var (back, broken, standIn) = await RestartAndVerifyAsync(facts!, expected, ct).ConfigureAwait(false);
+        if (back == GatewayBack.None) return IdleRestartOutcome.NotBack;
+        if (broken.Count == 0 && !standIn) return IdleRestartOutcome.Restarted;
 
-        Log?.Invoke($"{RestartVerify.Summary(broken)}; restarting once more in {RetryDelay.TotalSeconds:0} s (retry)");
+        Log?.Invoke(standIn ? $"sessions-only after restart; restarting once more in {RetryDelay.TotalSeconds:0} s (retry)"
+            : $"{RestartVerify.Summary(broken)}; restarting once more in {RetryDelay.TotalSeconds:0} s (retry)");
         Retrying?.Invoke(broken);
         await _delay(RetryDelay, ct).ConfigureAwait(false);
         (facts, early) = await WaitForIdleAsync(now, ct).ConfigureAwait(false);
         if (early is not null)
         {
-            Broken = broken;
+            (Broken, SessionsOnly) = (broken, standIn);
             Log?.Invoke($"no retry: {early}");
             return IdleRestartOutcome.PlatformDown;
         }
-        outcome = await RestartOnceAsync(facts!, ct).ConfigureAwait(false);
-        if (outcome != IdleRestartOutcome.Restarted) return outcome;
-        Broken = await VerifyAsync(expected, ct).ConfigureAwait(false);
-        Log?.Invoke(Broken.Count == 0 ? "the platforms came up after the retry" : RestartVerify.Summary(Broken) + " after the retry");
-        return Broken.Count == 0 ? IdleRestartOutcome.Restarted : IdleRestartOutcome.PlatformDown;
+        (back, broken, standIn) = await RestartAndVerifyAsync(facts!, expected, ct).ConfigureAwait(false);
+        if (back == GatewayBack.None) return IdleRestartOutcome.NotBack;
+        (Broken, SessionsOnly) = (broken, standIn);
+        Log?.Invoke(standIn ? "sessions-only after the retry" : broken.Count == 0 ? "the platforms came up after the retry" : RestartVerify.Summary(broken) + " after the retry");
+        return broken.Count == 0 && !standIn ? IdleRestartOutcome.Restarted : IdleRestartOutcome.PlatformDown;
+    }
+
+    // One restart and what followed: whether a full gateway came back, the platforms still down, and whether only the stand-in answered.
+    private async Task<(GatewayBack Back, IReadOnlyList<PlatformBreak> Broken, bool StandIn)> RestartAndVerifyAsync(GatewayFacts facts, IReadOnlySet<string> expected, CancellationToken ct)
+    {
+        Restarting?.Invoke();
+        var oldPid = facts.GatewayPid;
+        await restart(ct).ConfigureAwait(false);
+        var back = await SafeGatewayRestart.NewGatewayAsync(read, _delay, Poll, MaxBackPolls, oldPid, Progress, ct).ConfigureAwait(false);
+        if (back == GatewayBack.None) return (back, [], false);
+        if (back == GatewayBack.SessionsOnly) return (back, [], true);
+        var (broken, standIn) = await VerifyAsync(expected, ct).ConfigureAwait(false);
+        return (back, broken, standIn);
     }
 
     // The supervisor and the work are looked at every poll until nothing runs; an outcome comes back instead of the facts when the restart must not happen.
@@ -178,30 +199,25 @@ public sealed class IdleRestart(
         }
     }
 
-    private async Task<IdleRestartOutcome> RestartOnceAsync(GatewayFacts facts, CancellationToken ct)
-    {
-        Restarting?.Invoke();
-        var oldPid = facts.GatewayPid;
-        await restart(ct).ConfigureAwait(false);
-        return await SafeGatewayRestart.NewGatewayAsync(read, _delay, Poll, MaxBackPolls, oldPid, Progress, ct).ConfigureAwait(false)
-            ? IdleRestartOutcome.Restarted : IdleRestartOutcome.NotBack;
-    }
-
     // The platforms that were serving, read until each one has either come up or failed (a platform is still "connecting" for a moment).
-    private async Task<IReadOnlyList<PlatformBreak>> VerifyAsync(IReadOnlySet<string> expected, CancellationToken ct)
+    // A sessions-only gateway has no platforms at all: that is not a platform break, it is a gateway that isn't the full one yet, so a
+    // look that finds it is pending, and one still found at the end is reported as such.
+    private async Task<(IReadOnlyList<PlatformBreak> Broken, bool StandIn)> VerifyAsync(IReadOnlySet<string> expected, CancellationToken ct)
     {
         Verifying?.Invoke();
         IReadOnlyList<PlatformBreak> broken = [];
+        var standIn = false;
         for (var look = 0; look < VerifyPolls; look++)
         {
             GatewayFacts now;
             try { now = await read(ct).ConfigureAwait(false); }
             catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested) { await _delay(Poll, ct).ConfigureAwait(false); continue; }
-            broken = RestartVerify.Broken(expected, now);
-            if (!RestartVerify.Pending(expected, now)) break;
+            standIn = now.SessionsOnly;
+            broken = standIn ? [] : RestartVerify.Broken(expected, now);
+            if (!standIn && !RestartVerify.Pending(expected, now)) break;
             await _delay(Poll, ct).ConfigureAwait(false);
         }
-        return broken;
+        return (broken, standIn);
     }
 
     private async Task<MachineWork> WorkAsync(GatewayFacts facts, CancellationToken ct)

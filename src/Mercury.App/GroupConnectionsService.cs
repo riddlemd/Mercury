@@ -17,6 +17,9 @@ public interface IPeerWorld
 
     IPeerMachineApi? Api(string hostId);
 
+    /// <summary>Keeps Mercury's own socket to the machine out of a gateway restart until the returned hold is disposed (null: nothing to hold).</summary>
+    IDisposable? HoldReconnect(string hostId) => null;
+
     bool Online(string hostId);
 
     /// <summary>The address to use when a machine's api_server listens everywhere or nothing says.</summary>
@@ -38,6 +41,8 @@ public sealed class PoolPeerWorld(GatewayPool pool) : IPeerWorld
         Func<string, string?> homeOf = host.IsLocal ? profile => chats.Catalog?.Find(profile)?.Profile.Home : _ => null;
         return new DashboardPeerApi(http, homeOf);
     }
+
+    public IDisposable? HoldReconnect(string hostId) => pool.Find(hostId)?.Service?.HoldReconnect("restart");
 
     public bool Online(string hostId) => pool.Find(hostId) is { } h && h.Service?.State == GatewayState.Connected && h.Chats?.Rest is not null;
 
@@ -242,7 +247,10 @@ public sealed class GroupConnectionsService
             var states = await ReadAsync(machines, ct).ConfigureAwait(false);
             lock (_lock) _read[groupKey] = states;
             return PeerPlanner.Plan(machines, states, Refused(groupKey), Settings);
-        });
+        })
+        {
+            HoldReconnect = world.HoldReconnect,
+        };
     }
 
     /// <summary>Runs the confirmed plan with progress, then shows the read-back.</summary>

@@ -77,6 +77,9 @@ public sealed class GatewayHealthService : IDisposable
         GatewayFacts? facts;
         lock (_lock) facts = _facts.GetValueOrDefault(hostId);
         if (facts is null) return [];
+        // A machine in the middle of a restart is not broken: the sessions-only and platform-down states it passes through would flash a
+        // warning (and its Restart gateway button) between the phases. The mark returns, if it is still true, from the read after the restart.
+        if (_plugins.Find(hostId) is { RestartFlowActive: true } || _restarts.GetValueOrDefault(hostId)?.Running == true) return [];
         var pending = _plugins.Find(hostId) is { RestartNeeded: true };
         var snoozed = _layout.Layout.IsGatewayWarningSnoozed(SnoozeKey(hostId), DateTimeOffset.UtcNow);
         var mismatch = CollabMachineName.Check(MemberMachines(hostId), facts.ConfiguredName, facts.Hostname);
@@ -287,11 +290,14 @@ public sealed class GatewayHealthService : IDisposable
                 return facts;
             }, machine.Api.RestartGatewayAsync)
             {
+                // Mercury's own socket stays out of the restart gap: a connect there makes Hermes's session relay start a sessions-only gateway.
+                HoldReconnect = host.Service is { } service ? () => service.HoldReconnect("restart") : null,
                 Progress = text => { lock (_lock) _restarts[hostId] = new(true, text); Changed?.Invoke(); },
             };
             var outcome = await restart.RunAsync(_stop.Token).ConfigureAwait(false);
             note = PluginWording.OutcomeNote(outcome, host.Label, kind);
-            PeerLog.Write(host.Label, $"gateway-health restart {outcome.ToString().ToLowerInvariant()}");
+            PeerLog.Write(host.Label, outcome == RestartOutcome.SessionsOnly ? "gateway-health restart sessions-only after restart"
+                : $"gateway-health restart {outcome.ToString().ToLowerInvariant()}");
             if (outcome == RestartOutcome.Restarted) _plugins.Find(hostId)?.MarkRestarted();
         }
         catch (Exception e) when (e is not OperationCanceledException || !_stop.IsCancellationRequested)
@@ -305,7 +311,24 @@ public sealed class GatewayHealthService : IDisposable
         _ = Task.Delay(TimeSpan.FromSeconds(15), _stop.Token).ContinueWith(_ => Nudge(), TaskScheduler.Default);
     }
 
-    private void OnPlugins() => Changed?.Invoke();
+    private readonly HashSet<string> _flowSeen = [];
+
+    // A restart flow's end: what was read during it (sessions-only, a platform still binding) describes the gap, not the result, so it is
+    // dropped and the machine is read again now instead of showing that warning until the next pass.
+    private void OnPlugins()
+    {
+        var ended = false;
+        foreach (var plugin in _plugins.All)
+        {
+            lock (_lock)
+            {
+                if (plugin.RestartFlowActive) _flowSeen.Add(plugin.Id);
+                else if (_flowSeen.Remove(plugin.Id)) { _facts.Remove(plugin.Id); ended = true; }
+            }
+        }
+        Changed?.Invoke();
+        if (ended) Nudge();
+    }
 
     // Only a machine arriving (connected with its agents listed) reads early; the loop's own interval does the rest.
     private void OnMachines()

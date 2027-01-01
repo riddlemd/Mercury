@@ -60,6 +60,51 @@ public sealed class GatewayService(GatewayTarget target, GatewayConnector? conne
         _ => "gateway",
     };
 
+    /// <summary>
+    /// A Mercury-initiated gateway restart holds the reconnect: while any hold is open, this service dials nothing (the supervisor, a
+    /// nudge and a direct <see cref="ConnectAsync"/> all wait), so the restart window passes without Mercury's socket reaching Hermes's
+    /// session relay. Otherwise the relay (<c>hermes serve</c>, <c>web_server_session_relay.py</c> <c>_resolve_gateway</c>) starts its own
+    /// <c>gateway run --sessions-only</c> when it finds none, and on a machine whose service is slow to start that stand-in takes the
+    /// gateway lock before the full gateway. Holds count: the reconnect resumes when the last one is disposed.
+    /// </summary>
+    public bool ReconnectHeld { get { lock (_holdLock) return _holds > 0; } }
+
+    public IDisposable HoldReconnect(string reason = "restart")
+    {
+        bool first;
+        lock (_holdLock) { first = _holds++ == 0; if (first) _released = new(TaskCreationOptions.RunContinuationsAsynchronously); }
+        if (first) Write($"gateway reconnect held for {reason}");
+        return new Hold(this);
+    }
+
+    private void ReleaseHold()
+    {
+        TaskCompletionSource? released = null;
+        lock (_holdLock)
+        {
+            if (_holds == 0) return;
+            if (--_holds == 0) released = _released;
+        }
+        if (released is null) return;
+        Write("gateway reconnect released");
+        released.TrySetResult();
+        // The link is down and nothing else will ask for it: go now instead of after a pause that grew while held.
+        Nudge();
+    }
+
+    private sealed class Hold(GatewayService owner) : IDisposable
+    {
+        private int _done;
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _done, 1) == 0) owner.ReleaseHold();
+        }
+    }
+
+    private readonly Lock _holdLock = new();
+    private int _holds;
+    private TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     /// <summary>One connect attempt. Returns at once when another attempt is already running (never two at a time).</summary>
     public Task ConnectAsync(CancellationToken ct = default) => ConnectCoreAsync(ct, supervised: false);
 
@@ -72,7 +117,7 @@ public sealed class GatewayService(GatewayTarget target, GatewayConnector? conne
 
     private async Task<AttemptRecord?> ConnectCoreAsync(CancellationToken ct, bool supervised)
     {
-        if (_disposed || !_attempt.Wait(0, CancellationToken.None)) return null;
+        if (_disposed || ReconnectHeld || !_attempt.Wait(0, CancellationToken.None)) return null;
         var clock = System.Diagnostics.Stopwatch.StartNew();
         // Since the link was last up (moved to the drop when a live link ends); null before the first connect.
         var downSince = State == GatewayState.Connected ? null : LastConnected;
@@ -185,6 +230,15 @@ public sealed class GatewayService(GatewayTarget target, GatewayConnector? conne
         {
             try
             {
+                // A restart holds the reconnect: no dial, however long the machine takes to bring its gateway back.
+                if (ReconnectHeld)
+                {
+                    Task released;
+                    lock (_holdLock) released = _released.Task;
+                    await released.WaitAsync(_stop.Token).ConfigureAwait(false);
+                    pause = FirstRetry;
+                    continue;
+                }
                 var changed = _changeSignal;
                 if (State == GatewayState.Connected) pause = FirstRetry;
                 if (State is GatewayState.Connected or GatewayState.Connecting)

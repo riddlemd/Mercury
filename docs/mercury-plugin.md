@@ -126,6 +126,37 @@ restart (address already in use)" with a **Restart gateway** button, and the upd
 before the restart isn't blamed on it; after the person presses the button the platform must come up this time. The steps go to
 `peer-links.log` (`machine=<label> mercury-plugin restart verify: …`).
 
+**A slow machine must not be dialled mid-restart (sessions-only race).** Hermes's dashboard session relay (`hermes serve`,
+`hermes_cli/web_server_session_relay.py` `_resolve_gateway`, which calls `ensure_gateway_runtime(..., idle_exit=True, sessions_only=True)`)
+starts an on-demand `gateway run --sessions-only` (`hermes_cli/gateway_runtime_start.py` `SESSIONS_ONLY_RUN_FLAG`,
+`gateway/run_sessions_only.py`) whenever a client opens a session socket and no gateway runs. That stand-in starts no messaging
+platform (so no api_server) and holds the gateway lock. launchd brings the real gateway back within a second or two; a Windows scheduled
+task is slower, so a Mercury reconnect in the gap makes the stand-in win, and the real gateway then doesn't take over. So every
+Mercury-initiated restart **holds the reconnect** (`GatewayService.HoldReconnect`, below) from the moment the restart is asked for until
+the check after it ends, and reads only REST in that time (`GET /api/status` through `GatewayFactsReader`: `web_routers/status.py`
+reads liveness and the runtime files and starts nothing). Users of the hold: the plugin install and Update all (`MachinePlugin` →
+`IdleRestart`), the Restart gateway buttons (the Updates window, the machine warning popover: `SafeGatewayRestart`) and the restart step
+of a peer link run (`PeerLinkExecutor`). The hold also spans the one retry's pause.
+
+**A sessions-only gateway isn't "back".** `NewGatewayAsync` and the platform check treat `GatewayFacts.SessionsOnly` (the `--sessions-only` in
+`gateway.pid`'s argv) as not back yet: a new pid alone doesn't count, and with no platforms it is never blamed on the api_server. If the
+stand-in is all that answers when the wait ends, the restart is retried once under the same rule (the log says `sessions-only after
+restart; restarting once more in 10 s (retry)`); still the stand-in after the retry ends as Needs you with **Restart gateway**: "Studio's
+gateway came back in sessions-only mode (no messaging, no api_server)".
+
+**Checks during a restart.** A plugin check whose read fails because the connection closed or dropped (`GatewayDisconnectedException`,
+"closed before gateway.ready", a socket/HTTP-level error without a status) keeps the last answer and is tried again (3 tries, log line
+`check try N dropped: …; keeping the last answer`); it never sets Failed or blocks the machine. Only a real answer (a refusal, a missing
+file) fails a check. A check that started on a connection that was since replaced (`Forget`) or by a newer check ends without writing,
+so an old failure can't land after a newer answer (the log once showed `gate=open state=Unknown` and `gate=blocked state=Failed` in the
+same millisecond). While the restart flow runs (waiting for idle, restarting, checking the gateway) a reconnect starts no check and
+forgets nothing; one re-check runs right after the flow ends. The machine warning (⚠) is also held back while its flow runs, and the
+health read taken during it is dropped and redone afterwards.
+
+**The Restart gateway button** (`PluginWording.RestartOffered`) shows only when a restart is owed or a platform is still down and
+nothing is in progress: never while installing, waiting, restarting or checking the gateway, and never beside a failed plugin check (that
+one says Check again).
+
 **Update all.** When two or more machines are out of date, or still being read with at least one known out of date, the Updates window's
 footer offers **Update all (N)** (`Mercury.Core/Plugin/PluginUpdateAll.cs`; `StartAsync` asks and confirms in one step: the window already
 lists every machine, so there is no second confirm) and Settings › Machines › Hermes versions offers **Review…**, which opens the window.

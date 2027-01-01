@@ -67,6 +67,22 @@ connect); `nudged` marks an attempt that ran early because a network change cut 
 the link had been down. Errors are one line, capped, with the target's token and header values blanked and any
 address cut to host:port, so no `?token=` can reach the file.
 
+Two more lines come from a Mercury-initiated gateway restart (the reconnect hold below):
+
+```
+machine=Studio gateway reconnect held for restart
+machine=Studio gateway reconnect released
+```
+
+### Reconnect hold
+
+`GatewayService.HoldReconnect()` returns a disposable; while any hold is open the service dials nothing (the supervisor, `Nudge` and a
+direct `ConnectAsync` all wait) and the last release reconnects at once. It exists because a socket opened while a gateway is down makes
+Hermes's session relay start a sessions-only stand-in gateway (`hermes_cli/web_server_session_relay.py` `_resolve_gateway` →
+`ensure_gateway_runtime(..., sessions_only=True)`; `gateway/run_sessions_only.py`) that holds the gateway lock against the full one,
+which a slow service start (a Windows scheduled task) then can't replace. The hold is taken by `IdleRestart`, `SafeGatewayRestart` and
+`PeerLinkExecutor`'s restart step. What the restart reads meanwhile is REST only (`/api/status`, which starts no gateway).
+
 ## On the socket
 
 - JSON-RPC 2.0, one frame per line (split a message on `\n`).

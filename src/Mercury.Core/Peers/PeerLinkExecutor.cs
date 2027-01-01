@@ -37,6 +37,10 @@ public sealed class PeerLinkExecutor(Func<string, IPeerMachineApi?> api, IPeerPr
 
     public TimeSpan RestartPoll { get; init; } = TimeSpan.FromSeconds(3);
 
+    /// <summary>Holds Mercury's own socket to a machine out of its gateway restart (the argument is the machine's id); the hold ends when the
+    /// step ends. A connect in the restart gap makes Hermes's session relay start a sessions-only gateway that blocks the full one.</summary>
+    public Func<string, IDisposable?>? HoldReconnect { get; init; }
+
     /// <summary>32 random bytes as hex: what Hermes asks for in an API_SERVER_KEY (<c>openssl rand -hex 32</c>).</summary>
     public static string NewKey() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
 
@@ -102,8 +106,11 @@ public sealed class PeerLinkExecutor(Func<string, IPeerMachineApi?> api, IPeerPr
                 await machine.SetEnvAsync(PeerNames.KeyVar(step.Peer!), await KeyOfAsync(plan, step.PeerHostId!, keys, ct).ConfigureAwait(false), null, ct).ConfigureAwait(false);
                 break;
             case PeerStepKind.RestartGateway:
+                using (HoldReconnect?.Invoke(step.HostId))
+                {
                 await machine.RestartGatewayAsync(ct).ConfigureAwait(false);
                 if (step.Url is { } url) await WaitForHealthAsync(step.Machine, url, ct).ConfigureAwait(false);
+                }
                 break;
         }
     }

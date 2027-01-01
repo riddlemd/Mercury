@@ -86,6 +86,42 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
     /// <summary>The restart is held back by <see cref="BeforeRestart"/>.</summary>
     public bool Holding { get; private set; }
 
+    /// <summary>Holds this machine's socket out of the gateway restart (<c>GatewayService.HoldReconnect</c>): opened when the restart is
+    /// asked for, disposed when the check after it ends. Unset where nothing reconnects (a fake machine).</summary>
+    public Func<IDisposable>? HoldReconnect { get; set; }
+
+    /// <summary>The restart ended with only Hermes's sessions-only stand-in answering (no messaging, no api_server), after its one retry.</summary>
+    public bool SessionsOnly { get; private set; }
+
+    /// <summary>The restart part of the flow runs: waiting for idle agents, restarting, or checking the gateway came back.</summary>
+    public bool RestartFlowActive => Phase is PluginPhase.WaitingForIdle or PluginPhase.Restarting or PluginPhase.CheckingGateway;
+
+    private int _recheckOwed;
+
+    /// <summary>
+    /// The machine's connection came, went or was replaced. While the restart flow runs nothing is read or forgotten (the restart drops the
+    /// connection itself, and a check made on the way back reads a gateway that is not up yet); the re-check is owed and runs when the flow
+    /// ends. Otherwise a replaced connection forgets what was read on the old one (<paramref name="fresh"/>) and a connected machine is read.
+    /// </summary>
+    public Task ConnectionChanged(bool connected, bool fresh = true)
+    {
+        if (RestartFlowActive)
+        {
+            if (connected) Interlocked.Exchange(ref _recheckOwed, 1);
+            return Task.CompletedTask;
+        }
+        if (fresh) Forget();
+        return connected ? CheckAsync() : Task.CompletedTask;
+    }
+
+    private async Task RecheckOwedAsync(CancellationToken ct)
+    {
+        if (Interlocked.Exchange(ref _recheckOwed, 0) == 0 || !IsConnected) return;
+        Note?.Invoke("re-check after the restart");
+        try { await CheckAsync(ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+    }
+
     /// <summary>The platforms still down after the restart and its one retry (phase <see cref="PluginPhase.PlatformDown"/>).</summary>
     public IReadOnlyList<PlatformBreak> Broken { get; private set; } = [];
 
@@ -190,14 +226,19 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
     /// for a minute); the read that follows gates it if anything changed. Any other answer is dropped and the machine waits for the read.</summary>
     public void Forget()
     {
+        // A check still running on the old connection must not write its answer over the new one's.
+        Interlocked.Increment(ref _ticket);
         if (_settled == PluginState.Current)
         {
-            Set(() => Error = null);
+            Set(() => (State, Error) = (PluginState.Current, null));
             return;
         }
         lock (_lock) _copies = [];
         Set(() => (State, _settled, Error) = (PluginState.Unknown, PluginState.Unknown, null));
     }
+
+    // Each check (and each Forget) takes the next number; a check whose number is no longer the latest ends without writing anything.
+    private int _ticket;
 
     /// <summary>At startup: the machine was ready last time (for this bundled version), so it opens at once and is read again in the
     /// background. Never overrides an answer this session already read.</summary>
@@ -213,6 +254,8 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
     /// <summary>Reads every profile's installed <c>plugin.yaml</c> and whether Hermes has it on (reads only).</summary>
     public async Task CheckAsync(CancellationToken ct = default)
     {
+        var ticket = Interlocked.Increment(ref _ticket);
+        bool Stale() => ticket != Volatile.Read(ref _ticket);
         if (machine() is not { } m)
         {
             Set(() => (State, _settled) = (PluginState.Unknown, PluginState.Unknown));
@@ -230,6 +273,7 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
             try
             {
                 var copies = await ReadCopiesAsync(m, known, deadline.Token).ConfigureAwait(false);
+                if (Stale()) return;
                 Note?.Invoke($"check try {attempt} done: {copies.Count} agents in {(DateTimeOffset.UtcNow - started).TotalSeconds:0.0} s");
                 lock (_lock) _copies = copies;
                 var gaps = copies.Select(c => c.GapFor(_bundled)).ToList();
@@ -243,6 +287,7 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
             }
             catch (Exception e) when (!ct.IsCancellationRequested && IsSlow(e, deadline))
             {
+                if (Stale()) return;
                 Note?.Invoke($"check try {attempt} slow: {known.Count} agents read in {(DateTimeOffset.UtcNow - started).TotalSeconds:0.0} s");
                 if (attempt >= SlowTries)
                 {
@@ -255,13 +300,41 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
                 var next = attempt + 1;
                 Set(() => (State, Error, Slow, Try) = (_settled is PluginState.Unknown or PluginState.Checking ? PluginState.Checking : _settled, null, true, next));
             }
+            catch (Exception e) when (!ct.IsCancellationRequested && IsDropped(e))
+            {
+                // The connection closed under the read (the gateway restarts, the machine sleeps): that says nothing about the plugin.
+                // Keep the last answer and try again; a later reconnect reads the machine anew.
+                if (Stale()) return;
+                Note?.Invoke($"check try {attempt} dropped: {Shorten(e.Message)}; keeping the last answer");
+                var last = attempt >= SlowTries;
+                var next = attempt + 1;
+                Set(() => (State, Error, Slow, Try) = (_settled is PluginState.Unknown or PluginState.Checking && !last ? PluginState.Checking : _settled, null, false, next));
+                if (last) return;
+            }
             catch (Exception e) when (!ct.IsCancellationRequested)
             {
+                if (Stale()) return;
                 Set(() => (State, _settled, Error, Slow) = (PluginState.Failed, PluginState.Failed, $"Couldn't read the plugin on {label}: {e.Message}", false));
                 return;
             }
             await Task.Delay(SlowRetryDelay, ct).ConfigureAwait(false);
         }
+    }
+
+    private static string Shorten(string text) => text.Length <= 100 ? text : text[..100] + "…";
+
+    /// <summary>A read that failed because the connection closed or dropped: the gateway's socket ("Gateway closed the connection",
+    /// "closed before gateway.ready"), or the HTTP/IO layer under a REST or file read (which wraps it). Not a refusal of the credentials.</summary>
+    internal static bool IsDropped(Exception e)
+    {
+        for (var inner = e; inner is not null; inner = inner.InnerException)
+        {
+            // An HTTP answer (a refusal, a 500) came back over a live connection: not a drop.
+            if (inner is Gateway.GatewayAuthException or HttpRequestException { StatusCode: not null }) return false;
+            if (inner is Gateway.GatewayDisconnectedException or Gateway.GatewayConnectException or HttpRequestException or IOException
+                or System.Net.Sockets.SocketException or System.Net.WebSockets.WebSocketException) return true;
+        }
+        return false;
     }
 
     // Our own deadline, a transport timeout surfacing as a cancel, or the gateway's own request timeout.
@@ -297,6 +370,9 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
     }
 
     private static string KnownKey(PluginProfile p) => p.Name + "\n" + p.Home;
+
+    /// <summary>The install flow runs: writing, waiting for idle agents, restarting or checking the gateway.</summary>
+    public bool InFlow => Busy;
 
     private bool Busy => Phase is PluginPhase.Installing or PluginPhase.WaitingForIdle or PluginPhase.Restarting or PluginPhase.CheckingGateway;
 
@@ -468,7 +544,7 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
         var expectedUp = Phase == PluginPhase.PlatformDown ? Broken.Select(b => b.Name).ToHashSet(StringComparer.Ordinal) : null;
         var restart = new IdleRestart(m.GatewayAsync, m.ActiveWorkAsync, () => MercuryWork?.Invoke() ?? 0, m.RestartAsync, Delay, Clock)
         {
-            Poll = RestartPoll, WaitCap = WaitCap, MaxBackPolls = RestartMaxBackPolls, RetryDelay = RestartRetryDelay,
+            Poll = RestartPoll, WaitCap = WaitCap, MaxBackPolls = RestartMaxBackPolls, RetryDelay = RestartRetryDelay, HoldReconnect = HoldReconnect,
             Verifying = () => Set(() => (Phase, Work, Progress) = (PluginPhase.CheckingGateway, null, "Checking the gateway…")),
             Retrying = _ => Set(() => (Phase, Work, Progress) = (PluginPhase.Restarting, null, "Restarting the gateway again…")),
             Log = line => Note?.Invoke("restart verify: " + line),
@@ -477,7 +553,7 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
             Progress = text => Set(() => Progress = text),
         };
         _restart = restart;
-        Set(() => (Phase, Work, Progress, RestartNote, Error, Restarted) = (now ? PluginPhase.Restarting : PluginPhase.WaitingForIdle, null, null, null, null, false));
+        Set(() => (Phase, Work, Progress, RestartNote, Error, Restarted, SessionsOnly) = (now ? PluginPhase.Restarting : PluginPhase.WaitingForIdle, null, null, null, null, false, false));
         try
         {
             var outcome = await restart.RunAsync(now, ct, expectedUp).ConfigureAwait(false);
@@ -496,7 +572,7 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
                         (Phase, Work, RestartNote) = (PluginPhase.Done, null, PluginWording.RestartSkipped(label));
                         break;
                     case IdleRestartOutcome.PlatformDown:
-                        (Phase, Work, Broken, RestartNeeded, Restarted) = (PluginPhase.PlatformDown, null, restart.Broken, false, true);
+                        (Phase, Work, Broken, SessionsOnly, RestartNeeded, Restarted) = (PluginPhase.PlatformDown, null, restart.Broken, restart.SessionsOnly, false, true);
                         break;
                     case IdleRestartOutcome.NotBack:
                         (Phase, Work, Error) = (PluginPhase.Failed, null, PluginWording.NotBack(label, restart.ServiceKind));
@@ -516,6 +592,8 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
         {
             _restart = null;
         }
+        // The flow is over: a reconnect that came during it is read now, once.
+        await RecheckOwedAsync(ct).ConfigureAwait(false);
     }
 
     // A result with nothing left to do goes away by itself; anything that needs the person (a held restart, a failure) stays.
@@ -591,6 +669,7 @@ public static class PluginWording
         RestartOutcome.NoService => NeedsService(machineLabel),
         RestartOutcome.ServiceUnknown => UnknownService(machineLabel),
         RestartOutcome.NotBack => NotBack(machineLabel, serviceKind),
+        RestartOutcome.SessionsOnly => SessionsOnly(machineLabel) + ". Restart it again, or on " + machineLabel + " run: " + StartCommand(serviceKind),
         _ => StillBusy(machineLabel),
     };
 
@@ -668,8 +747,25 @@ public static class PluginWording
     public static string UpdateAllLine(MachinePlugin plugin) =>
         PluginUpdateAll.StillChecking(plugin) ? $"{plugin.Label} (still checking)" : $"{plugin.Label}: v{plugin.Installed} → v{plugin.Bundled}";
 
-    /// <summary>"api_server didn't start after the restart (address already in use)".</summary>
-    public static string PlatformDown(MachinePlugin plugin) => RestartVerify.Summary(plugin.Broken);
+    /// <summary>"api_server didn't start after the restart (address already in use)", or when only Hermes's sessions-only stand-in answered
+    /// (it starts no platform at all): "Studio's gateway came back in sessions-only mode (no messaging, no api_server)".</summary>
+    public static string PlatformDown(MachinePlugin plugin) => plugin.SessionsOnly ? SessionsOnly(plugin.Label) : RestartVerify.Summary(plugin.Broken);
+
+    public static string SessionsOnly(string machineLabel) => $"{machineLabel}'s gateway came back in sessions-only mode (no messaging, no api_server)";
+
+    /// <summary>
+    /// Whether the Restart gateway button is the answer now: a restart is owed or a platform is still down, and nothing is in progress. Never
+    /// while the install or its restart runs (writing, waiting, restarting, checking), and never beside a failed plugin check, whose own
+    /// answer is Check again: a check that failed while a phase changed must not make the button flash up.
+    /// </summary>
+    public static bool RestartOffered(MachinePlugin plugin)
+    {
+        if (plugin.InFlow) return false;
+        if (plugin.RestartPlan is RestartPlan.NeedsService or RestartPlan.Unknown) return false;
+        if (plugin.Phase == PluginPhase.PlatformDown) return true;
+        if (plugin.Settled == PluginState.Failed) return false;
+        return plugin.RestartNeeded && plugin.Phase is PluginPhase.Done or PluginPhase.StillBusy or PluginPhase.None && plugin.RestartNote is not null;
+    }
 
     /// <summary>Why a machine needs the person after its update, in a few words; null when it needs nothing.</summary>
     public static string? NeedsYou(MachinePlugin plugin) => plugin.Phase switch
