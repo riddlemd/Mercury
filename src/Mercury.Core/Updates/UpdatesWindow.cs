@@ -27,7 +27,6 @@ public sealed class UpdatesWindow(Func<IReadOnlyList<DoneNote>, UpdatesView> bui
     {
         lock (_lock)
         {
-            if (!IsOpen) { _sticky.Clear(); _running.Clear(); }
             (IsOpen, Target) = (true, machineId);
             Revision++;
         }
@@ -46,10 +45,11 @@ public sealed class UpdatesWindow(Func<IReadOnlyList<DoneNote>, UpdatesView> bui
         Changed?.Invoke();
     }
 
-    /// <summary>The Update all summary was dismissed: the finished sections go.</summary>
+    /// <summary>The Update all summary was dismissed: the finished sections go. A result still on its machine (not yet cleared) must not
+    /// bring its section back, so what was watched running is forgotten too.</summary>
     public void ClearDone()
     {
-        lock (_lock) _sticky.Clear();
+        lock (_lock) { _sticky.Clear(); _running.Clear(); }
         Changed?.Invoke();
     }
 
@@ -57,7 +57,7 @@ public sealed class UpdatesWindow(Func<IReadOnlyList<DoneNote>, UpdatesView> bui
     {
         lock (_lock)
         {
-            var view = build(IsOpen ? [.. _sticky] : []);
+            var view = build([.. _sticky]);
             if (!IsOpen) return _last = view;
             _running.UnionWith(view.Active);
             var changed = false;

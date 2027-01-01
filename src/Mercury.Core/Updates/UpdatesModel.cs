@@ -166,6 +166,9 @@ public static class UpdatesModel
             var isLocal = p?.IsLocal ?? id == localId;
             var ps = p is null ? P.None : StateOf(p);
             var hs = u is null ? H.None : StateOf(u);
+            // An Update all that found the machine offline has nothing on the machine itself to say so: its line does.
+            var offline = line is { Step: MachineStep.NeedsYou } && ps is P.None or P.Checking;
+            if (offline) ps = P.NeedsYou;
 
             if (ps == P.Done) done.Add(new DoneNote(id, DoneNote.PluginKind, PluginWording.DoneText(p!)));
             if (hs == H.Done) done.Add(new DoneNote(id, DoneNote.HermesKind, HermesDoneText(u!)));
@@ -176,11 +179,12 @@ public static class UpdatesModel
             var needsYou = ps == P.NeedsYou || hs == H.NeedsYou;
             if (isCounted) counted++;
             if (needsYou) needs++;
-            panes[id] = new MachinePaneView(MarkOf(p, ps, u, hs), LineOf(p, ps, u, hs), p is { Gate: not PluginGate.Open });
+            panes[id] = new MachinePaneView(MarkOf(p, ps, u, hs, offline), LineOf(p, ps, u, hs, offline), p is { Gate: not PluginGate.Open });
 
             var stickyPlugin = sticky?.FirstOrDefault(s => s.MachineId == id && s.Kind == DoneNote.PluginKind);
             var stickyHermes = sticky?.FirstOrDefault(s => s.MachineId == id && s.Kind == DoneNote.HermesKind);
-            var pluginItem = p is not null && ps is not (P.None or P.Done) && (ps != P.Checking || line is not null) ? PluginItemOf(p, ps) : null;
+            var pluginItem = p is not null && offline ? FromLine(p, line!)
+                : p is not null && ps is not (P.None or P.Done) && (ps != P.Checking || line is not null) ? PluginItemOf(p, ps) : null;
             var hermesItem = u is not null && hs is not (H.None or H.Done) ? HermesItemOf(u, hs) : null;
             if (pluginItem is null && stickyPlugin is not null && p is not null) pluginItem = DoneItem(p, stickyPlugin.Text);
             if (hermesItem is null && stickyHermes is not null && u is not null) hermesItem = new HermesItem(u, ItemKind.Done, stickyHermes.Text, null, null, null, [], false);
@@ -196,15 +200,14 @@ public static class UpdatesModel
         }
 
         var ordered = sections.OrderBy(s => s.Section.Rank).ThenBy(s => s.Section.IsLocal ? 0 : 1).ThenBy(s => s.Order).Select(s => s.Section).ToList();
-        var offered = all.Phase == UpdateAllPhase.None ? all.Offered.Count : 0;
-        var allView = new UpdateAllView(all.Phase, offered, all.Phase == UpdateAllPhase.Finished ? all.Summary : null,
+        var allView = new UpdateAllView(all.Phase, all.Offered.Count, all.Phase == UpdateAllPhase.Finished ? all.Summary : null,
             all.Phase == UpdateAllPhase.Finished && all.Lines.Any(l => l.Step != MachineStep.Done), all.Resumed);
         return new UpdatesView(ordered, panes, new PaneSummary(counted, needs), allView, done, active);
     }
 
     private static P StateOf(MachinePlugin p)
     {
-        if (p.Phase is PluginPhase.PlatformDown or PluginPhase.Failed or PluginPhase.StillBusy) return P.NeedsYou;
+        // A phase is one value, so the needs-you phases (platform down, failed, still busy) never meet a running one.
         if (p.Phase is PluginPhase.Installing or PluginPhase.WaitingForIdle or PluginPhase.Restarting or PluginPhase.CheckingGateway) return P.Running;
         if (PluginWording.NeedsYou(p) is not null || p.Settled == PluginState.Failed) return P.NeedsYou;
         if (p.Settled is PluginState.NotInstalled or PluginState.Outdated or PluginState.TurnedOff) return P.Needed;
@@ -243,6 +246,8 @@ public static class UpdatesModel
         _ => "Mercury plugin update needed",
     };
 
+    private const string OfflineReason = "offline, so its plugin wasn't updated";
+
     private static string PluginReason(MachinePlugin p) => PluginWording.NeedsYou(p) ?? p.Error ?? "the update failed";
 
     private static string HermesReason(IHermesUpdateFacts u) => u.Flow.Phase switch
@@ -264,9 +269,9 @@ public static class UpdatesModel
     private static string HermesRunning(IHermesUpdateFacts u) =>
         u.Flow.Waiting ? UpdateWording.WaitSummary(u.Flow.Running) : u.Flow.Phase == UpdatePhase.Reconnecting ? UpdateWording.Restarting : "Updating Hermes…";
 
-    private static UpdateMark MarkOf(MachinePlugin? p, P ps, IHermesUpdateFacts? u, H hs)
+    private static UpdateMark MarkOf(MachinePlugin? p, P ps, IHermesUpdateFacts? u, H hs, bool offline)
     {
-        if (ps == P.NeedsYou) return new(UpdateMarkKind.NeedsYou, "Needs you: " + PluginReason(p!));
+        if (ps == P.NeedsYou) return new(UpdateMarkKind.NeedsYou, "Needs you: " + (offline ? OfflineReason : PluginReason(p!)));
         if (hs == H.NeedsYou) return new(UpdateMarkKind.NeedsYou, u!.Version.State == VersionState.TooOld && u.Flow.Phase != UpdatePhase.Failed ? HermesReason(u) : "Needs you: " + HermesReason(u));
         if (ps == P.Running) return new(UpdateMarkKind.Running, "Updating the Mercury plugin: " + PluginRunning(p!));
         if (hs == H.Running) return new(UpdateMarkKind.Running, HermesRunning(u!));
@@ -278,9 +283,9 @@ public static class UpdatesModel
         return new(UpdateMarkKind.Available, char.ToUpperInvariant(text[0]) + text[1..]);
     }
 
-    private static PaneLine LineOf(MachinePlugin? p, P ps, IHermesUpdateFacts? u, H hs)
+    private static PaneLine LineOf(MachinePlugin? p, P ps, IHermesUpdateFacts? u, H hs, bool offline)
     {
-        if (ps == P.NeedsYou) return new(PaneLineKind.NeedsYou, PluginReason(p!), UpdatesWording.Fix);
+        if (ps == P.NeedsYou) return new(PaneLineKind.NeedsYou, offline ? OfflineReason : PluginReason(p!), UpdatesWording.Fix);
         if (hs == H.NeedsYou) return new(PaneLineKind.NeedsYou, HermesReason(u!), UpdatesWording.Fix);
         if (p is { Gate: PluginGate.Blocked })
             return new(PaneLineKind.Blocked, ps == P.Running ? "Updating the Mercury plugin…" : PluginNeed(p), UpdatesWording.Review);

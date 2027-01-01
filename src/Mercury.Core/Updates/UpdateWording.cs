@@ -10,6 +10,7 @@ public static class UpdateWording
     public const string UpToDate = "Up to date";
     public const string UpdateAvailable = "Update available";
     public const string Update = "Update";
+    public const string UpdateHermes = "Update Hermes";
     public const string Updating = "Updating…";
     public const string Started = "Update started";
     public const string Starting = "Starting update…";
