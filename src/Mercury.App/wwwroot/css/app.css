@@ -2188,11 +2188,12 @@ button.agent-msg-who:disabled { opacity: .6; cursor: progress; }
 .group-presence { display: flex; flex: none; align-items: center; gap: 6px; }
 .group-online { min-width: 30px; padding-right: 0; text-align: right; }
 .group-card.open > :not(.group-row) { margin-left: 4px; margin-right: 4px; }
-.group-card.open > .group-chat-row { margin-top: 0; margin-bottom: 0; padding-left: 8px; }
+/* Group chat and members start under the group's icon, as an agent's chats start under its avatar. */
+.group-card.open > .group-chat-row { margin-top: 0; margin-bottom: 0; padding-left: 26px; }
 .group-card.open > :last-child { margin-bottom: 4px; }
 .group-card.open .group-chat-row:hover, .group-card.open .group-mem:hover { background: color-mix(in srgb, var(--foreground) 6%, transparent); }
 .group-card.open .group-chat-row.active { background: var(--accent); }
-.group-mem { display: flex; align-items: center; gap: 7px; height: 38px; padding: 0 6px 0 8px; border-radius: 7px; color: var(--foreground); font-size: 12.5px; cursor: pointer; user-select: none; }
+.group-mem { display: flex; align-items: center; gap: 7px; height: 38px; padding: 0 6px 0 26px; border-radius: 7px; color: var(--foreground); font-size: 12.5px; cursor: pointer; user-select: none; }
 .group-mem .avatar { position: relative; overflow: visible; width: 18px; height: 18px; font-size: 10px; }
 /* An offline member's face is not faded: fading it faded its grey status dot too, which then read as green over the face. */
 .group-mem.off .group-mem-name { color: var(--muted-foreground); }
