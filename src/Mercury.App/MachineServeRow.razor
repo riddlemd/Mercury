@@ -1,0 +1,63 @@
+@implements IDisposable
+@using Mercury.Core.Gateway.Health
+@inject GatewayHealthService Health
+
+@* One machine's "Keep Mercury's connection running" in Settings > Machines: writes mercury/serve.json on the machine, which the Mercury
+   plugin's serve keeper reads to keep hermes serve running there; the line is what the keeper last reported. Rules: docs/serve-keeper.md. *@
+@{
+  var offer = Health.ServeOffer(HostId);
+  var keeper = Health.ServeKeeperOf(HostId) ?? new ServeKeeperFacts(null, null);
+}
+@if (offer?.Settings is { } settings)
+{
+  <li class="mver mserve" data-machine-serve="@HostId" data-serve-state="@(keeper.On ? keeper.Status?.State ?? "pending" : "off")"
+      title="@($"Starts hermes serve on {settings.Host}:{settings.Port} whenever {Label}'s gateway starts, and starts it again if it stops.")">
+    <div class="mver-main">
+      <span class="machine-name">Keep Mercury's connection running</span>
+      <span class="mver-line setting-value" data-serve-line>@keeper.Line</span>
+      <span class="mver-actions">
+        <input @key="_rev" type="checkbox" class="setting-switch" role="switch" data-field="keep-serve" aria-label="@($"Keep Mercury's connection to {Label} running")"
+               checked="@keeper.On" disabled="@_busy" @onchange="e => _ = SaveAsync(e.Value is true)" />
+      </span>
+    </div>
+    @if (keeper.External)
+    {
+      <p class="mver-note" data-serve-note>Another hermes serve@(keeper.Status?.ServePid is { } pid ? $" (pid {pid})" : "") is running that Mercury didn't start, so Mercury leaves it alone and starts its own only if that one stops.</p>
+    }
+    @if (_error is { } error)
+    {
+      <p class="mver-note failed" role="alert" data-serve-error>@error</p>
+    }
+  </li>
+}
+
+@code {
+    [Parameter, EditorRequired] public string HostId { get; set; } = "";
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+
+    private string? _error;
+    private bool _busy;
+    private int _rev;
+
+    protected override void OnInitialized()
+    {
+        Health.Changed += OnChanged;
+        _ = Health.RefreshServeAsync(HostId);
+    }
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    private async Task SaveAsync(bool on)
+    {
+        _busy = true;
+        _error = null;
+        StateHasChanged();
+        _error = await Health.SetServeKeeperAsync(HostId, on);
+        // A refused save redraws the switch from the machine's state, not from the click.
+        _rev++;
+        _busy = false;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose() => Health.Changed -= OnChanged;
+}

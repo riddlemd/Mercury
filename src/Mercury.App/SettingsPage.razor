@@ -243,6 +243,7 @@
             @if (host.Service?.State == GatewayState.Connected)
             {
               <MachineNameRow @key="@($"{host.Id}:name")" HostId="@host.Id" Label="@host.Label" />
+              <MachineServeRow @key="@($"{host.Id}:serve")" HostId="@host.Id" Label="@host.Label" />
             }
           }
         </ul>;

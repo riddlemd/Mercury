@@ -1,6 +1,6 @@
 namespace Mercury.Core.Gateway.Health;
 
-public enum GatewayIssueKind { NotRunning, LimitedMode, SchedulerStopped, PlatformFailed, NoService, PluginRestartPending, NameMismatch }
+public enum GatewayIssueKind { NotRunning, LimitedMode, SchedulerStopped, PlatformFailed, NoService, PluginRestartPending, NameMismatch, ServeKeeperGaveUp }
 
 /// <summary>Red: broken now. Amber: a risk, or one part failed.</summary>
 public enum IssueSeverity { Amber, Red }
@@ -44,6 +44,8 @@ public static class GatewayHealthRules
         if (facts.PluginRestartPending) issues.Add(new(GatewayIssueKind.PluginRestartPending, IssueSeverity.Amber));
         if (facts.NameMismatch is { } mismatch)
             issues.Add(new(GatewayIssueKind.NameMismatch, IssueSeverity.Amber, mismatch.Name, State: mismatch.Source, Expected: string.Join(", ", mismatch.Members)));
+        // Amber: serve may still be up right now; what stopped is the plugin bringing it back.
+        if (facts.ServeKeeper is { GaveUp: true } keeper) issues.Add(new(GatewayIssueKind.ServeKeeperGaveUp, IssueSeverity.Amber, Raw: keeper.Status?.LastError));
         return [.. issues.OrderByDescending(i => i.Severity)];
     }
 

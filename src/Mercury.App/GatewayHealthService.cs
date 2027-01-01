@@ -137,6 +137,111 @@ public sealed class GatewayHealthService : IDisposable
     /// <summary>Self-check only: takes the place of the config write (host id, sparse patch).</summary>
     internal static Func<string, System.Text.Json.Nodes.JsonObject, Task>? CheckWrite { get; set; }
 
+    /// <summary>Self-check only: what the switch offers for a machine, in place of its connection or This device's host record.</summary>
+    internal static Func<string, ServeOffer?>? CheckServeOffer { get; set; }
+
+    /// <summary>Self-check only: the machine's files (in memory) and the token the switch writes, in place of the real ones.</summary>
+    internal static Func<string, (IMachineFiles Files, string? Token)?>? CheckServeMachine { get; set; }
+
+    /// <summary>The Mercury plugin's serve keeper on a machine, as last read; null until read.</summary>
+    public ServeKeeperFacts? ServeKeeperOf(string hostId)
+    {
+        lock (_lock) return _facts.GetValueOrDefault(hostId)?.ServeKeeper;
+    }
+
+    /// <summary>What Settings › Machines › Keep Mercury's connection running offers for a machine, or null to hide the row. A remote gets
+    /// the address Mercury dials it at. This device gets its serve's own address, and only when that is a network address (other
+    /// computers reach it there) or the keeper is already set up on it (so it can be turned off).</summary>
+    public ServeOffer? ServeOffer(string hostId)
+    {
+        if (CheckServeOffer is { } check) return check(hostId);
+        if (_pool.Find(hostId) is not { } host) return null;
+        if (host.Service?.Target is GatewayTarget.Remote remote) return ServeSettings.ForConnection(remote.BaseUrl, remote.Headers is { Count: > 0 });
+        if (!host.IsLocal) return null;
+        if (LocalServeRecord() is { IsNetworkBind: true } record) return new(record.Settings, null);
+        return ServeKeeperOf(hostId)?.Settings is { } kept ? new(kept with { Enabled = true }, null) : null;
+    }
+
+    private static string LocalLockDir() =>
+        HostServeRecord.LockDir(Environment.GetEnvironmentVariable, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+
+    // This device only: Hermes's own record of its serve, a small JSON file with no secret in it.
+    private static HostServeRecord? LocalServeRecord()
+    {
+        try { return HostServeRecord.Parse(File.ReadAllText(Path.Combine(LocalLockDir(), HostServeRecord.FileName))); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    // This device's serve token, for the keeper's token file: Hermes keeps the live one owner-only beside its record for clients of the
+    // same user, and the record's fingerprint proves it is the running serve's. Read only when the switch is turned on.
+    private static string? LocalServeToken()
+    {
+        if (LocalServeRecord() is not { } record) return null;
+        try
+        {
+            var token = File.ReadAllText(Path.Combine(LocalLockDir(), HostServeRecord.TokenFileName)).Trim();
+            return HostServeRecord.TokenMatches(token, record.TokenFingerprint) ? token : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private (IMachineFiles Files, Func<string?> Token)? ServeMachine(GatewayHost host)
+    {
+        if (CheckServeMachine is { } check) return check(host.Id) is { } fake ? (fake.Files, () => fake.Token) : null;
+        if (Reader(host) is not { } machine) return null;
+        var files = new RestMachineFiles(machine.Client);
+        return host.Service?.Target is GatewayTarget.Remote remote ? (files, () => remote.SessionToken) : (files, LocalServeToken);
+    }
+
+    /// <summary>Reads the machine's keeper files again (Settings › Machines opening, after a switch).</summary>
+    public async Task RefreshServeAsync(string hostId)
+    {
+        if (_pool.Find(hostId) is not { } host || ServeMachine(host) is not { } machine) return;
+        try
+        {
+            var keeper = await ServeKeeperFiles.ReadAsync(machine.Files, _stop.Token).ConfigureAwait(false);
+            lock (_lock) _facts[hostId] = (_facts.GetValueOrDefault(hostId) ?? new GatewayFacts()) with { ServeKeeper = keeper };
+            Changed?.Invoke();
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !_stop.IsCancellationRequested)
+        {
+            PeerLog.Write(host.Label, $"serve-keeper read failed: {e.GetType().Name}: {e.Message}");
+        }
+    }
+
+    /// <summary>Settings › Machines › Keep Mercury's connection running: on writes <c>mercury/serve.json</c> with the offered address and the
+    /// token Mercury dials with in <c>mercury/serve.token</c>; off sets <c>enabled</c> false and leaves serve running. Null when saved, else why not.</summary>
+    public async Task<string?> SetServeKeeperAsync(string hostId, bool on)
+    {
+        if (_pool.Find(hostId) is not { } host || ServeMachine(host) is not { } machine) return "The machine isn't connected.";
+        ServeSettings? settings = null;
+        if (on)
+        {
+            if (ServeOffer(hostId) is not { Settings: { } offered }) return "Mercury can't tell which address serve listens on for this machine.";
+            settings = offered;
+        }
+        try
+        {
+            if (settings is not null)
+            {
+                await ServeKeeperFiles.TurnOnAsync(machine.Files, settings, machine.Token(), _stop.Token).ConfigureAwait(false);
+                PeerLog.Write(host.Label, $"serve-keeper on {settings.Host}:{settings.Port}");
+            }
+            else
+            {
+                await ServeKeeperFiles.TurnOffAsync(machine.Files, _stop.Token).ConfigureAwait(false);
+                PeerLog.Write(host.Label, "serve-keeper off");
+            }
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !_stop.IsCancellationRequested)
+        {
+            PeerLog.Write(host.Label, $"serve-keeper save failed: {e.GetType().Name}: {e.Message}");
+            return $"Couldn't save the setting on {host.Label}: {e.Message}";
+        }
+        await RefreshServeAsync(hostId).ConfigureAwait(false);
+        return null;
+    }
+
     /// <summary>Self-check only: a machine's facts as if read.</summary>
     internal void SetFacts(string hostId, GatewayFacts facts)
     {
