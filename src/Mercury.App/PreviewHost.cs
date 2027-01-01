@@ -126,12 +126,18 @@ public sealed class PreviewLoader(GatewayPool pool)
     }
 
     /// <summary>A file by its path and the chat it came from, without caching (a widget in a reply reads once).</summary>
-    public Task<PreviewContent> ReadAsync(PreviewKind kind, string path, PreviewOrigin origin) =>
-        origin.IsLocal
-            ? Task.Run(() => PreviewContent.FromFile(kind, path))
-            : pool.ChatsFor(origin.Gateway) is { } chats
-                ? chats.FileContentAsync(kind, origin.Profile, path, origin.SessionId, pool.Find(origin.Gateway)?.Label ?? "That machine")
-                : Task.FromResult(PreviewContent.Failed("That machine isn't connected"));
+    public async Task<PreviewContent> ReadAsync(PreviewKind kind, string path, PreviewOrigin origin)
+    {
+        if (origin.IsLocal) return await Task.Run(() => PreviewContent.FromFile(kind, path)).ConfigureAwait(false);
+        if (pool.ChatsFor(origin.Gateway) is not { } chats) return PreviewContent.Failed($"{pool.Find(origin.Gateway)?.Label ?? "That machine"} isn't connected");
+        var content = await chats.FileContentAsync(kind, origin.Profile, path, origin.SessionId, pool.Find(origin.Gateway)?.Label ?? "That machine").ConfigureAwait(false);
+        // A remote page's stylesheets, images and fonts beside it are read over from its machine and written in: the frame
+        // can load nothing by address from here.
+        if (kind != PreviewKind.Html || content.Html is not { } html) return content;
+        var whole = await RemoteAssets.InlineAsync(html, path, async (asset, ct) =>
+            await chats.ReadDataUrlAsync(origin.Profile, asset, origin.SessionId, ct).ConfigureAwait(false) is { Ok: true } read ? read.DataUrl : null).ConfigureAwait(false);
+        return content with { Html = whole };
+    }
 }
 
 /// <summary>
