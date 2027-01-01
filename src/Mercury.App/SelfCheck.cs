@@ -602,7 +602,7 @@ internal static class SelfCheck
                 })()
                 """).ConfigureAwait(false);
             var ap = agentsPage.Split('|');
-            Check(ap.Length == 15 && int.TryParse(ap[0], out var agentCards) && agentCards > 0 && ap[2] == "5" && ap[3] == "true" && ap[4].Length > 0 && ap[5] == "true"
+            Check(ap.Length == 15 && int.TryParse(ap[0], out var agentCards) && agentCards > 0 && ap[2] == "6" && ap[3] == "true" && ap[4].Length > 0 && ap[5] == "true"
                 && ap[6] == "6" && ap[7] == "none" && ap[8] == "4" && ap[9] == "true" && ap[10] == "true",
                 $"the Agents page lists this device's agents; an agent opens in the Settings layout, reads its rows, searches them and gives the chats back ('{agentsPage}')");
             var persParts = ap.Length == 15 ? ap[11].Split(':') : [];
