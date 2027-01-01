@@ -202,11 +202,13 @@ public class RestartRobustPluginTests
         var notes = new List<string>();
         plugin.Note += notes.Add;
         machine.ProfilesStep = _ => throw Drop("closed");
+        var before = machine.ProfileReads;
 
         // When
         await plugin.CheckAsync();
 
-        // Then
+        // Then: three tries, then it stops and keeps the answer
+        Assert.Equal(3, machine.ProfileReads - before);
         Assert.Equal(PluginState.Current, plugin.State);
         Assert.Equal(PluginGate.Open, plugin.Gate);
         Assert.Null(plugin.Error);
@@ -243,6 +245,22 @@ public class RestartRobustPluginTests
         // Then
         Assert.Equal(PluginState.Failed, plugin.State);
         Assert.Equal(PluginGate.Blocked, plugin.Gate);
+    }
+
+    [Fact]
+    public async Task Given_an_http_answer_with_a_status_When_a_check_reads_Then_it_is_an_answer_not_a_drop_and_fails_at_once()
+    {
+        // Given
+        var (machine, plugin, _) = await CurrentAsync();
+        machine.ProfilesStep = _ => throw new HttpRequestException("forbidden", null, System.Net.HttpStatusCode.Forbidden);
+        var before = machine.ProfileReads;
+
+        // When
+        await plugin.CheckAsync();
+
+        // Then
+        Assert.Equal(1, machine.ProfileReads - before);
+        Assert.Equal(PluginState.Failed, plugin.State);
     }
 
     [Fact]
@@ -311,6 +329,73 @@ public class RestartRobustPluginTests
     }
 
     [Fact]
+    public async Task Given_the_gateway_is_being_checked_after_the_restart_When_the_machine_reconnects_Then_that_is_still_the_flow_and_no_check_starts()
+    {
+        // Given: the restarted gateway's api_server is still connecting, so the flow parks in its check
+        var rig = new Rig();
+        rig.Machine.OnRestart = () => rig.Machine.Gateway = new GatewayFacts { GatewayPid = 10 + rig.Machine.Restarts, Platforms = [new PlatformFact("api_server", "connecting")] };
+        await rig.Plugin.CheckAsync();
+        var release = new TaskCompletionSource();
+        rig.Plugin.Delay = (_, ct) => rig.Plugin.Phase == PluginPhase.CheckingGateway ? release.Task.WaitAsync(ct) : Task.CompletedTask;
+        var flow = rig.Plugin.InstallAsync();
+        await Until(() => rig.Plugin.Phase == PluginPhase.CheckingGateway);
+        var reads = rig.Machine.ProfileReads;
+
+        // When
+        await rig.Plugin.ConnectionChanged(true);
+
+        // Then
+        Assert.Equal(reads, rig.Machine.ProfileReads);
+        rig.Machine.Gateway = Full(11);
+        release.SetResult();
+        await flow;
+        Assert.Equal(reads + 1, rig.Machine.ProfileReads);
+        Assert.Equal(PluginPhase.Done, rig.Plugin.Phase);
+    }
+
+    [Fact]
+    public async Task Given_an_out_of_date_machine_When_its_connection_is_replaced_Then_the_old_answer_is_forgotten_while_the_new_read_runs()
+    {
+        // Given
+        var machine = new FlowMachine();
+        machine.Install("0.1.0");
+        var plugin = new MachinePlugin("studio", "Studio", () => machine, "0.2.0", Package) { SlowRetryDelay = TimeSpan.Zero };
+        await plugin.CheckAsync();
+        Assert.Equal(PluginGate.Blocked, plugin.Gate);
+        var gate = new TaskCompletionSource();
+        machine.ProfilesStep = _ => gate.Task;
+
+        // When
+        var reading = plugin.ConnectionChanged(true);
+
+        // Then: what the old connection said doesn't gate the new one while it is read
+        Assert.Equal(PluginGate.Checking, plugin.Gate);
+        gate.SetResult();
+        await reading;
+        Assert.Equal(PluginGate.Blocked, plugin.Gate);
+    }
+
+    [Fact]
+    public async Task Given_a_check_in_flight_When_the_connection_goes_and_nothing_replaces_it_Then_the_old_checks_late_failure_is_dropped()
+    {
+        // Given
+        var (machine, plugin, seen) = await CurrentAsync();
+        var gate = new TaskCompletionSource();
+        machine.ProfilesStep = async _ => { await gate.Task; throw new MachineFilesException("gone"); };
+        var old = plugin.CheckAsync();
+
+        // When: the connection is replaced by none (no new check), then the old read fails
+        plugin.Forget();
+        gate.SetResult();
+        await old;
+
+        // Then
+        Assert.DoesNotContain(seen, s => s.State == PluginState.Failed);
+        Assert.Equal(PluginState.Current, plugin.State);
+        Assert.Equal(PluginGate.Open, plugin.Gate);
+    }
+
+    [Fact]
     public async Task Given_no_restart_flow_When_the_machine_reconnects_Then_the_check_runs_at_once()
     {
         // Given
@@ -322,6 +407,28 @@ public class RestartRobustPluginTests
 
         // Then
         Assert.Equal(reads + 1, machine.ProfileReads);
+    }
+
+    [Fact]
+    public async Task Given_a_reconnect_owed_during_the_flow_When_the_machine_is_gone_again_at_its_end_Then_no_check_is_made_into_the_void()
+    {
+        // Given: the socket comes back during the restart and is gone again when the flow ends
+        var connected = true;
+        var rig = new Rig(connected: () => connected);
+        rig.Machine.OnRestart = () =>
+        {
+            rig.Machine.Gateway = Full(10 + rig.Machine.Restarts);
+            _ = rig.Plugin.ConnectionChanged(true);
+            connected = false;
+        };
+        await rig.Plugin.CheckAsync();
+        var reads = rig.Machine.ProfileReads;
+
+        // When
+        await rig.Plugin.InstallAsync();
+
+        // Then: only the install's own read after writing; the next connection's own check does the rest
+        Assert.Equal(reads + 1, rig.Machine.ProfileReads);
     }
 
     private static async Task Until(Func<bool> done)
@@ -359,6 +466,7 @@ public class RestartRobustPluginTests
         }
         Assert.Equal(PluginPhase.PlatformDown, rig.Plugin.Phase);
         Assert.True(Offered(rig.Plugin));
+        Assert.True(PluginWording.RestartOffered(rig.Plugin));
         var phases = rig.Seen.Select(s => s.Phase).Distinct().ToList();
         Assert.Contains(PluginPhase.Installing, phases);
         Assert.Contains(PluginPhase.Restarting, phases);
@@ -399,12 +507,14 @@ public class RestartRobustPluginTests
         // Then
         Assert.Equal(PluginPhase.Done, rig.Plugin.Phase);
         Assert.True(Offered(rig.Plugin));
+        Assert.True(PluginWording.RestartOffered(rig.Plugin));
 
         // When a real failed check lands
         rig.Machine.ProfilesStep = _ => throw new MachineFilesException("403 forbidden");
         await rig.Plugin.CheckAsync();
 
         // Then: the answer is Check again, not a restart
+        Assert.False(PluginWording.RestartOffered(rig.Plugin));
         Assert.False(Offered(rig.Plugin));
         Assert.Contains(ItemAction.CheckAgain, Actions(rig.Plugin));
     }

@@ -87,9 +87,8 @@ public sealed class GatewayService(GatewayTarget target, GatewayConnector? conne
         }
         if (released is null) return;
         Write("gateway reconnect released");
+        // The supervisor waits on this and reconnects at once, with its first (short) pause, not one that grew while held.
         released.TrySetResult();
-        // The link is down and nothing else will ask for it: go now instead of after a pause that grew while held.
-        Nudge();
     }
 
     private sealed class Hold(GatewayService owner) : IDisposable

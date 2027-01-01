@@ -35,9 +35,10 @@ public class RestartHoldTests
         await service.ConnectAsync();
         await Task.Delay(50);
 
-        // Then: no dial while held, whatever asks (the supervisor, a nudge, a direct connect)
+        // Then: no dial while held, whatever asks (the supervisor, a nudge, a direct connect), and no retry pauses pile up meanwhile
         Assert.Equal(1, dialedWhileHeld);
         Assert.Equal(1, gateway.Attempts);
+        Assert.Empty(gateway.Pauses);
         Assert.True(service.ReconnectHeld);
 
         // When it is released
@@ -283,6 +284,59 @@ public class RestartHoldTests
 
         // Then
         Assert.Equal(IdleRestartOutcome.PlatformDown, outcome);
+    }
+
+    [Fact]
+    public async Task Given_a_stand_in_that_still_lists_platforms_from_a_past_life_When_verified_Then_it_is_pending_and_no_platform_is_blamed()
+    {
+        // Given: a sessions-only gateway's status can carry the last full gateway's platform snapshot (a parked api_server)
+        var parked = new PlatformFact("api_server", "fatal", "bind_error", "Could not bind 192.0.2.10:8642: address already in use", true);
+        var rig = new Rig().Then(Full(1), Full(2)).Then(Rep(Stand(2) with { Platforms = [parked] }, 6)).Then(Full(3), Full(3));
+        var restart = rig.Idle();
+        var log = new List<string>();
+        var retrying = new List<int>();
+        restart.Log = log.Add;
+        restart.Retrying = broken => retrying.Add(broken.Count);
+
+        // When
+        var outcome = await restart.RunAsync();
+
+        // Then
+        Assert.Equal(IdleRestartOutcome.Restarted, outcome);
+        Assert.Equal([0], retrying);
+        Assert.Contains(log, l => l.Contains("sessions-only after restart"));
+        Assert.DoesNotContain(log, l => l.Contains("didn't start"));
+    }
+
+    [Fact]
+    public async Task Given_nothing_was_serving_before_When_the_stand_in_answers_during_verification_and_the_full_gateway_follows_Then_it_waits_for_it()
+    {
+        // Given: no platform to compare, so only the mode says the late stand-in isn't the result
+        var bare = new GatewayFacts { GatewayPid = 1 };
+        var rig = new Rig().Then(bare, bare with { GatewayPid = 2 }, Stand(2), bare with { GatewayPid = 2 });
+
+        // When
+        var outcome = await rig.Idle().RunAsync();
+
+        // Then
+        Assert.Equal(IdleRestartOutcome.Restarted, outcome);
+        Assert.Equal(1, rig.Restarts);
+    }
+
+    [Fact]
+    public async Task Given_only_the_stand_in_after_the_restart_When_the_retry_cannot_run_because_the_service_is_gone_Then_it_still_reads_sessions_only()
+    {
+        // Given
+        var rig = new Rig().Then(Full(1)).Then(Rep(Stand(2), 4)).Then(Stand(2) with { Supervision = GatewaySupervision.None });
+        var restart = rig.Idle();
+
+        // When
+        var outcome = await restart.RunAsync();
+
+        // Then
+        Assert.Equal(IdleRestartOutcome.PlatformDown, outcome);
+        Assert.True(restart.SessionsOnly);
+        Assert.Equal(1, rig.Restarts);
     }
 
     // ---- the safe restart (Settings, peer links, the health popover) ----
