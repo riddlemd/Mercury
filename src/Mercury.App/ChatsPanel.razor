@@ -66,6 +66,26 @@
         @* The gateway warning sits before the update arrow; it draws nothing while the gateway is fine. *@
         <MachineHealthMark HostId="@host.Id" Label="@host.Label" />
         @{ var pane = updates.Pane(host.Id); }
+        @* One mark for everything update-related on this machine; it opens the Updates window at this machine. It sits right of the name. A circled arrow, a
+           spinner or a circled ! (never a dot, which reads as a collab member's "working" dot, nor a triangle, which is the gateway warning). *@
+        @if (pane.Mark is { Kind: not Mercury.Core.Updates.UpdateMarkKind.None } mark)
+        {
+          <button type="button" class="machine-update-mark @mark.Kind.ToString().ToLowerInvariant()" data-update-mark="@host.Id" data-mark="@mark.Kind.ToString().ToLowerInvariant()"
+                  title="@mark.Tooltip" aria-label="@mark.Tooltip" @onclick:stopPropagation @onclick="() => UpdatesWin.Open(host.Id)">
+            @if (mark.Kind == Mercury.Core.Updates.UpdateMarkKind.Running)
+            {
+              <span class="update-spin"></span>
+            }
+            else if (mark.Kind == Mercury.Core.Updates.UpdateMarkKind.NeedsYou)
+            {
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16v.01"/></svg>
+            }
+            else
+            {
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 16V8m-4 4 4-4 4 4" /></svg>
+            }
+          </button>
+        }
         @* How many agents the machine has, and in its place while the header is hovered or focused the + for a new one: the same slot
            as an agent card's chat count and new-chat +. *@
         @if (MachineListing.ShowList(status) && status != "connecting" && host.Chats?.Agents is not null)
@@ -86,26 +106,6 @@
         @if (status is "connecting" or "offline")
         {
           <span class="device-state row-meta">@(status == "connecting" ? (catalog is null ? "Connecting…" : "Reconnecting…") : "Offline")</span>
-        }
-        @* One mark for everything update-related on this machine; it opens the Updates window at this machine. An arrow, a spinner
-           or a circled ! (never a dot, which reads as a collab member's "working" dot, nor a triangle, which is the gateway warning). *@
-        @if (pane.Mark is { Kind: not Mercury.Core.Updates.UpdateMarkKind.None } mark)
-        {
-          <button type="button" class="machine-update-mark @mark.Kind.ToString().ToLowerInvariant()" data-update-mark="@host.Id" data-mark="@mark.Kind.ToString().ToLowerInvariant()"
-                  title="@mark.Tooltip" aria-label="@mark.Tooltip" @onclick:stopPropagation @onclick="() => UpdatesWin.Open(host.Id)">
-            @if (mark.Kind == Mercury.Core.Updates.UpdateMarkKind.Running)
-            {
-              <span class="update-spin"></span>
-            }
-            else if (mark.Kind == Mercury.Core.Updates.UpdateMarkKind.NeedsYou)
-            {
-              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16v.01"/></svg>
-            }
-            else
-            {
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
-            }
-          </button>
         }
         <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </div>

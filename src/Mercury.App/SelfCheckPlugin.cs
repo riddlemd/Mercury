@@ -217,11 +217,14 @@ internal static class SelfCheckPlugin
                   const row = document.querySelector('[data-updates-row]');
                   return [line.querySelector('.update-line-text').textContent.trim(), line.querySelector('.update-line-link').textContent.trim(), group.querySelectorAll('.profile-card').length,
                     mark?.dataset.mark ?? 'no mark', mark?.title ?? '', row ? 'row' : 'no row', document.querySelector('[data-updates-needs]') ? 'pill' : 'no pill',
-                    group.querySelector('[data-plugin-gate], .plugin-gate, .plugin-gate-after') ? 'card' : 'no card', document.querySelector('[data-updates-window]') ? 'window' : 'no window'].join('|');
+                    group.querySelector('[data-plugin-gate], .plugin-gate, .plugin-gate-after') ? 'card' : 'no card', document.querySelector('[data-updates-window]') ? 'window' : 'no window',
+                    // The mark sits right after the name (within 6 px), as the update arrow always did, and is the circled arrow.
+                    (() => { const n = group.querySelector('.device-header .device-name').getBoundingClientRect(), m = mark?.getBoundingClientRect(); return m && m.left - n.right >= 0 && m.left - n.right <= 6 ? 'by name' : `gap ${m ? Math.round(m.left - n.right) : '?'}`; })(),
+                    mark?.querySelector('svg circle') ? 'circled' : 'plain'].join('|');
                 })()
                 """, null, 1).ConfigureAwait(false);
-            check(card == "Needs the Mercury plugin|Review…|0|available|Mercury plugin needed|row|no pill|no card|no window",
-                $"a machine without the Mercury plugin is held back: one line under its header says so with Review…, no agents, one arrow mark, the Updates row counts it, and no card is drawn in the panel ('{card}')");
+            check(card == "Needs the Mercury plugin|Review…|0|available|Mercury plugin needed|row|no pill|no card|no window|by name|circled",
+                $"a machine without the Mercury plugin is held back: one line under its header says so with Review…, no agents, one circled-arrow mark right of the name, the Updates row counts it, and no card is drawn in the panel ('{card}')");
 
             // A chat opened there gets no session (no chat traffic) and shows the short card: the title, one sentence and Review…, with
             // no agent list (that is in the window).

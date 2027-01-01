@@ -2213,7 +2213,7 @@ button.agent-msg-who:disabled { opacity: .6; cursor: progress; }
 .updates-row-name { flex: 1; min-width: 0; }
 .updates-row-end { gap: 6px; }
 .updates-pill { flex: none; padding: 1px 7px; border-radius: 9px; background: color-mix(in srgb, var(--destructive, #f85149) 20%, transparent); color: var(--destructive, #f85149); font-size: 11px; font-weight: 600; white-space: nowrap; }
-.machine-update-mark { flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; margin: 0 0 0 2px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--primary); cursor: pointer; }
+.machine-update-mark { flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; margin: 0 auto 0 -2px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--primary); cursor: pointer; }
 .machine-update-mark.needsyou { color: var(--destructive, #f85149); }
 .machine-update-mark:hover { background: var(--border); }
 .machine-update-mark:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
@@ -2264,3 +2264,8 @@ button.agent-msg-who:disabled { opacity: .6; cursor: progress; }
 .update-item.done .update-title { color: var(--success); }
 .update-what .mver-confirm, .update-what .mver-wait { margin-top: 4px; }
 .update-item .mver-confirm-actions { justify-content: flex-start; }
+
+/* === Update mark beside the machine name === */
+/* The mark follows the name, so the name shrinks to fit and the mark takes the free space after it. */
+.device-name:has(+ .machine-update-mark) { flex: 0 1 auto; min-width: 0; }
+.machine-health-mark:has(+ .machine-update-mark) { margin-right: 0; }
