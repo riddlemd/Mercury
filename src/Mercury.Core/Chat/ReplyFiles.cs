@@ -107,12 +107,13 @@ public static partial class ReplyFiles
     }
 
     /// <summary>
-    /// Why a file a chat names can't be opened here, or null when it can: the chat runs on another machine, the path
-    /// isn't a full one, or the file is gone.
+    /// Why a file a chat names can't be opened here, or null when it can: the path isn't a full one, or the file is gone.
+    /// A chat on another machine has nothing to check here: its file is fetched from that machine when it is opened, and
+    /// that machine says then if it is gone (<see cref="RemoteFile.Problem"/>).
     /// </summary>
     public static string? Problem(string path, string? remoteGateway, string home, Func<string, bool> exists)
     {
-        if (remoteGateway is not null) return $"On {remoteGateway}: open it on that machine";
+        if (remoteGateway is not null) return null;
         var local = new ToolFile(path).Local(home);
         if (local is null) return "Not a full path";
         return exists(local) ? null : "Not on this Mac any more";

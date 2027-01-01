@@ -8,6 +8,7 @@
 @inject ChatHub Hub
 @inject GatewayPool Pool
 @inject PreviewHost PreviewHost
+@inject RemoteFiles RemoteFiles
 @inject IJSRuntime JS
 
 @* The Overview tab of the preview pane: the chat in front at a glance (its agent, what waits on the person, the agent's
@@ -99,7 +100,7 @@
               @foreach (var item in _rows)
               {
                 var row = item;
-                var why = row.Item.Kind == ChatItemKind.Link ? null : FileProblem(row.Item);
+                var why = row.Item.Kind == ChatItemKind.Link ? null : FileProblem(row.Item) ?? _openProblems.GetValueOrDefault(row.Item.Value);
                 <li class="ov-item" data-kind="@row.Kind">
                   <button type="button" class="ov-row ov-open @(why is null ? "" : "unavailable")" title="@(why ?? row.Item.Value)" disabled="@(why is not null)" @onclick="() => Open(row.Item)">
                     <svg class="ov-icon" viewBox="0 0 24 24" aria-hidden="true">@((MarkupString)IconOf(row.Kind))</svg>
@@ -325,15 +326,22 @@
     private Task Review(NeedRow row) => JS.InvokeVoidAsync("mercuryOverview.reviewPrompt", row.PromptId).AsTask();
 
     // ---- items ----
+    // What a remote machine said when an item was opened (gone, too large): the row greys out with it as its tooltip.
+    private readonly Dictionary<string, string> _openProblems = [];
+
     private string? FileProblem(ChatItem item) => ChatItemFiles.Problem(item, _session?.Cwd, IsLocal ? null : Tab?.Gateway);
 
     private async Task Open(ChatItem item)
     {
         if (item.Kind == ChatItemKind.Link) { await ChatItemFiles.OpenLinkAsync(item); return; }
-        if (item.Value.StartsWith("data:", StringComparison.Ordinal) || ChatItemFiles.LocalPath(item, _session?.Cwd) is not { } path || Chat is not { } id) return;
-        // A page, image or PDF opens as a preview tab beside Overview; anything else opens in its own app.
+        if (item.Value.StartsWith("data:", StringComparison.Ordinal) || Chat is not { } id) return;
+        // A remote chat's item names a path on its machine: this machine's home and folders must not rewrite it.
+        var path = IsLocal ? ChatItemFiles.LocalPath(item, _session?.Cwd) : ChatItemFiles.RemotePath(item);
+        if (path is null) return;
+        // A page, image or PDF opens as a preview tab beside Overview; anything else opens in its own app (a remote one as a copy brought over).
         if (PreviewTargets.OpensInPane(path)) { PreviewHost.OpenFromPage(path, id); return; }
-        if (IsLocal) await Riftway.Shell.OpenPathAsync(path);
+        if (IsLocal) { await Riftway.Shell.OpenPathAsync(path); return; }
+        if (PreviewHost.OriginFor(id) is { } origin && await RemoteFiles.OpenAsync(origin, path, reveal: false) is { } problem) _openProblems[item.Value] = problem;
     }
 
     private static string IconOf(ItemFilter kind) => kind switch

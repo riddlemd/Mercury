@@ -84,18 +84,31 @@ public sealed class ChatsService : IAsyncDisposable
     /// <summary>A file on this machine, read through its gateway (<c>GET /api/fs/read-data-url</c>, the route the reference
     /// client reads a remote chat's files with; the chat's own id lets the gateway resolve the chat's folder). A refusal
     /// or a dropped link comes back as the content's problem, in the gateway's words.</summary>
-    public async Task<Preview.PreviewContent> FileContentAsync(Preview.PreviewKind kind, string profile, string path, string? sessionId, CancellationToken ct = default)
+    public async Task<Preview.PreviewContent> FileContentAsync(Preview.PreviewKind kind, string profile, string path, string? sessionId, string machine = "The machine", CancellationToken ct = default)
     {
-        if (_http is not { } http) return Preview.PreviewContent.Failed("Not connected to this machine");
+        var read = await ReadDataUrlAsync(profile, path, sessionId, ct).ConfigureAwait(false);
+        return read.Ok ? Preview.PreviewContent.FromDataUrl(kind, path, read.DataUrl) : Preview.PreviewContent.Failed(Chat.RemoteFile.Problem(read, machine));
+    }
+
+    /// <summary>A file on this machine as a <c>data:</c> URL, through the same route; a refusal keeps its HTTP status so the
+    /// caller can say it plainly (gone, too large, not allowed).</summary>
+    public async Task<Chat.RemoteRead> ReadDataUrlAsync(string profile, string path, string? sessionId, CancellationToken ct = default)
+    {
+        if (_http is not { } http) return new Chat.RemoteRead(null);
         try
         {
-            var route = $"/api/fs/read-data-url?path={Uri.EscapeDataString(path)}" + (string.IsNullOrEmpty(sessionId) ? "" : $"&session_id={Uri.EscapeDataString(sessionId)}");
+            // The profile is named in the query: a remote gateway's REST carries no profile home, and without it the gateway
+            // looks the chat up in its default profile, so another agent's chat was "Session not found" (404).
+            var route = $"/api/fs/read-data-url?path={Uri.EscapeDataString(path)}"
+                + (string.IsNullOrEmpty(sessionId) ? "" : $"&session_id={Uri.EscapeDataString(sessionId)}")
+                + (string.IsNullOrEmpty(profile) || profile == SessionActions.LaunchProfile ? "" : $"&profile={Uri.EscapeDataString(profile)}");
             var answer = await http.GetAsync(route, Catalog?.Find(profile)?.Profile.Home, ct: ct).ConfigureAwait(false);
-            return Preview.PreviewContent.FromDataUrl(kind, path, Preview.PreviewContent.DataUrlOf(answer.Body));
+            return Preview.PreviewContent.DataUrlOf(answer.Body) is { } url ? new Chat.RemoteRead(url) : new Chat.RemoteRead(null, null, "it sent nothing back");
         }
-        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or GatewayAuthException or HttpRequestException or TaskCanceledException)
+        catch (GatewayRpcException e) { return new Chat.RemoteRead(null, e.Code, e.Reason); }
+        catch (Exception e) when (e is GatewayDisconnectedException or GatewayConnectException or GatewayAuthException or HttpRequestException or TaskCanceledException)
         {
-            return Preview.PreviewContent.Failed($"The machine couldn't hand the file over: {e.Message}");
+            return new Chat.RemoteRead(null, null, e.Message);
         }
     }
 

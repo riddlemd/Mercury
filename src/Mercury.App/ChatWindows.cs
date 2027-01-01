@@ -106,6 +106,7 @@ public sealed class ChatWindows(IServiceProvider root, TabStore mainTabs, ChatHu
         services.AddSingleton(pane);
         services.AddSingleton(previewHost);
         services.AddSingleton(root.GetRequiredService<PreviewLoader>());
+        services.AddSingleton(root.GetRequiredService<RemoteFiles>());
         var provider = services.BuildServiceProvider();
         hub.Attach(tabs);
 

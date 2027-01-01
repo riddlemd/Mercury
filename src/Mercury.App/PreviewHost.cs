@@ -130,6 +130,61 @@ public sealed class PreviewLoader(GatewayPool pool)
         origin.IsLocal
             ? Task.Run(() => PreviewContent.FromFile(kind, path))
             : pool.ChatsFor(origin.Gateway) is { } chats
-                ? chats.FileContentAsync(kind, origin.Profile, path, origin.SessionId)
+                ? chats.FileContentAsync(kind, origin.Profile, path, origin.SessionId, pool.Find(origin.Gateway)?.Label ?? "That machine")
                 : Task.FromResult(PreviewContent.Failed("That machine isn't connected"));
+}
+
+/// <summary>
+/// Files a remote chat names that the preview pane doesn't show (a document, an archive, a spreadsheet) and the thumbnails
+/// of its images: read through that machine's gateway (<c>/api/fs/read-data-url</c>, so only what its own file rules let it
+/// serve), a thumbnail straight from the answer, anything else as a local copy that opens in the app for it. The copy is
+/// a snapshot: an edit to it stays on this machine.
+/// </summary>
+public sealed class RemoteFiles(GatewayPool pool)
+{
+    private static readonly string s_root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Mercury", "remote-files");
+
+    /// <summary>Where the copies are kept (the self-check points it at a scratch folder).</summary>
+    internal static string? RootOverride { get; set; }
+
+    private string Label(string gateway) => pool.Find(gateway)?.Label ?? "That machine";
+
+    private Task<RemoteRead> ReadAsync(PreviewOrigin origin, string path, CancellationToken ct) =>
+        pool.ChatsFor(origin.Gateway) is { } chats ? chats.ReadDataUrlAsync(origin.Profile, path, origin.SessionId, ct) : Task.FromResult(new RemoteRead(null));
+
+    /// <summary>An image's thumbnail as a <c>data:</c> URL; null when it isn't an image, is too big, or can't be read.</summary>
+    public async Task<string?> ThumbAsync(PreviewOrigin origin, string path, CancellationToken ct = default)
+    {
+        if (!RemoteFile.IsImage(path)) return null;
+        var read = await ReadAsync(origin, path, ct).ConfigureAwait(false);
+        if (read.DataUrl is not { } url || !url.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase)) return null;
+        var comma = url.IndexOf(',');
+        // Base64 holds three bytes in four characters: the size is known without decoding.
+        return comma > 0 && (url.Length - comma - 1) / 4L * 3 <= RemoteFile.ThumbMaxBytes ? url : null;
+    }
+
+    /// <summary>Brings the file over and opens it (or, <paramref name="reveal"/>, shows the copy in its folder). Returns why it couldn't, or null.</summary>
+    public async Task<string?> OpenAsync(PreviewOrigin origin, string path, bool reveal, CancellationToken ct = default)
+    {
+        var read = await ReadAsync(origin, path, ct).ConfigureAwait(false);
+        if (read.DataUrl is not { } url) return RemoteFile.Problem(read, Label(origin.Gateway));
+        var comma = url.IndexOf(',');
+        if (comma < 0 || !url[..comma].EndsWith(";base64", StringComparison.Ordinal)) return $"{Label(origin.Gateway)}'s answer wasn't readable";
+        byte[] bytes;
+        try { bytes = Convert.FromBase64String(url[(comma + 1)..]); }
+        catch (FormatException) { return $"{Label(origin.Gateway)}'s answer wasn't readable"; }
+        var local = RemoteFile.CachePath(RootOverride ?? s_root, origin.Gateway, path);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(local)!);
+            await File.WriteAllBytesAsync(local, bytes, ct).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return $"Couldn't keep a copy here: {e.Message}";
+        }
+        if (reveal) { Riftway.Shell.ShowItemInFolder(local); return null; }
+        var error = await Riftway.Shell.OpenPathAsync(local).ConfigureAwait(false);
+        return string.IsNullOrEmpty(error) ? null : error;
+    }
 }
