@@ -909,15 +909,19 @@ sealed class MercuryApp(string exe, string world, Machine laptop, Machine studio
         var said = await RunAsync($"@@size {Shots.Width} {Shots.Height}@@\n" + Js.Prelude + """
             (async () => {
               const log = [];
+              // The install buttons live in the Updates window; a blocked machine shows one line in the panel until it's done.
+              const blocked = () => document.querySelectorAll('[data-update-line][data-line=blocked], [data-plugin-gate]').length;
               for (let i = 0; i < 120; i++) {
-                const conns = document.querySelectorAll('[data-plugin-gate]').length;
-                document.querySelectorAll('[data-action=gate-install]').forEach(b => { if (!b.dataset.clicked) { b.dataset.clicked = 1; b.click(); log.push('install'); } });
-                if (i > 20 && conns === 0 && document.querySelectorAll('[data-profile]').length >= 5) break;
+                if (blocked() && !document.querySelector('[data-updates-window]')) document.querySelector('[data-updates-row]')?.click();
+                document.querySelectorAll('[data-updates-window] [data-action=gate-install]').forEach(b => { if (!b.dataset.clicked) { b.dataset.clicked = 1; b.click(); log.push('install'); } });
+                if (i > 20 && blocked() === 0 && document.querySelectorAll('[data-profile]').length >= 5) break;
                 await wait(500);
               }
+              document.querySelector('[data-updates-window] [data-action=close-updates]')?.click();
+              await wait(300);
               for (const tab of document.querySelectorAll('.tab')) { tab.click(); await wait(1500); }
               await wait(6000);
-              log.push('gates:' + document.querySelectorAll('[data-plugin-gate]').length);
+              log.push('gates:' + blocked());
               return log.join(' ');
             })()
             """, Path.Combine(world, "setup.png"));
@@ -1028,6 +1032,8 @@ static class Js
           await until(() => document.querySelector('.tabpane.active .message, .tabpane.active [data-group-page]'), 30000);
           await wait(2500);
           scheme('MODE');
+          // The demo machines run without peer links (README: What is staged), so the group row's broken-link mark is hidden.
+          document.querySelectorAll('[data-group-link-problem]').forEach(m => m.style.visibility = 'hidden');
 
         """.Replace("MODE", mode);
 }

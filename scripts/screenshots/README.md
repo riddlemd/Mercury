@@ -24,7 +24,7 @@ Options: `--only hero,group` captures some shots, `--world <dir>` picks the worl
    run on Hermes's own interpreter; nothing calls a model. The model setting points at a local port nobody listens on.
 2. Starts `hermes gateway run` and `hermes serve` for each home on free loopback ports, with a throwaway session token.
 3. Runs a headless Mercury (`--headless --data-dir <world>/mercury-data --gateway-url <Laptop> --remotes`) with Studio
-   registered as a remote, installs Mercury's plugin on both machines with Mercury's own Install button, then takes each
+   registered as a remote, installs Mercury's plugin on both machines with the Install buttons in Mercury's Updates window, then takes each
    shot with `--capture` and `--capture-js`.
 4. Stops every process it started (and the sessions-only gateway Hermes may start on its own).
 
@@ -41,8 +41,9 @@ demo processes report the host names "Laptop" and "Studio" instead of your compu
 
 ## What is staged
 
-- The group shot hides the composer's "Not linked — Set up connections" hint: the demo machines run without peer
-  links, which would need each gateway's API server opened.
+- The demo machines run without peer links, which would need each gateway's API server opened. So every shot hides
+  the collab group row's broken-link warning mark, and the group shot hides the composer's "Not linked — Set up
+  connections" hint.
 - The gateway warnings for "no service supervisor" are snoozed in the demo `layout.json`: the demo gateways run as
   plain child processes.
 - The light-theme shot switches the stylesheet's `prefers-color-scheme` blocks in the page, since Mercury follows the
