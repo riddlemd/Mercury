@@ -394,6 +394,15 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
             else meta["glyph"] = glyph.Trim();
         }, ct);
 
+    /// <summary>Sets the agent's project folder (the appearance's <c>project</c>, a path on its machine, already resolved by
+    /// <see cref="ProjectFolders"/>): the checkout its specs are read from. Blank removes it.</summary>
+    public Task SetProjectAsync(string name, string? folder, CancellationToken ct = default) =>
+        SetAppearanceAsync(name, meta =>
+        {
+            if (string.IsNullOrWhiteSpace(folder)) meta.Remove("project");
+            else meta["project"] = folder.Trim();
+        }, ct);
+
     // One write at a time: two edits made in quick succession (a letter typed and cleared) apply in the order made, not
     // whichever one retries last after a revision conflict.
     private readonly SemaphoreSlim _appearance = new(1, 1);

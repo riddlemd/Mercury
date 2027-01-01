@@ -2,6 +2,7 @@
 @using System.Text.Json.Nodes
 @using Mercury.Core.Agents
 @using Mercury.Core.Settings
+@using Mercury.Core.Groups.Store
 @inject AgentsPageState Nav
 @inject TabStore Tabs
 @inject ShellLayoutStore Layout
@@ -390,6 +391,20 @@
                 }
               </select>,
             "archived-chats" => Host.Chats is { } chats ? @<ArchivedChats Client="Client!" Agent="@Agent.Name" Page="_rows" Chats="chats" /> : @<span class="muted setting-value">Offline</span>,
+            "project-folder" => @<span class="setting-stack">
+                <span class="setting-inline">
+                  <input @key="Rev(row.Key)" class="setting-text-input wide" value="@(Agent.Project ?? "")" data-committed="@(Agent.Project ?? "")" data-field="project-folder"
+                         placeholder="A folder in the repository it works on" aria-label="Project folder" spellcheck="false" @onchange="e => SetProject(Text(e))" />
+                  @if (Agent.Project is { Length: > 0 } project && a?.Workspace != project)
+                  {
+                    <button class="btn" data-action="project-as-workspace" title="Start its commands in the project folder" @onclick='() => SaveConfig("workspace", "terminal.cwd", project, s => s with { Workspace = project })'>Use as working folder</button>
+                  }
+                </span>
+                @if (_projectNote is { } note)
+                {
+                  <span class="setting-hint" data-role="project-note">@note</span>
+                }
+              </span>,
             "workspace" => @<span class="setting-inline">
                 <input @key="Rev(row.Key)" class="setting-text-input wide" value="@(a!.Workspace ?? "")" data-committed="@(a.Workspace ?? "")" placeholder="Where the gateway starts" aria-label="Working folder" spellcheck="false"
                        @onchange='e => { var v = (Text(e) ?? "").Trim(); if (v != (a.Workspace ?? "")) SaveConfig("workspace", "terminal.cwd", v.Length == 0 ? "." : v, s => s with { Workspace = v.Length == 0 ? null : v }); }' />
@@ -663,6 +678,34 @@
             (_soul, _soulExists) = (text, true);
             // The draft belongs to this agent: an answer after the page moved on must not reach the agent now shown.
             Nav.Saved(text, revision, owner);
+        });
+    }
+
+    private string? _projectNote;
+
+    // Whatever folder is typed, the one kept is the checkout specs come from (ProjectFolders), read through the agent's machine.
+    private void SetProject(string? typed)
+    {
+        var text = (typed ?? "").Trim();
+        if (text == (Agent.Project ?? "")) return;
+        _projectNote = null;
+        _ = Save("project-folder", async c =>
+        {
+            string? folder = null;
+            if (text.Length > 0)
+            {
+                if (Host.Chats?.Rest is not { } rest) throw new SettingInputException("The agent's machine isn't connected.");
+                ProjectResolution found;
+                try { found = await ProjectFolders.ResolveAsync(new RestMachineFiles(rest), text); }
+                catch (MachineFilesException e) { throw new SettingInputException($"Couldn't look at that folder: {e.Message}"); }
+                if (found.Problem is { } problem) throw new SettingInputException(problem);
+                folder = found.Folder;
+                _projectNote = found.Folder != text.TrimEnd('/', '\\') || found.Note is not null
+                    ? string.Join(" ", new[] { found.Folder != text.TrimEnd('/', '\\') ? $"Kept {found.Folder}{(found.Branch is { } b ? $" ({b})" : "")}, the checkout its specs come from." : null, found.Note }.Where(s => s is not null))
+                    : null;
+            }
+            await c.SetProjectAsync(Agent.Name, folder);
+            await OnChanged.InvokeAsync();
         });
     }
 

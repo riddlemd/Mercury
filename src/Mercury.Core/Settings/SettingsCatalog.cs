@@ -299,6 +299,7 @@ public static class AgentSettingsCatalog
         [
             new("workspace", "Workspace", "folder",
             [
+                new("project-folder", "Project folder", "The repository this agent works on. Its specs are read from here: the checkout on main when the repository has worktrees.", Keywords: "project repo repository git specs openspec worktree"),
                 new("workspace", "Working folder", "Where its commands start (terminal.cwd). Empty uses the folder the gateway starts in.", Keywords: "cwd directory folder terminal"),
             ]),
             new("agent-folder", "Agent", "bot",
