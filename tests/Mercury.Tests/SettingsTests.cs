@@ -48,7 +48,7 @@ public class SettingsCatalogTests
             Assert.DoesNotContain(key, app);
             Assert.Contains(key, agent);
         }
-        Assert.Equal(["Who it is", "How it thinks", "What it can use", "How it works on its own", "Advanced"], AgentSettingsCatalog.Areas.Select(a => a.Title));
+        Assert.Equal(["Who it is", "How it thinks", "What it can use", "How it works on its own", "Project", "Advanced"], AgentSettingsCatalog.Areas.Select(a => a.Title));
     }
 
     [Theory]

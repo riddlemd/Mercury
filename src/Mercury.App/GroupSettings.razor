@@ -34,6 +34,11 @@
         <h3 class="settings-area-title">Connections</h3>
         <GroupConnections Group="State" />
       }
+      else if (Section == "specs")
+      {
+        <h3 class="settings-area-title">Specs</h3>
+        <GroupSpecs State="State" />
+      }
       else if (Section == "activity")
       {
         <h3 class="settings-area-title">Activity</h3>
@@ -194,7 +199,7 @@
     private static readonly (string Key, string Title, string Icon)[] Sections =
     [
         ("general", "General", "layout"), ("members", "Members", "user"), ("connections", "Connections", "server"),
-        ("rules", "Rules", "doc"), ("options", "Group options", "sliders"), ("board", "Board", "layers"),
+        ("rules", "Rules", "doc"), ("specs", "Specs", "branch"), ("options", "Group options", "sliders"), ("board", "Board", "layers"),
     ];
 
     // A group also has its Activity (kept on its home).

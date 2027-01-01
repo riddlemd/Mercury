@@ -1,0 +1,119 @@
+@using Mercury.Core.Groups
+@using Mercury.Core.Agents
+@using Mercury.Core.Specs
+@using Mercury.Core.Gateway
+@inject GroupsService Groups
+@inject GatewayPool Pool
+@inject AgentsPageState AgentsNav
+@inject ShellLayoutStore Layout
+@* A group's specs are its members' project specs: the same openspec/ folder on main in each copy of the group repo, read
+   from whichever member is picked (the first reachable one with a project folder). Also where the group's rules get the
+   OpenSpec section. *@
+<section class="settings-card" data-gs-panel="specs-rules">
+  <header class="settings-card-head"><h3>Working from specs</h3></header>
+  <div class="settings-card-body">
+    @if (HasRules)
+    {
+      <p class="setting-note gs-note" data-specs-rules="on">The group's rules say how members propose, split and archive changes with OpenSpec.</p>
+    }
+    else
+    {
+      <p class="setting-note gs-note">Add a short section to the group's rules: plans go in the repo's <code>openspec/</code> folder, each member does the tasks its tags cover, and whoever proposed a change archives it.</p>
+      <button class="btn primary" type="button" data-action="add-openspec-rules" disabled="@_saving" @onclick="AddRulesAsync">@(_saving ? "Saving…" : "Add OpenSpec rules")</button>
+    }
+    @if (_msg is { } m) { <span class="gs-msg @(_failed ? "bad" : "ok")">@m</span> }
+  </div>
+</section>
+
+<section class="settings-card" data-gs-panel="specs">
+  <header class="settings-card-head"><h3>Specs</h3>
+    @if (_rows.Count(r => r.Agent?.Project is { Length: > 0 }) > 1)
+    {
+      <select aria-label="Read from" data-field="specs-member" value="@_pick" @onchange="e => _pick = e.Value?.ToString()">
+        @foreach (var r in _rows.Where(r => r.Agent?.Project is { Length: > 0 }))
+        {
+          <option value="@r.Key">@r.View.Member.Label</option>
+        }
+      </select>
+    }
+  </header>
+  <div class="settings-card-body">
+    @if (_loading && _rows.Count == 0)
+    {
+      <p class="muted">Finding the members' project folders…</p>
+    }
+    else if (Picked is { Host: { } host, Agent: { } agent })
+    {
+      <p class="setting-note gs-note">From @agent.Label on @host.Label, <span class="mono">@agent.Project</span>.</p>
+      <AgentSpecs Host="host" Agent="agent" />
+    }
+    else
+    {
+      <p class="muted" data-specs-state="no-member-project">No member has a project folder yet. Set one on a member's agent page (Project) and the group's specs show here.</p>
+    }
+    @foreach (var r in _rows.Where(r => r.Agent is { } a && a.Project is not { Length: > 0 }))
+    {
+      <p class="setting-note gs-note" data-specs-no-project="@r.View.Member.Profile">@r.View.Member.Label has no project folder. <button class="link" @onclick="() => OpenAgent(r)">Set it</button></p>
+    }
+  </div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public GroupState State { get; set; } = null!;
+
+    private sealed record Row(string Key, MemberView View, GatewayHost? Host, AgentRow? Agent);
+
+    private List<Row> _rows = [];
+    private string? _pick, _readKey, _msg;
+    private bool _loading, _saving, _failed;
+
+    private bool HasRules => State.Entry.Group is { } g && GroupRules.Editable(g.Body).Contains(OpenSpecSetup.RulesHeading, StringComparison.Ordinal);
+
+    private Row? Picked => _rows.FirstOrDefault(r => r.Key == _pick && r.Agent?.Project is { Length: > 0 })
+        ?? _rows.FirstOrDefault(r => r.Agent?.Project is { Length: > 0 });
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var key = string.Join('|', State.Members.Select(m => $"{m.HostId}/{m.ProfileName}/{m.Online}"));
+        if (key == _readKey) return;
+        _readKey = key;
+        _loading = true;
+        try
+        {
+            var rows = new List<Row>();
+            foreach (var hostGroup in State.Members.Where(m => m.HostId is not null && m.ProfileName is not null).GroupBy(m => m.HostId!))
+            {
+                var host = Pool.Find(hostGroup.Key);
+                IReadOnlyList<AgentRow> agents = [];
+                if (host?.Chats?.Agents is { } client)
+                {
+                    try { agents = (await client.ListAsync()).Agents; }
+                    catch (Exception e) when (Mercury.Core.Settings.SettingsPageState.IsRefusal(e)) { }
+                }
+                foreach (var view in hostGroup)
+                    rows.Add(new Row($"{hostGroup.Key}/{view.ProfileName}", view, host, agents.FirstOrDefault(a => a.Name.Equals(view.ProfileName, StringComparison.OrdinalIgnoreCase))));
+            }
+            _rows = rows;
+        }
+        finally { _loading = false; }
+    }
+
+    private async Task AddRulesAsync()
+    {
+        if (State.Entry.Group is not { } g || _saving) return;
+        _saving = true;
+        try
+        {
+            var err = await Groups.SaveRulesAsync(State.Key, OpenSpecSetup.WithGroupRules(GroupRules.Editable(g.Body)));
+            (_msg, _failed) = (err ?? "Added. Each member's rules file follows.", err is not null);
+        }
+        finally { _saving = false; }
+    }
+
+    private void OpenAgent(Row r)
+    {
+        if (r.Host is null || r.Agent is null) return;
+        AgentsNav.Go(AgentsView.Of(r.Host.Id, r.Agent.Name));
+        Layout.Update(l => l with { Section = ShellSection.Agents });
+    }
+}
