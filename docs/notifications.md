@@ -5,9 +5,10 @@ focused, Mercury does what Hermes desktop does (`apps/desktop/electron/notificat
 
 - shows a native notification (a toast on Windows, Notification Center on macOS, the desktop's notification service
   on Linux), with the system's notification sound unless **Play sound** is off;
-- flashes that window (`BaseWindow.FlashFrame(true)`): the taskbar button on Windows, one Dock bounce on macOS, the
-  urgency hint on Linux. The flash stops when the window gains focus (`FlashFrame(false)`), and a window that is
-  already flashing is never flashed again.
+- flashes that window: the taskbar button on Windows and the urgency hint on Linux (`BaseWindow.FlashFrame(true)`), and
+  on macOS a Dock bounce that keeps going until Mercury is brought forward (`AppDock.Bounce(DockBounceType.Critical)`,
+  through `DockAttention`; `FlashFrame` bounces only once there, which is easy to miss). It stops when the window gains
+  focus (`FlashFrame(false)` / `AppDock.CancelBounce`), and a window that is already flashing is never flashed again.
 
 Nothing happens while the chat's window has focus.
 

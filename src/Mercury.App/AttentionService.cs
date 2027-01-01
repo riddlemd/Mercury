@@ -161,14 +161,22 @@ public sealed class AttentionService : IDisposable
     }
 }
 
-/// <summary>A Mercury window's taskbar flash / Dock bounce through Riftway's <c>FlashFrame</c>; never in a headless run.</summary>
+/// <summary>A Mercury window's taskbar flash (Windows, Linux) or lasting Dock bounce (macOS); never in a headless run.</summary>
 internal sealed class RiftwayAttentionWindow(BaseWindow window, bool headless) : IAttentionWindow
 {
+    // FlashFrame on macOS bounces the Dock once, which is easy to miss; a critical bounce lasts until Mercury is active.
+    private readonly DockAttention? _dock = OperatingSystem.IsMacOS() && RiftwayApp.Current is { } app
+        ? new DockAttention(() => app.Dock.Bounce(DockBounceType.Critical), app.Dock.CancelBounce)
+        : null;
+
     public bool IsFocused => !window.IsDestroyed && window.IsFocused;
 
     public void Flash(bool on)
     {
-        if (!headless && !window.IsDestroyed) window.FlashFrame(on);
+        if (headless) return;
+        // Bounce waits on the UI thread, so it runs there rather than blocking a gateway thread.
+        if (_dock is { } dock) CefThread.RunOnUi(() => dock.Flash(on));
+        else if (!window.IsDestroyed) window.FlashFrame(on);
     }
 }
 
