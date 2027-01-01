@@ -14,23 +14,25 @@ extension point, not a Hermes patch, and any Mercury user can install it.
 A connected machine is usable in Mercury only when **every agent Mercury shows on it** has the plugin: this build's version or newer,
 turned on in Hermes (plugins are per profile). Otherwise the machine is **gated**:
 
-- Its section in the chats panel shows a setup card instead of its agents and chats: **"Mercury needs its plugin on <machine>"**,
-  each agent with what it lacks (`not installed`, `v0.1.0 → v0.2.0`, `turned off`), and **Install** / **Update** / **Turn on** (the
-  first gap that applies: Update when any agent has an older copy, Install when one has none, else Turn on) plus **Check again**.
-- Any of its chats (an open tab, a restored one, a new one) shows the same card in place of the chat.
+- Its section in the chats panel lists no agents or chats. One line under its header says why ("Needs the Mercury plugin update" /
+  "Needs the Mercury plugin" / "Needs the Mercury plugin turned on") with **Review…**, which opens the Updates window at that machine
+  (see *The Updates window*). Nothing else about updates is drawn in the panel: no card, no banner.
+- Any of its chats (an open tab, a restored one, a new one) shows a short card in place of the chat: **"Mercury needs its plugin on
+  <machine>"**, one sentence and **Review…** (the same window at that machine). The agent list and the buttons are in the window.
 - **No chat traffic goes to it**: the chat hub gives its tabs no session (`ChatHub.Blocked`), so nothing attaches, resumes, loads a
   transcript or sends; its open sessions aren't re-opened on a reconnect while gated. The group service reads no member Bot Chat
   there and sends nothing (its members read **"no rules: plugin missing"**, which the composer refuses). The machine menu's
   **New chat** is disabled with the same reason. What still reaches it: the connection itself, its agent and chat lists (the panel's
   listing), the plugin check, the install, and the group store's own file sync.
-- While the first check after a connect runs, the card says "Checking the Mercury plugin on <machine>…" (gated too, so a restored
-  chat can't slip through). A failed check (an agent list or switch that can't be read) gates with the error and **Check again**.
+- While the first check after a connect runs, the panel line says "Checking the Mercury plugin…" (muted, gated too, so a restored
+  chat can't slip through; a slow machine adds "slow to answer, try 2 of 3"). A failed check (an agent list or switch that can't be read)
+  gates with the error in the window and **Check again**; the panel shows it as a red line with **Fix…**.
 - The check re-runs on every connect (a reconnect forgets the last answer), whenever the agents Mercury shows there change, after an
   install, and on Check again / Check now. A re-check of a ready machine keeps it open while it runs (no flicker).
 - An offline or never-connected machine isn't gated: it shows its offline line as before.
 
 Gate changes go to Mercury's log (`mercury-plugin gate=blocked missing=scribe:NotInstalled,...`). Core: `MachinePlugin.Gate`
-(`Mercury.Core/Plugin/MachinePlugin.cs`); App: `MercuryPluginService.Blocks`, `PluginGateCard.razor`, `ChatsPanel.razor`, `TabHost.razor`.
+(`Mercury.Core/Plugin/MachinePlugin.cs`); App: `MercuryPluginService.Blocks`, `PluginGateCard.razor` (the chat area's short card), `ChatsPanel.razor`, `TabHost.razor`.
 
 ## Install, update, turn on
 
@@ -59,16 +61,16 @@ version from that agent's installed `plugin.yaml`.
 `dashboard_set_agent_plugin_enabled`), and `plugins.manage` `update` only serves git and catalog installs. So an update restarts the
 gateway.
 
-**One confirm, restart included.** The update's confirm (and the gate card, which is its own confirm) says up front what happens to the
-gateway: "Its gateway restarts once no agent there is working." when a service brings it back, otherwise that the person restarts it
-on that machine afterwards. Opening the confirm reads the restart plan (`MachinePlugin.ReadPlanAsync`; the gate card asks once through
+**One confirm, restart included.** The update's confirm (and the Updates window's item, which is its own confirm: its button acts at once)
+says up front what happens to the gateway: "Its gateway restarts once no agent there is working." when a service brings it back, otherwise that the person restarts it
+on that machine afterwards. Opening the confirm reads the restart plan (`MachinePlugin.ReadPlanAsync`; a window item asks once through
 `EnsurePlanRead`). After installing, Mercury restarts on its own with no second question when the plan is Ready, and holds the restart
 with the commands when it is NeedsService or Unknown:
 
-1. Update (or the gate card's Update), then confirm.
+1. Update (in Settings › Machines, then its confirm; in the Updates window the item's button is the confirm).
 2. Installing…
 3. "Waiting for agents on Studio to finish…" with what runs ("Still running: Fix login, Nightly digest"), **Restart now** (interrupts
-   them) and **Cancel** (the restart stays owed; the card offers **Restart when idle**). Skipped entirely when the machine is idle.
+   them) and **Cancel** (the restart stays owed; the item offers **Restart gateway**). Skipped entirely when the machine is idle.
 4. Restarting…, then "Plugin v0.6.0 installed · gateway restarted", which clears itself after a few seconds. Failures and held
    restarts stay until dismissed.
 
@@ -124,15 +126,15 @@ restart (address already in use)" with a **Restart gateway** button, and the upd
 before the restart isn't blamed on it; after the person presses the button the platform must come up this time. The steps go to
 `peer-links.log` (`machine=<label> mercury-plugin restart verify: …`).
 
-**Update all.** When two or more machines are out of date, or still being read with at least one known out of date, Settings › Machines
-› Hermes versions and each machine's gate card offer **Update all (N machines)** (`Mercury.Core/Plugin/PluginUpdateAll.cs`); N counts
-the out-of-date machines plus the connected ones still being read. One confirm lists them ("Studio: v0.5.3 → v0.6.0", "Tower (still
-checking)"); then every machine runs the flow above on its own, side by side, with one line each (Checking…, Updating…, Waiting for
-agents to finish, Restarting gateway…, Checking the gateway…, Done, or "Needs you: <why>": a failure, no service, agents still working
-at the cap, a skipped restart, a platform that didn't start, offline), and one summary at the end ("Updated 1 of 2 machines. Laptop
-needs you."). A machine still being read joins when its read ends: out of date, it is updated; current, its line reads "Already
-current"; unreachable for two minutes, "Needs you: offline". The confirm and lines show at the top of Settings › Machines and at the
-top of the chats panel only while an Update all is asked for or running.
+**Update all.** When two or more machines are out of date, or still being read with at least one known out of date, the Updates window's
+footer offers **Update all (N)** (`Mercury.Core/Plugin/PluginUpdateAll.cs`; `StartAsync` asks and confirms in one step: the window already
+lists every machine, so there is no second confirm) and Settings › Machines › Hermes versions offers **Review…**, which opens the window.
+N counts the out-of-date machines plus the connected ones still being read. Every machine then runs the flow above on its own, side by
+side, each in its own section (Checking the Mercury plugin…, Installing on N agents…, Waiting for agents to finish, then restarting,
+Restarting the gateway, Checking the gateway came back, Plugin vX installed, or the problem when it needs the person: a failure, no
+service, agents still working at the cap, a skipped restart, a platform that didn't start, offline), and one summary at the top of the
+body at the end ("Updated 1 of 2 machines. Laptop needs you.") with **Dismiss**. A machine still being read joins when its read ends: out
+of date, it is updated; current, its section reads "Mercury plugin is already current"; unreachable for two minutes, it needs you (offline).
 
 - **This device restarts last.** Its gateway restart can cut Mercury's own connections to the other machines (and ends Mercury
   itself when Mercury was started by that gateway), so its install is written with the others but its restart waits until every other
@@ -148,7 +150,7 @@ top of the chats panel only while an Update all is asked for or running.
   panel, and a machine left half updated simply reads out of date again with its own Update button (or the automatic update), so
   nothing is lost that a resume would bring back.
 
-The steps (started, joined after its check, already current, offline, holding This device's restart, resumed, finished) go to
+The window's "Resumed after Mercury restarted" note is at the top of its body. The steps (started, joined after its check, already current, offline, holding This device's restart, resumed, finished) go to
 `peer-links.log` as `machine=<label> mercury-plugin update-all …`.
 
 **Automatic updates** (Settings › Machines › Keep the Mercury plugin up to date automatically; `layout.json` `PluginAutoUpdate`, off
@@ -157,6 +159,48 @@ by default): a machine read as out of date whose gateway has a service is update
 that finds it current (or not installed, or turned off) clears that. Machines without a service, or whose confirm the person already
 opened, are left to the person. It runs only while Mercury is open, and never under `--self-check` except on its fakes. Mercury has no
 app-wide Activity log, so the outcome goes to `peer-links.log` (`mercury-plugin auto …`) and the machine's card.
+
+
+## The Updates window
+
+Every update lives in one modal window, **Updates**; the chats panel only points at it (`UpdatesDialog.razor`, `UpdateSectionView.razor`,
+`HermesUpdateFlow.razor`). What it shows is decided in Core, in `Mercury.Core/Updates/UpdatesModel.cs` (built from `MachinePlugin`,
+`PluginUpdateAll` and `MachineUpdate`; Razor only renders it), and its open state in `UpdatesWindow.cs`.
+
+**In the chats panel**
+- One **Updates** row at the top of the list (a 30 px row like the device rows: icon, label, end slot). The end slot holds a red
+  "<n> needs you" pill when anything needs the person and the count of machines with anything update-related (a plugin gap, a plugin
+  flow running, a Hermes update available or running). The row is hidden when there is none, and during a search. Click opens the window.
+- One **mark** at the end of each machine header: an up **arrow** (a plugin update is needed, or a Hermes update is available), a
+  **spinner** (a plugin or Hermes update is running or waiting) or a circled **!** (needs you). Its tooltip is the one-line reason.
+  Click opens the window at that machine. It replaces the old update arrow and header state text; Connecting… / Offline text stays.
+- At most one **line** under a header, only when the machine is held back or needs the person: "Needs the Mercury plugin update ·
+  Review…" (it replaces the agents, as the gate always did), or the reason in red with **Fix…** (a platform that stayed down, a failed
+  install or update, a held restart, a failed Hermes update or one with owed steps, a Hermes too old for something Mercury relies on, a
+  plugin check that failed). The first check is a muted "Checking the Mercury plugin…". The line opens the window at that machine.
+- Precedence: needs you beats running beats available, for the mark, the line and the window's ordering.
+
+**In the window** (Esc, the ✕ or a click outside closes it; focus stays inside and returns to the opener; updates keep going when it
+is closed and it live-updates while open)
+- Header "Updates" and "<n> machines". One section per machine with anything to show, ordered needs you, then running, then pending
+  (this device first within each); a section's header is the name, "this device" for the local machine when its name doesn't say so, and
+  the status on the right. Opened from a machine, its section is scrolled to and outlined.
+- One item per thing. **Mercury plugin**: the move (vX → vY), the agent count and the restart note, the agents in a collapsed list, and
+  the button (**Install** / **Update** / **Turn on**); while it runs the steps (Installed on N agents, Waiting for agents to finish, then
+  restarting with what still runs, Check the gateway came back) with **Restart now** and **Cancel**; a problem in red with **Restart
+  gateway** (platform down, held restart), **Check again** (failed read) or **Dismiss**. **Hermes**: the move, the channel and commits
+  behind, and **Update Hermes** (`MachineUpdate.UpdateAsync`: the card says Hermes restarts and chats stop, so the button is the
+  confirm); its waiting, Update now, cancel, result and owed steps are the same flow as in Settings (`HermesUpdateFlow.razor`).
+- A finished update stays in its section ("Plugin v0.7.1 installed", "Updated to v0.12.0") until the window closes or the Update all
+  summary is dismissed, and then the section goes. Only what the open window watched run is kept, so a result from hours ago never shows.
+- Footer: "Updates keep going if you close this window. This device restarts last.", **Check again** (a machine mid-update is left
+  alone) and **Update all (N)**.
+
+**Elsewhere.** A gated chat's card keeps the title, one sentence and **Review…** (a chat in a window of its own has its own open
+window state over the same machines). Settings › Machines keeps its per-machine Hermes and plugin rows with their own confirms
+(`MachineVersionRow`, `MachinePluginRow`) for the channel switch and the version detail, and offers **Review…** for Update all; the
+machine menu's Update opens Settings as before. Hooks: `data-updates-row`, `data-update-mark` (`data-mark`), `data-update-line`
+(`data-line`), `data-updates-window`, `data-update-section`, `data-update-item`, `data-step-state`, `data-update-problem`.
 
 ## Group rules
 

@@ -3,7 +3,7 @@
 Mercury checks each machine's Hermes version when the machine connects and lets the person update it, with the gateway's own
 `/api/hermes/update*` routes (the ones Hermes desktop uses for a remote). Read from Hermes source
 (`hermes_cli/web_routers/actions.py`, `update_wait.py`) and Hermes desktop (`apps/desktop/src`); live-verified with GETs only.
-Rules in `Mercury.Core/Updates/`, UI in `MachineVersionRow.razor` (Settings > Machines) and the dot in `ChatsPanel.razor`.
+Rules in `Mercury.Core/Updates/`, UI in `MachineVersionRow.razor` (Settings > Machines), the Hermes item of the Updates window (`UpdateSectionView.razor`, sharing `HermesUpdateFlow.razor`) and the machine mark in `ChatsPanel.razor`.
 
 ## Routes (all via `IRestClient`: this device `NativeHttpClient`, a remote `RemoteHttpClient`)
 
@@ -66,10 +66,12 @@ The updater's log announces the gateway drain before the restart: `→ default: 
    The date-numbered releases before it (`2026.8.27`) count as older than every 1.x. A version that names no release (tagless checkout) is not judged.
    Text: `Hermes on <machine> is too old for <feature>; update to ≥ <version>`, on the machine's row and as the dot's tooltip. Too old offers no
    Update button; the row shows the command to run on that machine.
-4. **Dot and header text**: `.update-dot` after the machine name in the chats panel header: amber = update available (`Hermes update available: <current> → <latest>`,
-   or `→ N newer commits` when the gateway names no release), red = too old, pulsing = updating. While an update runs the header's state slot says what it is doing
-   instead of Reconnecting/Offline: `Updating…`, `Restarting…` (the status route is down), or Hermes desktop's pill `Waiting · 3` while Hermes holds the update for running work;
-   the tooltip then reads `Update waiting on 3 active tasks. Waiting window: 2m left` and lists each unit (`<title> (<kind>)`). The slot gives way to the ⋯ on hover and while the menu is open.
+4. **Mark, line and window**: one mark at the end of the machine header in the chats panel (`Mercury.Core/Updates/UpdatesModel.cs`): a blue up arrow =
+   update available (tooltip `Hermes update available: <current> → <latest>`, or `→ N newer commits` when the gateway names no release), a spinner = updating or waiting (tooltip:
+   `Updating Hermes…`, `Hermes restarting to load the update…`, or Hermes desktop's `Update waiting on 3 active tasks`), a circled ! = needs you (red: too old, a failed update, or an update that still owes steps);
+   click opens the Updates window at that machine. The header no longer carries state text for an update (Connecting…/Offline stay), and the panel's Updates row counts the machines. The window's Hermes item
+   shows the move (`Hermes v0.11.2 → v0.12.0`), the channel and commits behind, and **Update Hermes** (the item is the confirm: `MachineUpdate.UpdateAsync`); while it runs it draws the wait (each unit,
+   countdown, **Update now** with its own force confirm, **Cancel update**), the progress, and the result with its owed steps, all from `HermesUpdateFlow.razor`, the same flow Settings > Machines draws.
 5. **Update** (`MachineUpdate.ConfirmAsync`), after the inline confirm card ("Update <machine>?"):
    1. **Start at once**: `POST /api/hermes/update`. Mercury never waits for `active-work` to reach zero itself (a gateway serving always-busy agents never does: the update then
       never started and left no trace). Hermes's own update waits for idle. `ok:false` shows the gateway's message and, when it has one, the command to run by hand. `already_running` follows the running one.
