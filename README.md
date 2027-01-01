@@ -49,6 +49,21 @@ transcripts open.
 - Safeguards for messaging chats: Mercury won't post into a Matrix or Telegram thread unless you choose to, and
   shows who actually sent each message there.
 
+## Screenshots
+
+![A chat in Mercury: a reply with a code block, a table, grouped tool steps and a changed-files card, with the chats panel showing two machines, a collab group, an agent folder and a chat folder](docs/assets/screenshots/hero.png)
+
+| | |
+| --- | --- |
+| ![Command center](docs/assets/screenshots/command-center.png) | ![Overview pane](docs/assets/screenshots/overview.png) |
+| The command center (<kbd>⌘K</kbd>) finds chats by title and by content on every machine. | The Overview pane shows the agent, its schedules and the files and links from the chat. |
+| ![Collab group conversation](docs/assets/screenshots/group.png) | ![Agent settings](docs/assets/screenshots/agent-settings.png) |
+| A collab group's conversation: your message, the messages its agents sent each other, and the answer. | An agent's settings page: name, colour, letter and instructions. |
+| ![Light theme](docs/assets/screenshots/hero-light.png) | |
+| Mercury follows the system's light or dark appearance. | |
+
+The pictures use an invented demo world; [`scripts/screenshots`](scripts/screenshots/README.md) regenerates them.
+
 ## Build and run
 
 Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and a working
