@@ -116,10 +116,65 @@ internal static class SelfCheckPlugin
             new(Busy ? [new("chat", "Fix login", "default", false), new("cron", "Nightly digest", "default", false)] : []));
     }
 
+    /// <summary>A fake machine for the robust Update all: two agents at an old version, a check that can be held (a slow machine), a first
+    /// install step that can be held, and a gateway whose api_server stays parked ("address already in use") for its first
+    /// <see cref="ParkRestarts"/> restarts. Restarts and finished installs go to a shared list, so the order across machines can be read.</summary>
+    private sealed class RobustMachine(string home, string label, List<string> events) : IPluginMachine
+    {
+        private readonly string[] _profiles = [home, home + "/profiles/scribe"];
+        private int _enables;
+
+        public MemoryMachineFiles Memory { get; } = SeededOld(home);
+        public IMachineFiles Files => Memory;
+        public volatile Task? CheckHold;
+        public volatile Task? FirstEnableHold;
+        public volatile int ParkRestarts;
+        public int Restarts { get; private set; }
+
+        private static MemoryMachineFiles SeededOld(string home)
+        {
+            var files = new MemoryMachineFiles(home);
+            foreach (var p in new[] { home, home + "/profiles/scribe" }) files.Put(PluginPaths.File(p, "plugin.yaml"), "name: mercury\nversion: \"0.0.1\"\n");
+            return files;
+        }
+
+        public async Task<IReadOnlyList<PluginProfile>> ProfilesAsync(CancellationToken ct)
+        {
+            if (CheckHold is { } hold) await hold.ConfigureAwait(false);
+            return [new("default", _profiles[0]), new("scribe", _profiles[1])];
+        }
+
+        public Task<bool> IsOnAsync(string profile, CancellationToken ct) => Task.FromResult(true);
+
+        public async Task<bool> EnableAsync(string profile, CancellationToken ct)
+        {
+            if (Interlocked.Increment(ref _enables) == 1 && FirstEnableHold is { } hold) await hold.ConfigureAwait(false);
+            if (profile == "scribe") lock (events) events.Add("installed " + label);
+            return false;
+        }
+
+        public Task<GatewayFacts> GatewayAsync(CancellationToken ct)
+        {
+            var parked = Restarts > 0 && Restarts <= ParkRestarts;
+            PlatformFact api = parked ? new("api_server", "fatal", "bind_error", "Could not bind 192.0.2.10:8642: address already in use", true) : new("api_server", "connected");
+            return Task.FromResult(new GatewayFacts { Supervision = GatewaySupervision.Installed, ServiceKind = "launchd", GatewayPid = 100 + Restarts, Platforms = [api, new("telegram", "connected")] });
+        }
+
+        public Task RestartAsync(CancellationToken ct)
+        {
+            Restarts++;
+            lock (events) events.Add("restart " + label);
+            return Task.CompletedTask;
+        }
+
+        public Task<Mercury.Core.Updates.ActiveWork?> ActiveWorkAsync(CancellationToken ct) => Task.FromResult<Mercury.Core.Updates.ActiveWork?>(new([]));
+    }
+
     // Quick waits so a restart's looks take no real time, a short cap so a stuck wait can't hang the run, and no real chats counted.
     private static void Quick(MachinePlugin plugin)
     {
         (plugin.RestartPoll, plugin.RestartMaxBackPolls, plugin.WaitCap, plugin.DoneClearAfter) = (TimeSpan.FromMilliseconds(150), 10, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(1.5));
+        plugin.RestartRetryDelay = TimeSpan.FromMilliseconds(300);
         plugin.MercuryWork = null;
     }
 
@@ -395,12 +450,216 @@ internal static class SelfCheckPlugin
                 """, null, 1).ConfigureAwait(false);
             check(summary == "Updated 1 of 2 machines. Laptop needs you.|done,needsyou|gone" && studio.Restarts == 1 && laptop.Restarts == 0,
                 $"when its agents stop the waiting machine restarts, and Update all ends with one summary naming the machine that needs the person ('{summary}', restarts {studio.Restarts}/{laptop.Restarts})");
+
+            await RobustAsync(plugins, js, check).ConfigureAwait(false);
         }
         finally
         {
             plugins.RemoveCheckPlugin("check-studio");
             plugins.RemoveCheckPlugin("check-laptop");
             MercuryPluginService.CheckMachine = prior;
+        }
+    }
+    private const string OpenMachines = """
+        document.querySelector('#rail-settings').click();
+        if (!await wait(() => document.querySelector('.settings-page'), 5000)) return 'no page';
+        document.querySelector('.settings-area-btn[data-area="machines"]').click();
+        """;
+
+    private const string CloseSettings = """
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        await wait(() => !document.querySelector('.settings-page'), 3000);
+        """;
+
+    /// <summary>The robust Update all on fakes: a machine still being checked joins and This device's restart waits for every install
+    /// (and is retried once when its api_server stays parked); a platform that never binds ends as Needs you with a Restart gateway
+    /// button; a run left by a dead Mercury resumes in a restarted service. Nothing real is read, written or restarted.</summary>
+    private static async Task RobustAsync(MercuryPluginService plugins, Func<string, Func<string, bool>?, int, Task<string>> js, Action<bool, string> check)
+    {
+        var before = MercuryPluginService.CheckMachine;
+        var events = new List<string>();
+        var v = MercuryPluginPackage.Version;
+        var ids = new[] { "robust-studio", "robust-laptop", "robust-tower", "robust-x", "robust-y" };
+        try
+        {
+            if (plugins.Find(GatewayPool.LocalId) is not { } localPlugin) { check(false, "This device has a plugin row"); return; }
+
+            // One: four machines. Tower is still being checked when Update all is pressed; Laptop's install is slow; This device's
+            // api_server stays parked after its first restart.
+            var local = new RobustMachine("/home/check/.hermes", "This device", events) { ParkRestarts = 1 };
+            var studio = new RobustMachine("/home/studio/.hermes", "Studio", events);
+            var laptopInstall = new TaskCompletionSource();
+            var laptop = new RobustMachine("/home/laptop/.hermes", "Laptop", events) { FirstEnableHold = laptopInstall.Task };
+            var towerRead = new TaskCompletionSource();
+            var tower = new RobustMachine("/home/tower/.hermes", "Tower", events) { CheckHold = towerRead.Task };
+            MercuryPluginService.CheckMachine = host => host.IsLocal ? local : before?.Invoke(host);
+            Quick(localPlugin);
+            await plugins.ResetAsync(GatewayPool.LocalId).ConfigureAwait(false);
+            var s = plugins.AddCheckPlugin(ids[0], "Studio", studio);
+            var l = plugins.AddCheckPlugin(ids[1], "Laptop", laptop);
+            var t = plugins.AddCheckPlugin(ids[2], "Tower", tower);
+            foreach (var p in new[] { s, l, t }) Quick(p);
+            await Task.WhenAll(s.CheckAsync(), l.CheckAsync()).ConfigureAwait(false);
+            var towerCheck = t.CheckAsync();
+            await Task.Delay(300).ConfigureAwait(false);
+
+            var confirm = await js($$"""
+                (async () => {
+                  {{Wait}}
+                  {{OpenMachines}}
+                  const offer = await wait(() => document.querySelector('.settings-page [data-update-all-offer] [data-action="update-all"]'), 5000);
+                  if (!offer) return 'no offer';
+                  const label = offer.textContent.trim();
+                  offer.click();
+                  const c = await wait(() => document.querySelector('.settings-page [data-confirm="update-all"]'), 3000);
+                  if (!c) return 'no confirm';
+                  c.scrollIntoView({ block: 'center' });
+                  return [label, [...c.querySelectorAll('[data-update-all-machine]')].map(li => li.textContent.trim()).join(';')].join('|');
+                })()
+                """, null, 1).ConfigureAwait(false);
+            check(confirm == $"Update all (4 machines)|This device: v0.0.1 → v{v};Studio: v0.0.1 → v{v};Laptop: v0.0.1 → v{v};Tower (still checking)",
+                $"Update all counts a machine still being checked and lists it as such ('{confirm}')");
+
+            var held = await js($$"""
+                (async () => {
+                  {{Wait}}
+                  document.querySelector('.settings-page [data-action="confirm-update-all"]').click();
+                  const ok = await wait(() => {
+                    const get = id => document.querySelector(`.settings-page [data-update-all-line="${id}"]`);
+                    const tw = get('robust-tower'), lo = get('local');
+                    return tw && lo && tw.dataset.step === 'checking' && lo.dataset.step === 'waitingforothers' ? [tw, lo] : null;
+                  }, 8000);
+                  if (!ok) return 'no held lines: ' + [...document.querySelectorAll('.settings-page [data-update-all-line]')].map(li => li.dataset.step).join(',');
+                  return ok.map(li => li.querySelector('.update-all-text').textContent.trim()).join(';');
+                })()
+                """, null, 1).ConfigureAwait(false);
+            int localRestartsWhileHeld = local.Restarts;
+            check(held == "Checking…;Waiting for the other machines to finish installing…" && localRestartsWhileHeld == 0,
+                $"the machine still being checked reads Checking… and This device holds its restart while the others install ('{held}', {localRestartsWhileHeld} restarts)");
+
+            towerRead.SetResult();
+            await towerCheck.ConfigureAwait(false);
+            laptopInstall.SetResult();
+            var finished = await js($$"""
+                (async () => {
+                  {{Wait}}
+                  const sum = await wait(() => document.querySelector('.settings-page [data-update-all-summary]'), 15000);
+                  if (!sum) return 'no summary: ' + [...document.querySelectorAll('.settings-page [data-update-all-line]')].map(li => li.dataset.step + ':' + li.querySelector('.update-all-text').textContent.trim()).join(',');
+                  const text = sum.querySelector('span').textContent.trim();
+                  sum.querySelector('[data-action="dismiss-update-all"]').click();
+                  {{CloseSettings}}
+                  return text;
+                })()
+                """, null, 1).ConfigureAwait(false);
+            string[] order; lock (events) order = [.. events];
+            var lastInstall = order.Select((e, i) => (e, i)).Where(x => x.e.StartsWith("installed ")).Max(x => x.i);
+            var firstLocalRestart = Array.IndexOf(order, "restart This device");
+            check(finished == "Updated 4 machines." && tower.Restarts == 1 && firstLocalRestart > lastInstall && local.Restarts == 2,
+                $"the late machine joined and was updated, This device restarted only after every install and was retried once for its parked api_server ('{finished}', order {string.Join(" > ", order)})");
+
+            // Two: a platform that never binds ends as Needs you with a Restart gateway button, and is not Done.
+            var stuck = new RobustMachine("/home/check/.hermes", "This device", events) { ParkRestarts = 99 };
+            MercuryPluginService.CheckMachine = host => host.IsLocal ? stuck : before?.Invoke(host);
+            await plugins.ResetAsync(GatewayPool.LocalId).ConfigureAwait(false);
+            var parked = await js($$"""
+                (async () => {
+                  {{Wait}}
+                  {{OpenMachines}}
+                  const row = await wait(() => document.querySelector('[data-machine-plugin="local"][data-state="outdated"]'), 5000);
+                  if (!row) return 'no outdated row';
+                  row.querySelector('[data-action="install-plugin"]').click();
+                  const c = await wait(() => row.querySelector('[data-confirm="plugin"]'), 3000);
+                  c.querySelector('[data-action="confirm-plugin"]').click();
+                  const down = await wait(() => row.querySelector('[data-result="plugin-platform-down"]'), 10000);
+                  if (!down) return 'no platform-down: ' + row.textContent.trim().slice(0, 120);
+                  down.scrollIntoView({ block: 'center' });
+                  return [down.querySelector('span').textContent.trim(), down.querySelector('[data-action="restart-gateway-again"]')?.textContent.trim() ?? 'no button', row.querySelector('[data-result="plugin-done"]') ? 'done' : 'not done'].join('|');
+                })()
+                """, null, 1).ConfigureAwait(false);
+            check(parked == "Needs you: api_server didn't start after the restart (address already in use)|Restart gateway|not done" && stuck.Restarts == 2,
+                $"a platform still parked after the one retry ends as Needs you with a Restart gateway button, never Done ('{parked}', {stuck.Restarts} restarts)");
+            stuck.ParkRestarts = 0;
+            var fixedUp = await js($$"""
+                (async () => {
+                  {{Wait}}
+                  const row = document.querySelector('[data-machine-plugin="local"]');
+                  row.querySelector('[data-action="restart-gateway-again"]').click();
+                  const done = await wait(() => row.querySelector('[data-result="plugin-done"]'), 10000);
+                  {{CloseSettings}}
+                  return done ? done.textContent.trim() : 'no done';
+                })()
+                """, null, 1).ConfigureAwait(false);
+            check(fixedUp == $"Plugin v{v} installed · gateway restarted" && stuck.Restarts == 3,
+                $"Restart gateway brings the platform up and the machine is then done ('{fixedUp}', {stuck.Restarts} restarts)");
+
+            // Three: Mercury dies mid-run (a second service stands in for it and is abandoned), and a restarted one resumes the run.
+            MercuryPluginService.CheckMachine = before;
+            var (pool, runs) = plugins.Restartable;
+            var xEvents = new List<string>();
+            var stopHalf = new TaskCompletionSource();
+            var x = new RobustMachine("/home/x/.hermes", "Xray", xEvents) { FirstEnableHold = stopHalf.Task };
+            var y = new RobustMachine("/home/y/.hermes", "Yankee", xEvents);
+            using (var dying = new MercuryPluginService(pool, null, null, runs, resume: false))
+            using (var cut = new CancellationTokenSource())
+            {
+                var dx = dying.AddCheckPlugin(ids[3], "Xray", x);
+                var dy = dying.AddCheckPlugin(ids[4], "Yankee", y);
+                Quick(dx);
+                Quick(dy);
+                await Task.WhenAll(dx.CheckAsync(), dy.CheckAsync()).ConfigureAwait(false);
+                dying.UpdateAll.Request();
+                _ = dying.UpdateAll.ConfirmAsync(cut.Token);
+                for (var i = 0; i < 100 && y.Restarts == 0; i++) await Task.Delay(100).ConfigureAwait(false);
+                // Xray stays stuck in its first agent's install: half updated. Mercury dies here.
+                cut.Cancel();
+            }
+            var saved = runs.Load();
+            check(saved is { Machines.Count: 2 } && y.Restarts == 1 && x.Memory.Writes.Count > 0,
+                $"a run cut short by Mercury dying is still saved, with Xray half updated and Yankee restarted ({saved?.Machines.Count} machines saved, {y.Restarts} Yankee restarts)");
+
+            var recheck = new TaskCompletionSource();
+            x.FirstEnableHold = null;
+            x.CheckHold = recheck.Task;
+            var writesBefore = x.Memory.Writes.Count;
+            var rx = plugins.AddCheckPlugin(ids[3], "Xray", x);
+            var ry = plugins.AddCheckPlugin(ids[4], "Yankee", y);
+            Quick(rx);
+            Quick(ry);
+            var resume = plugins.UpdateAll.ResumeAsync();
+            var resumed = await js($$"""
+                (async () => {
+                  {{Wait}}
+                  {{OpenMachines}}
+                  const note = await wait(() => document.querySelector('.settings-page [data-update-all-resumed]'), 5000);
+                  if (!note) return 'no resumed note';
+                  const steps = [...document.querySelectorAll('.settings-page [data-update-all-line]')].map(li => li.dataset.updateAllLine + '=' + li.querySelector('.update-all-text').textContent.trim());
+                  return [note.textContent.trim(), ...steps].join('|');
+                })()
+                """, null, 1).ConfigureAwait(false);
+            check(resumed.StartsWith("Resumed after Mercury restarted|") && resumed.Contains("robust-x=Checking…"),
+                $"a restarted Mercury shows the unfinished run as resumed, rechecking each machine ('{resumed}')");
+            recheck.SetResult();
+            await resume.ConfigureAwait(false);
+            var after = await js($$"""
+                (async () => {
+                  {{Wait}}
+                  const sum = await wait(() => document.querySelector('.settings-page [data-update-all-summary]'), 8000);
+                  const text = sum ? sum.querySelector('span').textContent.trim() : 'no summary';
+                  if (sum) sum.querySelector('[data-action="dismiss-update-all"]').click();
+                  {{CloseSettings}}
+                  return text;
+                })()
+                """, null, 1).ConfigureAwait(false);
+            var newWrites = x.Memory.Writes.Skip(writesBefore).ToList();
+            check(after == "Updated 2 machines." && x.Restarts == 1 && y.Restarts == 1 && newWrites.Count > 0 && newWrites.All(w => w.Contains("scribe")) && runs.Load() is null,
+                $"the resumed run updates only the agent Xray was missing, doesn't restart Yankee again, and leaves no saved run ('{after}', {newWrites.Count} writes, restarts {x.Restarts}/{y.Restarts})");
+        }
+        finally
+        {
+            foreach (var id in ids) plugins.RemoveCheckPlugin(id);
+            MercuryPluginService.CheckMachine = before;
+            plugins.Find(GatewayPool.LocalId)?.MarkRestarted();
+            await plugins.ResetAsync(GatewayPool.LocalId).ConfigureAwait(false);
         }
     }
 }

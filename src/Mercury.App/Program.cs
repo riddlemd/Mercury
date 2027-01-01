@@ -105,7 +105,8 @@ services.AddSingleton(sp => new GroupConnectionsService(sp.GetRequiredService<Ga
 // is a plugin-ready fake, so its other steps run as before; its plugin step swaps in a fake that lacks it.
 if (options.SelfCheck) MercuryPluginService.CheckMachine = host => new SelfCheckPlugin.ReadyMachine(host);
 services.AddSingleton(sp => new MercuryPluginService(sp.GetRequiredService<GatewayPool>(),
-    new Mercury.Core.Plugin.PluginReadyMemory(options.Ephemeral && options.DataDir is null ? null : Mercury.Core.Plugin.PluginReadyMemory.FileIn(Path.GetDirectoryName(layoutPath)!)), layout));
+    new Mercury.Core.Plugin.PluginReadyMemory(options.Ephemeral && options.DataDir is null ? null : Mercury.Core.Plugin.PluginReadyMemory.FileIn(Path.GetDirectoryName(layoutPath)!)), layout,
+    new Mercury.Core.Plugin.UpdateRunStore(options.Ephemeral && options.DataDir is null ? null : Mercury.Core.Plugin.UpdateRunStore.FileIn(Path.GetDirectoryName(layoutPath)!))));
 // Every agent gets a Bot Chat when its machine connects (docs/bot-chat-protocol.md). A self-check or headless run reaches the user's
 // real machines, so it creates none.
 if (options.Ephemeral) BotChatDefaultsService.Off = true;

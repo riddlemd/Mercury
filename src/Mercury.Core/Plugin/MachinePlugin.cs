@@ -55,8 +55,9 @@ public enum RestartPlan { Unread, Ready, NeedsService, Unknown }
 public enum PluginState { Unknown, Checking, NotInstalled, Outdated, TurnedOff, Current, Failed }
 
 /// <summary>Where the install flow is. <see cref="WaitingForIdle"/>: installed, the gateway restart waits for the machine's agents to
-/// finish; <see cref="StillBusy"/>: they were still working at the wait's cap, so the person decides.</summary>
-public enum PluginPhase { None, Confirm, Installing, Done, Failed, WaitingForIdle, Restarting, StillBusy }
+/// finish; <see cref="StillBusy"/>: they were still working at the wait's cap, so the person decides; <see cref="CheckingGateway"/>:
+/// restarted, reading whether every platform came back; <see cref="PlatformDown"/>: a platform is still parked after the retry.</summary>
+public enum PluginPhase { None, Confirm, Installing, Done, Failed, WaitingForIdle, Restarting, StillBusy, CheckingGateway, PlatformDown }
 
 /// <summary>The machine menu's plugin row: its label and whether choosing it starts an install or update.</summary>
 public sealed record PluginMenuItem(string Label, bool Actionable);
@@ -72,6 +73,22 @@ public sealed record PluginMenuItem(string Label, bool Actionable);
 /// <param name="connected">Whether the machine is connected now; a connected machine not read yet is <see cref="PluginGate.Checking"/>.</param>
 public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?> machine, string? bundled = null, IReadOnlyList<PluginFile>? files = null, Func<bool>? connected = null)
 {
+    /// <summary>This device: its gateway restart cuts Mercury's own connections, so Update all restarts it after the other machines.</summary>
+    public bool IsLocal { get; init; }
+
+    /// <summary>The machine is connected now (its plugin may still be unread).</summary>
+    public bool IsConnected => connected?.Invoke() ?? machine() is not null;
+
+    /// <summary>Awaited once the install is written and the gateway restart is next, before the wait for idle agents (Update all holds
+    /// This device's restart here until every other machine's install finished).</summary>
+    public Func<CancellationToken, Task>? BeforeRestart { get; set; }
+
+    /// <summary>The restart is held back by <see cref="BeforeRestart"/>.</summary>
+    public bool Holding { get; private set; }
+
+    /// <summary>The platforms still down after the restart and its one retry (phase <see cref="PluginPhase.PlatformDown"/>).</summary>
+    public IReadOnlyList<PlatformBreak> Broken { get; private set; } = [];
+
     private readonly Lock _lock = new();
     private readonly string _bundled = bundled ?? MercuryPluginPackage.Version;
     private readonly IReadOnlyList<PluginFile> _files = files ?? MercuryPluginPackage.Files;
@@ -134,6 +151,9 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
 
     /// <summary>How long to wait between looks at a busy gateway before restarting it.</summary>
     public TimeSpan RestartPoll { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>How long after a restart that left a platform parked to wait before the one retry.</summary>
+    public TimeSpan RestartRetryDelay { get; set; } = TimeSpan.FromSeconds(10);
 
     /// <summary>How many looks for a new gateway after the restart was asked for.</summary>
     public int RestartMaxBackPolls { get; set; } = 36;
@@ -278,7 +298,7 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
 
     private static string KnownKey(PluginProfile p) => p.Name + "\n" + p.Home;
 
-    private bool Busy => Phase is PluginPhase.Installing or PluginPhase.WaitingForIdle or PluginPhase.Restarting;
+    private bool Busy => Phase is PluginPhase.Installing or PluginPhase.WaitingForIdle or PluginPhase.Restarting or PluginPhase.CheckingGateway;
 
     /// <summary>Asks first: shows the confirm (nothing is written until <see cref="ConfirmAsync"/>). An update also reads whether a
     /// service brings the gateway back, so the confirm can say up front what happens to the restart.</summary>
@@ -342,8 +362,20 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
             (Phase, Error) = failures.Count > 0 ? (PluginPhase.Failed, $"Not installed for {string.Join("; ", failures)}")
                 : restartNext ? (PluginPhase.WaitingForIdle, (string?)null) : (PluginPhase.Done, null);
         });
-        if (restartNext) await RunRestartAsync(m, now: false, ct).ConfigureAwait(false);
+        if (restartNext)
+        {
+            await HoldAsync(ct).ConfigureAwait(false);
+            await RunRestartAsync(m, now: false, ct).ConfigureAwait(false);
+        }
         else ClearLater();
+    }
+
+    private async Task HoldAsync(CancellationToken ct)
+    {
+        if (BeforeRestart is not { } hold) return;
+        Set(() => Holding = true);
+        try { await hold(ct).ConfigureAwait(false); }
+        finally { Set(() => Holding = false); }
     }
 
     /// <summary>Whether the gateway may be restarted for an install: only when a service brings it back. A gateway that can't be read
@@ -404,8 +436,9 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
     }
 
     // A restart is owed and the person may ask for it: after a cancelled wait, or when the wait hit its cap.
-    private bool CanAskRestart => RestartNeeded && RestartPlan is not (RestartPlan.NeedsService or RestartPlan.Unknown)
-        && Phase is PluginPhase.Done or PluginPhase.StillBusy;
+    // A platform left down by the last restart can always be asked for again.
+    private bool CanAskRestart => Phase == PluginPhase.PlatformDown
+        || RestartNeeded && RestartPlan is not (RestartPlan.NeedsService or RestartPlan.Unknown) && Phase is PluginPhase.Done or PluginPhase.StillBusy;
 
     /// <summary>Restarts the gateway once the machine's agents are idle (after a cancelled wait, or "Keep waiting" at the cap).</summary>
     public Task RestartWhenIdleAsync(CancellationToken ct = default) =>
@@ -431,9 +464,14 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
 
     private async Task RunRestartAsync(IPluginMachine m, bool now, CancellationToken ct = default)
     {
+        // A second try after a platform stayed down must bring that platform up, though it wasn't serving at the look.
+        var expectedUp = Phase == PluginPhase.PlatformDown ? Broken.Select(b => b.Name).ToHashSet(StringComparer.Ordinal) : null;
         var restart = new IdleRestart(m.GatewayAsync, m.ActiveWorkAsync, () => MercuryWork?.Invoke() ?? 0, m.RestartAsync, Delay, Clock)
         {
-            Poll = RestartPoll, WaitCap = WaitCap, MaxBackPolls = RestartMaxBackPolls,
+            Poll = RestartPoll, WaitCap = WaitCap, MaxBackPolls = RestartMaxBackPolls, RetryDelay = RestartRetryDelay,
+            Verifying = () => Set(() => (Phase, Work, Progress) = (PluginPhase.CheckingGateway, null, "Checking the gateway…")),
+            Retrying = _ => Set(() => (Phase, Work, Progress) = (PluginPhase.Restarting, null, "Restarting the gateway again…")),
+            Log = line => Note?.Invoke("restart verify: " + line),
             Waiting = work => Set(() => (Phase, Work, Progress) = (PluginPhase.WaitingForIdle, work, null)),
             Restarting = () => Set(() => (Phase, Work, Progress) = (PluginPhase.Restarting, null, null)),
             Progress = text => Set(() => Progress = text),
@@ -442,7 +480,7 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
         Set(() => (Phase, Work, Progress, RestartNote, Error, Restarted) = (now ? PluginPhase.Restarting : PluginPhase.WaitingForIdle, null, null, null, null, false));
         try
         {
-            var outcome = await restart.RunAsync(now, ct).ConfigureAwait(false);
+            var outcome = await restart.RunAsync(now, ct, expectedUp).ConfigureAwait(false);
             Set(() =>
             {
                 (Progress, RestartPlan) = (null, restart.Plan);
@@ -456,6 +494,9 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
                         break;
                     case IdleRestartOutcome.Cancelled:
                         (Phase, Work, RestartNote) = (PluginPhase.Done, null, PluginWording.RestartSkipped(label));
+                        break;
+                    case IdleRestartOutcome.PlatformDown:
+                        (Phase, Work, Broken, RestartNeeded, Restarted) = (PluginPhase.PlatformDown, null, restart.Broken, false, true);
                         break;
                     case IdleRestartOutcome.NotBack:
                         (Phase, Work, Error) = (PluginPhase.Failed, null, PluginWording.NotBack(label, restart.ServiceKind));
@@ -624,11 +665,16 @@ public static class PluginWording
     public const string UpdateAllBody = "Each gateway restarts once no agent on that machine is working.";
 
     /// <summary>One machine in the Update all confirm: "Studio: v0.1.0 → v0.2.0".</summary>
-    public static string UpdateAllLine(MachinePlugin plugin) => $"{plugin.Label}: v{plugin.Installed} → v{plugin.Bundled}";
+    public static string UpdateAllLine(MachinePlugin plugin) =>
+        PluginUpdateAll.StillChecking(plugin) ? $"{plugin.Label} (still checking)" : $"{plugin.Label}: v{plugin.Installed} → v{plugin.Bundled}";
+
+    /// <summary>"api_server didn't start after the restart (address already in use)".</summary>
+    public static string PlatformDown(MachinePlugin plugin) => RestartVerify.Summary(plugin.Broken);
 
     /// <summary>Why a machine needs the person after its update, in a few words; null when it needs nothing.</summary>
     public static string? NeedsYou(MachinePlugin plugin) => plugin.Phase switch
     {
+        PluginPhase.PlatformDown => PlatformDown(plugin),
         PluginPhase.Failed => plugin.Error ?? "the update failed",
         PluginPhase.StillBusy => $"agents still working after {Duration(plugin.WaitCap)}",
         _ when !plugin.RestartNeeded => null,

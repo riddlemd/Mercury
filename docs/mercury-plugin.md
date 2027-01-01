@@ -113,12 +113,43 @@ The rules live in `Mercury.Core/Plugin/IdleRestart.cs` and `MachinePlugin.cs`:
 Each phase change, the running count while waiting (and whether it came from Hermes's list or the status), and the outcome go to
 Mercury's `peer-links.log` (`mercury-plugin waitingforidle running=2 source=hermes`, `mercury-plugin done … restarted=True`).
 
-**Update all.** When two or more machines are out of date, Settings › Machines › Hermes versions and each machine's gate card offer
-**Update all (N machines)** (`Mercury.Core/Plugin/PluginUpdateAll.cs`). One confirm lists the machines ("Studio: v0.5.3 → v0.6.0");
-then every machine runs the flow above on its own, side by side, with one line each (Updating…, Waiting for agents to finish,
-Restarting gateway…, Done, or "Needs you: <why>": a failure, no service, agents still working at the cap, a skipped restart), and one
-summary at the end ("Updated 1 of 2 machines. Laptop needs you."). The confirm and lines show at the top of Settings › Machines and at
-the top of the chats panel only while an Update all is asked for or running.
+**After a restart: is the gateway whole?** A new gateway that answers isn't proof it started every platform: when the old process
+still holds a port (the API server's), Hermes logs "Could not bind … address already in use" and parks that platform until the next
+restart, while the gateway looks healthy. So right before a Mercury-initiated restart Mercury snapshots which platforms are serving
+(`Mercury.Core/Gateway/Health/RestartVerify.cs`, from the same `gateway_platforms` read as the health rules), and after the new gateway
+answers it reads them again (the line says "Checking the gateway…") until each one has come up or failed. A platform that was up and is
+now parked or failed gets **one** more restart after 10 s (so the old socket is released), only once the machine is idle again, the
+same rule as the first. If it is still down, the line and the machine's card read "Needs you: api_server didn't start after the
+restart (address already in use)" with a **Restart gateway** button, and the update is not Done. A platform that was already down
+before the restart isn't blamed on it; after the person presses the button the platform must come up this time. The steps go to
+`peer-links.log` (`machine=<label> mercury-plugin restart verify: …`).
+
+**Update all.** When two or more machines are out of date, or still being read with at least one known out of date, Settings › Machines
+› Hermes versions and each machine's gate card offer **Update all (N machines)** (`Mercury.Core/Plugin/PluginUpdateAll.cs`); N counts
+the out-of-date machines plus the connected ones still being read. One confirm lists them ("Studio: v0.5.3 → v0.6.0", "Tower (still
+checking)"); then every machine runs the flow above on its own, side by side, with one line each (Checking…, Updating…, Waiting for
+agents to finish, Restarting gateway…, Checking the gateway…, Done, or "Needs you: <why>": a failure, no service, agents still working
+at the cap, a skipped restart, a platform that didn't start, offline), and one summary at the end ("Updated 1 of 2 machines. Laptop
+needs you."). A machine still being read joins when its read ends: out of date, it is updated; current, its line reads "Already
+current"; unreachable for two minutes, "Needs you: offline". The confirm and lines show at the top of Settings › Machines and at the
+top of the chats panel only while an Update all is asked for or running.
+
+- **This device restarts last.** Its gateway restart can cut Mercury's own connections to the other machines (and ends Mercury
+  itself when Mercury was started by that gateway), so its install is written with the others but its restart waits until every other
+  machine's install has finished ("Waiting for the other machines to finish installing…"). The other machines' restarts may run
+  meanwhile. A failed install elsewhere counts as finished, so it never holds This device up.
+- **A run survives Mercury restarting.** The run (machines, each one's target version, start time) is kept in `plugin-update-run.json`
+  in Mercury's data folder (its own file: `layout.json` holds view settings that change all the time) while it lasts, and removed when
+  it finishes or its summary is dismissed. On start an unfinished run younger than two hours resumes: the panel says "Resumed after
+  Mercury restarted", each machine is read again (a remembered "ready" isn't trusted), a half-updated machine reads out of date and is
+  run again, and one that was finished reads Done. The install writes only the agents that still lack the plugin (and only turns on
+  the ones that are off), so running it again is safe. A run older than two hours, or one whose machines are all gone, is dropped. A
+  run cut short by Mercury quitting stays saved for the next start. Not done for a single machine's own update: it isn't a run with a
+  panel, and a machine left half updated simply reads out of date again with its own Update button (or the automatic update), so
+  nothing is lost that a resume would bring back.
+
+The steps (started, joined after its check, already current, offline, holding This device's restart, resumed, finished) go to
+`peer-links.log` as `machine=<label> mercury-plugin update-all …`.
 
 **Automatic updates** (Settings › Machines › Keep the Mercury plugin up to date automatically; `layout.json` `PluginAutoUpdate`, off
 by default): a machine read as out of date whose gateway has a service is updated and restarted by the same idle rule without asking

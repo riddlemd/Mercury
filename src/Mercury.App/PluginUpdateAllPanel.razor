@@ -43,11 +43,15 @@
           <button class="btn quiet" data-action="dismiss-update-all" @onclick="all.Dismiss">Dismiss</button>
         </div>
       }
+      @if (all.Resumed)
+      {
+        <p class="muted" data-update-all-resumed>Resumed after Mercury restarted</p>
+      }
       <ul class="update-all-lines" data-update-all-lines>
         @foreach (var line in all.Lines)
         {
           <li class="update-all-line @line.Step.ToString().ToLowerInvariant()" data-update-all-line="@line.Id" data-step="@line.Step.ToString().ToLowerInvariant()">
-            @if (line.Step is MachineStep.Updating or MachineStep.WaitingForAgents or MachineStep.Restarting or MachineStep.Queued)
+            @if (line.Step is not (MachineStep.Done or MachineStep.NeedsYou))
             {
               <span class="mver-spinner" aria-hidden="true"></span>
             }
