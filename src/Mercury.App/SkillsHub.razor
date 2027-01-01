@@ -1,0 +1,186 @@
+@using Mercury.Core.Agents
+@using Mercury.Core.Skills
+@using Mercury.Core.Settings
+@using Mercury.Core.Gateway
+@inject GatewayPool Pool
+
+@* The skills hub: the shared catalogue every machine reads. Browse or search it, read a skill before taking it, and install
+   it for one agent. Hermes scans a skill before it lands; a blocked one says why and isn't installed. *@
+<div class="skills-hub">
+  <div class="skills-tools">
+    <form class="skills-hub-search" @onsubmit="SearchAsync" @onsubmit:preventDefault>
+      <input id="skills-hub-search" class="setting-filter" type="search" placeholder="Search the hub" aria-label="Search the hub" value="@_query" @oninput="e => _query = e.Value?.ToString() ?? string.Empty" />
+      <button class="btn" type="submit" disabled="@_busy">Search</button>
+    </form>
+    <span class="spacer"></span>
+    <label class="skills-target">Install for
+      <select id="skills-hub-target" value="@_target" @onchange="e => _target = e.Value?.ToString()">
+        @foreach (var (key, label) in _agents)
+        {
+          <option value="@key">@label</option>
+        }
+      </select>
+    </label>
+  </div>
+  <div class="skills-split">
+    <div class="skills-list">
+      @if (_problem is { } problem) { <p class="agents-error">@problem</p> }
+      @if (_busy && _items.Count == 0) { <p class="muted agents-note">Asking the hub…</p> }
+      else if (_items.Count == 0 && _problem is null) { <p class="muted agents-note">@(_searched ? "Nothing in the hub matches." : "No machine is connected to ask the hub through.")</p> }
+      <ul>
+        @foreach (var item in _items)
+        {
+          <li>
+            <button type="button" class="skill-item @(_picked?.InstallId == item.InstallId ? "active" : "")" data-hub-skill="@item.InstallId" @onclick="() => InspectAsync(item)">
+              <span class="skill-item-top">
+                <span class="skill-item-name">@item.Name</span>
+                @if (item.Source is { } source) { <span class="skill-source">@source</span> }
+                @if (item.Trust is { } trust) { <span class="muted">@trust</span> }
+                @if (Have(item) is { } have) { <span class="skill-source" data-source="Learned" title="@string.Join(", ", have.Holders.Select(h => h.Agent.Label))">@(have.Holders.Count == 1 ? "1 agent has it" : $"{have.Holders.Count} agents have it")</span> }
+              </span>
+              <span class="skill-item-desc">@item.Description</span>
+            </button>
+          </li>
+        }
+      </ul>
+      @if (!_searched && _totalPages > 1)
+      {
+        <div class="skills-pager">
+          <button class="btn" disabled="@(_busy || _page <= 1)" @onclick="() => BrowseAsync(_page - 1)">Previous</button>
+          <span class="muted">Page @_page of @_totalPages</span>
+          <button class="btn" disabled="@(_busy || _page >= _totalPages)" @onclick="() => BrowseAsync(_page + 1)">Next</button>
+        </div>
+      }
+    </div>
+    <div class="skills-detail">
+      @if (_picked is not { } picked)
+      {
+        <p class="muted agents-note">Pick a skill to read it before installing.</p>
+      }
+      else
+      {
+        <div class="skill-detail-head">
+          <h2>@picked.Name</h2>
+          @if ((_detail?.Source ?? picked.Source) is { } src) { <span class="skill-source">@src</span> }
+        </div>
+        <p class="skill-detail-desc">@(_detail?.Description ?? picked.Description)</p>
+        @if (_detail?.Tags is { Count: > 0 } tags)
+        {
+          <div class="spec-meta">@foreach (var t in tags) { <span class="spec-tag">@t</span> }</div>
+        }
+        <div class="skill-install">
+          <button class="btn primary" id="skills-install" disabled="@(_installing || _target is null || TargetHas(picked))" @onclick="InstallAsync">@(_installing ? "Installing…" : TargetHas(picked) ? $"{TargetLabel} has it" : $"Install for {TargetLabel}")</button>
+          @if (_installMsg is { } m) { <span class="gs-msg @(_installFailed ? "bad" : "ok")">@m</span> }
+        </div>
+        @if (_log is { } log)
+        {
+          <details class="skill-log"><summary>Scan report</summary><pre>@log</pre></details>
+        }
+        <h3 class="specs-head">What it says</h3>
+        @if (_inspecting) { <p class="muted">Reading it from the hub…</p> }
+        else if (_detail?.Preview is { } preview)
+        {
+          <div class="markdown skill-md">@((MarkupString)Mercury.Core.Chat.MarkdownRenderer.ToHtml(SkillsCatalog.Body(preview)))</div>
+        }
+        else { <p class="muted">The hub has no preview for it.</p> }
+      }
+    </div>
+  </div>
+</div>
+
+@code {
+    [Parameter] public EventCallback OnInstalled { get; set; }
+
+    /// <summary>What the agents already have, so a hub skill says who has it and the target's copy isn't installed twice.</summary>
+    [Parameter] public IReadOnlyList<SkillSummary> Installed { get; set; } = [];
+
+    private SkillSummary? Have(HubSkill item) => Installed.FirstOrDefault(s => s.Name.Equals(item.Name, StringComparison.OrdinalIgnoreCase));
+
+    private bool TargetHas(HubSkill item) => Have(item)?.Holders.Any(h => h.Key == _target) == true;
+
+    private readonly List<(string Key, string Label)> _agents = [];
+    private List<HubSkill> _items = [];
+    private HubSkill? _picked;
+    private HubDetail? _detail;
+    private string _query = "";
+    private string? _target, _problem, _installMsg, _log;
+    private bool _busy, _searched, _inspecting, _installing, _installFailed;
+    private int _page = 1, _totalPages = 1;
+
+    private string TargetLabel => _agents.FirstOrDefault(a => a.Key == _target).Label ?? "the agent";
+
+    // Who to install for: every agent on every connected machine; the hub itself is read through the first of them.
+    protected override async Task OnInitializedAsync()
+    {
+        foreach (var host in Pool.Hosts.Where(h => h.Chats?.Agents is not null))
+        {
+            try
+            {
+                foreach (var a in (await host.Chats!.Agents!.ListAsync()).Agents)
+                    _agents.Add(($"{host.Id}/{a.Name}", $"{a.Label} on {host.Label}"));
+            }
+            catch (Exception e) when (SettingsPageState.IsRefusal(e)) { }
+        }
+        _target = _agents.FirstOrDefault().Key;
+        await BrowseAsync(1);
+    }
+
+    private (AgentsClient Client, string Profile)? Via()
+    {
+        var key = _target ?? _agents.FirstOrDefault().Key;
+        if (key is null) return null;
+        var slash = key.IndexOf('/');
+        return Pool.Find(key[..slash])?.Chats?.Agents is { } client ? (client, key[(slash + 1)..]) : null;
+    }
+
+    private async Task BrowseAsync(int page)
+    {
+        if (Via() is not { } via) return;
+        (_busy, _problem, _searched) = (true, null, false);
+        try
+        {
+            var result = await via.Client.BrowseHubAsync(via.Profile, page);
+            (_items, _page, _totalPages) = ([.. result.Items], result.Page, result.TotalPages);
+        }
+        catch (Exception e) when (SettingsPageState.IsRefusal(e)) { _problem = $"Couldn't read the hub: {SettingsPageState.Why(e)}"; }
+        finally { _busy = false; }
+    }
+
+    private async Task SearchAsync()
+    {
+        if (_query.Trim().Length == 0) { await BrowseAsync(1); return; }
+        if (Via() is not { } via) return;
+        (_busy, _problem) = (true, null);
+        try { _items = [.. await via.Client.SearchHubAsync(via.Profile, _query.Trim())]; _searched = true; }
+        catch (Exception e) when (SettingsPageState.IsRefusal(e)) { _problem = $"Couldn't search the hub: {SettingsPageState.Why(e)}"; }
+        finally { _busy = false; }
+    }
+
+    private async Task InspectAsync(HubSkill item)
+    {
+        (_picked, _detail, _installMsg, _log, _inspecting) = (item, null, null, null, true);
+        if (Via() is not { } via) { _inspecting = false; return; }
+        try { var d = await via.Client.InspectHubAsync(via.Profile, item.InstallId); if (_picked == item) _detail = d; }
+        catch (Exception e) when (SettingsPageState.IsRefusal(e)) { if (_picked == item) _installMsg = $"Couldn't read it: {SettingsPageState.Why(e)}"; }
+        finally { if (_picked == item) _inspecting = false; }
+    }
+
+    private async Task InstallAsync()
+    {
+        if (_picked is not { } item || Via() is not { } via || _installing) return;
+        (_installing, _installMsg, _log) = (true, null, null);
+        try
+        {
+            _log = await via.Client.InstallHubSkillAsync(via.Profile, _detail?.Identifier ?? item.InstallId);
+            (_installMsg, _installFailed) = ($"Installed for {TargetLabel}.", false);
+            await OnInstalled.InvokeAsync();
+        }
+        catch (GatewayRpcException e)
+        {
+            (_installMsg, _installFailed) = ($"Not installed: {e.Reason}", true);
+            _log = e.ErrorData?["log"]?.ToString();
+        }
+        catch (Exception e) when (SettingsPageState.IsRefusal(e)) { (_installMsg, _installFailed) = ($"Not installed: {SettingsPageState.Why(e)}", true); }
+        finally { _installing = false; }
+    }
+}

@@ -327,6 +327,31 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
     public Task SetSkillAsync(string profile, string skill, bool enabled, CancellationToken ct = default) =>
         http.SendAsync(HttpMethod.Put, $"/api/skills/toggle?{Q(profile)}", new JsonObject { ["name"] = skill, ["enabled"] = enabled, ["profile"] = profile }, Home(profile), ct);
 
+    /// <summary>A skill's SKILL.md as written (the dashboard editor's read).</summary>
+    public async Task<string?> SkillContentAsync(string profile, string skill, string? path = null, CancellationToken ct = default) =>
+        AgentParse.Str((await http.GetAsync($"/api/skills/content?name={P(skill)}&{Q(profile)}" + (path is null ? "" : $"&path={P(path)}"), Home(profile), ct: ct).ConfigureAwait(false)).Body as JsonObject, "content");
+
+    /// <summary>A page of the skills hub (the shared catalogue every machine reads), newest first as the hub orders it.</summary>
+    public async Task<Skills.HubPage> BrowseHubAsync(string profile, int page, int pageSize = 24, CancellationToken ct = default) =>
+        Skills.HubParse.Page(await rpc.RequestAsync("skills.manage", new JsonObject { ["action"] = "browse", ["page"] = page, ["page_size"] = pageSize, ["profile"] = profile },
+            TimeSpan.FromSeconds(60), ct).ConfigureAwait(false));
+
+    /// <summary>Hub skills matching <paramref name="query"/> (name and a one-line description each).</summary>
+    public async Task<IReadOnlyList<Skills.HubSkill>> SearchHubAsync(string profile, string query, CancellationToken ct = default) =>
+        Skills.HubParse.Search(await rpc.RequestAsync("skills.manage", new JsonObject { ["action"] = "search", ["query"] = query, ["profile"] = profile },
+            TimeSpan.FromSeconds(60), ct).ConfigureAwait(false));
+
+    /// <summary>One hub skill's details and the start of its SKILL.md; null when the identifier resolves nowhere.</summary>
+    public async Task<Skills.HubDetail?> InspectHubAsync(string profile, string identifier, CancellationToken ct = default) =>
+        Skills.HubParse.Detail(await rpc.RequestAsync("skills.manage", new JsonObject { ["action"] = "inspect", ["query"] = identifier, ["profile"] = profile },
+            TimeSpan.FromSeconds(60), ct).ConfigureAwait(false));
+
+    /// <summary>Installs a hub skill for the agent. Hermes scans it first: a blocked or failed install throws with the scan's
+    /// last line as the reason; a good one returns the scan report.</summary>
+    public async Task<string?> InstallHubSkillAsync(string profile, string identifier, CancellationToken ct = default) =>
+        AgentParse.Str(await rpc.RequestAsync("skills.manage", new JsonObject { ["action"] = "install", ["query"] = identifier, ["profile"] = profile },
+            TimeSpan.FromSeconds(180), ct).ConfigureAwait(false) as JsonObject, "log");
+
     public async Task<IReadOnlyList<ToolsetRow>> ToolsetsAsync(string profile, CancellationToken ct = default) =>
         AgentParse.Toolsets((await http.GetAsync($"/api/tools/toolsets?{Q(profile)}", Home(profile), ct: ct).ConfigureAwait(false)).Body);
 

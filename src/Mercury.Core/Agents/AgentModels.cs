@@ -22,7 +22,7 @@ public sealed record UnfinishedDelete(string Name, string Message);
 
 public sealed record AgentDirectory(IReadOnlyList<AgentRow> Agents, IReadOnlyList<UnfinishedDelete> UnfinishedDeletes);
 
-public sealed record SkillRow(string Name, string Description, string Category, bool Enabled, bool Locked, string Provenance);
+public sealed record SkillRow(string Name, string Description, string Category, bool Enabled, bool Locked, string Provenance, string? Path = null, string? HubName = null, int Usage = 0);
 
 /// <summary>A toolset ("Actions" in the reference client): a named group of tools the agent may use.</summary>
 public sealed record ToolsetRow(string Name, string Label, string Description, bool Enabled, bool Available, bool Configured, IReadOnlyList<string> Tools);
@@ -150,7 +150,8 @@ public static class AgentParse
 
     public static IReadOnlyList<SkillRow> Skills(JsonNode? body) =>
         [.. (body as JsonArray ?? []).OfType<JsonObject>().Where(s => Str(s, "name") is { Length: > 0 })
-            .Select(s => new SkillRow(Str(s, "name")!, Str(s, "description") ?? "", Str(s, "category") ?? "", Bool(s, "enabled"), Bool(s, "locked"), Str(s, "provenance") ?? ""))
+            .Select(s => new SkillRow(Str(s, "name")!, Str(s, "description") ?? "", Str(s, "category") ?? "", Bool(s, "enabled"), Bool(s, "locked"), Str(s, "provenance") ?? "",
+                Str(s, "path"), Str(s, "hub_name"), s["usage"] is JsonValue u && u.TryGetValue<int>(out var n) ? n : 0))
             .OrderBy(s => s.Category, StringComparer.OrdinalIgnoreCase).ThenBy(s => s.Name, StringComparer.OrdinalIgnoreCase)];
 
     public static IReadOnlyList<ToolsetRow> Toolsets(JsonNode? body) =>

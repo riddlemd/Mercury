@@ -25,7 +25,7 @@
 }
 else
 {
-<div class="shell @(Layout.Layout.ChatsCollapsed ? "chats-collapsed" : "") @(AgentsOpen || LibraryOpen ? "agents-open" : "") @(SettingsOpen ? "settings-open" : "") @(SchedulesOpen ? "agents-open schedules-open" : "")" style="--chats-width: @(Layout.Layout.ChatsWidth)px">
+<div class="shell @(Layout.Layout.ChatsCollapsed ? "chats-collapsed" : "") @(AgentsOpen || LibraryOpen || SkillsOpen ? "agents-open" : "") @(SettingsOpen ? "settings-open" : "") @(SchedulesOpen ? "agents-open schedules-open" : "")" style="--chats-width: @(Layout.Layout.ChatsWidth)px">
   <IconRail />
   @* The Agents page covers the panel and the chat; they stay mounted (hidden) underneath, so leaving it reloads nothing. *@
   @if (AgentsOpen)
@@ -39,6 +39,10 @@ else
   @if (LibraryOpen)
   {
     <LibraryPage />
+  }
+  @if (SkillsOpen)
+  {
+    <SkillsPage />
   }
   @* Settings covers them the same way. *@
   @if (SettingsOpen)
@@ -73,6 +77,7 @@ else
 
     private bool SchedulesOpen => Layout.Layout.Section == ShellSection.Schedules;
     private bool LibraryOpen => Layout.Layout.Section == ShellSection.Library;
+    private bool SkillsOpen => Layout.Layout.Section == ShellSection.Skills;
 
     private bool SettingsOpen => Layout.Layout.Section == ShellSection.Settings;
 

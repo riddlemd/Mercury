@@ -2299,3 +2299,43 @@ button.agent-msg-who:disabled { opacity: .6; cursor: progress; }
 .agent-specs code { font-family: var(--font-mono, monospace); font-size: .92em; padding: 0 3px; border-radius: 3px; background: var(--muted); }
 .specs-setup { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px dashed var(--border); border-radius: 8px; font-size: 12.5px; }
 .specs-setup > span { flex: 1; }
+
+/* The Skills page: one list of every agent's skills (or the hub's) on the left, the picked one on the right. */
+.skills-page .agents-header .spacer { flex: 1; }
+.skills-tabs { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.skills-tabs button { padding: 5px 14px; border: 0; background: transparent; color: var(--muted-foreground); font: inherit; cursor: pointer; }
+.skills-tabs button[aria-selected=true] { background: var(--muted); color: var(--foreground); }
+.skills-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 32px 12px; }
+.skills-tools .spacer { flex: 1; }
+.skills-tools .setting-filter { width: 260px; }
+.skills-chip { padding: 3px 10px; border: 1px solid var(--border); border-radius: 14px; background: transparent; color: var(--foreground); font: inherit; font-size: 12.5px; cursor: pointer; }
+.skills-chip.on { background: var(--muted); border-color: var(--muted-foreground); }
+.skills-hub { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.skills-hub-search { display: flex; gap: 6px; }
+.skills-target { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted-foreground); }
+.skills-split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(280px, 380px) 1fr; border-top: 1px solid var(--border); }
+.skills-list { overflow-y: auto; border-right: 1px solid var(--border); padding: 8px; }
+.skills-list ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.skill-item { display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 8px 10px; border: 0; border-radius: 7px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.skill-item:hover { background: var(--muted); }
+.skill-item.active { background: var(--accent, var(--muted)); }
+.skill-item-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.skill-item-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skill-item-desc { font-size: 12px; color: var(--muted-foreground); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.skill-item-holders { display: flex; align-items: center; gap: 3px; margin-top: 2px; }
+.skill-holder.off { opacity: .35; filter: grayscale(1); }
+.skill-on { margin-left: 6px; font-size: 11.5px; }
+.skill-source { flex: none; padding: 0 7px; border: 1px solid var(--border); border-radius: 9px; font-size: 11px; color: var(--muted-foreground); }
+.skill-source[data-source=Learned] { color: var(--success); border-color: color-mix(in srgb, var(--success) 45%, transparent); }
+.skill-source[data-source=Hub] { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 45%, transparent); }
+.skills-detail { overflow-y: auto; padding: 16px 28px 40px; min-width: 0; }
+.skill-detail-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.skill-detail-head h2 { margin: 0; font-size: 19px; }
+.skill-detail-desc { color: var(--muted-foreground); margin: 6px 0 4px; }
+.skill-holders { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.skill-holders li { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; }
+.skill-holders .spacer { flex: 1; }
+.skill-md { font-size: 13.5px; }
+.skill-install { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
+.skill-log pre { max-height: 240px; overflow: auto; font-size: 11.5px; white-space: pre-wrap; }
+.skills-pager { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 10px 0; }

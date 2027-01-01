@@ -1,0 +1,241 @@
+@implements IDisposable
+@using Mercury.Core.Agents
+@using Mercury.Core.Skills
+@using Mercury.Core.Settings
+@using Mercury.Core.Gateway
+@inject GatewayPool Pool
+@inject ShellLayoutStore Layout
+@inject AgentsPageState AgentsNav
+
+@* The Skills page: every skill every agent has, on this device and the machines you connect, folded into one list by name
+   (who has it, and where it's on), with its SKILL.md and a switch per agent; and the skills hub to find and install new ones.
+   It covers the chats panel like the Agents page (it wears that page's classes); the chats stay mounted underneath. *@
+<section class="agents-page skills-page" aria-label="Skills">
+  <div class="titlebar-drag"></div>
+  <header class="agents-header">
+    <div>
+      <h1>Skills</h1>
+      <p class="muted">What your agents know how to do, on this device and the machines you connect. Turn a skill on or off for each agent, read what it says, or find new ones in the hub.</p>
+    </div>
+    <span class="spacer"></span>
+    <div class="skills-tabs" role="tablist">
+      <button role="tab" id="skills-tab-installed" aria-selected="@(_tab == "installed" ? "true" : "false")" @onclick='() => _tab = "installed"'>Installed</button>
+      <button role="tab" id="skills-tab-hub" aria-selected="@(_tab == "hub" ? "true" : "false")" @onclick="OpenHub">Hub</button>
+    </div>
+    <button class="btn" id="skills-refresh" disabled="@_loading" @onclick="RefreshAsync">@(_loading ? "Reading…" : "Refresh")</button>
+  </header>
+
+  @if (_tab == "installed")
+  {
+    <div class="skills-tools">
+      <input id="skills-search" class="setting-filter" type="search" placeholder="Search skills or agents" aria-label="Search skills" value="@_query" @oninput="e => _query = e.Value?.ToString() ?? string.Empty" />
+      @foreach (var source in Enum.GetValues<SkillSource>())
+      {
+        var count = source == SkillSource.All ? _skills.Count : _skills.Count(s => SkillsCatalog.SourceOf(s.Provenance) == source);
+        if (source != SkillSource.All && count == 0) continue;
+        <button class="skills-chip @(_source == source ? "on" : "")" data-source="@source" @onclick="() => _source = source">@SkillsCatalog.Label(source) <span class="muted">@count</span></button>
+      }
+    </div>
+    <div class="skills-split">
+      <div class="skills-list" id="skills-list">
+        @foreach (var line in ProblemLines)
+        {
+          <p class="agents-error" data-skills-problem>@line</p>
+        }
+        @if (_loading && _skills.Count == 0)
+        {
+          <p class="muted agents-note">Reading every agent's skills…</p>
+        }
+        else if (Shown.Count == 0)
+        {
+          <p class="muted agents-note" data-empty>@(_skills.Count == 0 ? "No agent has any skills yet." : "No skills match.")</p>
+        }
+        <ul>
+          @foreach (var skill in Shown)
+          {
+            <li>
+              <button type="button" class="skill-item @(_picked == skill.Name ? "active" : "")" data-skill="@skill.Name" @onclick="() => PickAsync(skill)">
+                <span class="skill-item-top">
+                  <span class="skill-item-name">@skill.Name</span>
+                  <span class="skill-source" data-source="@SkillsCatalog.SourceOf(skill.Provenance)">@SkillsCatalog.Label(SkillsCatalog.SourceOf(skill.Provenance))</span>
+                </span>
+                <span class="skill-item-desc">@skill.Description</span>
+                <span class="skill-item-holders">
+                  @foreach (var h in skill.Holders.Take(8))
+                  {
+                    <span class="skill-holder @(h.Enabled ? "" : "off")" title="@h.Agent.Label on @h.HostLabel: @(h.Enabled ? "on" : "off")"><AgentOrb Agent="h.Agent" Size="16" /></span>
+                  }
+                  @if (skill.Holders.Count > 8) { <span class="muted">+@(skill.Holders.Count - 8)</span> }
+                  <span class="muted skill-on">@On(skill)</span>
+                </span>
+              </button>
+            </li>
+          }
+        </ul>
+      </div>
+      <div class="skills-detail" id="skills-detail">
+        @if (Picked is not { } sel)
+        {
+          <p class="muted agents-note">Pick a skill to see what it says and which agents have it.</p>
+        }
+        else
+        {
+          <div class="skill-detail-head">
+            <h2>@sel.Name</h2>
+            <span class="skill-source" data-source="@SkillsCatalog.SourceOf(sel.Provenance)">@SkillsCatalog.Label(SkillsCatalog.SourceOf(sel.Provenance))</span>
+            @if (sel.Category.Length > 0) { <span class="muted">@sel.Category</span> }
+          </div>
+          <p class="skill-detail-desc">@sel.Description</p>
+          <h3 class="specs-head">Agents</h3>
+          <ul class="skill-holders">
+            @foreach (var h in sel.Holders)
+            {
+              var key = $"{h.Key}/{sel.Name}";
+              <li data-holder="@h.Key">
+                <AgentOrb Agent="h.Agent" Size="22" />
+                <button class="link skill-holder-name" @onclick="() => OpenAgent(h)">@h.Agent.Label</button>
+                <span class="muted">@h.HostLabel</span>
+                <span class="spacer"></span>
+                @if (_rowProblem.GetValueOrDefault(key) is { } why) { <span class="setting-error">@why</span> }
+                <input type="checkbox" class="setting-switch" role="switch" aria-label="@h.Agent.Label: @sel.Name" checked="@h.Enabled" disabled="@(_saving.Contains(key) || Pool.Find(h.HostId)?.Chats?.Agents is null)"
+                       @onchange="e => SetAsync(sel, h, e.Value is true)" />
+              </li>
+            }
+          </ul>
+          <h3 class="specs-head">What it says</h3>
+          @if (_content is null)
+          {
+            <p class="muted">Reading SKILL.md…</p>
+          }
+          else
+          {
+            <div class="markdown skill-md">@((MarkupString)Mercury.Core.Chat.MarkdownRenderer.ToHtml(SkillsCatalog.Body(_content)))</div>
+          }
+        }
+      </div>
+    </div>
+  }
+  else
+  {
+    <SkillsHub OnInstalled="RefreshAsync" Installed="_skills" />
+  }
+</section>
+
+@code {
+    private string _tab = "installed", _query = "";
+    private SkillSource _source = SkillSource.All;
+    private IReadOnlyList<SkillSummary> _skills = [];
+    private readonly List<(string Host, string Problem)> _problems = [];
+    private readonly HashSet<string> _saving = [];
+    private readonly Dictionary<string, string> _rowProblem = [];
+    private string? _picked, _content;
+    private bool _loading;
+    private int _pickTicket;
+
+    // One line per machine and reason: ten agents refused alike are one line, naming them.
+    private IEnumerable<string> ProblemLines => _problems.Select(p => (p.Host, Agent: p.Problem.Split('\u0000')[0], Why: p.Problem.Split('\u0000')[1]))
+        .GroupBy(p => (p.Host, p.Why))
+        .Select(g => g.All(p => p.Agent.Length == 0)
+            ? $"Couldn't read {g.Key.Host}'s agents: {g.Key.Why}"
+            : $"Couldn't read the skills of {Names(g.Select(p => p.Agent).ToList())} on {g.Key.Host}: {g.Key.Why}");
+
+    private static string Names(List<string> names) => names.Count <= 3 ? string.Join(", ", names) : $"{names.Count} agents ({string.Join(", ", names.Take(3))}…)";
+
+    private IReadOnlyList<SkillSummary> Shown => SkillsCatalog.Filter(_skills, _source, _query);
+
+    private SkillSummary? Picked => _skills.FirstOrDefault(s => s.Name == _picked);
+
+    protected override async Task OnInitializedAsync()
+    {
+        Pool.Changed += OnPool;
+        await RefreshAsync();
+    }
+
+    private void OnPool() => InvokeAsync(StateHasChanged);
+
+    private void OpenHub() => _tab = "hub";
+
+    // Every connected machine's agents, then each agent's skills, side by side; a machine or agent that can't answer says so and the rest still show.
+    private async Task RefreshAsync()
+    {
+        if (_loading) return;
+        _loading = true;
+        _problems.Clear();
+        StateHasChanged();
+        try
+        {
+            var reads = Pool.Hosts.Where(h => h.Chats?.Agents is not null).Select(async host =>
+            {
+                var client = host.Chats!.Agents!;
+                try
+                {
+                    var agents = (await client.ListAsync()).Agents;
+                    // A few at a time per machine: every read loads the agent's config and its whole skill catalogue there.
+                    using var gate = new SemaphoreSlim(3);
+                    var skills = await Task.WhenAll(agents.Select(async a =>
+                    {
+                        await gate.WaitAsync();
+                        try {
+                        try { return (host.Id, host.Label, a, await client.SkillsAsync(a.Name)); }
+                        catch (Exception e) when (SettingsPageState.IsRefusal(e))
+                        {
+                            lock (_problems) _problems.Add((host.Label, $"{a.Label}\u0000{SettingsPageState.Why(e)}"));
+                            return (host.Id, host.Label, a, (IReadOnlyList<SkillRow>)[]);
+                        }
+                        } finally { gate.Release(); }
+                    }));
+                    return skills.AsEnumerable();
+                }
+                catch (Exception e) when (SettingsPageState.IsRefusal(e))
+                {
+                    lock (_problems) _problems.Add((host.Label, $"\u0000{SettingsPageState.Why(e)}"));
+                    return [];
+                }
+            });
+            _skills = SkillsCatalog.Build((await Task.WhenAll(reads)).SelectMany(r => r));
+        }
+        finally { _loading = false; }
+        if (Picked is { } again) await ReadContentAsync(again);
+    }
+
+    private async Task PickAsync(SkillSummary skill)
+    {
+        if (_picked == skill.Name) return;
+        (_picked, _content) = (skill.Name, null);
+        await ReadContentAsync(skill);
+    }
+
+    private async Task ReadContentAsync(SkillSummary skill)
+    {
+        var ticket = ++_pickTicket;
+        var primary = skill.Primary;
+        string? text;
+        try { text = Pool.Find(primary.HostId)?.Chats?.Agents is { } client ? await client.SkillContentAsync(primary.Agent.Name, skill.Name, primary.Skill.Path) : null; }
+        catch (Exception e) when (SettingsPageState.IsRefusal(e)) { text = $"*Couldn't read it: {SettingsPageState.Why(e)}*"; }
+        if (ticket == _pickTicket) _content = text ?? "*No SKILL.md.*";
+    }
+
+    private async Task SetAsync(SkillSummary skill, SkillHolder holder, bool on)
+    {
+        var key = $"{holder.Key}/{skill.Name}";
+        if (Pool.Find(holder.HostId)?.Chats?.Agents is not { } client || !_saving.Add(key)) return;
+        _rowProblem.Remove(key);
+        try
+        {
+            await client.SetSkillAsync(holder.Agent.Name, skill.Name, on);
+            _skills = [.. _skills.Select(s => s.Name != skill.Name ? s : s with { Holders = [.. s.Holders.Select(h => h.Key == holder.Key ? h with { Skill = h.Skill with { Enabled = on } } : h)] })];
+        }
+        catch (Exception e) when (SettingsPageState.IsRefusal(e)) { _rowProblem[key] = SettingsPageState.Reason(e); }
+        finally { _saving.Remove(key); }
+    }
+
+    private void OpenAgent(SkillHolder h)
+    {
+        AgentsNav.Go(AgentsView.Of(h.HostId, h.Agent.Name));
+        Layout.Update(l => l with { Section = ShellSection.Agents });
+    }
+
+    private static string On(SkillSummary s) => s.Holders.Count == 1 ? (s.On == 1 ? "on" : "off") : $"on for {s.On} of {s.Holders.Count}";
+
+    public void Dispose() => Pool.Changed -= OnPool;
+}
