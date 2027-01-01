@@ -231,7 +231,7 @@
 
     private RenderFragment MachineVersions() =>
         @<div class="mver-block">
-        <PluginUpdateAllPanel Offer="true" />
+        <UpdateAllOffer />
         <ul class="machine-list mver-list">
           @foreach (var host in ManualOrder.Apply(Pool.Hosts, h => h.Id, Layout.Layout.OrderOf(ShellLayout.DevicesList)))
           {

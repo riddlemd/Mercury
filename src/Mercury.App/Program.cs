@@ -108,6 +108,8 @@ if (options.SelfCheck) MercuryPluginService.CheckMachine = host => new SelfCheck
 services.AddSingleton(sp => new MercuryPluginService(sp.GetRequiredService<GatewayPool>(),
     new Mercury.Core.Plugin.PluginReadyMemory(options.Ephemeral && options.DataDir is null ? null : Mercury.Core.Plugin.PluginReadyMemory.FileIn(Path.GetDirectoryName(layoutPath)!)), layout,
     new Mercury.Core.Plugin.UpdateRunStore(options.Ephemeral && options.DataDir is null ? null : Mercury.Core.Plugin.UpdateRunStore.FileIn(Path.GetDirectoryName(layoutPath)!))));
+// The Updates window (plugin and Hermes updates of every machine), shared by the chats panel's row and marks and the window itself.
+services.AddSingleton(sp => UpdatesWindows.For(sp.GetRequiredService<MercuryPluginService>(), sp.GetRequiredService<GatewayPool>()));
 // Every agent gets a Bot Chat when its machine connects (docs/bot-chat-protocol.md). A self-check or headless run reaches the user's
 // real machines, so it creates none.
 if (options.Ephemeral) BotChatDefaultsService.Off = true;

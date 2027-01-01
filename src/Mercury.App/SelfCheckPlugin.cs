@@ -180,7 +180,7 @@ internal static class SelfCheckPlugin
 
     private const string Wait = "const wait = (f, ms) => new Promise(res => { const s = performance.now(); const t = () => { const v = f(); if (v || performance.now() - s > ms) res(v); else setTimeout(t, 50); }; t(); });";
 
-    public static async Task RunAsync(BrowserWindow window, MercuryPluginService plugins, TabStore tabs, ChatHub hub, string? localAgent,
+    public static async Task RunAsync(BrowserWindow window, MercuryPluginService plugins, GatewayPool pool, TabStore tabs, ChatHub hub, string? localAgent,
         Func<string, Func<string, bool>?, int, Task<string>> js, Action<bool, string> check)
     {
         var before = MercuryPluginService.CheckMachine;
@@ -192,36 +192,52 @@ internal static class SelfCheckPlugin
         var back = tabs.ActiveId;
         try
         {
+            // The Updates row is in the panel exactly when the model counts a machine with anything update-related: at rest that is only
+            // a Hermes update waiting on this device, so the row follows this device's own version check.
+            var atRest = UpdatesWindows.For(plugins, pool).Refresh().Summary;
+            var restRow = await js("""
+                (() => document.querySelector('[data-updates-row]') ? document.querySelector('[data-updates-machines]').textContent.trim() : 'hidden')()
+                """, null, 1).ConfigureAwait(false);
+            check(restRow == (atRest.Visible ? atRest.Machines.ToString() : "hidden") && (atRest.Visible || pool.Updates.Find(GatewayPool.LocalId)?.Version.CanUpdate != true),
+                $"the panel's Updates row is hidden when no machine has an update and otherwise counts the machines that do ('{restRow}', model counts {atRest.Machines})");
+
             await plugins.ResetAsync(GatewayPool.LocalId).ConfigureAwait(false);
 
-            // The panel: This device shows the setup card with each agent's gap, not its agents.
+            // The panel: This device, held back by its plugin, lists no agents: one line under its header says why and opens the window,
+            // its header carries one update arrow, and the Updates row counts it.
             var card = await js($$"""
                 (async () => {
                   {{Wait}}
                   const group = [...document.querySelectorAll('.device-group')].find(g => g.querySelector(':scope > .device-header[data-device="local"]'));
                   if (!group) return 'no section';
                   if (group.querySelector('.device-header').getAttribute('aria-expanded') === 'false') group.querySelector('.device-header').click();
-                  const gate = await wait(() => group.querySelector('[data-plugin-gate="local"][data-gate="blocked"]'), 5000);
-                  if (!gate) return 'no card';
-                  const agents = [...gate.querySelectorAll('[data-gate-agent]')].map(a => a.dataset.gateAgent + '=' + a.querySelector('.muted').textContent.trim()).join(';');
-                  return [gate.querySelector('[data-gate-title]').textContent.trim(), agents, group.querySelectorAll('.profile-card').length, gate.querySelector('[data-action=gate-install]')?.textContent.trim() ?? ''].join('|');
+                  const line = await wait(() => group.querySelector('[data-update-line="local"][data-line="blocked"]'), 5000);
+                  if (!line) return 'no line';
+                  const mark = group.querySelector('[data-update-mark="local"]');
+                  const row = document.querySelector('[data-updates-row]');
+                  return [line.querySelector('.update-line-text').textContent.trim(), line.querySelector('.update-line-link').textContent.trim(), group.querySelectorAll('.profile-card').length,
+                    mark?.dataset.mark ?? 'no mark', mark?.title ?? '', row ? 'row' : 'no row', document.querySelector('[data-updates-needs]') ? 'pill' : 'no pill',
+                    group.querySelector('[data-plugin-gate], .plugin-gate, .plugin-gate-after') ? 'card' : 'no card', document.querySelector('[data-updates-window]') ? 'window' : 'no window'].join('|');
                 })()
                 """, null, 1).ConfigureAwait(false);
-            check(card == "Mercury needs its plugin on This device|default=not installed;scribe=not installed|0|Install",
-                $"a machine without the Mercury plugin is gated: its section shows the setup card listing each agent's gap, and none of its agents ('{card}')");
+            check(card == "Needs the Mercury plugin|Review…|0|available|Mercury plugin needed|row|no pill|no card|no window",
+                $"a machine without the Mercury plugin is held back: one line under its header says so with Review…, no agents, one arrow mark, the Updates row counts it, and no card is drawn in the panel ('{card}')");
 
-            // A chat opened there gets no session (no chat traffic) and shows the same card.
+            // A chat opened there gets no session (no chat traffic) and shows the short card: the title, one sentence and Review…, with
+            // no agent list (that is in the window).
             var newTab = tabs.NewChat(localAgent ?? "default");
             probe = newTab.Id;
             var pane = await js($$"""
                 (async () => {
                   {{Wait}}
                   const p = await wait(() => document.querySelector('.tabpane[data-tab="{{newTab.Id}}"] [data-gated-chat="local"] [data-plugin-gate]'), 5000);
-                  return p ? 'card' : 'none';
+                  if (!p) return 'none';
+                  return ['card', p.querySelector('[data-gate-title]')?.textContent.trim(), p.querySelector('[data-action="gate-review"]')?.textContent.trim(), p.querySelector('[data-gate-agent]') ? 'agents' : 'no agents', p.querySelector('[data-action="gate-install"]') ? 'install' : 'no install'].join('|');
                 })()
                 """, null, 1).ConfigureAwait(false);
-            check(pane == "card" && hub.Get(newTab.Id) is null, $"a chat on the gated machine shows the setup card and gets no session ('{pane}')");
+            check(pane == "card|Mercury needs its plugin on This device|Review…|no agents|no install" && hub.Get(newTab.Id) is null, $"a chat on the held-back machine shows the short card (title, one sentence, Review…) and gets no session ('{pane}')");
             if (shots is not null) await SelfCheckConnections.ShotAsync(window, shots, "plugin-gate-card.png").ConfigureAwait(false);
+            if (shots is not null) await SelfCheckConnections.ShotAsync(window, shots, "updates-pane-blocked.png").ConfigureAwait(false);
 
             // The machine menu: New chat waits for the plugin; the plugin row offers the install.
             var menu = await js($$"""
@@ -241,37 +257,98 @@ internal static class SelfCheckPlugin
                 """, null, 1).ConfigureAwait(false);
             check(menu == "true|Mercury needs its plugin on This device.|Install Mercury plugin", $"the machine menu's New chat waits for the plugin and the plugin row offers the install ('{menu}')");
 
-            // Install in the card: the card already lists each agent, so its button installs straight away (no second list). The second
-            // agent needs a gateway restart, which follows on its own (no second confirm).
+            // The line opens the window at that machine (its section outlined) with the agents and what each lacks; its Install runs at
+            // once, with no second confirm repeating the list. The second agent needs a gateway restart, which follows on its own.
             var local = plugins.Find(GatewayPool.LocalId);
             var localWork = local?.MercuryWork;
             if (local is not null) { Quick(local); local.RestartMaxBackPolls = 3; }
             var confirm = await js($$"""
                 (async () => {
                   {{Wait}}
-                  const gate = document.querySelector('.device-group [data-plugin-gate="local"]');
-                  const agents = [...gate.querySelectorAll('[data-gate-agent]')].map(l => l.dataset.gateAgent).join(';');
-                  gate.querySelector('[data-action="gate-install"]').click();
+                  document.querySelector('[data-update-line="local"]').click();
+                  const win = await wait(() => document.querySelector('[data-updates-window]'), 3000);
+                  if (!win) return 'no window';
+                  const sec = win.querySelector('[data-update-section="local"]');
+                  const agents = [...sec.querySelectorAll('[data-gate-agent]')].map(l => l.dataset.gateAgent).join(';');
+                  const outlined = sec.classList.contains('hl') && getComputedStyle(sec).outlineStyle === 'solid' && parseFloat(getComputedStyle(sec).outlineWidth) >= 2;
+                  const title = sec.querySelector('[data-update-title]').textContent.trim();
+                  sec.querySelector('[data-action="gate-install"]').click();
                   await new Promise(r => setTimeout(r, 100));
-                  return [agents, gate.querySelector('[data-confirm="plugin"]') ? 'second confirm' : 'none'].join('|');
+                  return [agents, outlined, title, sec.querySelector('[data-confirm="plugin"]') ? 'second confirm' : 'none', win.querySelector('[data-updates-count]').textContent.trim()].join('|');
                 })()
                 """, null, 1).ConfigureAwait(false);
-            check(confirm == "default;scribe|none",
-                $"the setup card lists each agent and its Install runs without a second confirm repeating the list ('{confirm}')");
+            check(confirm == $"default;scribe|true|Mercury plugin v{v} (not installed)|none|1 machine",
+                $"the line opens the window at that machine with its section outlined and the agents listed, and Install runs without a second confirm repeating the list ('{confirm}')");
 
+            // The window stays open while it installs; the gate opens behind it: agents and the chat come back.
             var done = await js($$"""
                 (async () => {
                   {{Wait}}
                   const group = [...document.querySelectorAll('.device-group')].find(g => g.querySelector(':scope > .device-header[data-device="local"]'));
-                  const open = await wait(() => !group.querySelector('[data-plugin-gate][data-gate="blocked"]') && group.querySelector('.profile-card'), 8000);
+                  const open = await wait(() => !group.querySelector('[data-update-line][data-line="blocked"]') && group.querySelector('.profile-card'), 8000);
                   const chat = await wait(() => document.querySelector('.tabpane[data-tab="{{newTab.Id}}"] .chat'), 5000);
-                  return [!!open, !!chat].join('|');
+                  return [!!open, !!chat, document.querySelector('[data-updates-window]') ? 'window stays' : 'window gone'].join('|');
                 })()
                 """, null, 1).ConfigureAwait(false);
             var expected = MercuryPluginPackage.Files.Count * 2;
             var landed = MercuryPluginPackage.Files.All(f => fake.Memory.Read(PluginPaths.File("/home/check/.hermes/profiles/scribe", f.Name)) == f.Text);
-            check(done == "true|true" && fake.Memory.Writes.Count == expected && landed && string.Join(",", fake.Enabled) == "default,scribe" && !plugins.Blocks(GatewayPool.LocalId),
-                $"confirming writes the plugin into each agent's folder, turns it on for each, and opens the gate: agents and the chat come back ('{done}', {fake.Memory.Writes.Count}/{expected} writes, enabled {string.Join(",", fake.Enabled)})");
+            check(done == "true|true|window stays" && fake.Memory.Writes.Count == expected && landed && string.Join(",", fake.Enabled) == "default,scribe" && !plugins.Blocks(GatewayPool.LocalId),
+                $"confirming writes the plugin into each agent's folder, turns it on for each, and opens the gate while the window stays open: agents and the chat come back ('{done}', {fake.Memory.Writes.Count}/{expected} writes, enabled {string.Join(",", fake.Enabled)})");
+
+            // The restart the install owes runs by itself once the machine is idle; this gateway keeps its old pid, so the window says no
+            // new gateway came up and gives the fix, with no restart confirm on the way; the pane shows the warning mark, the red line
+            // and the count of machines that need the person.
+            var notBack = await js($$"""
+                (async () => {
+                  {{Wait}}
+                  const problem = await wait(() => document.querySelector('[data-update-section="local"] [data-update-problem]'), 8000);
+                  const header = document.querySelector('.device-header[data-device="local"]');
+                  const line = await wait(() => document.querySelector('[data-update-line="local"][data-line="needsyou"]'), 3000);
+                  return [problem ? problem.textContent.trim() : 'no problem', document.querySelector('[data-update-section="local"] [data-action="confirm-restart"]') ? 'asked' : 'not asked',
+                    header.querySelector('[data-update-mark]')?.dataset.mark ?? 'no mark', line ? 'red line' : 'no line', document.querySelector('[data-updates-needs]')?.textContent.trim() ?? 'no pill'].join('|');
+                })()
+                """, null, 1).ConfigureAwait(false);
+            var nb = notBack.Split('|');
+            check(fake.Restarts == 1 && nb.Length == 5 && nb[0].Contains("This device", StringComparison.Ordinal) && nb[0].Contains("schtasks /Run /TN Hermes_Gateway", StringComparison.Ordinal) && nb[1] == "not asked"
+                    && nb[2] == "needsyou" && nb[3] == "red line" && System.Text.RegularExpressions.Regex.IsMatch(nb[4], @"^\d+ needs you$"),
+                $"the restart an install needs runs without a second confirm, and one that leaves the old gateway pid shows in the window that no new gateway came up, with the machine's start command; the pane shows the warning mark, the red line and the needs-you count ('{notBack}', {fake.Restarts} restarts)");
+
+            if (shots is not null) await SelfCheckConnections.ShotAsync(window, shots, "updates-window-needsyou.png").ConfigureAwait(false);
+
+            // The window closes with its ✕; the mark opens it again at that machine; Escape closes it and focus goes back to the mark.
+            // While it is open Tab stays inside. The Updates row lines up with the device rows.
+            var keys = await js($$"""
+                (async () => {
+                  {{Wait}}
+                  {{CloseWindow}}
+                  const closedByX = !document.querySelector('[data-updates-window]');
+                  const key = (el, k, shift = false) => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, shiftKey: shift, bubbles: true, cancelable: true }));
+                  const mark = document.querySelector('[data-update-mark="local"]');
+                  mark.focus();
+                  mark.click();
+                  const win = await wait(() => document.querySelector('[data-updates-window]'), 3000);
+                  if (!win) return 'no window';
+                  const outlined = win.querySelector('[data-update-section="local"]').classList.contains('hl');
+                  const inside = win.contains(document.activeElement);
+                  const items = [...win.querySelectorAll('button, summary, [tabindex]')].filter(e => !e.disabled && e.tabIndex >= 0 && e.offsetParent !== null);
+                  items.at(-1).focus(); key(items.at(-1), 'Tab');
+                  const wrapped = document.activeElement === items[0];
+                  key(items[0], 'Tab', true);
+                  const wrappedBack = document.activeElement === items.at(-1);
+                  key(document.activeElement, 'Escape');
+                  const closed = await wait(() => !document.querySelector('[data-updates-window]'), 3000);
+                  const back = !!await wait(() => document.activeElement === document.querySelector('[data-update-mark="local"]'), 3000);
+                  const header = document.querySelector('.device-header[data-device="local"]').getBoundingClientRect();
+                  const dot = document.querySelector('.device-header[data-device="local"] .device-dot').getBoundingClientRect();
+                  const row = document.querySelector('[data-updates-row]');
+                  const r = row.getBoundingClientRect(), icon = row.querySelector('.updates-row-icon').getBoundingClientRect();
+                  const aligned = Math.abs(r.left - header.left) < 0.5 && Math.abs(icon.left - dot.left) < 0.5 && Math.abs(r.right - header.right) < 0.5;
+                  return [closedByX, outlined, inside, wrapped, wrappedBack, !!closed, back, aligned, r.height, 'row ' + r.left.toFixed(1) + '/' + r.right.toFixed(1) + ' header ' + header.left.toFixed(1) + '/' + header.right.toFixed(1) + ' icon ' + icon.left.toFixed(1) + ' dot ' + dot.left.toFixed(1)].join('|');
+                })()
+                """, null, 1).ConfigureAwait(false);
+            var kp = keys.Split('|');
+            check(kp.Length == 10 && kp[..8].All(x => x == "true") && kp[8] == "30",
+                $"the ✕ closes the window; a machine's mark opens it at that machine, Tab stays inside, Escape closes it and focus returns to the mark; the Updates row is 30 px and lines up with the device rows ('{keys}')");
 
             var after = await js($$"""
                 (async () => {
@@ -288,18 +365,6 @@ internal static class SelfCheckPlugin
                 })()
                 """, null, 1).ConfigureAwait(false);
             check(after == $"Mercury plugin v{v}|true|false", $"after the install the menu names the installed version and New chat is back ('{after}')");
-
-            // The restart the install owes runs by itself once the machine is idle; this gateway keeps its old pid, so the machine's section
-            // says no new gateway came up and gives the fix, with no restart confirm on the way.
-            var notBack = await js($$"""
-                (async () => {
-                  {{Wait}}
-                  const failed = await wait(() => document.querySelector('[data-plugin-after="local"] [data-result="plugin-failed"]'), 8000);
-                  return (failed ? failed.textContent.trim() : 'no failure') + '|' + (document.querySelector('[data-plugin-after="local"] [data-action="confirm-restart"]') ? 'asked' : 'not asked');
-                })()
-                """, null, 1).ConfigureAwait(false);
-            check(fake.Restarts == 1 && notBack.Contains("This device", StringComparison.Ordinal) && notBack.Contains("schtasks /Run /TN Hermes_Gateway", StringComparison.Ordinal) && notBack.EndsWith("|not asked", StringComparison.Ordinal),
-                $"the restart an install needs runs without a second confirm, and one that leaves the old gateway pid shows that no new gateway came up, with the machine's start command ('{notBack}', {fake.Restarts} restarts)");
             local?.MarkRestarted();
             local?.Dismiss();
 
@@ -340,7 +405,10 @@ internal static class SelfCheckPlugin
             var waiting = await js($$"""
                 (async () => {
                   {{Wait}}
-                  const gateRestart = document.querySelector('[data-plugin-gate="local"] [data-gate-restart]')?.textContent.trim() ?? 'no gate line';
+                  document.querySelector('[data-update-line="local"]')?.click();
+                  const win = await wait(() => document.querySelector('[data-updates-window]'), 3000);
+                  const gateRestart = win?.querySelector('[data-update-section="local"] .update-detail')?.textContent.trim() ?? 'no detail line';
+                  {{CloseWindow}}
                   document.querySelector('#rail-settings').click();
                   if (!await wait(() => document.querySelector('.settings-page'), 5000)) return 'no page';
                   document.querySelector('.settings-area-btn[data-area="machines"]').click();
@@ -356,13 +424,14 @@ internal static class SelfCheckPlugin
                   row.scrollIntoView({ block: 'center' });
                   const text = row.querySelector('[data-wait-text]').textContent.trim();
                   const buttons = [...row.querySelectorAll('.plugin-wait-actions button')].map(b => b.textContent.trim()).join(',');
-                  return [gateRestart, words, text, wait2.textContent.trim(), buttons, document.querySelectorAll('[data-confirm="plugin-restart"]').length].join('|');
+                  const mark = document.querySelector('.device-header[data-device="local"] [data-update-mark]');
+                  return [gateRestart, words, text, wait2.textContent.trim(), buttons, document.querySelectorAll('[data-confirm="plugin-restart"]').length, mark?.dataset.mark, mark?.title].join('|');
                 })()
                 """, null, 1).ConfigureAwait(false);
             var v = MercuryPluginPackage.Version;
-            check(waiting == $"Its gateway restarts once no agent there is working.|Update the Mercury plugin on This device to v{v}? Adds the plugin to each agent below and turns it on. Its gateway restarts once no agent there is working.|Waiting for agents on This device to finish…|Still running: Fix login, Nightly digest|Cancel,Restart now|0"
+            check(waiting == $"2 agents · Its gateway restarts once no agent there is working.|Update the Mercury plugin on This device to v{v}? Adds the plugin to each agent below and turns it on. Its gateway restarts once no agent there is working.|Waiting for agents on This device to finish…|Still running: Fix login, Nightly digest|Cancel,Restart now|0|running|Updating the Mercury plugin: waiting for agents to finish"
                 && outdated.Restarts == 0,
-                $"updating takes one confirm that says up front the gateway restarts once idle; while agents work it waits, names them and offers Restart now and Cancel, with no restart yet ('{waiting}', {outdated.Restarts} restarts)");
+                $"the window's item says up front the gateway restarts once idle; updating in Settings takes one confirm; while agents work it waits, names them and offers Restart now and Cancel, with no restart yet, and the machine's mark turns into a spinner ('{waiting}', {outdated.Restarts} restarts)");
             if (shots is not null) await SelfCheckConnections.ShotAsync(window, shots, "plugin-wait.png").ConfigureAwait(false);
 
             // The agents stop: the gateway restarts on its own, the row says so, and the result clears by itself (given long enough
@@ -400,56 +469,63 @@ internal static class SelfCheckPlugin
             var confirmAll = await js($$"""
                 (async () => {
                   {{Wait}}
-                  const offer = await wait(() => document.querySelector('.settings-page [data-update-all-offer] [data-action="update-all"]'), 5000);
+                  const offer = await wait(() => document.querySelector('.settings-page [data-update-all-offer] [data-action="review-updates"]'), 5000);
                   if (!offer) return 'no offer';
-                  const label = offer.textContent.trim();
                   offer.click();
-                  const confirm = await wait(() => document.querySelector('.settings-page [data-confirm="update-all"]'), 3000);
-                  if (!confirm) return 'no confirm';
-                  confirm.scrollIntoView({ block: 'center' });
-                  const lines = [...confirm.querySelectorAll('[data-update-all-machine]')].map(li => li.textContent.trim()).join(';');
-                  return [label, confirm.querySelector('strong').textContent.trim(), lines].join('|');
+                  const win = await wait(() => document.querySelector('[data-updates-window]'), 3000);
+                  if (!win) return 'no window';
+                  const all = win.querySelector('[data-action="update-all"]');
+                  const secs = [...win.querySelectorAll('[data-update-section^="check-"]')].map(s => s.querySelector('.update-machine').textContent.trim() + '=' + s.querySelector('[data-update-title]').textContent.trim()).join(';');
+                  return [offer.textContent.trim(), all?.textContent.trim() ?? 'no button', secs].join('|');
                 })()
                 """, null, 1).ConfigureAwait(false);
-            check(confirmAll == $"Update all (2 machines)|Update the Mercury plugin on 2 machines to v{v}?|Studio: v0.0.1 → v{v};Laptop: v0.0.1 → v{v}" && studio.Memory.Writes.Count == 0,
-                $"with two machines out of date Settings > Machines offers Update all, whose one confirm lists both and writes nothing yet ('{confirmAll}')");
+            check(confirmAll == $"Review…|Update all (2)|Studio=Mercury plugin v0.0.1 → v{v};Laptop=Mercury plugin v0.0.1 → v{v}" && studio.Memory.Writes.Count == 0,
+                $"with two machines out of date Settings > Machines offers Review…, which opens the window: a section per machine and one Update all (2) that writes nothing yet ('{confirmAll}')");
             if (shots is not null) await SelfCheckConnections.ShotAsync(window, shots, "plugin-update-all-confirm.png").ConfigureAwait(false);
 
             var lines = await js($$"""
                 (async () => {
                   {{Wait}}
-                  document.querySelector('.settings-page [data-action="confirm-update-all"]').click();
+                  document.querySelector('[data-updates-window] [data-action="update-all"]').click();
                   const ready = await wait(() => {
-                    const s = document.querySelector('.settings-page [data-update-all-line="check-studio"]');
-                    const l = document.querySelector('.settings-page [data-update-all-line="check-laptop"]');
-                    return s && l && s.dataset.step === 'waitingforagents' && s.querySelector('.update-all-text').textContent.trim() === 'Waiting for agents to finish' && l.dataset.step === 'needsyou' ? [s, l] : null;
+                    const w = document.querySelector('[data-updates-window]');
+                    const s = w.querySelector('[data-update-section="check-studio"]');
+                    const l = w.querySelector('[data-update-section="check-laptop"]');
+                    const now = s?.querySelector('[data-step-state="now"] .update-step-text');
+                    return s && l && now && now.textContent.trim() === 'Waiting for agents to finish, then restarting' && l.querySelector('[data-update-problem]') ? [s, l] : null;
                   }, 8000);
-                  if (!ready) return 'no lines: ' + [...document.querySelectorAll('.settings-page [data-update-all-line]')].map(li => li.dataset.step).join(',');
-                  ready[0].scrollIntoView({ block: 'center' });
-                  return ready.map(li => li.querySelector('.update-all-name').textContent.trim() + '=' + li.querySelector('.update-all-text').textContent.trim()).join(';');
+                  if (!ready) return 'no lines: ' + [...document.querySelectorAll('[data-updates-window] [data-update-section]')].map(s => s.dataset.updateSection + ':' + s.dataset.rank).join(',');
+                  const [s, l] = ready;
+                  s.scrollIntoView({ block: 'center' });
+                  return [s.querySelector('[data-wait-detail]')?.textContent.trim(), [...s.querySelectorAll('.update-actions button')].map(b => b.textContent.trim()).join(','), s.querySelector('[data-update-status]').textContent.trim(),
+                    l.querySelector('[data-update-problem]').textContent.trim(), l.querySelector('[data-update-status]').textContent.trim(),
+                    document.querySelector('[data-updates-window] [data-action="update-all"]') ? 'button stays' : 'button gone'].join('|');
                 })()
                 """, null, 1).ConfigureAwait(false);
-            check(lines == "Studio=Waiting for agents to finish;Laptop=Needs you: no service brings its gateway back (run hermes gateway install, then hermes gateway start there)" && studio.Restarts == 0 && laptop.Restarts == 0,
-                $"Update all runs each machine side by side with one line each: one waits for its agents, one without a service needs the person and is never restarted ('{lines}')");
+            check(lines == $"Still running: Fix login, Nightly digest|Restart now,Cancel|Updating|{PluginWording.NeedsService("Laptop")}|Needs you|button gone" && studio.Restarts == 0 && laptop.Restarts == 0,
+                $"Update all runs from the window with no confirm: each machine's section shows its steps side by side, one waits for its agents (Restart now, Cancel), one without a service needs the person and is never restarted ('{lines}')");
             if (shots is not null) await SelfCheckConnections.ShotAsync(window, shots, "plugin-update-all-lines.png").ConfigureAwait(false);
 
             studio.Busy = false;
             var summary = await js($$"""
                 (async () => {
                   {{Wait}}
-                  const sum = await wait(() => document.querySelector('.settings-page [data-update-all-summary]'), 8000);
+                  const sum = await wait(() => document.querySelector('[data-updates-window] [data-update-all-summary]'), 8000);
                   if (!sum) return 'no summary';
                   const text = sum.querySelector('span').textContent.trim();
-                  const steps = [...document.querySelectorAll('.settings-page [data-update-all-line]')].map(li => li.dataset.step).join(',');
+                  const statuses = [...document.querySelectorAll('[data-updates-window] [data-update-section^="check-"]')].map(s => s.querySelector('[data-update-status]').textContent.trim()).join(',');
                   sum.querySelector('[data-action="dismiss-update-all"]').click();
-                  const gone = await wait(() => !document.querySelector('.settings-page [data-update-all]'), 3000);
+                  const gone = await wait(() => !document.querySelector('[data-updates-window] [data-update-all-summary]'), 3000);
+                  const doneGone = await wait(() => !document.querySelector('[data-updates-window] [data-update-section="check-studio"]'), 3000);
+                  const needsStays = !!document.querySelector('[data-updates-window] [data-update-section="check-laptop"]');
+                  {{CloseWindow}}
                   document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
                   await wait(() => !document.querySelector('.settings-page'), 3000);
-                  return [text, steps, gone ? 'gone' : 'stayed'].join('|');
+                  return [text, statuses, gone ? 'gone' : 'stayed', doneGone ? 'done section gone' : 'done section stayed', needsStays ? 'needs-you stays' : 'needs-you gone'].join('|');
                 })()
                 """, null, 1).ConfigureAwait(false);
-            check(summary == "Updated 1 of 2 machines. Laptop needs you.|done,needsyou|gone" && studio.Restarts == 1 && laptop.Restarts == 0,
-                $"when its agents stop the waiting machine restarts, and Update all ends with one summary naming the machine that needs the person ('{summary}', restarts {studio.Restarts}/{laptop.Restarts})");
+            check(summary == "Updated 1 of 2 machines. Laptop needs you.|Needs you,Updated|gone|done section gone|needs-you stays" && studio.Restarts == 1 && laptop.Restarts == 0,
+                $"when its agents stop the waiting machine restarts and its section keeps Updated until the summary is dismissed, and Update all ends with one summary naming the machine that needs the person, whose section stays ('{summary}', restarts {studio.Restarts}/{laptop.Restarts})");
 
             await RobustAsync(plugins, js, check).ConfigureAwait(false);
         }
@@ -464,6 +540,11 @@ internal static class SelfCheckPlugin
         document.querySelector('#rail-settings').click();
         if (!await wait(() => document.querySelector('.settings-page'), 5000)) return 'no page';
         document.querySelector('.settings-area-btn[data-area="machines"]').click();
+        """;
+
+    private const string CloseWindow = """
+        document.querySelector('[data-action="close-updates"]')?.click();
+        await wait(() => !document.querySelector('[data-updates-window]'), 3000);
         """;
 
     private const string CloseSettings = """
@@ -507,35 +588,35 @@ internal static class SelfCheckPlugin
                 (async () => {
                   {{Wait}}
                   {{OpenMachines}}
-                  const offer = await wait(() => document.querySelector('.settings-page [data-update-all-offer] [data-action="update-all"]'), 5000);
+                  const offer = await wait(() => document.querySelector('.settings-page [data-update-all-offer] [data-action="review-updates"]'), 5000);
                   if (!offer) return 'no offer';
-                  const label = offer.textContent.trim();
                   offer.click();
-                  const c = await wait(() => document.querySelector('.settings-page [data-confirm="update-all"]'), 3000);
-                  if (!c) return 'no confirm';
-                  c.scrollIntoView({ block: 'center' });
-                  return [label, [...c.querySelectorAll('[data-update-all-machine]')].map(li => li.textContent.trim()).join(';')].join('|');
+                  const win = await wait(() => document.querySelector('[data-updates-window]'), 3000);
+                  if (!win) return 'no window';
+                  const ids = [...win.querySelectorAll('[data-update-section^="robust-"], [data-update-section="local"]')].map(s => s.dataset.updateSection).join(',');
+                  return [win.querySelector('[data-action="update-all"]')?.textContent.trim(), ids].join('|');
                 })()
                 """, null, 1).ConfigureAwait(false);
-            check(confirm == $"Update all (4 machines)|This device: v0.0.1 → v{v};Studio: v0.0.1 → v{v};Laptop: v0.0.1 → v{v};Tower (still checking)",
-                $"Update all counts a machine still being checked and lists it as such ('{confirm}')");
+            check(confirm == "Update all (4)|local,robust-studio,robust-laptop",
+                $"Update all counts a machine still being checked (no section yet) beside the three with a gap ('{confirm}')");
 
             var held = await js($$"""
                 (async () => {
                   {{Wait}}
-                  document.querySelector('.settings-page [data-action="confirm-update-all"]').click();
+                  document.querySelector('[data-updates-window] [data-action="update-all"]').click();
                   const ok = await wait(() => {
-                    const get = id => document.querySelector(`.settings-page [data-update-all-line="${id}"]`);
-                    const tw = get('robust-tower'), lo = get('local');
-                    return tw && lo && tw.dataset.step === 'checking' && lo.dataset.step === 'waitingforothers' ? [tw, lo] : null;
+                    const w = document.querySelector('[data-updates-window]');
+                    const tw = w.querySelector('[data-update-section="robust-tower"] [data-kind="checking"] [data-update-title]');
+                    const lo = w.querySelector('[data-update-section="local"] [data-step-state="now"] .update-step-text');
+                    return tw && lo && lo.textContent.trim() === 'Waiting for the other machines to finish installing, then restarting' ? [tw, lo] : null;
                   }, 8000);
-                  if (!ok) return 'no held lines: ' + [...document.querySelectorAll('.settings-page [data-update-all-line]')].map(li => li.dataset.step).join(',');
-                  return ok.map(li => li.querySelector('.update-all-text').textContent.trim()).join(';');
+                  if (!ok) return 'no held lines: ' + [...document.querySelectorAll('[data-updates-window] [data-update-section]')].map(s => s.dataset.updateSection + ':' + s.dataset.rank).join(',');
+                  return ok.map(e => e.textContent.trim()).join(';');
                 })()
                 """, null, 1).ConfigureAwait(false);
             int localRestartsWhileHeld = local.Restarts;
-            check(held == "Checking…;Waiting for the other machines to finish installing…" && localRestartsWhileHeld == 0,
-                $"the machine still being checked reads Checking… and This device holds its restart while the others install ('{held}', {localRestartsWhileHeld} restarts)");
+            check(held == "Checking the Mercury plugin…;Waiting for the other machines to finish installing, then restarting" && localRestartsWhileHeld == 0,
+                $"the machine still being checked reads Checking the Mercury plugin… in its section and This device holds its restart while the others install ('{held}', {localRestartsWhileHeld} restarts)");
 
             towerRead.SetResult();
             await towerCheck.ConfigureAwait(false);
@@ -543,10 +624,11 @@ internal static class SelfCheckPlugin
             var finished = await js($$"""
                 (async () => {
                   {{Wait}}
-                  const sum = await wait(() => document.querySelector('.settings-page [data-update-all-summary]'), 15000);
-                  if (!sum) return 'no summary: ' + [...document.querySelectorAll('.settings-page [data-update-all-line]')].map(li => li.dataset.step + ':' + li.querySelector('.update-all-text').textContent.trim()).join(',');
+                  const sum = await wait(() => document.querySelector('[data-updates-window] [data-update-all-summary]'), 15000);
+                  if (!sum) return 'no summary: ' + [...document.querySelectorAll('[data-updates-window] [data-update-section]')].map(s => s.dataset.updateSection + ':' + s.dataset.rank).join(',');
                   const text = sum.querySelector('span').textContent.trim();
                   sum.querySelector('[data-action="dismiss-update-all"]').click();
+                  {{CloseWindow}}
                   {{CloseSettings}}
                   return text;
                 })()
@@ -582,15 +664,22 @@ internal static class SelfCheckPlugin
             var fixedUp = await js($$"""
                 (async () => {
                   {{Wait}}
-                  const row = document.querySelector('[data-machine-plugin="local"]');
-                  row.querySelector('[data-action="restart-gateway-again"]').click();
-                  const done = await wait(() => row.querySelector('[data-result="plugin-done"]'), 10000);
+                  document.querySelector('[data-updates-row]').click();
+                  const win = await wait(() => document.querySelector('[data-updates-window]'), 3000);
+                  if (!win) return 'no window';
+                  const sec = win.querySelector('[data-update-section="local"]');
+                  const problem = sec.querySelector('[data-update-problem]')?.textContent.trim();
+                  const pill = document.querySelector('[data-updates-needs]')?.textContent.trim();
+                  sec.querySelector('[data-action="restart-gateway-again"]').click();
+                  const done = await wait(() => { const t = win.querySelector('[data-update-section="local"] [data-update-title]')?.textContent.trim(); return t && t.startsWith('Plugin v') ? t : null; }, 10000);
+                  {{CloseWindow}}
                   {{CloseSettings}}
-                  return done ? done.textContent.trim() : 'no done';
+                  return [problem, pill, done ?? 'no done'].join('|');
                 })()
                 """, null, 1).ConfigureAwait(false);
-            check(fixedUp == $"Plugin v{v} installed · gateway restarted" && stuck.Restarts == 3,
-                $"Restart gateway brings the platform up and the machine is then done ('{fixedUp}', {stuck.Restarts} restarts)");
+            var fx = fixedUp.Split('|');
+            check(fx.Length == 3 && fx[0] == "api_server didn't start after the restart (address already in use). Mercury retried once." && System.Text.RegularExpressions.Regex.IsMatch(fx[1], @"^\d+ needs you$") && fx[2] == $"Plugin v{v} installed · gateway restarted" && stuck.Restarts == 3,
+                $"the window shows the parked platform as the machine's problem with the needs-you count, and Restart gateway there brings it up and the section reads installed until the window closes ('{fixedUp}', {stuck.Restarts} restarts)");
 
             // Three: Mercury dies mid-run (a second service stands in for it and is abandoned), and a restarted one resumes the run.
             MercuryPluginService.CheckMachine = before;
@@ -630,22 +719,25 @@ internal static class SelfCheckPlugin
                 (async () => {
                   {{Wait}}
                   {{OpenMachines}}
-                  const note = await wait(() => document.querySelector('.settings-page [data-update-all-resumed]'), 5000);
+                  document.querySelector('[data-updates-row]').click();
+                  const win = await wait(() => document.querySelector('[data-updates-window]'), 3000);
+                  const note = await wait(() => win?.querySelector('[data-update-all-resumed]'), 5000);
                   if (!note) return 'no resumed note';
-                  const steps = [...document.querySelectorAll('.settings-page [data-update-all-line]')].map(li => li.dataset.updateAllLine + '=' + li.querySelector('.update-all-text').textContent.trim());
-                  return [note.textContent.trim(), ...steps].join('|');
+                  const items = [...win.querySelectorAll('[data-update-section]')].map(s => s.dataset.updateSection + '=' + s.querySelector('[data-update-title]').textContent.trim());
+                  return [note.textContent.trim(), ...items].join('|');
                 })()
                 """, null, 1).ConfigureAwait(false);
-            check(resumed.StartsWith("Resumed after Mercury restarted|") && resumed.Contains("robust-x=Checking…"),
-                $"a restarted Mercury shows the unfinished run as resumed, rechecking each machine ('{resumed}')");
+            check(resumed.StartsWith("Resumed after Mercury restarted|") && resumed.Contains("robust-x=Checking the Mercury plugin…"),
+                $"a restarted Mercury shows the unfinished run as resumed at the top of the window, rechecking each machine ('{resumed}')");
             recheck.SetResult();
             await resume.ConfigureAwait(false);
             var after = await js($$"""
                 (async () => {
                   {{Wait}}
-                  const sum = await wait(() => document.querySelector('.settings-page [data-update-all-summary]'), 8000);
+                  const sum = await wait(() => document.querySelector('[data-updates-window] [data-update-all-summary]'), 8000);
                   const text = sum ? sum.querySelector('span').textContent.trim() : 'no summary';
                   if (sum) sum.querySelector('[data-action="dismiss-update-all"]').click();
+                  {{CloseWindow}}
                   {{CloseSettings}}
                   return text;
                 })()

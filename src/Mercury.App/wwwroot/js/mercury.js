@@ -2195,3 +2195,46 @@ window.mercury.markChatDrop = (d) => {
   d.drop = drop && { el: drop.el, chat: [d.item.dataset.chatMove, card.dataset.profile, d.item.dataset.sortItem, drop.folder] };
 };
 
+
+// ---- Updates window (docs/mercury-plugin.md § Updates window) ----
+// While the window is open it owns the keyboard: Escape closes it and nothing behind it (no stopped turn, no closed Settings), Tab
+// stays inside, focus starts in the window and goes back to where it came from on close. .NET hears only the Escape.
+window.mercury.updatesWindow = (() => {
+  let shown = null;
+  const focusables = root => [...root.querySelectorAll('button, a[href], input, select, textarea, summary, [tabindex]')]
+    .filter(el => !el.disabled && el.tabIndex >= 0 && el.offsetParent !== null);
+  function onKey(e) {
+    if (!shown) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      shown.ref.invokeMethodAsync('CloseFromKey');
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    const items = focusables(shown.root);
+    const at = document.activeElement;
+    if (items.length === 0) { e.preventDefault(); shown.root.focus(); return; }
+    if (!shown.root.contains(at) || at === shown.root) { e.preventDefault(); (e.shiftKey ? items[items.length - 1] : items[0]).focus(); return; }
+    if (e.shiftKey && at === items[0]) { e.preventDefault(); items[items.length - 1].focus(); }
+    else if (!e.shiftKey && at === items[items.length - 1]) { e.preventDefault(); items[0].focus(); }
+  }
+  function open(root, ref) {
+    if (shown) return;
+    shown = { root, ref, opener: document.activeElement };
+    document.addEventListener('keydown', onKey, true);
+    root.focus();
+  }
+  function close() {
+    if (!shown) return;
+    const { opener } = shown;
+    shown = null;
+    document.removeEventListener('keydown', onKey, true);
+    // The opener may have been redrawn (a row that hid itself); the search box is then the nearest stable place.
+    (opener?.isConnected && opener !== document.body ? opener : document.querySelector('#chats-search'))?.focus();
+  }
+  function scrollTo(id) {
+    document.querySelector(`.updates-dialog [data-update-section="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
+  }
+  return { open, close, scrollTo };
+})();

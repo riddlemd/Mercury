@@ -1,9 +1,9 @@
 @using Mercury.Core.Plugin
 
-@* The Mercury plugin's install flow for one machine, shared by its gate card (chats panel, gated chats), the panel's box after the
-   gate opens, and its row in Settings > Machines: the inline confirm (which already says the gateway restarts once idle), progress,
-   the wait for the machine's agents with Restart now / Cancel, the result, and the held restart when no service brings the gateway
-   back. The parent re-renders on the plugin's Changed. Rules: docs/mercury-plugin.md. *@
+@* The Mercury plugin's install flow for one machine where a plugin item needs its own card: its row in Settings > Machines (confirm,
+   progress, the wait for the machine's agents with Restart now / Cancel, the result, the held restart) and, in the Updates window, a
+   confirm opened elsewhere or the still-busy question. The window's own steps and buttons come from Core's UpdatesModel. The parent
+   re-renders on the plugin's Changed. Rules: docs/mercury-plugin.md. *@
 @switch (Plugin.Phase)
 {
   case PluginPhase.Confirm:

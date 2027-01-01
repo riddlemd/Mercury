@@ -7,6 +7,7 @@
 @inject ChatWindows Windows
 @inject ChatHub Hub
 @inject MercuryPluginService Plugins
+@inject Mercury.Core.Updates.UpdatesWindow UpdatesWin
 @inject GatewayHealthService Health
 @inject GroupsService Groups
 @inject Mercury.Core.Agents.AgentsPageState AgentsPage
@@ -25,7 +26,23 @@
   @* Machines, a machine's agents and an agent's chats reorder by dragging (mercury.js); each list stays in its own
      container, so nothing moves to another machine or agent. A search shows a subset, so it pauses dragging. *@
   <div class="panel-body" id="chats-list" data-sort="@ShellLayout.DevicesList" data-sort-off="@(_filter.Length > 0 ? "true" : null)">
-    <PluginUpdateAllPanel />
+    @{ var updates = UpdatesWin.Refresh(); }
+    @* Every update (the Mercury plugin, Hermes) lives in the Updates window; the panel keeps this one row, a mark on each machine's
+       header and a line under a machine only when it is held back or needs you. Core UpdatesModel decides all of it. *@
+    @if (updates.Summary.Visible && _filter.Length == 0)
+    {
+      <button type="button" class="updates-row" data-updates-row title="@updates.Summary.Tooltip" @onclick="() => UpdatesWin.Open()">
+        <svg class="updates-row-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 21h14"/></svg>
+        <span class="updates-row-name">Updates</span>
+        <span class="profile-end updates-row-end">
+          @if (updates.Summary.NeedsYou > 0)
+          {
+            <span class="updates-pill" data-updates-needs>@updates.Summary.NeedsYouText</span>
+          }
+          <span class="count" data-updates-machines>@updates.Summary.Machines</span>
+        </span>
+      </button>
+    }
     <GroupsSection Filter="@_filter" />
     @foreach (var host in ManualOrder.Apply(Pool.Hosts, h => h.Id, Layout.Layout.OrderOf(ShellLayout.DevicesList)))
     {
@@ -48,21 +65,7 @@
         <span class="device-dot"></span><span class="device-name">@host.Label</span>
         @* The gateway warning sits before the update arrow; it draws nothing while the gateway is fine. *@
         <MachineHealthMark HostId="@host.Id" Label="@host.Label" />
-        @{ var update = Pool.Updates.Find(host.Id); var dot = update is null ? null : DotOf(update); }
-        @if (dot is { } d)
-        {
-          @* An arrow, not a dot: a dot here read as a collab member's "working" dot. *@
-          <span class="update-mark @d.Class" data-update-dot="@host.Id" title="@d.Tooltip" role="img" aria-label="@d.Tooltip">
-            @if (d.Class == "updating")
-            {
-              <span class="update-spin"></span>
-            }
-            else
-            {
-              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 16V8m-4 4 4-4 4 4" /></svg>
-            }
-          </span>
-        }
+        @{ var pane = updates.Pane(host.Id); }
         @* How many agents the machine has, and in its place while the header is hovered or focused the + for a new one: the same slot
            as an agent card's chat count and new-chat +. *@
         @if (MachineListing.ShowList(status) && status != "connecting" && host.Chats?.Agents is not null)
@@ -79,16 +82,30 @@
             </button>
           </span>
         }
-        @* Busy or offline, the state text sits where an agent card shows its count; the machine's actions are on right-click. *@
-        @if (update is { Busy: true })
-        {
-          @* The gateway going away and coming back is the update itself, not an error. While Hermes waits for running work the
-             text says so, and the tooltip lists what it waits for. *@
-          <span class="device-state row-meta" data-update-state="@host.Id" title="@(update.Flow.Waiting ? UpdateWording.WaitTooltip(update.Flow) : null)">@UpdateWording.HeaderState(update.Flow)</span>
-        }
-        else if (status is "connecting" or "offline")
+        @* Connecting or offline, the state text sits where an agent card shows its count; the machine's actions are on right-click. *@
+        @if (status is "connecting" or "offline")
         {
           <span class="device-state row-meta">@(status == "connecting" ? (catalog is null ? "Connecting…" : "Reconnecting…") : "Offline")</span>
+        }
+        @* One mark for everything update-related on this machine; it opens the Updates window at this machine. An arrow, a spinner
+           or a circled ! (never a dot, which reads as a collab member's "working" dot, nor a triangle, which is the gateway warning). *@
+        @if (pane.Mark is { Kind: not Mercury.Core.Updates.UpdateMarkKind.None } mark)
+        {
+          <button type="button" class="machine-update-mark @mark.Kind.ToString().ToLowerInvariant()" data-update-mark="@host.Id" data-mark="@mark.Kind.ToString().ToLowerInvariant()"
+                  title="@mark.Tooltip" aria-label="@mark.Tooltip" @onclick:stopPropagation @onclick="() => UpdatesWin.Open(host.Id)">
+            @if (mark.Kind == Mercury.Core.Updates.UpdateMarkKind.Running)
+            {
+              <span class="update-spin"></span>
+            }
+            else if (mark.Kind == Mercury.Core.Updates.UpdateMarkKind.NeedsYou)
+            {
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16v.01"/></svg>
+            }
+            else
+            {
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+            }
+          </button>
         }
         <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </div>
@@ -110,18 +127,14 @@
         {
           <p class="muted panel-empty device-empty" data-device-empty="@host.Id" data-sort-body>@(statusText ?? "Connecting to Hermes…")</p>
         }
-        else if (Plugins.Find(host.Id) is { Gate: not Mercury.Core.Plugin.PluginGate.Open } gated)
+        else if (pane.HidesAgents)
         {
-          @* Mercury requires its plugin: a gated machine shows its setup card instead of its agents and chats. *@
-          <PluginGateCard Plugin="gated" InPanel="true" />
+          @* Mercury requires its plugin: a machine held back by it lists no agents or chats, only why and the way in. *@
+          @UpdateLine(host.Id, pane.Line)
         }
         else
         {
-          @* The update's restart wait and result stay in the machine's section after its gate opens; a plain Done clears itself. *@
-          @if (Plugins.Find(host.Id) is { Phase: Mercury.Core.Plugin.PluginPhase.Done or Mercury.Core.Plugin.PluginPhase.WaitingForIdle or Mercury.Core.Plugin.PluginPhase.Restarting or Mercury.Core.Plugin.PluginPhase.StillBusy or Mercury.Core.Plugin.PluginPhase.Failed or Mercury.Core.Plugin.PluginPhase.CheckingGateway or Mercury.Core.Plugin.PluginPhase.PlatformDown } after)
-          {
-            <div class="plugin-gate plugin-gate-after" data-plugin-after="@host.Id"><PluginFlow Plugin="after" /></div>
-          }
+          @if (pane.Line.Kind != Mercury.Core.Updates.PaneLineKind.None) { @UpdateLine(host.Id, pane.Line) }
           @* Folders (one level, kept on the machine) sit above the agents in none; a search ignores them and lists agents flat. *@
           var shownNames = agentsShown.Select(p => p.Profile.Name).ToList();
           var folderView = _filter.Length > 0 ? FolderLayout.None(shownNames) : Folders.Store.Layout(host.Id, shownNames);
@@ -354,12 +367,19 @@
     private static string ExpansionKey(GatewayHost host, ProfileSessions state) =>
         host.IsLocal ? state.Profile.Name : $"{host.Id}/{state.Profile.Name}";
 
-    // The header's state class and its reason: connecting, offline (with why), or nothing once the list is in.
-    // The mark on a machine's name: an update waiting, Hermes there too old for something Mercury relies on, or an update running.
-    private static (string Class, string Tooltip)? DotOf(MachineUpdate update) =>
-        update.Busy ? ("updating", "Updating Hermes…")
-        : update.Version.Tooltip(update.Label) is { } tip ? (update.Version.State == VersionState.TooOld ? "too-old" : "available", tip)
-        : null;
+    // The one line under a machine held back by its plugin or needing the person; the first plugin check is a muted line.
+    private RenderFragment UpdateLine(string hostId, Mercury.Core.Updates.PaneLine line) => line.Kind switch
+    {
+        Mercury.Core.Updates.PaneLineKind.Checking =>
+            @<p class="muted panel-empty device-empty update-line checking" data-sort-body data-update-line="@hostId" data-line="checking" role="status"><span class="mver-spinner" aria-hidden="true"></span> @line.Text</p>,
+        Mercury.Core.Updates.PaneLineKind.None => @<text></text>,
+        _ =>
+            @<button type="button" class="update-line @(line.Kind == Mercury.Core.Updates.PaneLineKind.NeedsYou ? "bad" : "")" data-sort-body data-update-line="@hostId" data-line="@line.Kind.ToString().ToLowerInvariant()"
+                     title="@line.Text" @onclick="() => UpdatesWin.Open(hostId)">
+              <span class="update-line-text">@line.Text</span>
+              <span class="update-line-link">@line.Link</span>
+            </button>,
+    };
 
     private static (string? Class, string? Text) Status(GatewayHost host) => host switch
     {

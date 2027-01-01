@@ -1291,11 +1291,7 @@ body.resizing .preview-pane { pointer-events: none; }
 .al-reply-body { padding: 2px 12px 12px; font-size: 13px; }
 
 /* ---- Gateway updates ---- */
-.update-mark { flex: none; display: inline-grid; place-items: center; width: 14px; height: 14px; margin: 0 auto 0 -2px; color: var(--primary); }
-.update-mark svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
-.device-name:has(+ .update-mark) { flex: 0 1 auto; min-width: 0; }
 .device-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.update-mark.too-old { color: var(--destructive, #f85149); }
 .update-spin { width: 10px; height: 10px; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; animation: update-spin .8s linear infinite; }
 @keyframes update-spin { to { transform: rotate(360deg); } }
 .mver-list { gap: 0; }
@@ -1711,11 +1707,9 @@ span.group-repo { color: var(--muted-foreground); }
 /* ---- Mercury plugin gate (setup card in the chats panel and gated chats; the group view's rules move and warnings) ---- */
 .plugin-gate { display: flex; flex-direction: column; gap: 6px; margin: 4px 8px 8px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border)); border-radius: 8px; background: color-mix(in srgb, var(--warning) 6%, transparent); font-size: 12.5px; }
 .plugin-gate[data-gate="checking"] { border-color: var(--border); background: none; }
-.plugin-gate-after { border-color: var(--border); background: none; }
 .plugin-gate-title { font-size: 13px; color: var(--foreground); }
 .plugin-gate-body, .plugin-gate-checking { margin: 0; line-height: 1.4; }
 .plugin-gate-checking { display: flex; align-items: center; gap: 6px; }
-.plugin-gate-agents { margin: 0; padding-left: 16px; display: grid; gap: 2px; }
 .plugin-gate-agent { font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; }
 .plugin-gate-actions { display: flex; gap: 6px; }
 .plugin-gate-pane { max-width: 520px; margin: 48px auto; }
@@ -1821,7 +1815,7 @@ span.group-repo { color: var(--muted-foreground); }
 .machine-health-mark:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .machine-health-mark svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .device-name:has(+ .machine-health-mark) { flex: 0 1 auto; min-width: 0; }
-.machine-health-mark:not(:has(+ .update-mark)) { margin-right: auto; }
+.machine-health-mark { margin-right: auto; }
 .machine-health-popover { width: 330px; }
 .apm-heading { display: block; margin-bottom: 2px; font-size: 12.5px; }
 .apm-cmd { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
@@ -1960,8 +1954,6 @@ span.group-repo { color: var(--muted-foreground); }
 /* ── Left pane: one button per line (the pane is narrow, side-by-side buttons crowd and mis-click) ── */
 .agent-problem-popover .apm-actions { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
 .agent-problem-popover .apm-actions .btn { width: 100%; text-align: center; }
-.panel-body .plugin-gate-actions, .panel-body .mver-confirm-actions { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
-.panel-body .plugin-gate-actions .btn, .panel-body .mver-confirm-actions .btn { width: 100%; text-align: center; }
 
 /* ── Collab Groups loading line ─────────────────────────────────────────── */
 .groups-loading { display: flex; align-items: center; gap: 8px; margin: 2px 0 6px; padding: 4px 12px; font-size: 12px; color: var(--muted-foreground); }
@@ -2211,18 +2203,64 @@ button.agent-msg-who:disabled { opacity: .6; cursor: progress; }
 .plugin-wait-detail { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plugin-wait-actions { padding-top: 2px; }
 /* The left pane is narrow: labelled buttons stack one per line there. */
-.chats-panel .plugin-gate-actions, .chats-panel .plugin-gate .mver-confirm-actions, .chats-panel .plugin-update-all .mver-confirm-actions { flex-direction: column; align-items: stretch; }
-.chats-panel .plugin-update-all { margin: 4px 8px 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; }
-.plugin-update-all { display: flex; flex-direction: column; gap: 6px; }
-.mver-block > .plugin-update-all, .mver-block > .update-all-offer { margin-bottom: 10px; }
 .update-all-offer { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
-.update-all-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.update-all-line { display: grid; grid-template-columns: 14px minmax(0, auto) minmax(0, 1fr); align-items: center; gap: 6px; font-size: 12px; line-height: 1.35; }
-.update-all-line .mver-spinner { width: 11px; height: 11px; }
-.update-all-name { color: var(--foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.update-all-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.update-all-mark { font-size: 11px; text-align: center; }
-.update-all-line.done .update-all-mark { color: var(--success); }
-.update-all-line.needsyou .update-all-mark, .update-all-line.needsyou .update-all-text { color: var(--warning, #d29922); }
-.chats-panel .update-all-line .update-all-text { white-space: normal; }
-.mver-block > .plugin-update-all[data-update-all="running"], .mver-block > .plugin-update-all[data-update-all="finished"] { padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; }
+
+/* === Updates window: the chats panel's Updates row, a machine's mark and line, and the window (docs/mercury-plugin.md) === */
+.updates-row { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; margin: 2px 0 4px; padding: 0 6px; border: 0; border-radius: 7px; background: transparent; color: var(--muted-foreground); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.updates-row:hover { background: var(--muted); color: var(--foreground); }
+.updates-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.updates-row-icon { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.updates-row-name { flex: 1; min-width: 0; }
+.updates-row-end { gap: 6px; }
+.updates-pill { flex: none; padding: 1px 7px; border-radius: 9px; background: color-mix(in srgb, var(--destructive, #f85149) 20%, transparent); color: var(--destructive, #f85149); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.machine-update-mark { flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; margin: 0 0 0 2px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--primary); cursor: pointer; }
+.machine-update-mark.needsyou { color: var(--destructive, #f85149); }
+.machine-update-mark:hover { background: var(--border); }
+.machine-update-mark:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.machine-update-mark svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.update-spin { color: var(--primary); }
+.update-line { display: flex; align-items: center; gap: 6px; width: 100%; margin: 0 0 6px; padding: 4px 8px 4px 21px; border: 0; border-radius: 7px; background: transparent; color: var(--muted-foreground); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.update-line:hover { background: var(--muted); color: var(--foreground); }
+.update-line:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.update-line.bad { color: var(--destructive, #f85149); }
+.update-line.checking { cursor: default; }
+.update-line.checking:hover { background: transparent; color: var(--muted-foreground); }
+.update-line-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.update-line-link { flex: none; color: var(--primary); white-space: nowrap; }
+.updates-dialog { position: fixed; left: 50%; top: 8vh; z-index: 71; transform: translateX(-50%); width: min(620px, calc(100vw - 48px)); max-height: 84vh; display: flex; flex-direction: column;
+  border: 1px solid var(--border); border-radius: 14px; background: var(--popover, var(--card)); box-shadow: 0 20px 60px rgb(0 0 0 / .5); }
+.updates-dialog:focus { outline: none; }
+.updates-head { display: flex; align-items: center; gap: 10px; padding: 14px 16px 10px; border-bottom: 1px solid var(--border); }
+.updates-head h2 { margin: 0; font-size: 15px; }
+.updates-close { margin-left: auto; }
+.updates-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 16px; }
+.updates-body > * + * { margin-top: 10px; }
+.updates-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px 16px 14px; border-top: 1px solid var(--border); }
+.updates-note { margin-right: auto; font-size: 12px; }
+.update-section { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.update-section.hl { outline: 2px solid var(--primary); outline-offset: -1px; }
+.update-section-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px; background: color-mix(in srgb, var(--foreground) 3%, transparent); }
+.update-tag { font-size: 12px; }
+.update-status { display: flex; align-items: center; gap: 6px; margin-left: auto; font-size: 12px; color: var(--muted-foreground); }
+.update-status.bad { color: var(--destructive, #f85149); }
+.update-item { display: flex; align-items: flex-start; gap: 10px; padding: 9px 12px; border-top: 1px solid var(--border); }
+.update-what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.update-title { font-weight: 500; }
+.update-detail, .update-problem { margin: 0; font-size: 12px; line-height: 1.4; }
+.update-problem { color: var(--destructive, #f85149); }
+.update-actions { flex: none; display: flex; gap: 6px; align-items: center; }
+.update-agents { margin-top: 2px; font-size: 12px; color: var(--muted-foreground); }
+.update-agents summary { cursor: pointer; }
+.update-agents ul { margin: 4px 0 0; padding-left: 16px; display: grid; gap: 2px; }
+.update-steps { margin: 4px 0 0; padding: 0; list-style: none; display: grid; gap: 3px; font-size: 12px; }
+.update-steps li { display: flex; align-items: center; gap: 7px; color: var(--muted-foreground); }
+.update-steps li.done::before { content: "✓"; width: 11px; color: var(--success); }
+.update-steps li.todo::before { content: "○"; width: 11px; opacity: .6; }
+.update-steps li.now { color: var(--foreground); }
+.update-steps li.now .mver-spinner { width: 11px; height: 11px; }
+.update-steps li { flex-wrap: wrap; }
+.update-step-detail { flex-basis: 100%; padding-left: 18px; font-size: 11.5px; }
+.updates-foot .btn { flex: none; white-space: nowrap; }
+.update-item.done .update-title { color: var(--success); }
+.update-what .mver-confirm, .update-what .mver-wait { margin-top: 4px; }
+.update-item .mver-confirm-actions { justify-content: flex-start; }

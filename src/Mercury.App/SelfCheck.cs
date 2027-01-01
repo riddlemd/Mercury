@@ -772,8 +772,8 @@ internal static class SelfCheck
                   document.querySelector('.settings-area-btn[data-area="machines"]').click();
                   const row = await wait(() => { const r = document.querySelector('.mver[data-machine-version="local"]'); return r && !['idle', 'checking'].includes(r.dataset.state) ? r : null; }, 20000);
                   const out = row ? [row.dataset.state, row.querySelector('.mver-line')?.textContent ?? '', row.querySelector('.mver-note')?.textContent ?? ''].join('~') : 'no answer';
-                  const mark = document.querySelector('.device-header[data-device="local"] .update-mark')
-                  const dot = !mark ? 'nodot' : mark.classList.contains('available') && mark.querySelector('svg') && getComputedStyle(mark).animationName === 'none' ? 'dot' : 'bad-mark';
+                  const mark = document.querySelector('.device-header[data-device="local"] [data-update-mark]')
+                  const dot = !mark ? 'nodot' : mark.dataset.mark === 'available' && mark.querySelector('svg') && getComputedStyle(mark).animationName === 'none' ? 'dot' : 'bad-mark';
                   document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
                   await wait(() => !document.querySelector('.settings-page'), 3000);
                   return out + '|' + dot;
@@ -792,7 +792,7 @@ internal static class SelfCheck
                   const wait = (f, ms) => new Promise(res => { const s = performance.now(); const t = () => { const v = f(); if (v || performance.now() - s > ms) res(v); else setTimeout(t, 50); }; t(); });
                   const header = document.querySelector('.device-header[data-device="local"]');
                   if (!header) return 'no header';
-                  const waiting = !!header.querySelector('.update-mark.available');
+                  const waiting = !!header.querySelector('[data-update-mark][data-mark="available"]');
                   header.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: header.getBoundingClientRect().left + 40, clientY: header.getBoundingClientRect().bottom }));
                   const menu = await wait(() => document.querySelector('.machine-actions-menu'), 3000);
                   if (!menu) return 'no menu';
@@ -1547,7 +1547,7 @@ internal static class SelfCheck
 
         // The Mercury plugin's install from the machine menu, on a fake machine only (never a real machine's files or plugins).
         if (plugins is not null)
-            await SelfCheckPlugin.RunAsync(window, plugins, tabs, hub, pool?.Hosts[0].Chats?.Catalog?.Profiles.FirstOrDefault()?.Profile.Name, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+            await SelfCheckPlugin.RunAsync(window, plugins, pool!, tabs, hub, pool?.Hosts[0].Chats?.Catalog?.Profiles.FirstOrDefault()?.Profile.Name, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
 
         // Agent folders on this device's real folders file, restored exactly afterwards (never creates or deletes an agent).
         if (agentFolders is not null && pool is not null)

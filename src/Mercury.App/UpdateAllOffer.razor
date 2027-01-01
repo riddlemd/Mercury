@@ -1,0 +1,22 @@
+@implements IDisposable
+@using Mercury.Core.Plugin
+@inject MercuryPluginService Plugins
+@inject Mercury.Core.Updates.UpdatesWindow Updates
+
+@* Settings > Machines: with two or more machines out of date, a line that opens the Updates window, where Update all, its
+   progress per machine and its summary live (the window is the one place for them). Rules: docs/mercury-plugin.md. *@
+@if (Plugins.UpdateAll.Phase == UpdateAllPhase.None && Plugins.UpdateAll.Offered is { Count: >= 2 } outdated)
+{
+  <div class="update-all-offer" data-update-all-offer>
+    <span class="muted">The Mercury plugin is out of date on @outdated.Count machines.</span>
+    <button class="btn" data-action="review-updates" @onclick="() => Updates.Open()">@Mercury.Core.Updates.UpdatesWording.Review</button>
+  </div>
+}
+
+@code {
+    protected override void OnInitialized() => Plugins.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Plugins.Changed -= OnChanged;
+}

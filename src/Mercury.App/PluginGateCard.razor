@@ -1,13 +1,12 @@
 @implements IDisposable
 @using Mercury.Core.Plugin
 @inject MercuryPluginService Plugins
+@inject Mercury.Core.Updates.UpdatesWindow Updates
 
-@* The setup card of a gated machine, shown in place of its agents in the chats panel and in place of any of its chats: Mercury
-   needs its plugin there. It lists each agent and what it lacks (not installed / vX → vY / turned off), with Install / Update /
-   Turn on, which installs at once: the card is the confirm, so it also says when an update restarts the gateway. With two or more
-   machines out of date it offers Update all, whose confirm and lines show in the panel's banner spot. While the first check runs it
-   says so; a failed check offers Check again. Rules: docs/mercury-plugin.md. *@
-<div class="plugin-gate" data-plugin-gate="@Plugin.Id" data-gate="@Plugin.Gate.ToString().ToLowerInvariant()" data-state="@Plugin.State.ToString().ToLowerInvariant()" data-sort-body="@(InPanel ? "" : null)">
+@* What shows in place of a gated machine's chats: Mercury needs its plugin there. The card keeps the title and one sentence; the
+   agents, what each lacks and the Install/Update/Turn on buttons are in the Updates window, which Review… opens at this machine.
+   While the first check runs it says so. Rules: docs/mercury-plugin.md. *@
+<div class="plugin-gate" data-plugin-gate="@Plugin.Id" data-gate="@Plugin.Gate.ToString().ToLowerInvariant()" data-state="@Plugin.State.ToString().ToLowerInvariant()">
   @if (Plugin.Gate == PluginGate.Checking)
   {
     <p class="muted plugin-gate-checking" role="status"><span class="mver-spinner" aria-hidden="true"></span> Checking the Mercury plugin on @Plugin.Label…</p>
@@ -19,71 +18,30 @@
   else
   {
     <strong class="plugin-gate-title" data-gate-title>@PluginWording.GateTitle(Plugin.Label)</strong>
-    @if (Plugin.Phase is PluginPhase.None or PluginPhase.Failed)
-    {
     <p class="muted plugin-gate-body">@PluginWording.GateBody</p>
-    @if (Plugin.State != PluginState.Failed && PluginWording.ConfirmRestart(Plugin) is { } restart)
-    {
-      <p class="muted plugin-gate-body" data-gate-restart>@restart</p>
-    }
-    @if (Plugin.State == PluginState.Failed)
-    {
-      <p class="conn-warn" data-gate-error role="alert">@Plugin.Error</p>
-    }
-    else
-    {
-      <ul class="plugin-gate-agents" data-gate-agents>
-        @foreach (var copy in Plugin.Pending)
-        {
-          <li data-gate-agent="@copy.Profile" data-gap="@copy.GapFor(Plugin.Bundled).ToString().ToLowerInvariant()"><span class="plugin-gate-agent">@copy.Profile</span> <span class="muted">@PluginWording.GapText(copy, Plugin.Bundled)</span></li>
-        }
-      </ul>
-    }
-      <div class="plugin-gate-actions">
-        @if (Plugin.State is PluginState.NotInstalled or PluginState.Outdated or PluginState.TurnedOff)
-        {
-          @* The card lists what changes, so the button installs: no second confirm repeating the list. *@
-          <button class="btn primary" data-action="gate-install" @onclick="() => _ = Plugin.InstallAsync()">@PluginWording.Action(Plugin)</button>
-        }
-        @if (Plugins.UpdateAll.Phase == UpdateAllPhase.None && Plugins.UpdateAll.Offered is { Count: >= 2 } all && all.Contains(Plugin))
-        {
-          <button class="btn" data-action="gate-update-all" @onclick="Plugins.UpdateAll.Request">@PluginWording.UpdateAllButton(all.Count)</button>
-        }
-        <button class="btn quiet" data-action="gate-check" @onclick="() => _ = Plugin.CheckAsync()">Check again</button>
-      </div>
-    }
-    <PluginFlow Plugin="Plugin" />
+    <div class="plugin-gate-actions">
+      <button type="button" class="btn primary" data-action="gate-review" @onclick="() => Updates.Open(Plugin.Id)">@Mercury.Core.Updates.UpdatesWording.Review</button>
+    </div>
   }
 </div>
 
 @code {
     [Parameter, EditorRequired] public MachinePlugin Plugin { get; set; } = null!;
 
-    /// <summary>Drawn in the chats panel's machine section (a sortable body there).</summary>
-    [Parameter] public bool InPanel { get; set; }
-
     private MachinePlugin? _bound;
 
     protected override void OnParametersSet()
     {
-        Plugin.EnsurePlanRead();
         if (ReferenceEquals(_bound, Plugin)) return;
         if (_bound is not null) _bound.Changed -= OnChanged;
         _bound = Plugin;
         Plugin.Changed += OnChanged;
     }
 
-    private void OnChanged()
-    {
-        Plugin.EnsurePlanRead();
-        InvokeAsync(StateHasChanged);
-    }
-
-    protected override void OnInitialized() => Plugins.Changed += OnChanged;
+    private void OnChanged() => InvokeAsync(StateHasChanged);
 
     public void Dispose()
     {
-        Plugins.Changed -= OnChanged;
         if (_bound is not null) _bound.Changed -= OnChanged;
     }
 }

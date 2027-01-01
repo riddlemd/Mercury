@@ -1,0 +1,135 @@
+@using Mercury.Core.Plugin
+@using Mercury.Core.Updates
+@inject GatewayPool Pool
+
+@* One machine in the Updates window: its name and status, then one item per thing (the Mercury plugin, Hermes) with the buttons
+   that are the existing actions on MachinePlugin and MachineUpdate. Everything shown here comes from Core's UpdateSection. *@
+<section class="update-section @(Highlight ? "hl" : "")" data-update-section="@Section.Id" data-rank="@Section.Rank.ToString().ToLowerInvariant()" aria-label="@Section.Label">
+  <div class="update-section-head">
+    <b class="update-machine">@Section.Label</b>
+    @if (Section.Tag is { } tag)
+    {
+      <span class="muted update-tag">@tag</span>
+    }
+    <span class="update-status @(Section.NeedsYou ? "bad" : "")" data-update-status>
+      @if (Section.Running)
+      {
+        <span class="update-spin" aria-hidden="true"></span>
+      }
+      @Section.Status
+    </span>
+  </div>
+  @if (Section.Plugin is { } plugin)
+  {
+    <div class="update-item @plugin.Kind.ToString().ToLowerInvariant()" data-update-item="plugin" data-kind="@plugin.Kind.ToString().ToLowerInvariant()" data-plugin-item="@plugin.Plugin.Id">
+      <div class="update-what">
+        <div class="update-title" data-update-title>@plugin.Title</div>
+        @if (plugin.Detail is { } detail)
+        {
+          <p class="muted update-detail">@detail</p>
+        }
+        @if (plugin.Problem is { } problem)
+        {
+          <p class="update-problem" data-update-problem role="alert">@problem</p>
+        }
+        @if (plugin.Kind == ItemKind.Needed && plugin.Agents.Count > 0)
+        {
+          <details class="update-agents">
+            <summary>Agents</summary>
+            <ul data-gate-agents>
+              @foreach (var copy in plugin.Agents)
+              {
+                <li data-gate-agent="@copy.Profile" data-gap="@copy.GapFor(plugin.Plugin.Bundled).ToString().ToLowerInvariant()"><span class="plugin-gate-agent">@copy.Profile</span> <span class="muted">@PluginWording.GapText(copy, plugin.Plugin.Bundled)</span></li>
+              }
+            </ul>
+          </details>
+        }
+        @if (plugin.Steps.Count > 0)
+        {
+          <ul class="update-steps" data-update-steps>
+            @foreach (var step in plugin.Steps)
+            {
+              <li class="@step.State.ToString().ToLowerInvariant()" data-step-state="@step.State.ToString().ToLowerInvariant()">
+                @if (step.State == StepState.Now) { <span class="mver-spinner" aria-hidden="true"></span> }
+                <span class="update-step-text">@step.Text</span>
+                @if (step.Detail is { } more) { <span class="muted update-step-detail" data-wait-detail>@more</span> }
+              </li>
+            }
+          </ul>
+        }
+        @if (plugin.UseFlow)
+        {
+          <PluginFlow Plugin="plugin.Plugin" />
+        }
+      </div>
+      @if (plugin.Actions.Count > 0)
+      {
+        <div class="update-actions">
+          @foreach (var action in plugin.Actions)
+          {
+            @PluginButton(plugin.Plugin, action, plugin.Actions[0] == action)
+          }
+        </div>
+      }
+    </div>
+  }
+  @if (Section.Hermes is { } hermes)
+  {
+    <div class="update-item @hermes.Kind.ToString().ToLowerInvariant()" data-update-item="hermes" data-kind="@hermes.Kind.ToString().ToLowerInvariant()" data-machine-version="@hermes.Update.Id">
+      <div class="update-what">
+        <div class="update-title" data-update-title>@hermes.Title</div>
+        @if (hermes.Detail is { } info)
+        {
+          <p class="muted update-detail">@info</p>
+        }
+        @if (hermes.Note is { } note && !hermes.UseFlow)
+        {
+          <p class="muted update-detail">@note</p>
+        }
+        @if (hermes.Problem is { } why)
+        {
+          <p class="update-problem" data-update-problem role="alert">@why</p>
+        }
+        @if (hermes.UseFlow && Pool.Updates.Find(hermes.Update.Id) is { } live)
+        {
+          <HermesUpdateFlow Update="live" />
+        }
+      </div>
+      @if (hermes.Actions.Count > 0 && Pool.Updates.Find(hermes.Update.Id) is { } target)
+      {
+        <div class="update-actions">
+          <button type="button" class="btn primary" data-action="update-machine" @onclick="() => _ = target.UpdateAsync()">@UpdateWording.UpdateHermes</button>
+        </div>
+      }
+    </div>
+  }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public UpdateSection Section { get; set; } = null!;
+
+    /// <summary>The window was opened at this machine: its section is outlined.</summary>
+    [Parameter] public bool Highlight { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        Section.Plugin?.Plugin.EnsurePlanRead();
+    }
+
+    // The card is the confirm, so the install buttons act at once.
+    private RenderFragment PluginButton(MachinePlugin plugin, ItemAction action, bool primary) => action switch
+    {
+        ItemAction.Install or ItemAction.Update or ItemAction.TurnOn =>
+            @<button type="button" class="btn primary" data-action="gate-install" @onclick="() => _ = plugin.InstallAsync()">@PluginWording.Action(plugin)</button>,
+        ItemAction.RestartNow =>
+            @<button type="button" class="btn @(primary ? "primary" : "")" data-action="restart-now" title="@PluginWording.RestartNowHint" @onclick="() => _ = plugin.RestartNow()">Restart now</button>,
+        ItemAction.CancelWait =>
+            @<button type="button" class="btn quiet" data-action="cancel-wait" @onclick="plugin.CancelWait">Cancel</button>,
+        ItemAction.RestartGateway =>
+            @<button type="button" class="btn primary" data-action="restart-gateway-again" @onclick="() => _ = plugin.RestartWhenIdleAsync()">Restart gateway</button>,
+        ItemAction.CheckAgain =>
+            @<button type="button" class="btn" data-action="gate-check" @onclick="() => _ = plugin.CheckAsync()">Check again</button>,
+        _ =>
+            @<button type="button" class="btn quiet" data-action="dismiss-plugin" @onclick="plugin.Dismiss">Dismiss</button>,
+    };
+}

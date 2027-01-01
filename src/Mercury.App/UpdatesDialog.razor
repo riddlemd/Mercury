@@ -1,0 +1,125 @@
+@implements IDisposable
+@using Mercury.Core.Plugin
+@using Mercury.Core.Updates
+@inject UpdatesWindow Window
+@inject MercuryPluginService Plugins
+@inject GatewayPool Pool
+@inject IJSRuntime JS
+
+@* The Updates window: one modal for every machine's Mercury plugin (install, update, restart, verify) and Hermes update, opened from
+   the chats panel's Updates row, a machine's mark or line, or a gated chat's card. What it shows (which machines, their order, status
+   and items) is decided by Core's UpdatesModel; this only renders it. The cards are the confirms, so each button acts at once. It
+   stays open across state changes and keeps going when closed. Escape, the ✕ and a click outside close it; focus stays inside and
+   returns to where it came from (mercury.js updatesWindow). Rules: docs/mercury-plugin.md. *@
+@if (Window.IsOpen)
+{
+  var view = Window.View;
+  <div class="agents-dialog-backdrop updates-backdrop" data-updates-backdrop @onclick="Window.Close"></div>
+  <div class="updates-dialog" role="dialog" aria-modal="true" aria-labelledby="updates-title" tabindex="-1" data-updates-window data-target="@Window.Target" @ref="_root">
+    <header class="updates-head">
+      <h2 id="updates-title">Updates</h2>
+      <span class="muted" data-updates-count>@view.HeaderCount</span>
+      <button type="button" class="icon-button updates-close" data-action="close-updates" title="Close" aria-label="Close" @onclick="Window.Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <div class="updates-body" data-updates-body>
+      @if (view.UpdateAll.Resumed)
+      {
+        <p class="muted" data-update-all-resumed>Resumed after Mercury restarted</p>
+      }
+      @if (view.UpdateAll.Summary is { } summary)
+      {
+        <div class="mver-result @(view.UpdateAll.SummaryFailed ? "failed" : "done")" data-update-all-summary role="status">
+          <span>@summary</span>
+          <button type="button" class="btn quiet" data-action="dismiss-update-all" @onclick="DismissSummary">Dismiss</button>
+        </div>
+      }
+      @foreach (var section in view.Sections)
+      {
+        <UpdateSectionView @key="section.Id" Section="section" Highlight="@(section.Id == Window.Target)" />
+      }
+      @if (view.Sections.Count == 0)
+      {
+        <p class="muted" data-updates-empty>Everything is up to date.</p>
+      }
+    </div>
+    <footer class="updates-foot">
+      <span class="muted updates-note">@UpdatesWording.Footer</span>
+      <button type="button" class="btn quiet" data-action="updates-check" @onclick="CheckAgain">Check again</button>
+      @if (view.UpdateAll.CanStart)
+      {
+        <button type="button" class="btn primary" data-action="update-all" @onclick="() => _ = Plugins.UpdateAll.StartAsync()">@view.UpdateAll.Button</button>
+      }
+    </footer>
+  </div>
+}
+
+@code {
+    private ElementReference _root;
+    private DotNetObjectReference<UpdatesDialog>? _self;
+    private bool _shown;
+    private int _scrolledFor = -1;
+
+    protected override void OnInitialized()
+    {
+        Window.Changed += OnChanged;
+        Plugins.Changed += OnChanged;
+        Pool.Updates.Changed += OnChanged;
+    }
+
+    // Each change goes through Refresh on the thread that raised it: that is what sees an update finish, so the window can keep it.
+    private void OnChanged()
+    {
+        if (Window.IsOpen) Window.Refresh();
+        InvokeAsync(StateHasChanged);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (Window.IsOpen && !_shown)
+        {
+            _shown = true;
+            _self = DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("mercury.updatesWindow.open", _root, _self);
+        }
+        else if (!Window.IsOpen && _shown)
+        {
+            _shown = false;
+            _scrolledFor = -1;
+            await JS.InvokeVoidAsync("mercury.updatesWindow.close");
+            _self?.Dispose();
+            _self = null;
+        }
+        if (Window.IsOpen && Window.Target is { } machine && _scrolledFor != Window.Revision)
+        {
+            _scrolledFor = Window.Revision;
+            await JS.InvokeVoidAsync("mercury.updatesWindow.scrollTo", machine);
+        }
+    }
+
+    /// <summary>Escape in the window (mercury.js).</summary>
+    [JSInvokable]
+    public void CloseFromKey() => InvokeAsync(Window.Close);
+
+    private void DismissSummary()
+    {
+        Plugins.UpdateAll.Dismiss();
+        Window.ClearDone();
+    }
+
+    private void CheckAgain()
+    {
+        // A machine mid-update is left alone: reading it again would show its half-done state as the answer.
+        foreach (var plugin in Plugins.All.Where(p => p.Phase is PluginPhase.None or PluginPhase.Done or PluginPhase.Failed or PluginPhase.PlatformDown)) _ = plugin.CheckAsync();
+        foreach (var update in Pool.Updates.All) _ = update.CheckAsync(force: true);
+    }
+
+    public void Dispose()
+    {
+        Window.Changed -= OnChanged;
+        Plugins.Changed -= OnChanged;
+        Pool.Updates.Changed -= OnChanged;
+        _self?.Dispose();
+    }
+}
