@@ -297,6 +297,18 @@ public static class AgentSettingsCatalog
                 new("archived-chats", "Archived chats", "Unarchive chats or delete them permanently.", Keywords: "archive restore unarchive delete", Below: true),
             ]),
         ]),
+        new("project", "Project", "branch", SettingsScope.Agent,
+            "The repository this agent works on, and its specs.",
+        [
+            new("project", "Project folder", "folder",
+            [
+                new("project-folder", "Project folder", "The repository this agent works on. Its specs are read from here: the checkout on main when the repository has worktrees.", Keywords: "project repo repository git specs openspec worktree"),
+            ]),
+            new("specs", "Specs", "doc",
+            [
+                new("specs", "Specs", "Open changes, current specs and archived changes from the project's openspec folder (OpenSpec).", Keywords: "openspec spec change proposal tasks design requirements", Below: true),
+            ]),
+        ]),
         new("advanced", "Advanced", "sliders", SettingsScope.Agent,
             "Where this agent works, its folder, and removing it.",
         [

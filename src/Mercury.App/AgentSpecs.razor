@@ -1,0 +1,218 @@
+@using Mercury.Core.Agents
+@using Mercury.Core.Specs
+@using Mercury.Core.Groups.Store
+@using Mercury.Core.Gateway
+@using Mercury.Core.Tabs
+@inject TabStore Tabs
+@inject ShellLayoutStore Layout
+@inject AgentsPageState Nav
+@* The agent's project specs (OpenSpec): open changes with how far their tasks are, the current specs, and what was archived,
+   read from the project folder's openspec/ through the agent's machine. Nothing is kept here: the files in git are the record. *@
+<div class="agent-specs" data-agent-specs="@Agent.Name">
+  @if (Agent.Project is not { Length: > 0 } project)
+  {
+    <p class="muted specs-empty" data-specs-state="no-project">Set a project folder above and its specs show here.</p>
+  }
+  else if (_snap is null)
+  {
+    <p class="muted specs-empty" data-specs-state="loading">Reading @project…</p>
+  }
+  else if (_snap.Problem is { } problem)
+  {
+    <p class="setting-error" data-specs-state="failed">@problem <button class="link" @onclick="LoadAsync">Try again</button></p>
+  }
+  else if (_snap.Missing)
+  {
+    <p class="muted specs-empty" data-specs-state="not-set-up">@project has no openspec folder yet, so there are no specs to show.</p>
+    @SetUpBar(project)
+  }
+  else
+  {
+    @if (_hasSkills == false) { @SetUpBar(project) }
+    <div class="specs-bar">
+      <span class="muted">@Summary(_snap)</span>
+      <span class="spacer"></span>
+      <button class="btn" data-action="refresh-specs" disabled="@_loading" @onclick="LoadAsync">@(_loading ? "Reading…" : "Refresh")</button>
+    </div>
+
+    <h3 class="specs-head">Open changes</h3>
+    @if (_snap.Changes.Count == 0)
+    {
+      <p class="muted specs-empty">No open changes.</p>
+    }
+    <ul class="specs-list">
+      @foreach (var change in _snap.Changes)
+      {
+        var open = _open == change.Name;
+        <li class="spec-change @(open ? "open" : "")" data-spec-change="@change.Name">
+          <button type="button" class="spec-row" aria-expanded="@(open ? "true" : "false")" @onclick="() => ToggleAsync(change)">
+            <span class="spec-title">@Code(change.Title)</span>
+            <span class="spec-progress" title="@Tasks(change)">
+              <span class="spec-bar"><span style="width: @Percent(change)%"></span></span>
+              <span class="spec-count">@(change.TasksTotal == 0 ? "no tasks" : $"{change.TasksDone}/{change.TasksTotal}")</span>
+            </span>
+          </button>
+          <div class="spec-meta">
+            <span class="mono">@change.Name</span>
+            @if (change.HasDesign) { <span class="spec-tag">design</span> }
+            @foreach (var capability in change.Capabilities) { <span class="spec-tag">@capability</span> }
+          </div>
+          @if (change.Why is { } why)
+          {
+            <p class="spec-why">@Code(why)</p>
+          }
+          @if (open)
+          {
+            @if (_tasks is null)
+            {
+              <p class="muted spec-tasks-loading">Reading tasks…</p>
+            }
+            else if (_tasks.Count == 0)
+            {
+              <p class="muted">No tasks written yet.</p>
+            }
+            else
+            {
+              <ul class="spec-tasks">
+                @foreach (var (done, text, depth) in _tasks)
+                {
+                  <li class="@(done ? "done" : "")" style="--depth: @depth"><span class="spec-check" aria-hidden="true">@(done ? "✓" : "")</span><span>@Code(text)</span></li>
+                }
+              </ul>
+            }
+          }
+        </li>
+      }
+    </ul>
+
+    <h3 class="specs-head">Specs</h3>
+    @if (_snap.Specs.Count == 0)
+    {
+      <p class="muted specs-empty">No specs yet: they are written when a change is archived.</p>
+    }
+    <ul class="specs-list">
+      @foreach (var spec in _snap.Specs)
+      {
+        <li class="spec-entry" data-spec="@spec.Name">
+          <span class="spec-title">@spec.Name</span>
+          <span class="muted spec-count">@(spec.Requirements == 1 ? "1 requirement" : $"{spec.Requirements} requirements")</span>
+          @if (spec.Purpose is { } purpose) { <p class="spec-why">@Code(purpose)</p> }
+        </li>
+      }
+    </ul>
+
+    @if (_snap.Archived.Count > 0)
+    {
+      <h3 class="specs-head">Archived <span class="muted">@_snap.Archived.Count</span></h3>
+      <ul class="specs-list specs-archived">
+        @foreach (var done in _snap.Archived.Take(_allArchived ? int.MaxValue : 5))
+        {
+          <li><span>@done.Name</span><span class="muted">@done.Date</span></li>
+        }
+      </ul>
+      @if (!_allArchived && _snap.Archived.Count > 5)
+      {
+        <button class="link" @onclick="() => _allArchived = true">Show all @_snap.Archived.Count</button>
+      }
+    }
+  }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public GatewayHost Host { get; set; } = null!;
+    [Parameter, EditorRequired] public AgentRow Agent { get; set; } = null!;
+
+    private SpecsSnapshot? _snap;
+    private bool? _hasSkills;
+
+    // The agent sets itself up: Mercury can't run commands on its machine, so a new chat with it opens with the steps written
+    // out (OpenSpecSetup), for the person to read and send.
+    private RenderFragment SetUpBar(string project) => __builder =>
+    {
+        <div class="specs-setup" data-specs-setup>
+          <span>@(_snap?.Missing == true ? "This project isn't set up for OpenSpec." : $"{Agent.Label} doesn't have the OpenSpec skills yet.") Setting up opens a chat asking the agent to install the CLI if it's missing, set up the project and add the skills to itself.</span>
+          <button class="btn primary" data-action="set-up-openspec" disabled="@(Host.Chats is null)" @onclick="() => SetUp(project)">Set up OpenSpec…</button>
+        </div>
+    };
+
+    private void SetUp(string project) => Nav.TryLeave(() =>
+    {
+        var windows = Agent.Path.Contains('\\') || (Agent.Path.Length >= 2 && Agent.Path[1] == ':');
+        var tab = Tabs.NewChat(Agent.Name, "Set up OpenSpec", gateway: Host.Id);
+        Tabs.SetDraft(tab.Id, OpenSpecSetup.Prompt(project, Agent.Path, windows, _snap?.Missing == false));
+        Layout.Update(l => l with { Section = ShellSection.Chats, ChatsCollapsed = false });
+    });
+
+    // Whether the OpenSpec skills are in the agent's own skills folder (the setup puts them there).
+    private async Task ReadSkillsAsync(IMachineFiles files)
+    {
+        var sep = Agent.Path.Contains('\\') ? '\\' : '/';
+        try { _hasSkills = (await files.ListAsync(Agent.Path.TrimEnd('/', '\\') + sep + "skills"))?.Any(e => e.IsDirectory && e.Name.Equals(OpenSpecSetup.MarkerSkill, StringComparison.OrdinalIgnoreCase)) ?? false; }
+        catch (MachineFilesException) { _hasSkills = null; }
+    }
+    private string? _readFor, _open;
+    private bool _loading, _allArchived;
+    private List<(bool Done, string Text, int Depth)>? _tasks;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Agent.Project == _readFor) return;
+        (_readFor, _snap, _open, _tasks) = (Agent.Project, null, null, null);
+        if (Agent.Project is { Length: > 0 }) await LoadAsync();
+    }
+
+    private IMachineFiles? Files => Host.Chats?.Rest is { } rest ? new RestMachineFiles(rest) : null;
+
+    private async Task LoadAsync()
+    {
+        if (Agent.Project is not { Length: > 0 } project || _loading) return;
+        if (Files is not { } files) { _snap = SpecsSnapshot.Failed(project, $"{Host.Label} isn't connected."); return; }
+        _loading = true;
+        try { _snap = await OpenSpecReader.ReadAsync(files, project); await ReadSkillsAsync(files); }
+        finally { _loading = false; }
+        if (_open is { } name && _snap.Changes.FirstOrDefault(c => c.Name == name) is { } again) await ReadTasksAsync(again);
+    }
+
+    private async Task ToggleAsync(SpecChange change)
+    {
+        if (_open == change.Name) { (_open, _tasks) = (null, null); return; }
+        (_open, _tasks) = (change.Name, null);
+        await ReadTasksAsync(change);
+    }
+
+    // The change's checklist as written, each item with its indent (sub-tasks sit under their task).
+    private async Task ReadTasksAsync(SpecChange change)
+    {
+        if (Files is not { } files || _snap is null) return;
+        var sep = _snap.Root.Contains('\\') ? '\\' : '/';
+        string? text;
+        try { text = await files.ReadTextAsync($"{_snap.Root}{sep}changes{sep}{change.Name}{sep}tasks.md"); }
+        catch (MachineFilesException) { text = null; }
+        if (_open != change.Name) return;
+        _tasks = [.. (text ?? "").Replace("\r", "").Split('\n')
+            .Select(l => System.Text.RegularExpressions.Regex.Match(l, @"^(?<indent>\s*)[-*]\s+\[(?<mark>[ xX])\]\s*(?<text>.*)$"))
+            .Where(m => m.Success)
+            .Select(m => (m.Groups["mark"].Value is "x" or "X", m.Groups["text"].Value.Trim(), Math.Min(m.Groups["indent"].Value.Replace("\t", "  ").Length / 2, 3)))];
+    }
+
+    // `code` spans as <code>, the rest as text (escaped by Blazor): specs are Markdown and name files and commands that way.
+    private static RenderFragment Code(string text) => builder =>
+    {
+        var parts = text.Split('`');
+        for (var i = 0; i < parts.Length; i++)
+        {
+            if (parts[i].Length == 0) continue;
+            if (i % 2 == 1 && i < parts.Length - 1) { builder.OpenElement(0, "code"); builder.AddContent(1, parts[i]); builder.CloseElement(); }
+            else builder.AddContent(2, i % 2 == 1 ? "`" + parts[i] : parts[i]);
+        }
+    };
+
+    private static int Percent(SpecChange c) => c.TasksTotal == 0 ? 0 : (int)Math.Round(100.0 * c.TasksDone / c.TasksTotal);
+
+    private static string Tasks(SpecChange c) => c.TasksTotal == 0 ? "No tasks written yet" : $"{c.TasksDone} of {c.TasksTotal} tasks done";
+
+    private static string Summary(SpecsSnapshot s) =>
+        $"{Count(s.Changes.Count, "open change")} · {Count(s.Specs.Count, "spec")} · {Count(s.Archived.Count, "archived change")}";
+
+    private static string Count(int n, string what) => n == 1 ? $"1 {what}" : $"{n} {what}s";
+}

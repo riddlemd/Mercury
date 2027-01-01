@@ -9,7 +9,7 @@ namespace Mercury.Core.Agents;
 /// <summary>An agent (a Hermes profile) as one machine's <c>GET /api/profiles</c> lists it.</summary>
 public sealed record AgentRow(
     string Name, string Path, bool IsDefault, string? Model, string? Provider, int SkillCount,
-    string? DisplayName, string? BotTitle, string? Description, string? Color, string? Glyph = null)
+    string? DisplayName, string? BotTitle, string? Description, string? Color, string? Glyph = null, string? Project = null)
 {
     /// <summary>The agent's name in the app: its bot title, else its display name, else its id ("Hermes" for the default).</summary>
     public string Label => First(BotTitle, DisplayName) ?? (IsDefault ? "Hermes" : Name);
@@ -140,7 +140,7 @@ public static class AgentParse
             var bot = p["ui_meta"]?["hermes-bots"] as JsonObject;
             agents.Add(new AgentRow(name, Str(p, "path") ?? "", Bool(p, "is_default"), Str(p, "model"), Str(p, "provider"),
                 JsonNumber.Int(p["skill_count"]) ?? 0, Str(p, "display_name"), Str(p, "bot_title") ?? Str(bot, "title"),
-                Str(p, "description"), Str(bot, "color"), AgentAppearance.Read(bot)));
+                Str(p, "description"), Str(bot, "color"), AgentAppearance.Read(bot), Str(bot, "project")));
         }
         var unfinished = (body?["unfinished_deletes"] as JsonArray ?? []).OfType<JsonObject>()
             .Select(d => new UnfinishedDelete(Str(d, "name") ?? "", Str(d, "message") ?? "")).ToList();
