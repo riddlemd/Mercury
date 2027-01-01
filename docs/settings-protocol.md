@@ -34,8 +34,10 @@ doesn't know; `window-state.json` keeps unknown fields when it is rewritten.
 - **When it saves:** about half a second after you stop moving or resizing, after maximize, un-maximize and full-screen
   changes, and straight away on close or quit, so quitting right after a drag still keeps it.
 - **What it keeps:** the window's normal bounds (where it returns to when un-maximized) and the maximized flag. A window that
-  is minimized when you quit saves nothing, so it reopens as it was last seen, never minimized. Full screen is not restored,
-  as in Hermes desktop (`electron/window-state.ts`): a window in full screen reopens windowed.
+  is minimized when you quit saves nothing, so it reopens as it was last seen, never minimized. Unlike Hermes desktop, full screen
+  is restored too (`fullScreen` in the file). A maximized or full-screen window opens over its display's whole work area
+  (`WindowPlacement.Fill`), not at its saved size: on macOS the saved "normal" size of a maximized window can be
+  near-maximized (Riftway gap), and macOS maximize is a zoom toggle, so Mercury doesn't call it there.
 - **Off-screen safety** (`WindowPlacer`, same rule as Hermes desktop): the saved place is trusted only if at least 48 px of
   the window sits over some display's usable area on both axes (the display with the most overlap wins); it is then pulled
   fully onto that display and shrunk if bigger. Otherwise (a display was unplugged) the window is centred on the main display.

@@ -1253,8 +1253,8 @@ internal static class SelfCheck
                 Check(blockParts.Length == 12 && blockParts[0] == "true" && blockParts[1] == "true" && blockParts[2] == "true" && blockParts[3] == "true" && blockParts[4] == "2" && blockParts[5] == "32"
                     && blockParts[6].StartsWith("2:", StringComparison.Ordinal) && blockParts[6].Length > 2 && blockParts[7] is "online" or "working",
                     $"clicking the group opens a soft block with a Group chat row and one two-line row per member, the connected one with its machine and a live dot ('{groupBlock}')");
-                Check(blockParts.Length == 12 && blockParts[8] == "2:Nowhere" && blockParts[9] == "Offline" && double.Parse(blockParts[10], System.Globalization.CultureInfo.InvariantCulture) < 1 && blockParts[11].Contains("Nowhere", StringComparison.Ordinal),
-                    $"the member on an unknown machine is dimmed, says Offline and names its machine for screen readers ('{groupBlock}')");
+                Check(blockParts.Length == 12 && blockParts[8] == "2:Nowhere" && blockParts[9] == "Offline" && double.Parse(blockParts[10], System.Globalization.CultureInfo.InvariantCulture) == 1 && blockParts[11].Contains("Nowhere", StringComparison.Ordinal),
+                    $"the member on an unknown machine keeps its face unfaded (so its grey dot stays grey), says Offline and names its machine for screen readers ('{groupBlock}')");
                 await page.ExecuteJavaScriptAsync(SelfCheckConnections.OpenGroup("studio")).ConfigureAwait(false);
                 var chatActive = await Js("document.querySelector('[data-group-card=studio] .group-chat-row')?.classList.contains('active') ? 'active' : 'idle'", v => v == "active", 100).ConfigureAwait(false);
                 Check(chatActive == "active" && tabs.Active?.Group == "studio", $"clicking Group chat opens the group tab and marks the row active ({chatActive})");

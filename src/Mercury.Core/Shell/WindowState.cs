@@ -4,14 +4,14 @@ namespace Mercury.Core.Shell;
 public readonly record struct WindowRect(int X, int Y, int Width, int Height);
 
 /// <summary>
-/// What the main window remembers between launches: its normal (restored) bounds and whether it was maximized.
-/// Full screen is not kept: Hermes desktop doesn't restore it either, and a window that reopens full screen is
-/// jarring after the Mac or a display woke up differently.
+/// What the main window remembers between launches: its normal (restored) bounds, and whether it was maximized or
+/// full screen. The person asked for full screen to come back as they left it, unlike Hermes desktop.
 /// </summary>
-public sealed record WindowState(int? X, int? Y, int Width, int Height, bool Maximized);
+public sealed record WindowState(int? X, int? Y, int Width, int Height, bool Maximized, bool FullScreen = false);
 
-/// <summary>Where and how big to open the window, in DIPs. A null position means "centre it" (no display known to centre on).</summary>
-public sealed record WindowPlacement(int? X, int? Y, int Width, int Height, bool Maximized);
+/// <summary>Where and how big to open the window, in DIPs. A null position means "centre it" (no display known to centre on).
+/// <paramref name="Fill"/> is the work area a maximized or full-screen window opens over.</summary>
+public sealed record WindowPlacement(int? X, int? Y, int Width, int Height, bool Maximized, bool FullScreen = false, WindowRect? Fill = null);
 
 public static class WindowDefaults
 {
@@ -30,8 +30,8 @@ public static class WindowCapture
     /// The state to save from a live window's normal bounds. A minimized window saves nothing (its bounds are a
     /// parking spot, and it should reopen as it was last seen), and neither does one with no size yet.
     /// </summary>
-    public static WindowState? From(WindowRect normalBounds, bool maximized, bool minimized) =>
+    public static WindowState? From(WindowRect normalBounds, bool maximized, bool minimized, bool fullScreen = false) =>
         minimized || normalBounds.Width <= 0 || normalBounds.Height <= 0
             ? null
-            : new WindowState(normalBounds.X, normalBounds.Y, normalBounds.Width, normalBounds.Height, maximized);
+            : new WindowState(normalBounds.X, normalBounds.Y, normalBounds.Width, normalBounds.Height, maximized, fullScreen);
 }

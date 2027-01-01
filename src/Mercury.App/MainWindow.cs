@@ -17,7 +17,8 @@ public sealed class MainWindow(IServiceProvider services)
             : WindowPlacer.Resolve(services.GetRequiredService<WindowStateStore>().Load(), WorkAreas());
         var window = new BrowserWindow(new BrowserWindowOptions
         {
-            Width = place.Width, Height = place.Height, X = place.X, Y = place.Y,
+            // A filled window (maximized or full screen) opens over its display's work area, so it never shows short first.
+            Width = place.Fill?.Width ?? place.Width, Height = place.Fill?.Height ?? place.Height, X = place.Fill?.X ?? place.X, Y = place.Fill?.Y ?? place.Y,
             MinWidth = WindowDefaults.MinWidth, MinHeight = WindowDefaults.MinHeight, Title = AppInfo.Name,
             Icon = AppIcon.Png,
             TitleBarStyle = TitleBarStyle.HiddenInset,
@@ -34,8 +35,10 @@ public sealed class MainWindow(IServiceProvider services)
         WindowCaption.FollowTheme(window, headless);
         if (!headless)
         {
-            if (place.Maximized) window.Maximize();
+            // macOS "maximize" is zoom, which toggles: on a window already sized to its work area it can shrink it instead.
+            if (place.Maximized && !OperatingSystem.IsMacOS()) window.Maximize();
             window.Show();
+            if (place.FullScreen) window.SetFullScreen(true);
         }
         window.LoadBlazor<App>(services);
         // A headless run must not pop a real menu onto the screen; the self-check builds the menu itself.

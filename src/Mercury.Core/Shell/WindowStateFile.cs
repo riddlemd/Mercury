@@ -17,7 +17,8 @@ public static class WindowStateFile
             if (JsonNode.Parse(json) is not JsonObject o || Number(o["width"]) is not { } w || Number(o["height"]) is not { } h) return null;
             var pair = Number(o["x"]) is { } x && Number(o["y"]) is { } y ? (x, y) : ((int, int)?)null;
             return new WindowState(pair?.Item1, pair?.Item2, Math.Max(WindowDefaults.MinWidth, w), Math.Max(WindowDefaults.MinHeight, h),
-                o["maximized"] is JsonValue m && m.TryGetValue<bool>(out var b) && b);
+                o["maximized"] is JsonValue m && m.TryGetValue<bool>(out var b) && b,
+                o["fullScreen"] is JsonValue f && f.TryGetValue<bool>(out var fs) && fs);
         }
         catch (JsonException) { return null; }
     }
@@ -32,6 +33,7 @@ public static class WindowStateFile
         o["width"] = state.Width;
         o["height"] = state.Height;
         o["maximized"] = state.Maximized;
+        o["fullScreen"] = state.FullScreen;
         return o.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 

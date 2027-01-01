@@ -31,7 +31,6 @@ internal static class WindowStateSaver
     {
         if (window.IsDestroyed) return;
         var b = window.GetNormalBounds();
-        // Full screen is not restored on launch, but its restore-down bounds are still the ones worth keeping.
-        if (WindowCapture.From(new WindowRect(b.X, b.Y, b.Width, b.Height), window.IsMaximized, window.IsMinimized) is { } state) store.Save(state);
+        if (WindowCapture.From(new WindowRect(b.X, b.Y, b.Width, b.Height), window.IsMaximized, window.IsMinimized, window.IsFullScreen) is { } state) store.Save(state);
     }
 }
