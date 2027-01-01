@@ -216,8 +216,9 @@ internal static class SelfCheckPlugin
                   const mark = group.querySelector('[data-update-mark="local"]');
                   const row = document.querySelector('[data-updates-row]');
                   return [line.querySelector('.update-line-text').textContent.trim(), line.querySelector('.update-line-link').textContent.trim(), group.querySelectorAll('.profile-card').length,
-                    mark?.dataset.mark ?? 'no mark', mark?.title ?? '', row ? 'row' : 'no row', document.querySelector('[data-updates-needs]') ? 'pill' : 'no pill',
+                    mark?.dataset.mark ?? 'no mark', (mark?.title ?? '').split(' · ')[0], row ? 'row' : 'no row', document.querySelector('[data-updates-needs]') ? 'pill' : 'no pill',
                     group.querySelector('[data-plugin-gate], .plugin-gate, .plugin-gate-after') ? 'card' : 'no card', document.querySelector('[data-updates-window]') ? 'window' : 'no window',
+                    // The tooltip may add this Mac's real Hermes update after the plugin reason; only the plugin part is ours.
                     // The mark sits right after the name (within 6 px), as the update arrow always did, and is the circled arrow.
                     (() => { const n = group.querySelector('.device-header .device-name').getBoundingClientRect(), m = mark?.getBoundingClientRect(); return m && m.left - n.right >= 0 && m.left - n.right <= 6 ? 'by name' : `gap ${m ? Math.round(m.left - n.right) : '?'}`; })(),
                     mark?.querySelector('svg circle') ? 'circled' : 'plain'].join('|');
@@ -597,11 +598,13 @@ internal static class SelfCheckPlugin
                   const win = await wait(() => document.querySelector('[data-updates-window]'), 3000);
                   if (!win) return 'no window';
                   const ids = [...win.querySelectorAll('[data-update-section^="robust-"], [data-update-section="local"]')].map(s => s.dataset.updateSection).join(',');
-                  return [win.querySelector('[data-action="update-all"]')?.textContent.trim(), ids].join('|');
+                  const status = win.querySelector('[data-updates-checking]')?.textContent.trim() ?? 'no checking line';
+                  return [win.querySelector('[data-action="update-all"]')?.textContent.trim(), ids, /^Still checking \d+ machines?…$/.test(status) ? 'still checking' : status,
+                    win.querySelector('[data-updates-empty]') ? 'says up to date' : 'no up-to-date claim'].join('|');
                 })()
                 """, null, 1).ConfigureAwait(false);
-            check(confirm == "Update all (4)|local,robust-studio,robust-laptop",
-                $"Update all counts a machine still being checked (no section yet) beside the three with a gap ('{confirm}')");
+            check(confirm == "Update all (4)|local,robust-studio,robust-laptop|still checking|no up-to-date claim",
+                $"Update all counts a machine still being checked (no section yet) beside the three with a gap, and the window says it is still checking instead of claiming up to date ('{confirm}')");
 
             var held = await js($$"""
                 (async () => {

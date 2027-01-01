@@ -54,6 +54,80 @@ public class UpdatesModelTests
         return UpdatesModel.Build(list, hermes ?? [], all ?? new PluginUpdateAll(() => list), "local", sticky);
     }
 
+    // ---- checks in flight ----
+
+    private static Hermes Checking(string id, string label) => new(id, label, new(VersionState.Checking, "0.11.2"), UpdateFlowState.Idle);
+
+    [Fact]
+    public async Task Given_a_current_machine_being_checked_again_When_built_Then_the_window_says_it_is_still_checking()
+    {
+        // Given
+        var (machine, plugin) = await PluginAsync("local", "This device", "0.2.0", local: true);
+        var hold = new TaskCompletionSource();
+        machine.ProfilesHold = hold.Task;
+        var check = plugin.CheckAsync();
+        // When
+        var view = View([plugin], [Fine("local", "This device")]);
+        hold.SetResult();
+        await check;
+        // Then
+        Assert.Equal(1, view.Checking);
+    }
+
+    [Fact]
+    public async Task Given_a_hermes_version_check_in_flight_When_built_Then_the_window_says_it_is_still_checking()
+    {
+        // Given
+        var (_, plugin) = await PluginAsync("studio", "Studio", "0.2.0");
+        // When
+        var view = View([plugin], [Checking("studio", "Studio")]);
+        // Then
+        Assert.Equal(1, view.Checking);
+    }
+
+    [Fact]
+    public async Task Given_two_machines_one_checking_both_ways_When_built_Then_each_machine_counts_once()
+    {
+        // Given
+        var (machine, busy) = await PluginAsync("studio", "Studio", "0.2.0");
+        var (_, calm) = await PluginAsync("tower", "Tower", "0.2.0");
+        var hold = new TaskCompletionSource();
+        machine.ProfilesHold = hold.Task;
+        var check = busy.CheckAsync();
+        // When
+        var view = View([busy, calm], [Checking("studio", "Studio"), Fine("tower", "Tower")]);
+        hold.SetResult();
+        await check;
+        // Then
+        Assert.Equal(1, view.Checking);
+    }
+
+    [Fact]
+    public async Task Given_every_check_finished_When_built_Then_nothing_is_checking()
+    {
+        // Given
+        var (_, plugin) = await PluginAsync("local", "This device", "0.2.0", local: true);
+        // When
+        var view = View([plugin], [Fine("local", "This device")]);
+        // Then
+        Assert.Equal(0, view.Checking);
+    }
+
+    [Theory]
+    [InlineData(0, 0, "Everything is up to date.")]
+    [InlineData(1, 0, "Checking 1 machine…")]
+    [InlineData(3, 0, "Checking 3 machines…")]
+    [InlineData(2, 1, "Still checking 2 machines…")]
+    [InlineData(1, 2, "Still checking 1 machine…")]
+    [InlineData(0, 2, null)]
+    public void Given_checks_and_sections_When_the_status_is_worded_Then_it_never_says_up_to_date_while_checking(int checking, int sections, string? expected)
+    {
+        // When
+        var text = UpdatesWording.CheckStatus(checking, sections);
+        // Then
+        Assert.Equal(expected, text);
+    }
+
     // ---- the pane's row ----
 
     [Fact]

@@ -35,13 +35,17 @@
           <button type="button" class="btn quiet" data-action="dismiss-update-all" @onclick="DismissSummary">Dismiss</button>
         </div>
       }
+      @* While a check is out, the window never claims "up to date": the answer isn't in yet. *@
+      @if (UpdatesWording.CheckStatus(view.Checking, view.Sections.Count) is { } checkStatus)
+      {
+        <p class="muted updates-check-status" data-updates-empty="@(view.Checking == 0 ? "" : null)" data-updates-checking="@(view.Checking > 0 ? view.Checking.ToString() : null)" role="status">
+          @if (view.Checking > 0) { <span class="mver-spinner" aria-hidden="true"></span> }
+          @checkStatus
+        </p>
+      }
       @foreach (var section in view.Sections)
       {
         <UpdateSectionView @key="section.Id" Section="section" Highlight="@(section.Id == Window.Target)" />
-      }
-      @if (view.Sections.Count == 0)
-      {
-        <p class="muted" data-updates-empty>Everything is up to date.</p>
       }
     </div>
     <footer class="updates-foot">

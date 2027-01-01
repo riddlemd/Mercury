@@ -2269,3 +2269,6 @@ button.agent-msg-who:disabled { opacity: .6; cursor: progress; }
 /* The mark follows the name, so the name shrinks to fit and the mark takes the free space after it. */
 .device-name:has(+ .machine-update-mark) { flex: 0 1 auto; min-width: 0; }
 .machine-health-mark:has(+ .machine-update-mark) { margin-right: 0; }
+
+/* === Updates window: check status === */
+.updates-check-status { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; }

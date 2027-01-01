@@ -94,8 +94,11 @@ public sealed record DoneNote(string MachineId, string Kind, string Text)
 public sealed class UpdatesView
 {
     internal UpdatesView(IReadOnlyList<UpdateSection> sections, IReadOnlyDictionary<string, MachinePaneView> panes, PaneSummary summary,
-        UpdateAllView all, IReadOnlyList<DoneNote> done, IReadOnlySet<string> active)
-        => (Sections, _panes, Summary, UpdateAll, Done, Active) = (sections, panes, summary, all, done, active);
+        UpdateAllView all, IReadOnlyList<DoneNote> done, IReadOnlySet<string> active, int checking = 0)
+        => (Sections, _panes, Summary, UpdateAll, Done, Active, Checking) = (sections, panes, summary, all, done, active, checking);
+
+    /// <summary>Machines with a plugin or Hermes check still in flight: until they answer, "up to date" isn't known.</summary>
+    public int Checking { get; }
 
     private readonly IReadOnlyDictionary<string, MachinePaneView> _panes;
 
@@ -123,6 +126,11 @@ public static class UpdatesWording
     public static string UpdateAll(int machines) => $"Update all ({machines})";
 
     public const string Footer = "Updates keep going if you close this window. This device restarts last.";
+
+    /// <summary>The window's status line: null when the sections say it all.</summary>
+    public static string? CheckStatus(int checking, int sections) =>
+        checking > 0 ? $"{(sections > 0 ? "Still checking" : "Checking")} {checking} machine{(checking == 1 ? "" : "s")}…"
+        : sections == 0 ? "Everything is up to date." : null;
 
     public const string Checking = "Checking the Mercury plugin…";
 
@@ -155,7 +163,7 @@ public static class UpdatesModel
         var sections = new List<(UpdateSection Section, int Order)>();
         var done = new List<DoneNote>();
         var active = new HashSet<string>();
-        int counted = 0, needs = 0;
+        int counted = 0, needs = 0, checking = 0;
         for (var i = 0; i < ids.Count; i++)
         {
             var id = ids[i];
@@ -175,6 +183,7 @@ public static class UpdatesModel
             if (ps == P.Running) active.Add(id + "/" + DoneNote.PluginKind);
             if (hs == H.Running) active.Add(id + "/" + DoneNote.HermesKind);
 
+            if (p is { State: PluginState.Checking } or { Gate: PluginGate.Checking } || u is { Version.State: VersionState.Checking }) checking++;
             var isCounted = ps is P.Needed or P.Running or P.NeedsYou || hs is H.Needed or H.Running or H.NeedsYou;
             var needsYou = ps == P.NeedsYou || hs == H.NeedsYou;
             if (isCounted) counted++;
@@ -202,7 +211,7 @@ public static class UpdatesModel
         var ordered = sections.OrderBy(s => s.Section.Rank).ThenBy(s => s.Section.IsLocal ? 0 : 1).ThenBy(s => s.Order).Select(s => s.Section).ToList();
         var allView = new UpdateAllView(all.Phase, all.Offered.Count, all.Phase == UpdateAllPhase.Finished ? all.Summary : null,
             all.Phase == UpdateAllPhase.Finished && all.Lines.Any(l => l.Step != MachineStep.Done), all.Resumed);
-        return new UpdatesView(ordered, panes, new PaneSummary(counted, needs), allView, done, active);
+        return new UpdatesView(ordered, panes, new PaneSummary(counted, needs), allView, done, active, checking);
     }
 
     private static P StateOf(MachinePlugin p)
