@@ -42,6 +42,10 @@ public interface IPluginMachine
 
     Task RestartAsync(CancellationToken ct);
 
+    /// <summary>Starts the full gateway (<c>POST /api/gateway/start</c>), replacing a sessions-only stand-in; a machine without the route
+    /// restarts instead.</summary>
+    Task StartGatewayAsync(CancellationToken ct) => RestartAsync(ct);
+
     /// <summary>Hermes's list of what runs on the machine (<c>GET /api/hermes/update/active-work</c>); null when the machine has no such
     /// route (an older Hermes). Other failures throw.</summary>
     Task<Updates.ActiveWork?> ActiveWorkAsync(CancellationToken ct) => Task.FromResult<Updates.ActiveWork?>(null);
@@ -544,7 +548,7 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
         var expectedUp = Phase == PluginPhase.PlatformDown ? Broken.Select(b => b.Name).ToHashSet(StringComparer.Ordinal) : null;
         var restart = new IdleRestart(m.GatewayAsync, m.ActiveWorkAsync, () => MercuryWork?.Invoke() ?? 0, m.RestartAsync, Delay, Clock)
         {
-            Poll = RestartPoll, WaitCap = WaitCap, MaxBackPolls = RestartMaxBackPolls, RetryDelay = RestartRetryDelay, HoldReconnect = HoldReconnect,
+            Poll = RestartPoll, WaitCap = WaitCap, MaxBackPolls = RestartMaxBackPolls, RetryDelay = RestartRetryDelay, HoldReconnect = HoldReconnect, StartGateway = m.StartGatewayAsync,
             Verifying = () => Set(() => (Phase, Work, Progress) = (PluginPhase.CheckingGateway, null, "Checking the gateway…")),
             Retrying = _ => Set(() => (Phase, Work, Progress) = (PluginPhase.Restarting, null, "Restarting the gateway again…")),
             Log = line => Note?.Invoke("restart verify: " + line),

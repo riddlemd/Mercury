@@ -27,6 +27,15 @@ public sealed class SafeGatewayRestart(Func<CancellationToken, Task<GatewayFacts
 
     public Func<IDisposable>? HoldReconnect { get; set; }
 
+    /// <summary>Starts the full gateway, replacing the sessions-only stand-in (<c>POST /api/gateway/start</c>): the recovery when only the
+    /// stand-in answered. Unset: a sessions-only answer ends the restart as <see cref="RestartOutcome.SessionsOnly"/>.</summary>
+    public Func<CancellationToken, Task>? StartGateway { get; set; }
+
+    /// <summary>How long only a sessions-only gateway may answer before it is given up on (the relay's stand-in doesn't hand over by itself).</summary>
+    public TimeSpan SessionsOnlyWait { get; set; } = TimeSpan.FromSeconds(90);
+
+    internal static int StandInLooks(TimeSpan wait, TimeSpan poll) => poll <= TimeSpan.Zero ? int.MaxValue : (int)Math.Max(1, Math.Ceiling(wait / poll));
+
     /// <summary>Called with a plain-words status while it waits.</summary>
     public Action<string>? Progress { get; set; }
 
@@ -50,7 +59,15 @@ public sealed class SafeGatewayRestart(Func<CancellationToken, Task<GatewayFacts
         // From the ask until the wait ends, Mercury's own socket stays out of the restart gap (see GatewayService.HoldReconnect).
         using var hold = HoldReconnect?.Invoke();
         await restart(ct).ConfigureAwait(false);
-        return await NewGatewayAsync(read, _delay, Poll, MaxBackPolls, oldPid, Progress, ct).ConfigureAwait(false) switch
+        var back = await NewGatewayAsync(read, _delay, Poll, MaxBackPolls, oldPid, Progress, ct, StandInLooks(SessionsOnlyWait, Poll)).ConfigureAwait(false);
+        if (back == GatewayBack.SessionsOnly && StartGateway is { } start)
+        {
+            // Only the stand-in answered: start the full gateway in its place, the reconnect still held (another restart would only
+            // hand the relay the same chance).
+            await start(ct).ConfigureAwait(false);
+            back = await NewGatewayAsync(read, _delay, Poll, MaxBackPolls, oldPid, Progress, ct, StandInLooks(SessionsOnlyWait, Poll)).ConfigureAwait(false);
+        }
+        return back switch
         {
             GatewayBack.Whole => RestartOutcome.Restarted,
             GatewayBack.SessionsOnly => RestartOutcome.SessionsOnly,
@@ -64,9 +81,10 @@ public sealed class SafeGatewayRestart(Func<CancellationToken, Task<GatewayFacts
     /// end, else <see cref="GatewayBack.None"/>. The stand-in holds the gateway lock, so its new pid is not the restart's doing.
     /// </summary>
     internal static async Task<GatewayBack> NewGatewayAsync(Func<CancellationToken, Task<GatewayFacts>> read, Func<TimeSpan, CancellationToken, Task> delay,
-        TimeSpan poll, int maxBackPolls, int? oldPid, Action<string>? progress, CancellationToken ct)
+        TimeSpan poll, int maxBackPolls, int? oldPid, Action<string>? progress, CancellationToken ct, int maxStandInLooks = int.MaxValue)
     {
         var standIn = false;
+        var standInLooks = 0;
         for (var polls = 0; polls < maxBackPolls; polls++)
         {
             progress?.Invoke("Waiting for the gateway to come back…");
@@ -77,7 +95,13 @@ public sealed class SafeGatewayRestart(Func<CancellationToken, Task<GatewayFacts
             catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested) { continue; }
             if (!now.Running) continue;
             standIn = now.SessionsOnly;
-            if (standIn) { progress?.Invoke("Waiting for the full gateway (only a sessions-only one answers)…"); continue; }
+            if (standIn)
+            {
+                progress?.Invoke("Waiting for the full gateway (only a sessions-only one answers)…");
+                // A stand-in that is still all that answers after this long isn't going to hand over by itself.
+                if (++standInLooks >= maxStandInLooks) return GatewayBack.SessionsOnly;
+                continue;
+            }
             // Both pids known: only a different one is a new gateway. Otherwise the first look is likely still the old gateway winding
             // down, and an answer on a later look is the best evidence.
             var isNew = oldPid is { } before && now.GatewayPid is { } after ? before != after : polls >= 1;

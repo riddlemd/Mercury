@@ -120,7 +120,7 @@ public class RestartRobustPluginTests
 
         // Then
         Assert.Equal(PluginPhase.PlatformDown, rig.Plugin.Phase);
-        Assert.Equal(2, rig.Machine.Restarts);
+        Assert.Equal((1, 1), (rig.Machine.Restarts, rig.Machine.Starts));
         Assert.True(rig.Plugin.SessionsOnly);
         Assert.Equal("Studio's gateway came back in sessions-only mode (no messaging, no api_server)", PluginWording.PlatformDown(rig.Plugin));
         Assert.Equal(PluginWording.PlatformDown(rig.Plugin), PluginWording.NeedsYou(rig.Plugin));
@@ -129,6 +129,25 @@ public class RestartRobustPluginTests
         var item = View(rig.Plugin).Sections.Single().Plugin!;
         Assert.Contains("sessions-only", item.Problem);
         Assert.Contains(ItemAction.RestartGateway, item.Actions);
+    }
+
+    [Fact]
+    public async Task Given_the_restart_leaves_only_the_stand_in_When_the_update_finishes_Then_the_one_retry_is_a_start_of_the_full_gateway_and_the_machine_is_done()
+    {
+        // Given: the first restart ends with the stand-in answering; a start replaces it
+        var rig = new Rig();
+        rig.Machine.OnRestart = () => rig.Machine.Gateway = Stand(10 + rig.Machine.Restarts);
+        rig.Machine.OnStart = () => rig.Machine.Gateway = Full(50);
+        await rig.Plugin.CheckAsync();
+
+        // When
+        await rig.Plugin.InstallAsync();
+
+        // Then: one restart, one start, one hold over both, and no needs-you at any step
+        Assert.Equal((1, 1), (rig.Machine.Restarts, rig.Machine.Starts));
+        Assert.Equal(1, rig.Holds);
+        Assert.Equal(PluginPhase.Done, rig.Plugin.Phase);
+        Assert.DoesNotContain(rig.Seen, s => s.Phase == PluginPhase.PlatformDown || s.Offered);
     }
 
     [Fact]

@@ -1352,6 +1352,7 @@ public class DashboardPeerApiTests
         var raw = await api.RawConfigAsync();
         await api.SetRawConfigAsync("a: 2\n");
         await api.RestartGatewayAsync();
+        await api.StartGatewayAsync();
 
         // Then
         Assert.Equal("a: 1\n", raw);
@@ -1362,7 +1363,8 @@ public class DashboardPeerApiTests
             ("PUT", "/api/config?profile=default", """{"config":{"bot_peers":{}},"profile":"default"}""", "/h/root"),
             ("GET", "/api/config/raw?profile=default", null, "/h/root"),
             ("PUT", "/api/config/raw?profile=default", """{"yaml_text":"a: 2\n","profile":"default"}""", "/h/root"),
-            ("POST", "/api/gateway/restart", null, "/h/root"),
+            ("POST", "/api/gateway/restart?profile=default", null, "/h/root"),
+            ("POST", "/api/gateway/start?profile=default", null, "/h/root"),
         ], rest.Sent);
     }
 

@@ -70,6 +70,17 @@ public class PluginUpdateFlowTests
             return Task.CompletedTask;
         }
 
+        public int Starts { get; private set; }
+
+        public Action? OnStart { get; set; }
+
+        public Task StartGatewayAsync(CancellationToken ct)
+        {
+            Starts++;
+            OnStart?.Invoke();
+            return Task.CompletedTask;
+        }
+
         public Task<ActiveWork?> ActiveWorkAsync(CancellationToken ct) => Task.FromResult(LaterWork.Count > 0 ? LaterWork.Dequeue()() : Work());
 
         public void Install(string version)

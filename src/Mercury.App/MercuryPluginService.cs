@@ -228,6 +228,8 @@ public sealed class MercuryPluginService : IDisposable
 
         public Task RestartAsync(CancellationToken ct) => new DashboardPeerApi(rest, homeOf).RestartGatewayAsync(ct);
 
+        public Task StartGatewayAsync(CancellationToken ct) => new DashboardPeerApi(rest, homeOf).StartGatewayAsync(ct);
+
         // An older Hermes has no work list (404): the restart then goes by the status's turn count and Mercury's own chats.
         public async Task<ActiveWork?> ActiveWorkAsync(CancellationToken ct)
         {

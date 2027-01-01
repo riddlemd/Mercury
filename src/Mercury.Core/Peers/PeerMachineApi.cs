@@ -35,6 +35,11 @@ public interface IPeerMachineApi
     Task SetRawConfigAsync(string yaml, CancellationToken ct = default);
 
     Task RestartGatewayAsync(CancellationToken ct = default);
+
+    /// <summary><c>POST /api/gateway/start?profile=default</c>: starts the full gateway, replacing the sessions-only stand-in the dashboard's
+    /// session relay may have started ("Replacing the dashboard's sessions-only gateway with the full gateway"). Unlike a restart it
+    /// doesn't interrupt anything the stand-in runs for others.</summary>
+    Task StartGatewayAsync(CancellationToken ct = default);
 }
 
 /// <summary>Talks to api_servers directly, as <c>hermes peer</c> does. Reads only: there is no way to send a message here.</summary>
@@ -108,6 +113,11 @@ public sealed class DashboardPeerApi(IRestClient http, Func<string, string?> hom
     public Task SetRawConfigAsync(string yaml, CancellationToken ct = default) =>
         http.SendAsync(HttpMethod.Put, "/api/config/raw" + Q(null), new JsonObject { ["yaml_text"] = yaml, ["profile"] = P(null) }, homeOf(P(null)), ct);
 
+    // The profile is explicit: a dashboard whose own profile isn't the default one refuses a bare start with 409 ("The default gateway
+    // already serves profile ... as a multiplexer", hermes_cli/web_routers/ops.py start_gateway), and the default gateway is the one Mercury means.
     public Task RestartGatewayAsync(CancellationToken ct = default) =>
-        http.SendAsync(HttpMethod.Post, "/api/gateway/restart", null, homeOf(P(null)), ct);
+        http.SendAsync(HttpMethod.Post, "/api/gateway/restart?profile=default", null, homeOf(P(null)), ct);
+
+    public Task StartGatewayAsync(CancellationToken ct = default) =>
+        http.SendAsync(HttpMethod.Post, "/api/gateway/start?profile=default", null, homeOf(P(null)), ct);
 }

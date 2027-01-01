@@ -141,8 +141,18 @@ of a peer link run (`PeerLinkExecutor`). The hold also spans the one retry's pau
 **A sessions-only gateway isn't "back".** `NewGatewayAsync` and the platform check treat `GatewayFacts.SessionsOnly` (the `--sessions-only` in
 `gateway.pid`'s argv) as not back yet: a new pid alone doesn't count, and with no platforms it is never blamed on the api_server. If the
 stand-in is all that answers when the wait ends, the restart is retried once under the same rule (the log says `sessions-only after
-restart; restarting once more in 10 s (retry)`); still the stand-in after the retry ends as Needs you with **Restart gateway**: "Studio's
+restart; starting the full gateway in 10 s (retry)`); still the stand-in after the retry ends as Needs you with **Restart gateway**: "Studio's
 gateway came back in sessions-only mode (no messaging, no api_server)".
+
+**Recovery from a stand-in: start, don't restart.** The relay's stand-in gives up nothing by itself, and a client that connects within about
+9 s of the old gateway going away gets one (the dashboard logs `session relay: gateway unavailable … gateway_absent:not_ready`, then
+`gateway_starting:deadline`, then spawns it; a slow Windows service needs 15–27 s). `POST /api/gateway/start?profile=default` replaces it
+("Replacing the dashboard's sessions-only gateway with the full gateway", `hermes_cli/web_routers/ops.py`) and is the one retry when only the
+stand-in answered, with the reconnect still held; a second restart would only give the relay the same chance. The hold therefore lasts until
+`/api/status` (plus the `--sessions-only` argv in `gateway.pid`) shows a gateway that isn't the stand-in, up to the wait's cap; only the
+stand-in answering for 90 s (`SessionsOnlyWait`) ends the wait early into the start. The profile is always passed explicitly (`default`):
+a dashboard whose own profile isn't the default one refuses a bare start with 409 ("The default gateway already serves profile … as a
+multiplexer"), and restart passes it too. Machines without the route fall back to a restart (`IPluginMachine.StartGatewayAsync`).
 
 **Checks during a restart.** A plugin check whose read fails because the connection closed or dropped (`GatewayDisconnectedException`,
 "closed before gateway.ready", a socket/HTTP-level error without a status) keeps the last answer and is tried again (3 tries, log line

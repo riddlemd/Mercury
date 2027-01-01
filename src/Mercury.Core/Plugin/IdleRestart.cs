@@ -115,6 +115,13 @@ public sealed class IdleRestart(
 
     public Func<IDisposable>? HoldReconnect { get; set; }
 
+    /// <summary>Starts the full gateway in place of the sessions-only stand-in (<c>POST /api/gateway/start</c>): the one retry when the
+    /// stand-in is what answered, with the reconnect still held. Unset: the retry is another restart.</summary>
+    public Func<CancellationToken, Task>? StartGateway { get; set; }
+
+    /// <summary>How long only a sessions-only gateway may answer before the wait gives up on it (about 90 s).</summary>
+    public TimeSpan SessionsOnlyWait { get; set; } = TimeSpan.FromSeconds(90);
+
     public bool SessionsOnly { get; private set; }
 
     /// <summary>A line for the log about the verification.</summary>
@@ -136,11 +143,13 @@ public sealed class IdleRestart(
         using var hold = HoldReconnect?.Invoke();
         // Taken at the look that found the machine idle: a platform already down here isn't the restart's doing.
         IReadOnlySet<string> expected = new HashSet<string>(RestartVerify.UpBefore(facts!).Concat(expectedUp ?? Enumerable.Empty<string>()), StringComparer.Ordinal);
-        var (back, broken, standIn) = await RestartAndVerifyAsync(facts!, expected, ct).ConfigureAwait(false);
+        var (back, broken, standIn) = await RestartAndVerifyAsync(facts!, expected, restart, ct).ConfigureAwait(false);
         if (back == GatewayBack.None) return IdleRestartOutcome.NotBack;
         if (broken.Count == 0 && !standIn) return IdleRestartOutcome.Restarted;
 
-        Log?.Invoke(standIn ? $"sessions-only after restart; restarting once more in {RetryDelay.TotalSeconds:0} s (retry)"
+        // Only the stand-in answered: start the full gateway in its place (the reconnect stays held) instead of restarting again.
+        var again = standIn && StartGateway is { } start ? start : restart;
+        Log?.Invoke(standIn ? $"sessions-only after restart; {(StartGateway is null ? "restarting once more" : "starting the full gateway")} in {RetryDelay.TotalSeconds:0} s (retry)"
             : $"{RestartVerify.Summary(broken)}; restarting once more in {RetryDelay.TotalSeconds:0} s (retry)");
         Retrying?.Invoke(broken);
         await _delay(RetryDelay, ct).ConfigureAwait(false);
@@ -151,7 +160,7 @@ public sealed class IdleRestart(
             Log?.Invoke($"no retry: {early}");
             return IdleRestartOutcome.PlatformDown;
         }
-        (back, broken, standIn) = await RestartAndVerifyAsync(facts!, expected, ct).ConfigureAwait(false);
+        (back, broken, standIn) = await RestartAndVerifyAsync(facts!, expected, again, ct).ConfigureAwait(false);
         if (back == GatewayBack.None) return IdleRestartOutcome.NotBack;
         (Broken, SessionsOnly) = (broken, standIn);
         Log?.Invoke(standIn ? "sessions-only after the retry" : broken.Count == 0 ? "the platforms came up after the retry" : RestartVerify.Summary(broken) + " after the retry");
@@ -159,12 +168,13 @@ public sealed class IdleRestart(
     }
 
     // One restart and what followed: whether a full gateway came back, the platforms still down, and whether only the stand-in answered.
-    private async Task<(GatewayBack Back, IReadOnlyList<PlatformBreak> Broken, bool StandIn)> RestartAndVerifyAsync(GatewayFacts facts, IReadOnlySet<string> expected, CancellationToken ct)
+    private async Task<(GatewayBack Back, IReadOnlyList<PlatformBreak> Broken, bool StandIn)> RestartAndVerifyAsync(GatewayFacts facts, IReadOnlySet<string> expected, Func<CancellationToken, Task> action, CancellationToken ct)
     {
         Restarting?.Invoke();
         var oldPid = facts.GatewayPid;
-        await restart(ct).ConfigureAwait(false);
-        var back = await SafeGatewayRestart.NewGatewayAsync(read, _delay, Poll, MaxBackPolls, oldPid, Progress, ct).ConfigureAwait(false);
+        await action(ct).ConfigureAwait(false);
+        var back = await SafeGatewayRestart.NewGatewayAsync(read, _delay, Poll, MaxBackPolls, oldPid, Progress, ct,
+            SafeGatewayRestart.StandInLooks(SessionsOnlyWait, Poll)).ConfigureAwait(false);
         if (back == GatewayBack.None) return (back, [], false);
         if (back == GatewayBack.SessionsOnly) return (back, [], true);
         var (broken, standIn) = await VerifyAsync(expected, ct).ConfigureAwait(false);

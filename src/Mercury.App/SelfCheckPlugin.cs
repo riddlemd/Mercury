@@ -170,6 +170,102 @@ internal static class SelfCheckPlugin
         public Task<Mercury.Core.Updates.ActiveWork?> ActiveWorkAsync(CancellationToken ct) => Task.FromResult<Mercury.Core.Updates.ActiveWork?>(new([]));
     }
 
+    /// <summary>A fake machine with a slow service: after a restart its gateway is down for <see cref="Gap"/>, and a reconnect by Mercury
+    /// in that gap (simulated by a loop that "connects" every 40 ms unless the reconnect is held) makes Hermes's session relay start a
+    /// sessions-only gateway, which then keeps the lock; otherwise the full gateway comes up when the gap ends.</summary>
+    private sealed class SlowMachine(string home, List<string> events) : IPluginMachine
+    {
+        private static readonly TimeSpan Gap = TimeSpan.FromMilliseconds(700);
+        private DateTime? _downAt;
+        private volatile bool _standIn;
+        private int _pid = 100;
+
+        public MemoryMachineFiles Memory { get; } = SeededOld(home);
+        public IMachineFiles Files => Memory;
+        public volatile bool Held;
+        public int Restarts { get; private set; }
+        public int Starts { get; private set; }
+        public int ConnectsInGap;
+        public int ConnectsHeldBack;
+
+        private static MemoryMachineFiles SeededOld(string home)
+        {
+            var files = new MemoryMachineFiles(home);
+            foreach (var p in new[] { home, home + "/profiles/scribe" }) files.Put(PluginPaths.File(p, "plugin.yaml"), "name: mercury\nversion: \"0.0.1\"\n");
+            return files;
+        }
+
+        public IDisposable Hold()
+        {
+            Held = true;
+            lock (events) events.Add("hold");
+            return new Release(this, events);
+        }
+
+        private sealed class Release(SlowMachine machine, List<string> events) : IDisposable
+        {
+            public void Dispose() { machine.Held = false; lock (events) events.Add("release"); }
+        }
+
+        public Task<IReadOnlyList<PluginProfile>> ProfilesAsync(CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<PluginProfile>>([new("default", home), new("scribe", home + "/profiles/scribe")]);
+
+        public Task<bool> IsOnAsync(string profile, CancellationToken ct) => Task.FromResult(true);
+
+        public Task<bool> EnableAsync(string profile, CancellationToken ct) => Task.FromResult(false);
+
+        public Task<GatewayFacts> GatewayAsync(CancellationToken ct)
+        {
+            if (_downAt is { } down && DateTime.UtcNow - down < Gap) throw new HttpRequestException("connection refused");
+            var standIn = _standIn;
+            return Task.FromResult(new GatewayFacts
+            {
+                Supervision = GatewaySupervision.Installed, ServiceKind = "windows", GatewayPid = _pid, SessionsOnly = standIn,
+                Platforms = standIn ? [] : [new("api_server", "connected")],
+            });
+        }
+
+        // POST /api/gateway/start replaces the stand-in: the full gateway takes a moment, and a connect in that moment lets the relay start
+        // a new stand-in, exactly as after a restart.
+        public Task StartGatewayAsync(CancellationToken ct)
+        {
+            Starts++;
+            lock (events) events.Add("start");
+            return GoDown();
+        }
+
+        public Task RestartAsync(CancellationToken ct)
+        {
+            Restarts++;
+            lock (events) events.Add("restart");
+            return GoDown();
+        }
+
+        private Task GoDown()
+        {
+            _pid++;
+            _standIn = false;
+            _downAt = DateTime.UtcNow;
+            // Mercury's supervisor dialling every few tens of ms while the gateway is down, as it does after a drop.
+            _ = Task.Run(async () =>
+            {
+                var until = DateTime.UtcNow + Gap + TimeSpan.FromMilliseconds(300);
+                while (DateTime.UtcNow < until)
+                {
+                    if (DateTime.UtcNow - _downAt < Gap)
+                    {
+                        if (Held) Interlocked.Increment(ref ConnectsHeldBack);
+                        else { Interlocked.Increment(ref ConnectsInGap); _standIn = true; }
+                    }
+                    await Task.Delay(40).ConfigureAwait(false);
+                }
+            }, CancellationToken.None);
+            return Task.CompletedTask;
+        }
+
+        public Task<Mercury.Core.Updates.ActiveWork?> ActiveWorkAsync(CancellationToken ct) => Task.FromResult<Mercury.Core.Updates.ActiveWork?>(new([]));
+    }
+
     // Quick waits so a restart's looks take no real time, a short cap so a stuck wait can't hang the run, and no real chats counted.
     private static void Quick(MachinePlugin plugin)
     {
@@ -532,6 +628,7 @@ internal static class SelfCheckPlugin
                 $"when its agents stop the waiting machine restarts and its section keeps Updated until the summary is dismissed, and Update all ends with one summary naming the machine that needs the person, whose section stays ('{summary}', restarts {studio.Restarts}/{laptop.Restarts})");
 
             await RobustAsync(plugins, js, check).ConfigureAwait(false);
+            await SlowRestartAsync(plugins, js, check).ConfigureAwait(false);
         }
         finally
         {
@@ -758,6 +855,83 @@ internal static class SelfCheckPlugin
             MercuryPluginService.CheckMachine = before;
             plugins.Find(GatewayPool.LocalId)?.MarkRestarted();
             await plugins.ResetAsync(GatewayPool.LocalId).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>A machine whose service is slow to bring its gateway back: with the reconnect held the restart is verified clean the first
+    /// time, the gate never goes blocked and no Restart gateway button shows while it runs; without the hold (the control) the machine's
+    /// own reconnect makes the sessions-only gateway win, and only then, settled, does the button appear. Fakes only.</summary>
+    private static async Task SlowRestartAsync(MercuryPluginService plugins, Func<string, Func<string, bool>?, int, Task<string>> js, Action<bool, string> check)
+    {
+        const string id = "robust-slow";
+        var events = new List<string>();
+        try
+        {
+            foreach (var held in new[] { true, false })
+            {
+                events.Clear();
+                var machine = new SlowMachine("/home/slow/.hermes", events);
+                var plugin = plugins.AddCheckPlugin(id, "Slowpoke", machine);
+                Quick(plugin);
+                plugin.DoneClearAfter = TimeSpan.FromSeconds(30);
+                if (held) plugin.HoldReconnect = machine.Hold;
+                var seen = new List<(PluginPhase Phase, PluginGate Gate)>();
+                plugin.Changed += () => { lock (seen) seen.Add((plugin.Phase, plugin.Gate)); };
+                await plugin.CheckAsync().ConfigureAwait(false);
+
+                var run = await js($$"""
+                    (async () => {
+                      {{Wait}}
+                      {{OpenMachines}}
+                      document.querySelector('[data-updates-row]').click();
+                      const win = await wait(() => document.querySelector('[data-updates-window]'), 3000);
+                      if (!win) return 'no window';
+                      const sec = () => win.querySelector('[data-update-section="{{id}}"]');
+                      const start = await wait(() => sec()?.querySelector('[data-action="gate-install"]'), 5000);
+                      if (!start) return 'no update button';
+                      start.click();
+                      let button = 0, samples = 0, end = 'timeout', steps = new Set(), buttonAtEnd = false;
+                      const t0 = performance.now();
+                      while (performance.now() - t0 < 20000) {
+                        const s = sec();
+                        const has = !!s?.querySelector('[data-action="restart-gateway-again"]');
+                        const title = s?.querySelector('[data-update-title]')?.textContent.trim() ?? '';
+                        const problem = s?.querySelector('[data-update-problem]')?.textContent.trim() ?? '';
+                        s?.querySelectorAll('[data-step-state="now"] .update-step-text').forEach(e => steps.add(e.textContent.trim()));
+                        samples++;
+                        if (title.startsWith('Plugin v')) { end = 'done'; break; }
+                        if (problem.includes('sessions-only')) { end = 'needs you'; buttonAtEnd = has; break; }
+                        if (has) button++;
+                        await new Promise(r => setTimeout(r, 30));
+                      }
+                      const problem = sec()?.querySelector('[data-update-problem]')?.textContent.trim() ?? '';
+                      {{CloseWindow}}
+                      {{CloseSettings}}
+                      return [end, 'button before the end: ' + button, 'button at the end: ' + buttonAtEnd, samples > 10 ? 'sampled' : 'few samples', problem].join('|');
+                    })()
+                    """, null, 1).ConfigureAwait(false);
+                (PluginPhase Phase, PluginGate Gate)[] phases; lock (seen) phases = [.. seen];
+                var from = Array.FindIndex(phases, x => x.Phase == PluginPhase.WaitingForIdle);
+                var blocked = from >= 0 && phases.Skip(from).Any(x => x.Gate == PluginGate.Blocked);
+                string[] order; lock (events) order = [.. events];
+                if (held)
+                {
+                    check(run == "done|button before the end: 0|button at the end: false|sampled|" && machine.ConnectsInGap == 0 && machine.ConnectsHeldBack > 0 && machine.Restarts == 1
+                            && string.Join(">", order) == "hold>restart>release" && !blocked && plugin.Restarted,
+                        $"a slow machine's restart with the reconnect held: no connect reached the gap ({machine.ConnectsHeldBack} held back), verified clean after one restart, the gate never blocked, no Restart gateway button during it ('{run}', {string.Join(">", order)}, blocked={blocked})");
+                }
+                else
+                {
+                    var want = "needs you|button before the end: 0|button at the end: true|sampled|Slowpoke's gateway came back in sessions-only mode (no messaging, no api_server). Mercury retried once.";
+                    check(run == want && machine.ConnectsInGap > 0 && machine.Restarts == 1 && machine.Starts == 1 && !blocked,
+                        $"without the hold the same machine's own reconnect lets the sessions-only gateway win: retried once with a start (not another restart), then Needs you in plain words, and the Restart gateway button only at that settled end ('{run}', {machine.Restarts} restarts, {machine.Starts} starts, blocked={blocked})");
+                }
+                plugins.RemoveCheckPlugin(id);
+            }
+        }
+        finally
+        {
+            plugins.RemoveCheckPlugin(id);
         }
     }
 }

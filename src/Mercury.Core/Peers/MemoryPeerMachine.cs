@@ -190,6 +190,15 @@ public sealed class MemoryPeerMachine(string name) : IPeerMachineApi
         return Task.CompletedTask;
     }
 
+    public int Starts { get; private set; }
+
+    public Task StartGatewayAsync(CancellationToken ct = default)
+    {
+        Call("start");
+        Starts++;
+        return Task.CompletedTask;
+    }
+
     public Task RestartGatewayAsync(CancellationToken ct = default)
     {
         Call("restart");

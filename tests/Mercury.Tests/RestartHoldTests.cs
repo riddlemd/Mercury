@@ -92,7 +92,11 @@ public class RestartHoldTests
         public List<string> Events { get; } = [];
         public List<GatewayFacts> Facts { get; } = [];
         public int Restarts { get; private set; }
+        public int Starts { get; private set; }
         public int Reads { get; private set; }
+
+        /// <summary>The machine can start the full gateway in place of the stand-in (<c>POST /api/gateway/start</c>).</summary>
+        public bool CanStart { get; set; }
 
         /// <summary>The facts a look sees: the script entry of the current restart generation, each held until the next look.</summary>
         public Rig Then(params GatewayFacts[] looks) { Facts.AddRange(looks); return this; }
@@ -111,6 +115,7 @@ public class RestartHoldTests
             {
                 Poll = TimeSpan.FromSeconds(5), MaxBackPolls = 4, VerifyPolls = 3,
                 HoldReconnect = () => { Events.Add("hold"); return new Release(Events); },
+                StartGateway = CanStart ? _ => { Starts++; Events.Add("start"); return Task.CompletedTask; } : null,
             };
         }
 
@@ -237,6 +242,87 @@ public class RestartHoldTests
         Assert.Equal([0], retrying);
         Assert.Contains(log, l => l.Contains("sessions-only after restart") && l.Contains("retry"));
         Assert.DoesNotContain(log, l => l.Contains("didn't start"));
+    }
+
+    [Fact]
+    public async Task Given_only_the_stand_in_answers_When_the_machine_can_start_the_full_gateway_Then_the_retry_is_a_start_with_the_reconnect_still_held()
+    {
+        // Given
+        var rig = new Rig { CanStart = true }.Then(Full(1)).Then(Rep(Stand(2), 5)).Then(Full(3), Full(3));
+        var log = new List<string>();
+        var restart = rig.Idle();
+        restart.Log = log.Add;
+
+        // When
+        var outcome = await restart.RunAsync();
+
+        // Then: one restart, one start that replaces the stand-in, one hold across both
+        Assert.Equal(IdleRestartOutcome.Restarted, outcome);
+        Assert.Equal(["hold", "restart", "start", "release"], rig.Events);
+        Assert.Contains(log, l => l.Contains("sessions-only after restart") && l.Contains("starting the full gateway") && l.Contains("retry"));
+    }
+
+    [Fact]
+    public async Task Given_the_stand_in_is_still_all_that_answers_after_the_start_When_the_wait_ends_Then_it_needs_you_after_exactly_one_restart_and_one_start()
+    {
+        // Given
+        var rig = new Rig { CanStart = true }.Then(Full(1)).Then(Rep(Stand(2), 60));
+        var restart = rig.Idle();
+
+        // When
+        var outcome = await restart.RunAsync();
+
+        // Then
+        Assert.Equal(IdleRestartOutcome.PlatformDown, outcome);
+        Assert.True(restart.SessionsOnly);
+        Assert.Equal((1, 1), (rig.Restarts, rig.Starts));
+    }
+
+    [Fact]
+    public async Task Given_a_stand_in_that_does_not_hand_over_When_ninety_seconds_of_looks_pass_Then_the_wait_gives_up_on_it_and_starts_the_full_gateway()
+    {
+        // Given: without the cap the look after the stand-ins would find the full gateway and no start would be needed; with it the wait
+        // ends at three looks (15 s here) and the start is the recovery
+        var rig = new Rig { CanStart = true }.Then(Full(1)).Then(Rep(Stand(2), 4)).Then(Full(3), Full(3));
+        var restart = rig.Idle();
+        restart.MaxBackPolls = 36;
+        restart.SessionsOnlyWait = TimeSpan.FromSeconds(15);
+
+        // When
+        var outcome = await restart.RunAsync();
+
+        // Then
+        Assert.Equal(IdleRestartOutcome.Restarted, outcome);
+        Assert.Equal(1, rig.Starts);
+    }
+
+    [Theory]
+    [InlineData(90, 5, 18)]
+    [InlineData(1, 5, 1)]
+    [InlineData(90, 0, int.MaxValue)]
+    public void Given_a_wait_and_a_poll_When_counted_Then_the_stand_in_gets_that_many_looks_and_at_least_one(int seconds, int poll, int looks) =>
+        Assert.Equal(looks, SafeGatewayRestart.StandInLooks(TimeSpan.FromSeconds(seconds), TimeSpan.FromSeconds(poll)));
+
+    [Fact]
+    public async Task Given_only_the_stand_in_answers_the_safe_restart_When_it_can_start_the_full_gateway_Then_it_starts_it_with_the_reconnect_held_and_ends_restarted()
+    {
+        // Given
+        var events = new List<string>();
+        var looks = new Queue<GatewayFacts>(new[] { Full(1) }.Concat(Rep(Stand(2), 4)).Concat(Rep(Full(3), 5)));
+        var safe = new SafeGatewayRestart(_ => Task.FromResult(looks.Count > 1 ? looks.Dequeue() : looks.Peek()),
+            _ => { events.Add("restart"); return Task.CompletedTask; }, (_, _) => Task.CompletedTask)
+        {
+            MaxBackPolls = 4,
+            HoldReconnect = () => { events.Add("hold"); return new ReleaseProbe(events); },
+            StartGateway = _ => { events.Add("start"); return Task.CompletedTask; },
+        };
+
+        // When
+        var outcome = await safe.RunAsync();
+
+        // Then
+        Assert.Equal(RestartOutcome.Restarted, outcome);
+        Assert.Equal(["hold", "restart", "start", "release"], events);
     }
 
     [Fact]

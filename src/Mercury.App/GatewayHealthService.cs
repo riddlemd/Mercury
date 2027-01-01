@@ -292,6 +292,7 @@ public sealed class GatewayHealthService : IDisposable
             {
                 // Mercury's own socket stays out of the restart gap: a connect there makes Hermes's session relay start a sessions-only gateway.
                 HoldReconnect = host.Service is { } service ? () => service.HoldReconnect("restart") : null,
+                StartGateway = machine.Api.StartGatewayAsync,
                 Progress = text => { lock (_lock) _restarts[hostId] = new(true, text); Changed?.Invoke(); },
             };
             var outcome = await restart.RunAsync(_stop.Token).ConfigureAwait(false);
