@@ -219,6 +219,9 @@ in Hermes is patched or replaced; if any piece it imports is missing the tool re
 - **Signature.** To a member on another machine the message is signed with the sender's own `reach` from a group both share
   (`Message from 🤖 Scribe (@laptop/scribe): `), so the receiver can message back by typing it; to a member on the same
   machine the bare handle stays (`docs/agent-delivery-protocol.md` § The sender's address).
+- **Reply address on `message_agent`.** A `pre_tool_call` hook adds a last line `Reply to: <the sender's reach>` to a Hermes
+  `message_agent` call whose targets are all group members on peers that know the sender by one reach; nothing else changes and any
+  doubt leaves the call alone (same section).
 - **Answers that come later.** Every message carries `(ref am-<8 hex>)` at the end of its text (not in the guard's digest). The plugin
   keeps a ledger (`<root home>/mercury/agent-message/<profile>.json`, 3 days) of the runner each reply-expecting message started. Its
   `pre_llm_call` hook reads the wake turn's notice: when a peer's runner says the reply can't come back on its call (the peer kept the
@@ -299,6 +302,13 @@ chat (the same `terminal_tool(background, notify_on_complete)` wake `reply_keepe
 - Agent ids (plugin 0.5.2): matching "me" and serving rules by the permanent id are unit-tested on temp homes; not run against a live
   gateway or a real `hermes profile rename`. Until a machine's gateway runs 0.5.2, its plugin matches by profile and hostname only and
   shows members by reach.
+
+- Sender machine (plugin 0.6.0): `agent_message`'s reach signature and the `pre_tool_call` hook's `Reply to:` line are unit-tested and
+  swept on temp stores with a fake Hermes; neither has run in a live gateway or over a real peer link. Until a machine's gateway runs
+  0.6.0 (update plus a gateway restart where supervised), its messages keep the bare handle and no `Reply to:` line, and Mercury's card
+  reads them as before (machine unknown when the handle is ambiguous). Hermes times out a `pre_tool_call` callback after
+  `plugins.hook_callback_timeout` (30 s) and then BLOCKS the call; the hook reads only local files and returns before any read for other
+  tools, so it should never come close, but a hung disk would stall `message_agent` there.
 
 - `collab_groups`: the watcher started from inside a tool call (Keeper starts its process from a hook), the always-on section in a real
   session, and a request from a remote machine to a second Mercury instance were not run against a live gateway. The card and the remove

@@ -62,6 +62,8 @@ def register(ctx, root=None, home=None):
     ctx.register_hook("pre_llm_call", agent_message.Keeper(messenger))
     # A session keeps the rules it started with; this says so on the turn after they change (docs/mercury-plugin.md).
     ctx.register_hook("pre_llm_call", notice)
+    # Hermes's message_agent names no sender machine across peers; this adds the reply address for group members there.
+    ctx.register_hook("pre_tool_call", agent_message.ReplyTo(root_home, lambda: profile))
 
     # Card claims: which chat works on which board card, so the board check never hands it to a second chat (claims.py).
     ctx.register_hook("post_tool_call", claims.Recorder(own_home, tools.boards))

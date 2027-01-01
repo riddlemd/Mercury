@@ -147,6 +147,86 @@ def own_reach(member, members, me, root, hostname_fn=identity.hostname):
     return next((str(m["reach"]) for m in mine if m.get("reach")), None)
 
 
+REPLY_TO = "Reply to: "
+_REPLY_TO_LINE = re.compile(r"^[ \t]*reply to:", re.IGNORECASE | re.MULTILINE)
+# Hermes's own peer-target shape (bots/dm_delivery.py _PEER_TARGET_RE), so a name counts as a peer exactly when Hermes sends it there.
+_PEER_TARGET = re.compile(r"^([a-z0-9][a-z0-9_-]{0,63})/([a-zA-Z0-9][a-zA-Z0-9_-]{0,63})$")
+
+
+def peer_targets(target, peers):
+    """``[(peer, agent)]`` for a ``message_agent`` target when every comma-separated name is a peer route (``<peer>/<agent>``,
+    or a bare registered peer, which reaches that peer's default agent); None when any name stays on this machine."""
+    names = [p.strip().lstrip("@") for p in str(target or "").split(",")]
+    names = [n for n in names if n]
+    if not names:
+        return None
+    found = []
+    for name in names:
+        match = _PEER_TARGET.match(name)
+        if match and match.group(1) in peers:
+            found.append((match.group(1), match.group(2).lower()))
+        elif not match and name.lower() in peers:
+            found.append((name.lower(), "default"))
+        else:
+            return None
+    return found
+
+
+def has_reply_to(message):
+    return bool(_REPLY_TO_LINE.search(message or ""))
+
+
+def with_reply_to(message, address):
+    return message.rstrip() + "\n\n" + REPLY_TO + address
+
+
+def reply_address(peer, agent, members, me, root, hostname_fn=identity.hostname):
+    """The sender's reach as the group member ``peer/agent`` knows it, or None when that agent shares no group with the sender
+    (or its groups list the sender under different reaches): no shared group, no address, never a guessed machine name."""
+    want = "%s/%s" % (peer, agent)
+    targets = [m for _g, m in members if str(m.get("reach", "")).lower() == want]
+    addresses = {own_reach(t, members, me, root, hostname_fn) for t in targets}
+    return addresses.pop() if len(addresses) == 1 else None
+
+
+class ReplyTo:
+    """The ``pre_tool_call`` hook. Hermes's ``message_agent`` signs with a bare ``@handle`` and the peer route says nothing of the
+    sender's machine, so a group member on a peer gets a last line ``Reply to: <the sender's reach>``. Only the ``message``
+    argument changes (the signature is built inside the tool, after this hook); any doubt or error leaves the call as it is."""
+
+    def __init__(self, root_fn, profile_fn, hermes_fn=None, hostname_fn=identity.hostname):
+        self._root, self._profile, self._hermes, self._hostname = root_fn, profile_fn, hermes_fn or Hermes.load, hostname_fn
+
+    def __call__(self, tool_name=None, args=None, **_):
+        try:
+            return self._directive(tool_name, args)
+        except Exception:
+            return None  # a hook error must never block or change the call
+
+    def _directive(self, tool_name, args):
+        if tool_name != "message_agent" or not isinstance(args, dict) or str(args.get("cancel") or "").strip():
+            return None
+        message = args.get("message")
+        if not isinstance(message, str) or not message.strip() or has_reply_to(message):
+            return None
+        h = self._hermes()
+        if h is None:
+            return None
+        root, me = str(self._root()), self._profile()
+        targets = peer_targets(args.get("target"), h.peers(Path(root)))
+        if not targets:
+            return None
+        members = group_members(root, me)
+        # One body goes to every target of a fan-out, so the line is added only when all of them know the sender by one reach.
+        addresses = {reply_address(peer, agent, members, me, root, self._hostname) for peer, agent in targets}
+        if len(addresses) != 1 or None in addresses:
+            return None
+        changed = with_reply_to(message, addresses.pop())
+        if len(h.envelope(changed, args.get("constraints") or "", args.get("expecting") or "")) > h.max_chars:
+            return None  # the tool would refuse the longer body; the plain message still goes
+        return {"action": "modify", "args": {"message": changed}}
+
+
 class Hermes:
     """The Hermes pieces the delivery needs, gathered once per call; ``load()`` is None when any is missing."""
 

@@ -9,7 +9,10 @@ description: >
   (written by Mercury into the group store on this machine) as part of every
   new session's instructions, gives bots in a group with a task board
   three board tools (board_cards, board_move, board_comment), and lets any
-  chat message a member of its groups with agent_message. Tells every agent
+  chat message a member of its groups with agent_message (signed with the
+  sender's reach across machines), and adds a "Reply to:" line with the
+  sender's reach to message_agent calls that reach a group member on a peer.
+  Tells every agent
   what Mercury's collaboration groups are and gives it collab_groups, to list
   them and to ask Mercury for a change (Mercury asks the user to confirm).
   Knows which collab member each machine is (its hostname, or the
@@ -28,3 +31,4 @@ provides_tools:
 provides_hooks:
   - pre_llm_call
   - post_tool_call
+  - pre_tool_call

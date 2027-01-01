@@ -29,6 +29,23 @@ profile.
   still work: `bots/delivery_status.py` `_preview` cuts at the first `"): "`; `bots/relay.py` `qualify_sender_stamp`
   rewrites only a slash-free handle (`_SENDER_STAMP_RE`) and leaves this stamp as it is, and only for Desktop-relayed DMs,
   a route `agent_message` never takes.
+- **`message_agent` to a group member on a peer** gets a last line in its `message`, added by the Mercury plugin's
+  `pre_tool_call` hook (Hermes shallow-merges a `{"action":"modify","args":{"message":…}}` directive into the call's
+  arguments before dispatch, `hermes_cli/plugins.py` `_get_pre_tool_call_directive_details`; the signature itself is built
+  inside the tool, after the hook, so it can't change):
+
+  ```
+  <message>
+
+  Reply to: laptop/scribe
+  ```
+
+  The address is the sender's reach from a group it shares with the target. The line is added only when every target is a
+  peer route (`<peer>/<agent>`, or a bare registered peer, which reaches that peer's `default`), every one shares a group
+  with the sender and all of them know the sender by the same reach (a fan-out carries one body). It is never added to a
+  local target, a non-member, a `cancel` call, a message that already has a `Reply to:` line, or when the longer body would
+  pass Hermes's `MESSAGE_MAX_CHARS`. Any error leaves the call untouched. Typed `constraints`/`expecting` still follow the
+  message in the delivered body, so the line is the message's last line, not always the body's.
 
 ## The ack (tool result)
 JSON, one of:
