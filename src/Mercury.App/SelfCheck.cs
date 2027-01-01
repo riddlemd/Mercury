@@ -1128,11 +1128,25 @@ internal static class SelfCheck
                       return '';
                     })()
                     """, v => v.Length > 0, 50).ConfigureAwait(false);
-                Check(items == "open-tab,new-window,terminal,rename,pin,unread,appearance,copy-id,branch,export,archive,delete",
+                Check(items == "open-tab,new-window,terminal,rename,pin,unread,edit-agent,copy-id,branch,export,archive,delete",
                     $"a chat's ⋯ opens the chat actions menu ('{items}')");
                 await page.ExecuteJavaScriptAsync("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))").ConfigureAwait(false);
                 var menuGone = await Js("document.querySelector('.chat-actions-menu') ? '' : 'gone'", v => v == "gone", 30).ConfigureAwait(false);
                 Check(menuGone == "gone", "Escape closes the chat actions menu");
+                // Edit agent opens the chat's agent page; only the section changes, so putting it back restores the chats.
+                var sectionBefore = layout.Layout.Section;
+                await Js("""
+                    (() => {
+                      const menu = document.querySelector('.chat-actions-menu');
+                      if (menu) { menu.querySelector('[data-action=edit-agent]')?.click(); return 'clicked'; }
+                      document.querySelector('.session-row .row-actions')?.click();
+                      return '';
+                    })()
+                    """, v => v == "clicked", 50).ConfigureAwait(false);
+                var onAgents = await PollStore(() => layout.Layout.Section == ShellSection.Agents).ConfigureAwait(false);
+                var agentMenuGone = await Js("document.querySelector('.chat-actions-menu') ? '' : 'gone'", v => v == "gone", 30).ConfigureAwait(false);
+                layout.Update(l => l with { Section = sectionBefore });
+                Check(onAgents && agentMenuGone == "gone", $"a chat's Edit agent opens the agents page and closes the menu ({onAgents}, {agentMenuGone})");
             }
             if (liveApproval)
             {

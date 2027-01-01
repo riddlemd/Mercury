@@ -16,7 +16,7 @@
            @oncontextmenu="e => ShowMenu(e, tab)" @oncontextmenu:preventDefault
            @ondragstart="() => _dragging = tab.Id" @ondragend="() => _dragging = null"
            @ondragover="() => DragOver(index)" @ondrop="() => Drop(index)">
-        <TabStatus TabId="tab.Id" Color="@Layout.Layout.ColorOf(tab.Session)" />
+        <TabStatus TabId="tab.Id" />
         <TabSourceBadge TabId="tab.Id" />
         @if (tab.Group is not null)
         {

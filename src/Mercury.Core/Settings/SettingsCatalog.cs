@@ -118,10 +118,6 @@ public static class SettingsCatalog
             [
                 new("theme-mode", "Light or dark", "Mercury follows macOS (System Settings › Appearance), in the reference client's default palette.", Keywords: "dark light mode colour color"),
             ]),
-            new("chat-colors", "Chat colours", "swatch",
-            [
-                new("chat-colors", "Coloured chats", "Give a chat a colour from its menu › Appearance. Clearing takes every chat's colour off.", Keywords: "color colour appearance"),
-            ]),
         ]),
         new("agents", "Agents", "bot", SettingsScope.Info,
             "Each agent keeps its own settings, on its own machine.",

@@ -11,8 +11,7 @@
       <span class="row-state waiting" aria-label="Needs you"></span>
       break;
     default:
-      @* Idle, the dot shows the colour picked for the chat (Appearance), as the reference client's. *@
-      <span class="row-state @(Color is null ? "" : "colored")" style="@(Color is null ? null : $"background-color: {Color}")"></span>
+      <span class="row-state"></span>
       break;
   }
   @if (ShowSource && Row.Source is { } source)
@@ -57,7 +56,6 @@
     [Parameter] public EventCallback<SessionRow> OnOpen { get; set; }
     [Parameter] public EventCallback<(SessionRow Row, double X, double Y)> OnActions { get; set; }
     [Parameter] public bool MenuOpen { get; set; }
-    [Parameter] public string? Color { get; set; }
 
     /// <summary>The agent has chat folders: the row can be dragged onto one or out of one (mercury.js reads data-chat-move, the machine).</summary>
     [Parameter] public string? MoveMachine { get; set; }
@@ -79,11 +77,11 @@
         _ => "",
     };
 
-    private (SessionRow, SessionStatus, bool, string, bool, string?, bool, string?) _rendered;
+    private (SessionRow, SessionStatus, bool, string, bool, bool, string?) _rendered;
 
     protected override bool ShouldRender()
     {
-        var now = (Row, Status, Active, TimeLabel, MenuOpen, Color, ShowSource, MoveMachine);
+        var now = (Row, Status, Active, TimeLabel, MenuOpen, ShowSource, MoveMachine);
         if (now.Equals(_rendered)) return false;
         _rendered = now;
         return true;

@@ -9,16 +9,10 @@ else if (_live)
 {
   <span class="tab-working" title="@WorkingLabel" aria-label="@WorkingLabel"></span>
 }
-else if (Color is not null)
-{
-  <span class="tab-color" style="background-color: @Color"></span>
-}
 
 @code {
     [Parameter, EditorRequired] public Guid TabId { get; set; }
 
-    /// <summary>The chat's picked colour, shown while it is idle.</summary>
-    [Parameter] public string? Color { get; set; }
 
     private ChatSession? _session;
     private bool _live;

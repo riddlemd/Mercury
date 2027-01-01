@@ -103,8 +103,6 @@ body.sorting .panel-body { pointer-events: none; }
 .row-state.spinner { border: 1.5px solid var(--warning); border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
 .row-state.waiting { border-radius: 50%; background: var(--warning); }
 /* A chat's picked colour: a small dot in the idle state's place. */
-.row-state.colored { width: 6px; height: 6px; margin: 0 2px; border-radius: 50%; }
-.tab-color { width: 6px; height: 6px; flex: none; border-radius: 50%; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .row-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13.5px; }
 .row-pin { width: 12px; height: 12px; flex: none; color: var(--muted-foreground); }

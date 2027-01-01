@@ -34,7 +34,6 @@
     private readonly Dictionary<string, AgentDirectory> _directories = [];
     private readonly HashSet<string> _listing = [];
     private readonly Dictionary<string, int> _rev = [];
-    private bool _confirmClearColors;
     private bool _newGroup;
 
     private static readonly string s_riftway = MachineStatus.CleanVersion(typeof(Riftway.RiftwayApp).Assembly
@@ -183,7 +182,6 @@
             "panel-order" => @<button class="btn" data-action="reset-order" disabled="@(layout.Orders.IsEmpty)" @onclick='() => SaveApp("panel-order", l => l with { Orders = l.Orders.Clear() })'>Reset</button>,
             "footer-reset" => @<button class="btn" data-action="reset-footer" disabled="@(layout.Footer is null)" @onclick='() => SaveApp("footer-reset", l => l with { Footer = null })'>Reset</button>,
             "theme-mode" => @<span class="setting-value">Follows macOS</span>,
-            "chat-colors" => ChatColors(layout),
             "agent-settings" => @<button class="btn" data-action="open-agents" @onclick="OpenAgents">Open Agents</button>,
             "machine-list" => Machines(),
             "version-mercury" => @<span class="setting-value">@AppInfo.Version</span>,
@@ -216,23 +214,6 @@
             <button class="btn" type="button" data-action="reset-template" disabled="@(string.IsNullOrWhiteSpace(c.RulesTemplate))" @onclick='() => { SaveCollab("collab-rules-template", d => d with { RulesTemplate = string.Empty }); }'>Reset to built-in</button>
           </div>
         </div>;
-
-    private RenderFragment ChatColors(ShellLayout layout)
-    {
-        var count = layout.SessionColors.Count;
-        return @<span class="setting-inline">
-            <span class="setting-value">@(count == 1 ? "1 chat" : $"{count} chats")</span>
-            @if (_confirmClearColors && count > 0)
-            {
-              <button class="btn" @onclick="() => _confirmClearColors = false">Keep</button>
-              <button class="btn danger" data-action="clear-colors-confirm" @onclick='() => { _confirmClearColors = false; SaveApp("chat-colors", l => l with { SessionColors = l.SessionColors.Clear() }); }'>Clear all</button>
-            }
-            else
-            {
-              <button class="btn" data-action="clear-colors" disabled="@(count == 0)" @onclick="() => _confirmClearColors = true">Clear…</button>
-            }
-          </span>;
-    }
 
     private RenderFragment Machines() =>
         @<ul class="machine-list">

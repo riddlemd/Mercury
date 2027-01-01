@@ -20,7 +20,6 @@ numbers drift. `D/` = `apps/desktop/src/`.
 | | Hand-picked order | `ShellLayout.Orders` | Reset |
 | | Footer gauges (5) | `ShellLayout.Footer` (`FooterItems`) | immediate; Default footer resets to null |
 | Appearance | Light or dark | follows macOS (`prefers-color-scheme` in `theme.css`) | read-only fact |
-| | Coloured chats | `ShellLayout.SessionColors` | Clear… (asks) |
 | Agents | Agent settings | — | Open Agents (navigates) |
 | Machines | Saved connections | `GatewayPool.Hosts` state | read-only list |
 | About | Mercury / Riftway / .NET / Hermes | assembly versions; Hermes from `GET /api/status` `version` per machine | read-only facts |
