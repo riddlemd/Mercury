@@ -40,18 +40,26 @@ public sealed class MercuryPluginService : IDisposable
     /// <summary>Update all across machines whose plugin is out of date.</summary>
     public PluginUpdateAll UpdateAll { get; }
 
-    public MercuryPluginService(GatewayPool pool, PluginReadyMemory? ready = null, ShellLayoutStore? layout = null)
+    private readonly UpdateRunStore _runs;
+    private readonly CancellationTokenSource _stop = new();
+
+    /// <param name="runs">Where an Update all in flight is kept, so it can go on after Mercury restarts.</param>
+    /// <param name="resume">Picks up a run the last Mercury left unfinished (the self-check turns it off to do so at a moment of its own).</param>
+    public MercuryPluginService(GatewayPool pool, PluginReadyMemory? ready = null, ShellLayoutStore? layout = null, UpdateRunStore? runs = null, bool resume = true)
     {
         _pool = pool;
         _ready = ready ?? new PluginReadyMemory(null);
         _layout = layout;
-        UpdateAll = new PluginUpdateAll(() => All);
+        _runs = runs ?? new UpdateRunStore(null);
+        UpdateAll = new PluginUpdateAll(() => All, _runs);
         UpdateAll.Changed += () => Changed?.Invoke();
+        UpdateAll.Logged += (machine, line) => PeerLog.Write(machine, "mercury-plugin " + line);
         _auto.Logged += (plugin, line) => PeerLog.Write(plugin.Label, "mercury-plugin auto " + line);
         foreach (var host in pool.Hosts)
         {
             var plugin = new MachinePlugin(host.Id, host.Label, () => MachineFor(host), connected: () => host.Service?.State == GatewayState.Connected)
             {
+                IsLocal = host.IsLocal,
                 MercuryWork = () => WorkingOn?.Invoke(host.Id) ?? 0,
             };
             plugin.Note += line => PeerLog.Write(host.Label, "mercury-plugin " + line);
@@ -65,9 +73,20 @@ public sealed class MercuryPluginService : IDisposable
         if (layout is not null) layout.Changed += OnLayout;
         _auto.Enabled = layout?.Layout.PluginAutoUpdate ?? false;
         Observe();
+        if (resume) _ = ResumeAsync();
+    }
+
+    private async Task ResumeAsync()
+    {
+        try { await UpdateAll.ResumeAsync(_stop.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+        catch (Exception e) { PeerLog.Write("mercury", $"mercury-plugin update-all resume failed: {e.Message}"); }
     }
 
     public IReadOnlyList<MachinePlugin> All { get { lock (_lock) return [.. _plugins.Values]; } }
+
+    /// <summary>Self-check only: the pool and the saved run, to start a second service as a restarted Mercury would.</summary>
+    internal (GatewayPool Pool, UpdateRunStore Runs) Restartable => (_pool, _runs);
 
     /// <summary>Self-check only: the automatic update's switch without touching the layout, and its machines' checks.</summary>
     internal PluginAutoUpdate Auto => _auto;
@@ -166,6 +185,7 @@ public sealed class MercuryPluginService : IDisposable
                 + (plugin.Phase == PluginPhase.Done ? $" written={string.Join(",", plugin.Written)} restart={plugin.RestartNeeded} restarted={plugin.Restarted} plan={plugin.RestartPlan}" : "")
                 + (plugin.Work is { } work ? $" running={work.Count} source={(work.FromHermes ? "hermes" : "status")}" : "")
                 + (plugin.RestartNote is { } note ? $" note={note}" : "")
+                + (plugin.Phase == PluginPhase.PlatformDown ? $" platform-down={PluginWording.PlatformDown(plugin)}" : "")
                 + (plugin.Error is { } e ? $" error={e}" : ""));
             lock (_lock) _waitLogged[plugin.Id] = plugin.Work?.Count ?? 0;
         }
@@ -181,6 +201,8 @@ public sealed class MercuryPluginService : IDisposable
 
     public void Dispose()
     {
+        // A run cut short by leaving stays saved: the next Mercury resumes it.
+        _stop.Cancel();
         _pool.Changed -= Observe;
         if (_layout is not null) _layout.Changed -= OnLayout;
         foreach (var host in _pool.Hosts)

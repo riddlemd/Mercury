@@ -118,7 +118,7 @@
         else
         {
           @* The update's restart wait and result stay in the machine's section after its gate opens; a plain Done clears itself. *@
-          @if (Plugins.Find(host.Id) is { Phase: Mercury.Core.Plugin.PluginPhase.Done or Mercury.Core.Plugin.PluginPhase.WaitingForIdle or Mercury.Core.Plugin.PluginPhase.Restarting or Mercury.Core.Plugin.PluginPhase.StillBusy or Mercury.Core.Plugin.PluginPhase.Failed } after)
+          @if (Plugins.Find(host.Id) is { Phase: Mercury.Core.Plugin.PluginPhase.Done or Mercury.Core.Plugin.PluginPhase.WaitingForIdle or Mercury.Core.Plugin.PluginPhase.Restarting or Mercury.Core.Plugin.PluginPhase.StillBusy or Mercury.Core.Plugin.PluginPhase.Failed or Mercury.Core.Plugin.PluginPhase.CheckingGateway or Mercury.Core.Plugin.PluginPhase.PlatformDown } after)
           {
             <div class="plugin-gate plugin-gate-after" data-plugin-after="@host.Id"><PluginFlow Plugin="after" /></div>
           }

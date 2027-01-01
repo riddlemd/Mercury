@@ -22,10 +22,10 @@
       </div>
     </div>
     break;
-  case PluginPhase.Installing or PluginPhase.Restarting:
+  case PluginPhase.Installing or PluginPhase.Restarting or PluginPhase.CheckingGateway:
     <div class="mver-progress" data-progress role="status">
       <span class="mver-spinner" aria-hidden="true"></span>
-      <span class="mver-progress-text">@(Plugin.Phase == PluginPhase.Restarting ? Plugin.Progress ?? $"Restarting the gateway on {Plugin.Label}…" : Plugin.Progress ?? "Installing…")</span>
+      <span class="mver-progress-text">@(Plugin.Phase == PluginPhase.Installing ? Plugin.Progress ?? "Installing…" : Plugin.Progress ?? (Plugin.Phase == PluginPhase.CheckingGateway ? "Checking the gateway…" : $"Restarting the gateway on {Plugin.Label}…"))</span>
     </div>
     break;
   case PluginPhase.WaitingForIdle:
@@ -82,6 +82,13 @@
           break;
       }
     }
+    break;
+  case PluginPhase.PlatformDown:
+    @* The gateway restarted (and was retried once) but a platform is still parked: not Done until the person restarts it or it is fixed. *@
+    <div class="mver-result failed" data-result="plugin-platform-down" role="alert">
+      <span>Needs you: @PluginWording.PlatformDown(Plugin)</span>
+      <button class="btn" data-action="restart-gateway-again" @onclick="() => _ = Plugin.RestartWhenIdleAsync()">Restart gateway</button>
+    </div>
     break;
   case PluginPhase.Failed:
     <div class="mver-result failed" data-result="plugin-failed" role="alert">

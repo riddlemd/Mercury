@@ -8,7 +8,7 @@
     <span class="machine-name">Mercury plugin</span>
     <span class="mver-line setting-value" data-plugin-line>@Line()</span>
     <span class="mver-actions">
-      @if (Plugin.Phase is PluginPhase.None or PluginPhase.Done or PluginPhase.Failed)
+      @if (Plugin.Phase is PluginPhase.None or PluginPhase.Done or PluginPhase.Failed or PluginPhase.PlatformDown)
       {
         @if (Plugin.State is PluginState.NotInstalled or PluginState.Outdated or PluginState.TurnedOff)
         {

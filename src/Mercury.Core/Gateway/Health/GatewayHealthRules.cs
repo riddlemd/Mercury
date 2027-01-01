@@ -34,8 +34,8 @@ public static class GatewayHealthRules
         if (!down && !limited)
         {
             // Only reached with a failed platform to colour: when none is up the whole messaging side is down.
-            var noneUp = !facts.Platforms.Any(p => Healthy.Contains(p.State));
-            foreach (var p in facts.Platforms.Where(Failed).OrderBy(p => p.Name, StringComparer.Ordinal))
+            var noneUp = !facts.Platforms.Any(IsUp);
+            foreach (var p in facts.Platforms.Where(IsFailed).OrderBy(p => p.Name, StringComparer.Ordinal))
                 issues.Add(new(GatewayIssueKind.PlatformFailed, noneUp ? IssueSeverity.Red : IssueSeverity.Amber, p.Name, Describe(p), State: p.State));
             if (facts.Scheduler is { EnabledJobs: > 0 } s && s.HeartbeatAgeSeconds > StallSeconds(s.ShortestIntervalMinutes))
                 issues.Add(new(GatewayIssueKind.SchedulerStopped, IssueSeverity.Red, Raw: $"Job scheduler heartbeat is {s.HeartbeatAgeSeconds:0} s old", Minutes: Math.Floor(s.HeartbeatAgeSeconds / 60)));
@@ -49,8 +49,11 @@ public static class GatewayHealthRules
         return [.. issues.OrderByDescending(i => i.Severity)];
     }
 
+    /// <summary>The platform is serving.</summary>
+    public static bool IsUp(PlatformFact p) => Healthy.Contains(p.State);
+
     // A platform Hermes parked or lost; "retrying" is the gateway's own recovery, so it counts only once it carries an error.
-    private static bool Failed(PlatformFact p) => p.State switch
+    public static bool IsFailed(PlatformFact p) => p.State switch
     {
         "fatal" or "disconnected" or "paused" => true,
         "retrying" => p.NeedsAttention || p.ErrorMessage is not null,

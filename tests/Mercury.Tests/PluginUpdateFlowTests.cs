@@ -27,8 +27,14 @@ public class PluginUpdateFlowTests
 
         public string? ProfilesFail { get; set; }
 
-        public Task<IReadOnlyList<PluginProfile>> ProfilesAsync(CancellationToken ct) =>
-            ProfilesFail is { } why ? throw new MachineFilesException(why) : Task.FromResult<IReadOnlyList<PluginProfile>>(Profiles);
+        /// <summary>While set, listing the profiles (the first step of a plugin check) waits for it: a slow machine.</summary>
+        public Task? ProfilesHold { get; set; }
+
+        public async Task<IReadOnlyList<PluginProfile>> ProfilesAsync(CancellationToken ct)
+        {
+            if (ProfilesHold is { } hold) await hold;
+            return ProfilesFail is { } why ? throw new MachineFilesException(why) : Profiles;
+        }
 
         public Task<bool> IsOnAsync(string profile, CancellationToken ct) => Task.FromResult(true);
 
@@ -367,7 +373,7 @@ public class PluginUpdateFlowTests
         Assert.Equal(PluginPhase.Done, plugin.Phase);
         Assert.False(plugin.RestartNeeded);
         Assert.True(plugin.Restarted);
-        Assert.Equal([PluginPhase.Installing, PluginPhase.WaitingForIdle, PluginPhase.Restarting, PluginPhase.Done], phases.SkipWhile(p => p == PluginPhase.Confirm).ToList());
+        Assert.Equal([PluginPhase.Installing, PluginPhase.WaitingForIdle, PluginPhase.Restarting, PluginPhase.CheckingGateway, PluginPhase.Done], phases.SkipWhile(p => p == PluginPhase.Confirm).ToList());
         Assert.Equal("Plugin v0.2.0 installed · gateway restarted", PluginWording.DoneText(plugin));
     }
 
