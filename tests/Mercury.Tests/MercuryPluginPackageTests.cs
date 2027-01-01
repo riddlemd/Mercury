@@ -14,7 +14,7 @@ public class MercuryPluginPackageTests
         var inModule = System.Text.RegularExpressions.Regex.Match(module, "^VERSION = \"([^\"]+)\"", System.Text.RegularExpressions.RegexOptions.Multiline).Groups[1].Value;
         // Then
         Assert.Equal(MercuryPluginPackage.Version, inModule);
-        Assert.Equal("0.7.1", inModule);
+        Assert.Equal("0.7.2", inModule);
     }
 
     [Fact]
@@ -23,7 +23,7 @@ public class MercuryPluginPackageTests
         // Given / When
         var names = MercuryPluginPackage.Files.Select(f => f.Name).ToList();
         // Then
-        Assert.Equal(["plugin.yaml", "__init__.py", "rules.py", "board.py", "agent_message.py", "reply_keeper.py", "collab.py", "request_watcher.py", "identity.py", "rules_notice.py", "claims.py", "serve_keeper.py"], names);
+        Assert.Equal(["plugin.yaml", "__init__.py", "rules.py", "board.py", "agent_message.py", "reply_keeper.py", "collab.py", "request_watcher.py", "identity.py", "rules_notice.py", "claims.py", "serve_keeper.py", "serve_refresh.py"], names);
         Assert.All(MercuryPluginPackage.Files, f => Assert.False(string.IsNullOrWhiteSpace(f.Text)));
     }
 

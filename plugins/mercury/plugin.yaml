@@ -1,7 +1,7 @@
 name: mercury
 label: Mercury
 kind: standalone
-version: "0.7.1"
+version: "0.7.2"
 author: Mercury
 homepage: https://github.com/riddlemd/Mercury/blob/main/docs/mercury-plugin.md
 description: >
@@ -20,7 +20,9 @@ description: >
   id Mercury keeps in its home, so a renamed profile keeps its rules), shows machines with no member a read-only
   copy of the groups, and tells a long-running chat once when its rules
   changed. Records which chat is working on which board card, so the board
-  check never hands that card to a second chat. Installed and updated from
+  check never hands that card to a second chat. Restarts a hand-started
+  hermes serve that an update left running old code (from the default
+  profile's gateway, with the launch arguments Hermes recorded). Installed and updated from
   Mercury's machine menu. Standard library only.
 provides_tools:
   - board_cards

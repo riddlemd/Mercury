@@ -5,15 +5,15 @@ Mercury (the desktop client) installs this folder into each profile's ``plugins/
 Rules come from the group store Mercury keeps on the machine (``rules.py``); the board tools talk to the group's Vikunja
 board with the agent's own token (``board.py``); ``agent_message`` lets any chat message a group member through Hermes's
 own delivery (``agent_message.py``). ``identity.py`` says which collab member this machine is. ``claims.py`` records which chat works on
-which board card, for the board check. ``serve_keeper.py`` keeps ``hermes serve`` running when Mercury asks it to. Standard library only. See docs/mercury-plugin.md in the Mercury repo.
+which board card, for the board check. ``serve_keeper.py`` keeps ``hermes serve`` running when Mercury asks it to; ``serve_refresh.py`` restarts one an update left on old code. Standard library only. See docs/mercury-plugin.md in the Mercury repo.
 """
 
 import logging
 import os
 
-from . import agent_message, board, claims, collab, rules, rules_notice, serve_keeper
+from . import agent_message, board, claims, collab, rules, rules_notice, serve_keeper, serve_refresh
 
-VERSION = "0.7.1"
+VERSION = "0.7.2"
 
 logger = logging.getLogger(__name__)
 
@@ -79,4 +79,12 @@ def register(ctx, root=None, home=None, start_keeper=None):
         (start_keeper or serve_keeper.start)(root_home())
     except Exception:
         logger.exception("mercury plugin: the serve keeper didn't start")
+    # A serve/dashboard an update left on old code is restarted from the default gateway (serve_refresh.py); tests pass
+    # root/home and never start it.
+    if root is None and home is None:
+        try:
+            if serve_refresh.should_watch(own_home(), root_home()):
+                serve_refresh.start(root_home())
+        except Exception as exc:
+            logger.debug("mercury serve refresh not started: %s", exc)
     logger.debug("mercury plugin %s registered for profile %s", VERSION, profile)

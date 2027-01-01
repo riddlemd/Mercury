@@ -415,6 +415,31 @@ chat (the same `terminal_tool(background, notify_on_complete)` wake `reply_keepe
 `done`, `declined` or `failed` and its completion wakes that chat, so the agent can tell the user. If Hermes can't start it from the tool
 (unverified in a real gateway, below) the answer tells the agent to poll `status`. The watcher gives up after 6 hours.
 
+## Serve restart after an update
+
+`hermes update` restarts gateways, services and Desktop-owned backends, but leaves a `hermes serve` / `hermes dashboard`
+someone started by hand to "its owner": it files a reminder in `<root home>/serve_restart_pending/` and moves on. That
+process keeps the Python modules it loaded before the update, so the first route that imports something added since fails
+(an `ImportError` in `serve-remote.log`; Mercury sees HTTP 500s, e.g. every `/api/skills` read). `serve_refresh.py` closes
+that gap from the plugin:
+
+- **Who runs it:** only the default profile's gateway (the profile whose home is the root home), which the update did
+  restart onto the new code. Never a serve or dashboard process. A machine-wide lock file
+  (`<root>/mercury/serve-refresh.lock`) keeps two processes from doing it at once.
+- **When:** a minute after the gateway starts, then every ten minutes. A pass with no reminder does nothing else.
+- **What:** for each reminder Hermes filed, it asks Hermes whether the process is still that incarnation
+  (`_pid_alive_matches(pid, create_time)`). Gone: the reminder is dropped. Unknown: nothing is done. Still running: it reads
+  the process's exact command line and folder (as Hermes's own update restart does), stops it with Hermes's stop helper
+  (SIGTERM with Hermes's grace, then SIGKILL; `taskkill` on Windows), and starts the same command again, detached, with the
+  root home as `HERMES_HOME`, logging to `logs/dashboard-restart.log`. A start that fails is tried once more; the reminder
+  stays until a start succeeds. With the serve keeper on (`mercury/serve.json` `enabled`), it only stops the old process:
+  the keeper starts a serve within seconds of none running, and a second start would race it.
+- **Not touched:** a backend a systemd unit owns (its reminder carries the unit's restart command, which may need root),
+  one whose command line can't be read, and anything Hermes filed no reminder for.
+- **Record:** `<root>/mercury/serve-refresh.log` says what was restarted, or stopped and not started again with the
+  command to start it by hand.
+- **Off switch:** `MERCURY_SERVE_REFRESH=0` in the default profile's environment.
+
 ## Limits and what is unverified
 
 - Machine name, read-only copies and the rules-changed note (plugin 0.5.0) are covered by unit tests, mutation sweeps and the self-check on

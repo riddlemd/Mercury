@@ -29,6 +29,7 @@
     <EmbeddedResource Include="../../plugins/mercury/rules_notice.py" LogicalName="Mercury.Core.Plugin.rules_notice.py" />
     <EmbeddedResource Include="../../plugins/mercury/claims.py" LogicalName="Mercury.Core.Plugin.claims.py" />
     <EmbeddedResource Include="../../plugins/mercury/serve_keeper.py" LogicalName="Mercury.Core.Plugin.serve_keeper.py" />
+    <EmbeddedResource Include="../../plugins/mercury/serve_refresh.py" LogicalName="Mercury.Core.Plugin.serve_refresh.py" />
   </ItemGroup>
 
 </Project>
