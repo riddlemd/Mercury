@@ -96,6 +96,25 @@ public sealed class GatewayPool : IAsyncDisposable
     public Chat.KnownAgent? FindAgent(string? handle, string? name) =>
         Chat.AgentCard.Resolve(handle, name, _hosts.SelectMany(h => (h.Chats?.Catalog?.Profiles ?? []).Select(p => (h.Id, p.Profile))));
 
+    /// <summary>Other names a machine answers to in a sender's reach (the peer names its group members' reach uses), by machine
+    /// id; set by the app from the group store.</summary>
+    public Func<IEnumerable<(string HostId, string Name)>>? MachineAliases { get; set; }
+
+    /// <summary>An incoming agent message's sender, placed by the machine its stamp or <c>Reply to:</c> line names
+    /// (<see cref="Chat.AgentCard.ResolveSender"/>).</summary>
+    public Chat.SenderView FindSender(string? handle, string? name, string? machine)
+    {
+        if (SenderPlaces?.Invoke() is { } fake) return Chat.AgentCard.ResolveSender(handle, name, machine, fake.Agents, fake.Machines);
+        var aliases = (MachineAliases?.Invoke() ?? []).ToList();
+        var machines = _hosts.Select(h => new Chat.SenderMachine(h.Id, MachineName(h),
+            [MachineName(h), h.Label, .. aliases.Where(a => a.HostId == h.Id).Select(a => a.Name)]));
+        return Chat.AgentCard.ResolveSender(handle, name, machine, _hosts.SelectMany(h => (h.Chats?.Catalog?.Profiles ?? []).Select(p => (h.Id, p.Profile))), machines);
+    }
+
+    /// <summary>Replaces the machines and agents a sender is placed among; the self-check sets fake ones so its cards don't depend
+    /// on the person's real rosters (a handle on two machines needs two machines). Null uses the connected machines.</summary>
+    public Func<(IReadOnlyList<(string Gateway, ProfileInfo Profile)> Agents, IReadOnlyList<Chat.SenderMachine> Machines)>? SenderPlaces { get; set; }
+
     /// <summary>The agent <paramref name="chat"/> belongs to, from its machine's last roster (kept while the machine is offline).</summary>
     public Sessions.ChatOwner? OwnerOf(Tabs.SessionRef? chat) =>
         chat is null || Find(chat.Gateway) is not { } host ? null

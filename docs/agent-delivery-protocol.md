@@ -46,6 +46,10 @@ profile.
   local target, a non-member, a `cancel` call, a message that already has a `Reply to:` line, or when the longer body would
   pass Hermes's `MESSAGE_MAX_CHARS`. Any error leaves the call untouched. Typed `constraints`/`expecting` still follow the
   message in the delivered body, so the line is the message's last line, not always the body's.
+- **Mercury's card** reads the machine from either form, drops the `Reply to:` line from the shown body and shows
+  `on <Machine>` or, for a bare handle that more than one connected machine lists, `machine unknown` with no Bot Chat link
+  (`docs/chat-protocol.md` § C.2a). A bare stamp is what Hermes's `message_agent` and plugins older than 0.6.0 send, so it is
+  read as a current form, not a migration.
 
 ## The ack (tool result)
 JSON, one of:

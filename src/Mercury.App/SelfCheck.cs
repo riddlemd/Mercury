@@ -163,6 +163,7 @@ internal static class SelfCheck
         await Js($"document.querySelector('.tabpane.active')?.dataset.tab", v => v == first.ToString()).ConfigureAwait(false);
 
         await SelfCheckAgentMessages.RunAsync(tabs, hub, first, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+        if (pool is not null) await SelfCheckAgentMessages.RunMachinesAsync(tabs, hub, pool, first, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
 
         // Background processes: a seeded running process shows as a row above the composer with a live elapsed time, opens to
         // its output and asks before a kill, then flips to exited with its code when the list says it ended.

@@ -6,8 +6,11 @@
 @* Another agent's message to this chat, or its answer to ours: a left-aligned card with the sender's orb, expanded, so it
    is never mistaken for background noise or for the person's own bubble. *@
 @{
-  var agent = Pool.FindAgent(Card.Handle, Card.IsReply ? Card.Sender : null);
-  var name = agent?.Profile.Label ?? (Card.IsReply ? Card.Sender : AgentLabels.Sender(Card.Sender, Card.Handle, Pool.AgentPlaces()));
+  // A reply answers our own call, so its sender is placed as before; an incoming message is placed by the machine it names
+  // and never guessed when its handle lives on several machines.
+  var sender = Card.IsReply ? new SenderView(Pool.FindAgent(Card.Handle, Card.Sender), null, false) : Pool.FindSender(Card.Handle, null, Card.Machine);
+  var agent = sender.Agent;
+  var name = agent?.Profile.Label ?? (Card.IsReply || sender.Machine is not null || sender.MachineUnknown ? Card.Sender : AgentLabels.Sender(Card.Sender, Card.Handle, Pool.AgentPlaces()));
   var color = agent?.Profile.Color is { Length: > 0 } c ? c : ProfileInfo.FallbackColor(name);
   var glyph = AgentAppearance.Letter(agent?.Profile.Glyph, name);
   var long_ = AgentCard.Collapses(Card.Body);
@@ -16,16 +19,28 @@
   <header class="agent-msg-head">
     @if (agent is not null)
     {
-      <button type="button" class="agent-msg-who" title="Open @name's Bot Chat" disabled="@_opening" @onclick="() => OpenAsync(agent)">
+      <button type="button" class="agent-msg-who" title="Open @name's Bot Chat@(sender.Machine is { } on ? " on " + on : "")" disabled="@_opening" @onclick="() => OpenAsync(agent)">
         <span class="agent-orb" style="--orb: @color; --orb-size: 26px" aria-hidden="true">@glyph</span>
         <span class="agent-msg-title">@((Card with { Sender = name }).Title)</span>
+        @if (sender.Machine is { } machine)
+        {
+          <span class="agent-msg-machine" data-sender-machine>on @machine</span>
+        }
       </button>
     }
     else
     {
-      <span class="agent-msg-who">
+      <span class="agent-msg-who" title="@(sender.MachineUnknown ? $"{name} is an agent on more than one machine and this message doesn't say which one sent it, so its Bot Chat can't be opened from here." : null)">
         <span class="agent-orb" style="--orb: @color; --orb-size: 26px" aria-hidden="true">@glyph</span>
         <span class="agent-msg-title">@((Card with { Sender = name }).Title)</span>
+        @if (sender.Machine is { } machine)
+        {
+          <span class="agent-msg-machine" data-sender-machine>on @machine</span>
+        }
+        else if (sender.MachineUnknown)
+        {
+          <span class="agent-msg-machine unknown" data-sender-machine-unknown>machine unknown</span>
+        }
       </span>
     }
     @if (Card.NoReplyNeeded)

@@ -139,6 +139,8 @@ provider.GetRequiredService<BotChatDefaultsService>();
 provider.GetRequiredService<AgentProblemsService>();
 var attention = provider.GetRequiredService<AttentionService>();
 provider.GetRequiredService<GatewayHealthService>().MemberMachines = provider.GetRequiredService<GroupsService>().MemberMachinesOn;
+// A sender's reach names its machine by the peer name its group members use, which may differ from the machine's label.
+pool.MachineAliases = provider.GetRequiredService<GroupsService>().MachineAliases;
 
 app.Ready += (_, _) =>
 {

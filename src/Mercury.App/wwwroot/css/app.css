@@ -2159,6 +2159,8 @@ button.agent-msg-who { cursor: pointer; border-radius: 8px; }
 button.agent-msg-who:hover .agent-msg-title { text-decoration: underline; }
 button.agent-msg-who:disabled { opacity: .6; cursor: progress; }
 .agent-msg-title { font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
+.agent-msg-machine { color: var(--muted-foreground); font-size: 12px; white-space: nowrap; }
+.agent-msg-machine.unknown { font-style: italic; }
 .agent-msg-tag { padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--muted); color: var(--muted-foreground); font-size: 11px; line-height: 1.5; white-space: nowrap; }
 .agent-msg-time { margin-left: auto; display: inline-flex; }
 .agent-msg-time .hover-time { margin: 0; }

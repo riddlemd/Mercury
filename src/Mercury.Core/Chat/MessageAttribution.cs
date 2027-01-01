@@ -12,7 +12,7 @@ public enum AttributionKind
 }
 
 /// <summary>Who really wrote a user row that isn't the person's own message, and the text without the label.</summary>
-public sealed record Attribution(AttributionKind Kind, string Sender, string Body, string? Handle = null, bool NoReplyNeeded = false);
+public sealed record Attribution(AttributionKind Kind, string Sender, string Body, string? Handle = null, bool NoReplyNeeded = false, string? Machine = null);
 
 /// <summary>
 /// User rows written by someone other than the person at this desk. Two shapes reach a chat as user rows:
@@ -20,13 +20,22 @@ public sealed record Attribution(AttributionKind Kind, string Sender, string Bod
 /// <item>In a chat shared by a messaging room, every inbound message is labelled <c>[Name] text</c>
 /// (<c>gateway/session.py</c> <c>label_shared_sender</c>; on Slack <c>[Name | Slack user &lt;@id&gt;] text</c>).</item>
 /// <item>Agent relays: <c>Message from 🤖 name (@handle): text</c> or the legacy <c>[Message from agent 'name'] text</c>
-/// (Hermes desktop's <c>AGENT_MESSAGE_RE</c>, <c>thread/user-message.tsx</c>), in any chat.</item>
+/// (Hermes desktop's <c>AGENT_MESSAGE_RE</c>, <c>thread/user-message.tsx</c>), in any chat. The handle may carry the sender's
+/// machine as a reach (<c>@laptop/scribe</c>), and the body may end with the Mercury plugin's <c>Reply to: laptop/scribe</c>
+/// line; either names the machine (<c>docs/agent-delivery-protocol.md</c> § The sender's address), and the line leaves the body.
+/// A bare handle is what Hermes's own <c>message_agent</c> and older plugins send, so it stays a first-class form.</item>
 /// </list>
 /// </summary>
 public static partial class MessageAttribution
 {
-    [GeneratedRegex(@"^(?:Message from (?:🤖\s*)?([^:\n]{1,64}?)(?:\s*\(@([a-z0-9][a-z0-9_-]{0,63})(?:@[a-zA-Z0-9][a-zA-Z0-9_-]{0,63})?\))?:\s*|\[Message from agent '([^']{1,64})'\]\s*)([\s\S]*)$")]
+    // The handle may carry the sender's machine as a reach ("@laptop/scribe", the Mercury plugin's stamp across machines) or a
+    // relay connection ("@scribe@studio", Hermes's Desktop relay).
+    [GeneratedRegex(@"^(?:Message from (?:🤖\s*)?(?<name>[^:\n]{1,64}?)(?:\s*\(@(?:(?<machine>[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63})/)?(?<handle>[a-z0-9][a-z0-9_-]{0,63})(?:@[a-zA-Z0-9][a-zA-Z0-9_-]{0,63})?\))?:\s*|\[Message from agent '(?<legacy>[^']{1,64})'\]\s*)(?<body>[\s\S]*)$")]
     private static partial Regex AgentMessage();
+
+    // The Mercury plugin's last line on a message_agent call to a peer: how the receiving machine reaches the sender.
+    [GeneratedRegex(@"^[ \t]*Reply to:[ \t]*(?<machine>[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63})/[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}[ \t]*\r?$", RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.RightToLeft)]
+    private static partial Regex ReplyToLine();
 
     // Senders open a message with this tag when they expect no answer; the card shows it as a tag instead of body text.
     [GeneratedRegex(@"^\[\s*no reply needed\s*\]\s*", RegexOptions.IgnoreCase)]
@@ -41,11 +50,14 @@ public static partial class MessageAttribution
     {
         if (AgentMessage().Match(text) is { Success: true } relay)
         {
-            var sender = (relay.Groups[1].Success ? relay.Groups[1].Value : relay.Groups[3].Value).Trim();
-            var body = relay.Groups[4].Value.Trim();
+            var sender = (relay.Groups["name"].Success ? relay.Groups["name"].Value : relay.Groups["legacy"].Value).Trim();
+            var body = relay.Groups["body"].Value.Trim();
             var tag = NoReplyTag().Match(body);
-            return new Attribution(AttributionKind.Agent, sender.Length > 0 ? sender : "agent", tag.Success ? body[tag.Length..] : body,
-                relay.Groups[2].Success ? relay.Groups[2].Value : null, tag.Success);
+            if (tag.Success) body = body[tag.Length..];
+            var (rest, hint) = WithoutReplyTo(body);
+            var machine = relay.Groups["machine"].Success ? relay.Groups["machine"].Value : hint;
+            return new Attribution(AttributionKind.Agent, sender.Length > 0 ? sender : "agent", rest,
+                relay.Groups["handle"].Success ? relay.Groups["handle"].Value : null, tag.Success, machine);
         }
         if (messagingChat && SenderLabel().Match(text) is { Success: true } labelled)
         {
@@ -54,5 +66,14 @@ public static partial class MessageAttribution
             if (name.Length > 0) return new Attribution(AttributionKind.Sender, name, labelled.Groups[2].Value);
         }
         return null;
+    }
+
+    /// <summary>The body without its last <c>Reply to: machine/profile</c> line, and that line's machine (null when there is none).</summary>
+    private static (string Body, string? Machine) WithoutReplyTo(string body)
+    {
+        if (ReplyToLine().Match(body) is not { Success: true } line) return (body, null);
+        var before = body[..line.Index].TrimEnd();
+        var after = body[(line.Index + line.Length)..].TrimStart('\r', '\n');
+        return (before.Length == 0 ? after : after.Length == 0 ? before : before + "\n\n" + after, line.Groups["machine"].Value);
     }
 }

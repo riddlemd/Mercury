@@ -117,6 +117,13 @@ public sealed partial class GroupsService : IDisposable
     public IReadOnlyList<string> MemberMachinesOn(string hostId) =>
         [.. Groups.SelectMany(g => g.Members).Where(v => v.HostId == hostId).Select(v => v.Member.Machine).Where(m => !string.IsNullOrWhiteSpace(m)).Distinct(StringComparer.OrdinalIgnoreCase)];
 
+    /// <summary>Each connected machine's names as its group members spell them (the peer part of their reach and their
+    /// <c>machine</c>), by machine id: what a sender's reach may call it.</summary>
+    public IEnumerable<(string HostId, string Name)> MachineAliases() =>
+        Groups.SelectMany(g => g.Members).Where(v => v.HostId is not null)
+            .SelectMany(v => new[] { Mercury.Core.Peers.PeerNames.FromReach(v.Member.Reach), v.Member.Machine }.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => (v.HostId!, n!)))
+            .Distinct();
+
     private void Rebuild()
     {
         if (Volatile.Read(ref _stopped) == 1) return;

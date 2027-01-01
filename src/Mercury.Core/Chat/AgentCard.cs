@@ -6,7 +6,7 @@ namespace Mercury.Core.Chat;
 /// What the transcript's agent-message card shows: another agent's message to this chat, or its answer to a message we
 /// sent. The card is a deliberate, visible thing (the person asked to see these), unlike the gateway's own notices.
 /// </summary>
-public sealed record AgentCard(bool IsReply, string Sender, string? Handle, string Body, bool NoReplyNeeded)
+public sealed record AgentCard(bool IsReply, string Sender, string? Handle, string Body, bool NoReplyNeeded, string? Machine = null)
 {
     /// <summary>Bodies longer than this fold behind "Show more"; shorter ones always show whole.</summary>
     public const int CollapseLines = 12;
@@ -16,7 +16,7 @@ public sealed record AgentCard(bool IsReply, string Sender, string? Handle, stri
 
     public string Title => IsReply ? $"Reply from {Sender}" : $"Message from {Sender}";
 
-    public static AgentCard From(Attribution who) => new(false, who.Sender, who.Handle, who.Body, who.NoReplyNeeded);
+    public static AgentCard From(Attribution who) => new(false, who.Sender, who.Handle, who.Body, who.NoReplyNeeded, who.Machine);
 
     /// <summary>One card per answer that carries text. A notice that mixes in other processes, or an answer with nothing to
     /// say (failed, cancelled), stays the quiet line, which is where its reason is shown.</summary>
@@ -25,6 +25,34 @@ public sealed record AgentCard(bool IsReply, string Sender, string? Handle, stri
             : [.. notice.Replies.Where(r => r.Settled && !string.IsNullOrWhiteSpace(r.Text)).Select(r => new AgentCard(true, r.To ?? UnnamedReplier, r.To, r.Text!.Trim(), false))];
 
     public static bool Collapses(string body) => body.Split('\n').Length > CollapseLines;
+
+    /// <summary>The sender of an incoming message. With a machine (the stamp's reach or a <c>Reply to:</c> line) the agent is
+    /// looked up on that machine only, shown by its label when a connected machine answers to that name, else by the raw
+    /// name. Without one, a handle that lives on several machines is not guessed: the machine reads as unknown and no agent is
+    /// picked; otherwise it resolves as <see cref="Resolve"/>.</summary>
+    public static SenderView ResolveSender(string? handle, string? name, string? machine, IEnumerable<(string Gateway, ProfileInfo Profile)> known,
+        IEnumerable<SenderMachine> machines)
+    {
+        var all = known.ToList();
+        var key = handle is { Length: > 0 } ? AgentDelivery.Handle(handle) : "";
+        if (machine is { Length: > 0 })
+        {
+            var want = machine.Trim();
+            if (machines.FirstOrDefault(m => m.Names.Any(n => n.Trim().Equals(want, StringComparison.OrdinalIgnoreCase))) is not { } host)
+                return new SenderView(null, want, false);
+            var here = all.Where(a => a.Gateway == host.Gateway).ToList();
+            var hit = key.Length > 0 ? here.FirstOrDefault(a => IsHandle(a.Profile, key)) : default;
+            var agent = hit.Profile is not null ? new KnownAgent(hit.Gateway, hit.Profile) : key.Length > 0 ? null : Resolve(null, name, here);
+            return new SenderView(agent, host.Label, false);
+        }
+        if (key.Length > 0 && all.Where(a => IsHandle(a.Profile, key)).Select(a => a.Gateway).Distinct().Count() > 1)
+            return new SenderView(null, null, true);
+        return new SenderView(Resolve(handle, name, all), null, false);
+    }
+
+    // The default profile signs as "hermes" (Hermes's _handle) while its reach names it "default".
+    private static bool IsHandle(ProfileInfo profile, string key) =>
+        profile.Name.Equals(key, StringComparison.OrdinalIgnoreCase) || (Peers.PeerNames.IsRootProfile(profile.Name) && Peers.PeerNames.IsRootProfile(key));
 
     /// <summary>The agent a handle (<c>scribe</c>, <c>@scribe@studio</c>) or, failing that, a display name belongs to, from the
     /// rosters of every machine; the first machine that lists it wins.</summary>
@@ -48,3 +76,11 @@ public sealed record AgentCard(bool IsReply, string Sender, string? Handle, stri
 
 /// <summary>An agent a card's sender resolved to: the machine that lists it and its profile (colour, glyph, name).</summary>
 public sealed record KnownAgent(string Gateway, ProfileInfo Profile);
+
+/// <summary>A connected machine as a sender's machine part may name it: its id, the label Mercury shows, and every name it
+/// answers to (the label, This device's host name, the peer name its group members' reach uses).</summary>
+public sealed record SenderMachine(string Gateway, string Label, IReadOnlyList<string> Names);
+
+/// <summary>Who sent an incoming agent message: the agent (null when it can't be told), the machine to show beside the name
+/// (null when the message didn't say), and whether the machine is unknown while the handle lives on several machines.</summary>
+public sealed record SenderView(KnownAgent? Agent, string? Machine, bool MachineUnknown);
