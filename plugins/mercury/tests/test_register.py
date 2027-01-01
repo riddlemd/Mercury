@@ -142,5 +142,40 @@ class RegisterTests(unittest.TestCase):
         self.assertIn('version: "%s"' % mercury.VERSION, manifest)
 
 
+class KeeperRegisterTests(unittest.TestCase):
+    def setUp(self):
+        self.store = Store()
+
+    def tearDown(self):
+        self.store.close()
+
+    def test_given_register_when_it_runs_then_it_hands_the_machine_root_to_the_serve_keeper(self):
+        # Given
+        calls = []
+        # When
+        mercury.register(FakeContext(), root=lambda: self.store.root, home=lambda: self.store.root, start_keeper=calls.append)
+        # Then
+        self.assertEqual([self.store.root], calls)
+
+    def test_given_the_keeper_fails_to_start_when_register_runs_then_the_plugin_still_registers(self):
+        # Given
+        def boom(root):
+            raise RuntimeError("no threads")
+        ctx = FakeContext()
+        # When
+        mercury.register(ctx, root=lambda: self.store.root, home=lambda: self.store.root, start_keeper=boom)
+        # Then
+        self.assertTrue(ctx.tools)
+
+    def test_given_a_test_process_when_register_runs_with_the_real_starter_then_no_keeper_thread_starts(self):
+        # Given
+        import threading
+        before = {t.name for t in threading.enumerate()}
+        # When
+        mercury.register(FakeContext(), root=lambda: self.store.root, home=lambda: self.store.root)
+        # Then
+        self.assertNotIn("mercury-serve-keeper", {t.name for t in threading.enumerate()} - before)
+
+
 if __name__ == "__main__":
     unittest.main()

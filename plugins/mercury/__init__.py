@@ -5,15 +5,15 @@ Mercury (the desktop client) installs this folder into each profile's ``plugins/
 Rules come from the group store Mercury keeps on the machine (``rules.py``); the board tools talk to the group's Vikunja
 board with the agent's own token (``board.py``); ``agent_message`` lets any chat message a group member through Hermes's
 own delivery (``agent_message.py``). ``identity.py`` says which collab member this machine is. ``claims.py`` records which chat works on
-which board card, for the board check. Standard library only. See docs/mercury-plugin.md in the Mercury repo.
+which board card, for the board check. ``serve_keeper.py`` keeps ``hermes serve`` running when Mercury asks it to. Standard library only. See docs/mercury-plugin.md in the Mercury repo.
 """
 
 import logging
 import os
 
-from . import agent_message, board, claims, collab, rules, rules_notice
+from . import agent_message, board, claims, collab, rules, rules_notice, serve_keeper
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 
 logger = logging.getLogger(__name__)
 
@@ -34,9 +34,10 @@ def _root_home(home):
         return rules.root_of(home)
 
 
-def register(ctx, root=None, home=None):
+def register(ctx, root=None, home=None, start_keeper=None):
     """Registers the rules sections and the board tools. ``root``/``home`` replace the machine's root home and this
-    profile's home (tests); by default both are read once here, where Hermes runs register() inside the profile's home."""
+    profile's home (tests); by default both are read once here, where Hermes runs register() inside the profile's home.
+    ``start_keeper`` replaces the serve keeper's starter (tests)."""
     own_home = home or (lambda h=_hermes_home(): h)
     root_home = root or (lambda r=_root_home(own_home()): r)
     profile = str(getattr(ctx, "profile_name", "") or "default")
@@ -72,4 +73,10 @@ def register(ctx, root=None, home=None):
     collab_tool = collab.Tool(root_home, lambda: profile, peers_fn=collab.peers_from_hermes(root_home))
     ctx.register_tool(name=collab.TOOL, toolset=collab.TOOLSET, schema=collab.SCHEMA, handler=collab_tool.run,
                       check_fn=collab_tool.available, description=collab.SCHEMA["description"], emoji="\U0001F465")
+
+    # The keeper acts only inside the gateway process and only while mercury/serve.json asks for it (serve_keeper.py).
+    try:
+        (start_keeper or serve_keeper.start)(root_home())
+    except Exception:
+        logger.exception("mercury plugin: the serve keeper didn't start")
     logger.debug("mercury plugin %s registered for profile %s", VERSION, profile)
