@@ -310,7 +310,9 @@ internal static class SelfCheckPlugin
                 $"updating takes one confirm that says up front the gateway restarts once idle; while agents work it waits, names them and offers Restart now and Cancel, with no restart yet ('{waiting}', {outdated.Restarts} restarts)");
             if (shots is not null) await SelfCheckConnections.ShotAsync(window, shots, "plugin-wait.png").ConfigureAwait(false);
 
-            // The agents stop: the gateway restarts on its own, the row says so, and the result clears by itself.
+            // The agents stop: the gateway restarts on its own, the row says so, and the result clears by itself (given long enough
+            // here for the page to be read on a loaded machine).
+            local.DoneClearAfter = TimeSpan.FromSeconds(4);
             outdated.Busy = false;
             var restarted = await js($$"""
                 (async () => {
@@ -320,7 +322,7 @@ internal static class SelfCheckPlugin
                   if (!done) return 'no done';
                   const text = done.textContent.trim();
                   const dismiss = done.querySelector('[data-action="dismiss-plugin"]') ? 'dismiss' : 'no dismiss';
-                  const cleared = await wait(() => !row.querySelector('[data-result="plugin-done"]'), 5000);
+                  const cleared = await wait(() => !row.querySelector('[data-result="plugin-done"]'), 8000);
                   return [text, dismiss, cleared ? 'cleared' : 'stayed'].join('|');
                 })()
                 """, null, 1).ConfigureAwait(false);
