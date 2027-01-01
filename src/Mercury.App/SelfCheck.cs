@@ -1561,6 +1561,10 @@ internal static class SelfCheck
         if (health is not null)
             await SelfCheckMachineName.RunAsync(health, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
 
+        // Settings › Machines › Keep Mercury's connection running, on a fake machine's in-memory files and staged keeper status.
+        if (health is not null)
+            await SelfCheckServeKeeper.RunAsync(health, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
+
         // Group settings › Board: the board saved in the group, the board watch on memory machines only (never a real one).
         // Runs before the store's steps, whose end state (its groups gone from the store with their tabs open) it doesn't need.
         if (groups is not null)

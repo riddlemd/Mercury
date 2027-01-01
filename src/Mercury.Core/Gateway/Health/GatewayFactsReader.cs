@@ -16,6 +16,7 @@ namespace Mercury.Core.Gateway.Health;
 /// <item><c>gateway.pid</c> in the machine's Hermes home, through the file API: its <c>argv</c> carries <c>--sessions-only</c> for the stand-in
 /// the dashboard's session relay starts (<c>gateway/run_sessions_only.py</c> <c>running_gateway_is_sessions_only</c>); no route reports it.</item>
 /// <item><c>/api/cron/jobs</c> (all profiles): each job's <c>scheduler_heartbeat_age_s</c> (<c>hermes_cli/web_server_cron.py</c>).</item>
+/// <item><c>mercury/serve.json</c> and <c>mercury/serve-status.json</c>: the Mercury plugin's serve keeper (docs/serve-keeper.md).</item>
 /// </list>
 /// Each part beyond the status fails on its own: the facts it feeds are then unknown, never invented.
 /// </summary>
@@ -30,7 +31,8 @@ public sealed class GatewayFactsReader(IRestClient rest, Func<string?> homeOf, I
         // The name the collab plugin matches against its groups: the hostname and the root config's setting.
         var stats = await QuietAsync(async () => (await rest.GetAsync("/api/system/stats", homeOf(), ct: ct).ConfigureAwait(false)).Body, ct).ConfigureAwait(false);
         var config = await QuietAsync(async () => (await rest.GetAsync("/api/config?profile=default", homeOf(), ct: ct).ConfigureAwait(false)).Body, ct).ConfigureAwait(false);
-        return Parse(status, plan, jobs, pid, stats, config);
+        var keeper = files is null ? null : await QuietAsync<ServeKeeperFacts>(async () => await ServeKeeperFiles.ReadAsync(files, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+        return Parse(status, plan, jobs, pid, stats, config) with { ServeKeeper = keeper };
     }
 
     // An older Hermes has no such route, or a file is missing: that fact stays unknown (a restart then asks instead of going ahead).

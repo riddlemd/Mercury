@@ -57,4 +57,7 @@ public sealed record GatewayFacts
     /// <summary>The machine hosts a collab member but calls itself something the group doesn't use. Not read from the machine:
     /// the health service sets it from the groups.</summary>
     public Groups.NameMismatch? NameMismatch { get; init; }
+
+    /// <summary>The Mercury plugin's serve keeper on this machine (<c>mercury/serve.json</c> and <c>serve-status.json</c>); null when unread.</summary>
+    public ServeKeeperFacts? ServeKeeper { get; init; }
 }

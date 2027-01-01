@@ -3,7 +3,8 @@
 Mercury ships a small Hermes plugin (`plugins/mercury/` in this repo) and **requires** it on every machine it connects to: it is the
 only way group rules reach the bots. It serves each bot its **collaboration-group rules** in every new session, tells **every** agent what collab groups are and gives it the
 **`collab_groups` tool** (list them, ask Mercury to change one), and gives bots in a group with a task board three **board tools**. It also
-records which chat is working on which board card (**card claims**), so the board check never hands that card to a second chat. Python, standard library only; macOS, Linux and Windows.
+records which chat is working on which board card (**card claims**), so the board check never hands that card to a second chat, and keeps
+`hermes serve` running when Mercury asks it to (the **serve keeper**, [serve-keeper.md](serve-keeper.md)). Python, standard library only; macOS, Linux and Windows.
 
 Everything here runs inside each machine's Hermes gateway, so it holds while Mercury is closed. It is a plugin through Hermes's own
 extension point, not a Hermes patch, and any Mercury user can install it.
@@ -359,6 +360,8 @@ chat (the same `terminal_tool(background, notify_on_complete)` wake `reply_keepe
   reads them as before (machine unknown when the handle is ambiguous). Hermes times out a `pre_tool_call` callback after
   `plugins.hook_callback_timeout` (30 s) and then BLOCKS the call; the hook reads only local files and returns before any read for other
   tools, so it should never come close, but a hung disk would stall `message_agent` there.
+
+- Serve keeper (plugin 0.7.0): see [serve-keeper.md](serve-keeper.md) § Limits. It acts only once the gateway runs 0.7.0.
 
 - `collab_groups`: the watcher started from inside a tool call (Keeper starts its process from a hook), the always-on section in a real
   session, and a request from a remote machine to a second Mercury instance were not run against a live gateway. The card and the remove
