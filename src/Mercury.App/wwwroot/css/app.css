@@ -2394,7 +2394,10 @@ button.agent-msg-who:disabled { opacity: .6; cursor: progress; }
 .chat-type:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .chat-type.on { background: var(--accent); color: color-mix(in srgb, var(--primary) 55%, var(--foreground)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 45%, transparent); }
 .chat-type.off { box-shadow: inset 0 0 0 1px var(--border); }
-.chat-type.off::after { content: ""; position: absolute; left: 4px; right: 4px; top: 50%; height: 1.5px; background: currentColor; transform: rotate(-35deg); opacity: .8; }
+/* The strike sits behind the letter and fades, so a struck I or O still reads as its letter, not as an X or a Ø. */
+.chat-type.off { color: color-mix(in srgb, var(--muted-foreground) 85%, transparent); }
+.chat-type.off::after { content: ""; position: absolute; z-index: -1; left: 2px; right: 2px; top: 50%; height: 1px; background: var(--muted-foreground); transform: rotate(-45deg); opacity: .45; }
+.chat-type { isolation: isolate; }
 .chat-type.popover-open { outline: 2px solid var(--primary); outline-offset: 1px; }
 @container (max-width: 240px) { .chat-type { height: 22px; font-size: 11px; border-radius: 5px; } }
 .chat-type-partial { position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--warning); box-shadow: 0 0 0 2px var(--sidebar-background); }
