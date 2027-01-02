@@ -1760,6 +1760,24 @@ span.group-repo { color: var(--muted-foreground); }
 .schedule-error { grid-column: 1 / -1; margin: 0; }
 .agents-dialog textarea#sched-prompt { resize: vertical; }
 .schedules-page .agents-header .spacer { flex: 1; }
+/* Results: scheduled runs filed into the agent's Hermes Inbox; an unread one has a dot and a bolder name, a failed one the failing border. */
+.schedule-unread-count { padding: 1px 8px; border-radius: 10px; background: color-mix(in srgb, var(--primary) 22%, transparent); font-size: 11.5px; }
+.schedule-results { margin-top: 10px; }
+.schedule-results-head { display: flex; align-items: baseline; gap: 8px; margin: 0 0 6px; font-size: 12.5px; font-weight: 600; }
+.schedule-results-head .muted { font-weight: 400; }
+.schedule-row.schedule-result { grid-template-columns: 8px minmax(0, 1fr) auto auto; }
+.schedule-result-dot { width: 7px; height: 7px; border-radius: 50%; background: transparent; }
+.schedule-result.unread .schedule-result-dot { background: var(--primary); }
+.schedule-result:not(.unread) .schedule-name strong { font-weight: 500; }
+.schedule-preview { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.schedule-tag.failed { border-color: color-mix(in srgb, var(--destructive, #e5484d) 55%, var(--border)); color: var(--foreground); }
+.schedule-results-more { margin-top: 6px; font-size: 12.5px; }
+.schedule-result .schedule-times { min-width: 70px; }
+/* Room for both buttons on every row, so the times line up whether or not a row offers Mark read. */
+.schedule-result .schedule-actions { min-width: 176px; }
+/* The rail's Scheduled jobs button: a dot while any agent has an unread result. */
+.rail-button { position: relative; }
+.rail-badge { position: absolute; top: 7px; right: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--primary); box-shadow: 0 0 0 2px var(--sidebar-background); }
 
 /* ---- Library page: every artifact, file and link from the agents' recent chats ---- */
 .library-page .agents-header .spacer { flex: 1; }

@@ -21,6 +21,7 @@ Nothing happens while the chat's window has focus.
 | Turn finished (`message.complete`, not interrupted) | `<Agent> finished` | the reply's first non-empty line, without a leading heading, quote or bullet marker; `Message complete.` when empty |
 | Turn failed (`message.complete` with `status: error`) | `<Agent> hit an error` | the error's first line; `The turn failed.` when empty |
 | A followed chat with no tab starts waiting | `<Agent> is waiting for you` | the chat's title |
+| A scheduled run's result arrives in the agent's Inbox ([schedule-results.md](schedule-results.md)) | `<Agent> has a scheduled result` | `<job>: <preview>`, `<job> failed: <preview>`, or `N new results (k failed): <jobs>` |
 
 Bodies are trimmed to one line and capped at 140 characters with `…` (Hermes desktop's `TURN_DONE_BODY_MAX`); the
 agent's name is capped at 60. `<Agent>` is the agent's display name, with its machine added when two machines have
@@ -46,6 +47,8 @@ first reading is its baseline, so chats already waiting at start or after a reco
 status can't say whether the chat waits on an approval or a question, so either switch lets it through. Only the
 agent's own chats count (the panel's rows), not its messaging or scheduled chats, and finishing is not notified for
 these: busy bots would otherwise notify on every scheduled run, as Hermes desktop avoids for unknown sessions.
+Scheduled runs filed into an agent's Inbox are the exception: they notify once as results
+([schedule-results.md](schedule-results.md)), with the agent's first Inbox listing as the baseline.
 
 ## Dedupe and replacement
 
@@ -59,7 +62,8 @@ that has focus, when the window gains focus or the tab comes forward in the focu
 
 The chat's window comes forward (shown and focused), then its tab is activated, then its waiting card (approval or
 question) scrolls into view with its first button focused (`mercury.revealPrompt`); with no card, the composer gets
-the keyboard. A followed chat opens in a tab first.
+the keyboard. A followed chat opens in a tab first. A scheduled result opens its run as a chat and marks it read;
+a notice for several results opens the Scheduled jobs page.
 
 ## Settings
 
@@ -67,6 +71,7 @@ Settings › Notifications, kept in `layout.json` (`Notifications`), all on by d
 
 - **Allow notifications**: off turns off every notification and the flash; the switches below grey out.
 - **An agent needs approval**, **An agent has a question**, **An agent finished**, **An agent hit an error**.
+  **An agent finished** also covers scheduled results.
 - **Play sound**: off shows notifications silently (`Notification.Silent`).
 
 When `Notification.IsSupported()` is false (e.g. a macOS build run outside its bundle), Mercury still flashes or

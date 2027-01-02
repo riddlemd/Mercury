@@ -3,6 +3,7 @@ using Mercury.Core.Attention;
 using Mercury.Core.Chat;
 using Mercury.Core.CommandCenter;
 using Mercury.Core.Gateway;
+using Mercury.Core.Schedules;
 using Mercury.Core.Sessions;
 using Mercury.Core.Shell;
 using Mercury.Core.Tabs;
@@ -25,6 +26,7 @@ public sealed class AttentionService : IDisposable
     private readonly GatewayPool _pool;
     private readonly bool _quiet;
     private readonly ShellLayoutStore _layout;
+    private readonly ScheduleResultsService? _results;
     private readonly WaitingWatch _waiting = new();
     private readonly ConcurrentDictionary<BaseWindow, IAttentionWindow> _adapters = new(ReferenceEqualityComparer.Instance);
     private readonly ConcurrentDictionary<string, ChatsService> _watched = new();
@@ -32,11 +34,13 @@ public sealed class AttentionService : IDisposable
     private IAttentionNotifier _notifier;
     private Func<BaseWindow, IAttentionWindow>? _windowFor;
 
-    public AttentionService(ChatHub hub, TabStore mainTabs, ChatWindows windows, GatewayPool pool, ShellLayoutStore layout, IAttentionNotifier notifier, bool quiet)
+    public AttentionService(ChatHub hub, TabStore mainTabs, ChatWindows windows, GatewayPool pool, ShellLayoutStore layout, IAttentionNotifier notifier, bool quiet,
+        ScheduleResultsService? results = null)
     {
-        (_hub, _mainTabs, _windows, _pool, _layout, _notifier, _quiet) = (hub, mainTabs, windows, pool, layout, notifier, quiet);
+        (_hub, _mainTabs, _windows, _pool, _layout, _notifier, _quiet, _results) = (hub, mainTabs, windows, pool, layout, notifier, quiet, results);
         Center = NewCenter();
         _hub.NeedsUser += OnNeedsUser;
+        if (_results is not null) _results.Arrived += OnResults;
         _mainTabs.Changed += OnMainTabs;
         _pool.Changed += WatchMachines;
         WatchMachines();
@@ -49,6 +53,10 @@ public sealed class AttentionService : IDisposable
 
     /// <summary>A clicked notice asks the window holding this tab to show the chat's pending card.</summary>
     public event Action<Guid>? Reveal;
+
+    /// <summary>Leaves the page on screen before a notice's click shows another (the Agents page asks first when a draft is
+    /// unsaved); null leaves at once.</summary>
+    public Func<Action, bool>? Leave { get; set; }
 
     public void AttachMain(BrowserWindow window) => _main = window;
 
@@ -166,9 +174,62 @@ public sealed class AttentionService : IDisposable
         OpenTab(main, _mainTabs, tab.Id);
     }
 
+    // ---- scheduled-run results filed into an agent's Inbox (docs/schedule-results.md) ----
+
+    // One notice per agent and listing: a single result opens its run as a chat, several open the Scheduled jobs page.
+    private void OnResults(string gateway, string agent, IReadOnlyList<ScheduleResult> fresh)
+    {
+        try
+        {
+            if (_main is not { } main || fresh.Count == 0) return;
+            var first = new SessionRef(agent, fresh[0].SessionId, gateway);
+            var key = fresh.Count == 1 ? $"{gateway}/{agent}/{fresh[0].SessionId}" : $"results:{gateway}/{agent}";
+            Action open = fresh.Count == 1 ? () => OpenResult(main, first, fresh[0].DisplayName) : () => OpenSchedules(main);
+            Center.Raise(new AttentionRequest(key, _pool.DistinctAgentLabel(first), new AttentionSignal(AttentionKind.Result, ScheduleResultWording.NoticeText(fresh)),
+                Adapter(main), open));
+        }
+        catch (Exception e)
+        {
+            Mercury.Core.Peers.PeerLog.Write("attention", $"result notice failed: {e.GetType().Name}: {e.Message}");
+        }
+    }
+
+    private void OpenResult(BaseWindow main, SessionRef chat, string title) => ShowSection(ShellSection.Chats, () =>
+    {
+        var tab = ChatOpening.Open(_mainTabs, _windows.TryFocus, chat, title);
+        _ = MarkReadAsync(chat);
+        if (tab is not null) OpenTab(main, _mainTabs, tab.Id);
+    });
+
+    private void OpenSchedules(BaseWindow main) => ShowSection(ShellSection.Schedules, () => CefThread.RunOnUi(() =>
+    {
+        if (main.IsDestroyed) return;
+        if (!_quiet) main.Show();
+        main.Focus();
+    }));
+
+    private void ShowSection(ShellSection section, Action then)
+    {
+        void Go()
+        {
+            _layout.Update(l => l.Section == section ? l : l with { Section = section, ChatsCollapsed = section == ShellSection.Chats ? false : l.ChatsCollapsed });
+            then();
+        }
+        if (Leave is { } leave) leave(Go); else Go();
+    }
+
+    // Opening the run is reading it; said to its machine so the unread mark goes everywhere.
+    private async Task MarkReadAsync(SessionRef chat)
+    {
+        if (_results is null) return;
+        try { await _results.MarkAsync(chat.Gateway, chat.Profile, chat.SessionId, read: true).ConfigureAwait(false); }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException) { }
+    }
+
     public void Dispose()
     {
         _hub.NeedsUser -= OnNeedsUser;
+        if (_results is not null) _results.Arrived -= OnResults;
         _mainTabs.Changed -= OnMainTabs;
         _pool.Changed -= WatchMachines;
     }

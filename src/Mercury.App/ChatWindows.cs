@@ -110,6 +110,7 @@ public sealed class ChatWindows(IServiceProvider root, TabStore mainTabs, ChatHu
         services.AddSingleton(root.GetRequiredService<AgentFolderService>());
         // App.razor's AttentionReveal injects it; without it the window renders empty.
         services.AddSingleton(root.GetRequiredService<AttentionService>());
+        services.AddSingleton(root.GetRequiredService<ScheduleResultsService>());
         services.AddSingleton(hub);
         services.AddSingleton(pane);
         services.AddSingleton(previewHost);

@@ -284,7 +284,8 @@ public class AttentionCenterTests
         var center = Center();
 
         // When
-        var outcomes = Enum.GetValues<AttentionKind>().Where(k => k != AttentionKind.Waiting)
+        // Waiting and Result ride other kinds' switches; their own tests cover them.
+        var outcomes = Enum.GetValues<AttentionKind>().Where(k => k is not (AttentionKind.Waiting or AttentionKind.Result))
             .Select(k => (Kind: k, Outcome: center.Raise(Request(window, k, chat: k.ToString())))).ToList();
 
         // Then
@@ -317,6 +318,21 @@ public class AttentionCenterTests
 
         // Then
         Assert.Equal(AttentionOutcome.Shown, outcome);
+    }
+
+    [Theory]
+    [InlineData(true, AttentionOutcome.Shown)]
+    [InlineData(false, AttentionOutcome.Off)]
+    public void Given_the_finished_switch_When_a_scheduled_result_arrives_Then_it_follows_that_switch(bool finished, AttentionOutcome expected)
+    {
+        // Given
+        _settings = _settings with { Finished = finished };
+
+        // When
+        var outcome = Center().Raise(Request(new FakeAttentionWindow(), AttentionKind.Result));
+
+        // Then
+        Assert.Equal(expected, outcome);
     }
 
     [Fact]

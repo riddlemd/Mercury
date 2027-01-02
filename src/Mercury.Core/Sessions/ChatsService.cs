@@ -270,11 +270,18 @@ public sealed class ChatsService : IAsyncDisposable
     /// <summary>Raised when the machine's scheduled jobs changed (<c>cron.changed</c>): a job was added, edited, or a run started or ended.</summary>
     public event Action? CronChanged;
 
+    /// <summary>Raised when the machine says chats changed (<c>sessions.changed</c>), with the profiles it names (none: all).
+    /// A scheduled run filing its result into an Inbox moves that profile's chats, so the results are read again then.</summary>
+    public event Action<IReadOnlyCollection<string>>? SessionsChanged;
+
     private void OnEvent(GatewayEvent e)
     {
         if (e.Type == "cron.changed") { CronChanged?.Invoke(); return; }
-        if (e.Type != "sessions.changed" || Catalog is not { } catalog) return;
-        catalog.OnSessionsChanged(ChangedProfiles(e.Payload));
+        if (e.Type != "sessions.changed") return;
+        var profiles = ChangedProfiles(e.Payload);
+        SessionsChanged?.Invoke(profiles);
+        if (Catalog is not { } catalog) return;
+        catalog.OnSessionsChanged(profiles);
         RequestRosterRefresh(catalog);
         RequestLiveWorkRefresh();
     }

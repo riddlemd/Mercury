@@ -10,6 +10,7 @@ public class AttentionTextTests
     [InlineData(AttentionKind.Finished, "Builder finished")]
     [InlineData(AttentionKind.Failed, "Builder hit an error")]
     [InlineData(AttentionKind.Waiting, "Builder is waiting for you")]
+    [InlineData(AttentionKind.Result, "Builder has a scheduled result")]
     public void Given_an_agent_When_each_kind_is_titled_Then_the_title_names_the_agent_in_plain_words(AttentionKind kind, string title)
     {
         // When / Then
