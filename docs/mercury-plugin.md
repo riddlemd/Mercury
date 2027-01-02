@@ -463,7 +463,7 @@ that gap from the plugin:
   tools, so it should never come close, but a hung disk would stall `message_agent` there.
 
 - This-machine line (plugin 0.7.1): unit-tested and swept with a fake Hermes; not run in a live gateway. A gateway still on an older plugin sends local messages with the bare handle and no line, and the card reads them as before.
-- Serve keeper (plugin 0.7.0): see [serve-keeper.md](serve-keeper.md) § Limits. It acts only once the gateway runs 0.7.0.
+- Serve keeper (plugin 0.7.0): see [serve-keeper.md](serve-keeper.md) § Limits. It acts only once the gateway runs 0.7.0. From 0.7.4 it starts no serve once `hermes gateway migrate --backends` moved its port to the gateway's Webapp (serve-keeper.md § After a move).
 
 - `collab_groups`: the watcher started from inside a tool call (Keeper starts its process from a hook), the always-on section in a real
   session, and a request from a remote machine to a second Mercury instance were not run against a live gateway. The card and the remove

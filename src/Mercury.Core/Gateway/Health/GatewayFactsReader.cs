@@ -17,6 +17,8 @@ namespace Mercury.Core.Gateway.Health;
 /// the dashboard's session relay starts (<c>gateway/run_sessions_only.py</c> <c>running_gateway_is_sessions_only</c>); no route reports it.</item>
 /// <item><c>/api/cron/jobs</c> (all profiles): each job's <c>scheduler_heartbeat_age_s</c> (<c>hermes_cli/web_server_cron.py</c>).</item>
 /// <item><c>mercury/serve.json</c> and <c>mercury/serve-status.json</c>: the Mercury plugin's serve keeper (docs/serve-keeper.md).</item>
+/// <item><c>/api/gateway/migrate/backends/status</c>: whether <c>hermes gateway migrate --backends</c> moved the old serve's address to the
+/// gateway's Webapp listener (<see cref="BackendMove"/>). A Hermes without the route (404) isn't asked again by this reader.</item>
 /// <item>The <c>machine.facts</c> socket method, when a connection is given: whether the machine is a container or WSL. Hardware doesn't
 /// change under a connection, so it is asked once per reader; a Hermes without the method (-32601) isn't asked again.</item>
 /// </list>
@@ -26,6 +28,7 @@ public sealed class GatewayFactsReader(IRestClient rest, Func<string?> homeOf, I
 {
     private MachineFacts? _machine;
     private bool _noMachineFacts;
+    private bool _noBackendMove;
 
     public async Task<GatewayFacts> ReadAsync(CancellationToken ct = default)
     {
@@ -37,7 +40,23 @@ public sealed class GatewayFactsReader(IRestClient rest, Func<string?> homeOf, I
         var stats = await QuietAsync(async () => (await rest.GetAsync("/api/system/stats", homeOf(), ct: ct).ConfigureAwait(false)).Body, ct).ConfigureAwait(false);
         var config = await QuietAsync(async () => (await rest.GetAsync("/api/config?profile=default", homeOf(), ct: ct).ConfigureAwait(false)).Body, ct).ConfigureAwait(false);
         var keeper = files is null ? null : await QuietAsync<ServeKeeperFacts>(async () => await ServeKeeperFiles.ReadAsync(files, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
-        return Parse(status, plan, jobs, pid, stats, config) with { ServeKeeper = keeper, Machine = await MachineAsync(ct).ConfigureAwait(false) };
+        return Parse(status, plan, jobs, pid, stats, config) with
+        {
+            ServeKeeper = keeper, BackendMove = await BackendMoveAsync(ct).ConfigureAwait(false), Machine = await MachineAsync(ct).ConfigureAwait(false),
+        };
+    }
+
+    private async Task<BackendMove?> BackendMoveAsync(CancellationToken ct)
+    {
+        if (_noBackendMove) return null;
+        try { return BackendMove.Parse((await rest.GetAsync(BackendMove.StatusRoute, homeOf(), ct: ct).ConfigureAwait(false)).Body); }
+        catch (GatewayRpcException e) when (e.Code == 404)
+        {
+            // Older than the route (Hermes before the backend move): there is nothing to detect, now or on later passes.
+            _noBackendMove = true;
+            return null;
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested) { return null; }
     }
 
     private async Task<MachineFacts?> MachineAsync(CancellationToken ct)

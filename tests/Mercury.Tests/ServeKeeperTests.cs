@@ -173,6 +173,22 @@ public class ServeStatusTests
         Assert.Equal("On · waiting for 10.0.0.5 to come up", On("""{"version":1,"state":"waiting"}""").Line);
         Assert.Equal("On · managed by something else", On("""{"version":1,"state":"external","serve_pid":7}""").Line);
         Assert.Equal("On · gave up: serve exited quickly 6 times in a row (last: exit 78)", On(GaveUp).Line);
+        Assert.Equal("On · not needed: the gateway serves this address itself", On("""{"version":1,"state":"moved-to-webapp"}""").Line);
+        Assert.Equal("On · waiting for the move to the gateway's Webapp to finish", On("""{"version":1,"state":"moving-to-webapp"}""").Line);
+    }
+
+    [Fact]
+    public void Given_a_keeper_that_found_its_address_moved_When_its_status_is_parsed_Then_the_note_is_read_and_it_counts_as_moved_only_while_on()
+    {
+        // Given
+        const string moved = """{"version":1,"state":"moved-to-webapp","note":"the gateway's Webapp listener serves 10.0.0.5:9119"}""";
+        // When
+        var facts = On(moved);
+        // Then
+        Assert.Equal("the gateway's Webapp listener serves 10.0.0.5:9119", facts.Status!.Note);
+        Assert.True(facts.Moved);
+        Assert.False(facts.GaveUp);
+        Assert.False(new ServeKeeperFacts(new ServeSettings(false, "h", 1, false, null), ServeStatus.Parse(moved)).Moved);
     }
 
     [Fact]
@@ -406,5 +422,223 @@ public class ServeKeeperHealthTests
         var facts = await reader.ReadAsync();
         // Then
         Assert.True(facts.ServeKeeper!.GaveUp);
+    }
+}
+
+public class BackendMoveTests
+{
+    private static readonly ServeSettings Keeper = new(true, "10.0.0.5", 9119, true, "mercury/serve.token");
+
+    private static BackendMove Move(string state, string? old = "10.0.0.5:9119", string? servedBy = "serve") => new(state, old, old, servedBy);
+
+    [Fact]
+    public void Given_the_status_route_answer_When_parsed_Then_the_state_addresses_and_answering_server_are_read()
+    {
+        // Given
+        var json = JsonNode.Parse("""
+            {"state":"done","step":"verify","steps":[],"message":"","old_address":"10.0.0.5:9119","new_address":"10.0.0.5:9119",
+             "started_at":1.0,"finished_at":2.0,"manual_steps":[],"reason":null,"log_tail":[],"launcher":null,"served_by":"webapp",
+             "now":3.0,"profile":null,"commands":{}}
+            """);
+        // When
+        var move = BackendMove.Parse(json)!;
+        // Then
+        Assert.Equal(new BackendMove("done", "10.0.0.5:9119", "10.0.0.5:9119", "webapp"), move);
+        Assert.True(move.Done);
+    }
+
+    [Fact]
+    public void Given_a_home_never_moved_When_parsed_Then_the_state_is_none_with_no_addresses()
+    {
+        // Given / When
+        var move = BackendMove.Parse(JsonNode.Parse("""{"state":"none","old_address":"","new_address":"","served_by":"serve"}"""))!;
+        // Then
+        Assert.Equal(new BackendMove("none", null, null, "serve"), move);
+        Assert.False(move.Done);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("[]")]
+    [InlineData("""{"detail":"Not Found"}""")]
+    public void Given_no_usable_answer_When_parsed_Then_none(string? json)
+    {
+        // Given / When / Then
+        Assert.Null(BackendMove.Parse(json is null ? null : JsonNode.Parse(json)));
+    }
+
+    [Theory]
+    [InlineData("127.0.0.1:9119", 9119)]
+    [InlineData("[fd00::5]:9120", 9120)]
+    [InlineData("studio.local:80", 80)]
+    [InlineData("9119", null)]
+    [InlineData("host:", null)]
+    [InlineData("host:-1", null)]
+    [InlineData("host:70000", null)]
+    [InlineData(null, null)]
+    public void Given_hermes_address_spelling_When_the_port_is_read_Then_only_a_valid_port_comes_out(string? address, int? port)
+    {
+        // Given / When / Then
+        Assert.Equal(port, BackendMove.PortOf(address));
+    }
+
+    [Fact]
+    public void Given_a_finished_move_of_the_keepers_port_When_asked_Then_the_keeper_is_not_needed_and_the_reason_names_the_address()
+    {
+        // Given / When
+        var why = BackendMove.KeeperNotNeeded(Move("done"), null, Keeper, dialsKeeperAddress: false, "Studio");
+        // Then
+        Assert.NotNull(why);
+        Assert.StartsWith("Studio's gateway now serves 10.0.0.5:9119 itself", why);
+        Assert.Contains("Webapp", why);
+    }
+
+    [Fact]
+    public void Given_a_finished_move_on_another_host_with_the_keepers_port_When_asked_Then_the_keeper_is_not_needed()
+    {
+        // Given / When / Then
+        Assert.NotNull(BackendMove.KeeperNotNeeded(Move("done", "127.0.0.1:9119"), null, Keeper, false, "Studio"));
+    }
+
+    [Fact]
+    public void Given_a_finished_move_of_another_port_When_asked_Then_the_keeper_is_still_offered()
+    {
+        // Given / When / Then
+        Assert.Null(BackendMove.KeeperNotNeeded(Move("done", "127.0.0.1:9200"), null, Keeper, false, "Studio"));
+    }
+
+    [Theory]
+    [InlineData("none")]
+    [InlineData("running")]
+    [InlineData("failed")]
+    [InlineData("rolled_back")]
+    [InlineData("restored")]
+    public void Given_a_move_that_is_not_finished_or_was_undone_When_asked_Then_the_keeper_is_still_offered(string state)
+    {
+        // Given / When / Then
+        Assert.Null(BackendMove.KeeperNotNeeded(Move(state), null, Keeper, false, "Studio"));
+    }
+
+    [Fact]
+    public void Given_a_finished_move_and_no_keeper_address_When_asked_Then_the_keeper_is_not_needed()
+    {
+        // Given / When / Then
+        Assert.NotNull(BackendMove.KeeperNotNeeded(Move("done"), null, null, false, "Studio"));
+    }
+
+    [Theory]
+    [InlineData("webapp", true, true)]
+    [InlineData("gateway", true, true)]
+    [InlineData("serve", true, false)]
+    [InlineData("webapp", false, false)]
+    public void Given_the_server_that_answered_Mercury_When_asked_Then_only_the_gateway_on_the_dialed_address_makes_the_keeper_unneeded(string servedBy, bool dialed, bool notNeeded)
+    {
+        // Given
+        var move = Move("none", null, servedBy);
+        // When
+        var why = BackendMove.KeeperNotNeeded(move, null, Keeper, dialed, "Studio");
+        // Then
+        Assert.Equal(notNeeded, why is not null);
+    }
+
+    [Fact]
+    public void Given_the_keeper_reported_its_address_moved_When_asked_without_the_route_Then_the_keeper_is_not_needed()
+    {
+        // Given
+        var keeper = new ServeKeeperFacts(Keeper, ServeStatus.Parse("""{"version":1,"state":"moved-to-webapp"}"""));
+        // When
+        var why = BackendMove.KeeperNotNeeded(null, keeper, Keeper, false, "Studio");
+        // Then
+        Assert.StartsWith("Studio's gateway now serves 10.0.0.5:9119 itself", why);
+    }
+
+    [Fact]
+    public void Given_an_older_hermes_and_a_running_keeper_When_asked_Then_the_keeper_is_still_offered()
+    {
+        // Given
+        var keeper = new ServeKeeperFacts(Keeper, ServeStatus.Parse("""{"version":1,"state":"managed"}"""));
+        // When / Then
+        Assert.Null(BackendMove.KeeperNotNeeded(null, keeper, Keeper, true, "Studio"));
+    }
+
+    [Fact]
+    public void Given_a_keeper_that_gave_up_where_it_is_not_needed_When_judged_Then_there_is_no_warning()
+    {
+        // Given
+        var facts = new GatewayFacts
+        {
+            ServeKeeper = new ServeKeeperFacts(Keeper, ServeStatus.Parse("""{"version":1,"state":"gave-up","last_error":"serve exited quickly 6 times in a row (last: exit 78)"}""")),
+            ServeNotNeeded = true,
+        };
+        // When / Then
+        Assert.DoesNotContain(GatewayHealthRules.Evaluate(facts), i => i.Kind == GatewayIssueKind.ServeKeeperGaveUp);
+        Assert.Contains(GatewayHealthRules.Evaluate(facts with { ServeNotNeeded = false }), i => i.Kind == GatewayIssueKind.ServeKeeperGaveUp);
+    }
+
+    private sealed class RouteRest(Func<string, JsonNode?> answer) : Mercury.Core.Gateway.IRestClient
+    {
+        public List<string> Gets { get; } = [];
+
+        public Task<Mercury.Core.Gateway.RestResponse> GetAsync(string path, string? profileHome, string? etag = null, CancellationToken ct = default)
+        {
+            Gets.Add(path);
+            return Task.FromResult(new Mercury.Core.Gateway.RestResponse(answer(path), null, false));
+        }
+
+        public Task<JsonNode?> SendAsync(HttpMethod method, string path, JsonNode? body, string? profileHome, CancellationToken ct = default) =>
+            throw new InvalidOperationException("the health read only GETs");
+
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public async Task Given_a_machine_whose_old_backend_was_moved_When_its_facts_are_read_Then_the_move_comes_with_them_from_the_status_route_only()
+    {
+        // Given
+        var rest = new RouteRest(path => path switch
+        {
+            "/api/status" => JsonNode.Parse("""{"gateway_running":true}"""),
+            BackendMove.StatusRoute => JsonNode.Parse("""{"state":"done","old_address":"10.0.0.5:9119","new_address":"10.0.0.5:9119","served_by":"webapp"}"""),
+            _ => null,
+        });
+        // When
+        var facts = await new GatewayFactsReader(rest, () => null).ReadAsync();
+        // Then
+        Assert.Equal(new BackendMove("done", "10.0.0.5:9119", "10.0.0.5:9119", "webapp"), facts.BackendMove);
+        Assert.DoesNotContain(rest.Gets, p => p.StartsWith("/api/gateway/migrate/backends/plan", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Given_a_hermes_without_the_route_When_read_twice_Then_the_move_is_unknown_and_the_route_is_asked_once()
+    {
+        // Given
+        var rest = new RouteRest(path => path == BackendMove.StatusRoute
+            ? throw new Mercury.Core.Gateway.GatewayRpcException("GET " + path, 404, "Not Found")
+            : JsonNode.Parse("""{"gateway_running":true}"""));
+        var reader = new GatewayFactsReader(rest, () => null);
+        // When
+        var first = await reader.ReadAsync();
+        var second = await reader.ReadAsync();
+        // Then
+        Assert.Null(first.BackendMove);
+        Assert.Null(second.BackendMove);
+        Assert.True(second.Running);
+        Assert.Single(rest.Gets, p => p == BackendMove.StatusRoute);
+    }
+
+    [Fact]
+    public async Task Given_the_route_fails_otherwise_When_read_twice_Then_it_is_asked_again()
+    {
+        // Given
+        var rest = new RouteRest(path => path == BackendMove.StatusRoute
+            ? throw new Mercury.Core.Gateway.GatewayRpcException("GET " + path, 500, "boom")
+            : JsonNode.Parse("""{"gateway_running":true}"""));
+        var reader = new GatewayFactsReader(rest, () => null);
+        // When
+        await reader.ReadAsync();
+        var facts = await reader.ReadAsync();
+        // Then
+        Assert.Null(facts.BackendMove);
+        Assert.Equal(2, rest.Gets.Count(p => p == BackendMove.StatusRoute));
     }
 }
