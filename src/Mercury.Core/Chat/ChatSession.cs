@@ -983,12 +983,14 @@ public sealed partial class ChatSession
     /// <summary>Messages waiting behind the running turn, in send order: ours still in flight, then the gateway's queue.</summary>
     public IReadOnlyList<QueuedPrompt> Queued
     {
-        // A send whose row the gateway already lists (its receipt still on the way) shows once.
-        get { lock (_lock) return [.. _localQueued.Where(l => _pending.All(p => p.Text != l.Text)), .. _pending]; }
+        // A send whose row the gateway already lists (its receipt still on the way) shows once. A lost turn with the same
+        // words is another message: the person may be sending it again.
+        get { lock (_lock) return [.. _localQueued.Where(l => _pending.All(p => p.Lost || p.Text != l.Text)), .. _pending]; }
     }
 
-    /// <summary>Withdraws a queued message before its turn starts.</summary>
-    public Task RemoveQueuedAsync(QueuedPrompt queued) => QueuedActionAsync(queued, "prompt.cancel", new JsonObject(), "remove");
+    /// <summary>Withdraws a queued message before its turn starts. A lost turn is acknowledged instead (<see cref="ResolveLostAsync"/>).</summary>
+    public Task RemoveQueuedAsync(QueuedPrompt queued) =>
+        queued.Lost ? ResolveLostAsync(queued) : QueuedActionAsync(queued, "prompt.cancel", new JsonObject(), "remove");
 
     /// <summary>Hands a queued message to the running turn now, instead of waiting for it to end.</summary>
     public Task SteerQueuedAsync(QueuedPrompt queued) => QueuedActionAsync(queued, "prompt.steer_queued", new JsonObject(), "send");
@@ -998,6 +1000,70 @@ public sealed partial class ChatSession
         text.Trim() is { Length: > 0 } t
             ? QueuedActionAsync(queued, "prompt.replace_queued", new JsonObject { ["text"] = t, ["submission_id"] = Guid.NewGuid().ToString() }, "edit")
             : RemoveQueuedAsync(queued);
+
+    /// <summary>The gateway answered that it serves neither <c>prompt.resolve_unknown</c> nor
+    /// <c>prompt.recheck_detached_hold</c>: a lost turn still shows, without actions.</summary>
+    public bool LostTurnActionsUnsupported { get; private set; }
+
+    /// <summary>
+    /// Acknowledges a turn lost across a gateway restart so the queue behind it moves on. The gateway settles it as
+    /// interrupted and never runs it again; nor does Mercury send it again, because the agent may already have acted
+    /// on it. The person can send the words again themselves.
+    /// </summary>
+    public async Task ResolveLostAsync(QueuedPrompt lost)
+    {
+        if (!lost.CanResolve || RuntimeId is null) return;
+        Set(() => _pending.RemoveAll(q => q.Id == lost.Id));
+        try
+        {
+            await _rpc.RequestAsync("prompt.resolve_unknown", Scoped(new JsonObject
+            {
+                ["session_id"] = RuntimeId, ["admission_id"] = lost.Id, ["execution_generation"] = lost.Generation,
+            })).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
+        {
+            Set(() =>
+            {
+                // The next pending list is the truth; until then the row stays where it was.
+                if (_pending.All(q => q.Id != lost.Id)) _pending.Insert(0, lost);
+                if (e is GatewayRpcException { UnknownMethod: true }) LostTurnActionsUnsupported = true;
+                else Error = $"Couldn't resolve the lost turn: {e.Message}";
+            });
+        }
+    }
+
+    /// <summary>
+    /// Asks the gateway to check again whether a held turn's worker is still running, once its own checks are over.
+    /// Nothing is discarded or retried here: a worker found gone lets the queue move on, one found alive finishes its
+    /// turn, and the gateway's next pending list shows either.
+    /// </summary>
+    public async Task<HoldCheck> RecheckLostAsync(QueuedPrompt held)
+    {
+        if (!held.Lost || !held.Held || held.Generation is null || RuntimeId is null) return HoldCheck.Failed;
+        try
+        {
+            var result = await _rpc.RequestAsync("prompt.recheck_detached_hold", Scoped(new JsonObject
+            {
+                ["session_id"] = RuntimeId, ["admission_id"] = held.Id, ["execution_generation"] = held.Generation,
+            })).ConfigureAwait(false) as JsonObject;
+            return Str(result, "status") switch
+            {
+                "alive" => HoldCheck.Alive,
+                "dead" => HoldCheck.Dead,
+                _ => HoldCheck.Unverified,
+            };
+        }
+        catch (GatewayRpcException e) when (e.UnknownMethod)
+        {
+            Set(() => LostTurnActionsUnsupported = true);
+            return HoldCheck.Unsupported;
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
+        {
+            return HoldCheck.Failed;
+        }
+    }
 
     // The row goes (or changes) at once; the next pending list from the gateway is the truth either way.
     private async Task QueuedActionAsync(QueuedPrompt queued, string method, JsonObject extra, string verb)
@@ -1030,8 +1096,18 @@ public sealed partial class ChatSession
             if (entry["display_kind"] is JsonValue dk && dk.TryGetValue<string>(out var kind) && (GatewayNotice.IsNotice(kind) || kind == GatewayNotice.Hidden)) continue;
             if (QueuedPrompt.FromPending(entry) is not var (row, status, steering)) continue;
             // An automation's result is no message of the person's either: its turn's message.start paints the notice.
+            // (An automation's lost turn needs nobody: the gateway settles it itself.)
             if (row.Automation) continue;
-            if (status == "queued")
+            if (row.Lost)
+            {
+                // The hold's deadline was read against this fanout's clock; a repeat of the same hold keeps the first
+                // reading, so an unchanged queue stays unchanged.
+                if (row.Held && _pending.Find(p => p.Id == row.Id && p.Held) is { ChecksUntil: { } until }) row = row with { ChecksUntil = until };
+                // Not marked seen: a held worker found alive resumes as started, and its prompt is already in the
+                // transcript from before the restart.
+                queued.Add(row);
+            }
+            else if (status == "queued")
             {
                 queued.Add(row);
                 _seenQueued.Add(row.Id);

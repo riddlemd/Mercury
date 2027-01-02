@@ -310,4 +310,185 @@ public class ChatQueueTests
         Assert.DoesNotContain(session.Messages, m => m.Role == ChatRole.User && m.PlainText.Contains("IMPORTANT", StringComparison.Ordinal));
         Assert.Contains(session.Messages, m => m.Notice == "Background Process Finished: make");
     }
+
+    private static JsonObject LostRow(string id, string text, long generation, double? holdSeconds = null)
+    {
+        var row = Row(id, text, "unknown");
+        row["execution_generation"] = generation;
+        if (holdSeconds is { } remaining)
+            row["detached_hold"] = new JsonObject { ["first_detected_at"] = 1.0, ["check_deadline_at"] = 2.0, ["remaining_s"] = remaining };
+        return row;
+    }
+
+    [Fact]
+    public async Task Given_a_turn_lost_in_a_gateway_restart_When_the_pending_list_reports_it_unknown_Then_it_heads_the_queue_without_queue_verbs()
+    {
+        // Given
+        var (_, session) = await OpenAsync();
+        var lost = LostRow("a1", "deploy it", 7);
+        lost["controls"] = new JsonArray("steer", "replace");
+
+        // When
+        session.HandleEvent(Info(lost, Row("a2", "and then this", "queued", "steer")));
+
+        // Then
+        Assert.Equal(["deploy it", "and then this"], session.Queued.Select(q => q.Text));
+        var row = session.Queued[0];
+        Assert.Equal((true, false, 7L, true), (row.Lost, row.Held, row.Generation, row.CanResolve));
+        Assert.Equal((false, false), (row.CanSteer, row.CanEdit));
+        Assert.False(session.Queued[1].Lost);
+    }
+
+    [Fact]
+    public async Task Given_a_lost_turn_When_resolved_Then_resolve_unknown_names_its_generation_and_nothing_is_sent_again()
+    {
+        // Given
+        var (rpc, session) = await OpenAsync();
+        session.HandleEvent(Info(LostRow("a1", "deploy it", 7), Row("a2", "later", "queued")));
+        rpc.Answers["prompt.resolve_unknown"] = _ => new JsonObject { ["admission_id"] = "a1", ["status"] = "terminal", ["outcome"] = "interrupted" };
+
+        // When
+        await session.ResolveLostAsync(session.Queued[0]);
+
+        // Then
+        var sent = rpc.Last("prompt.resolve_unknown");
+        Assert.Equal(("s1", "a1", 7L), (sent["session_id"]!.GetValue<string>(), sent["admission_id"]!.GetValue<string>(), sent["execution_generation"]!.GetValue<long>()));
+        Assert.DoesNotContain(rpc.Calls, c => c.Method is "prompt.submit" or "prompt.cancel");
+        Assert.Equal(["later"], session.Queued.Select(q => q.Text));
+    }
+
+    [Fact]
+    public async Task Given_a_lost_turn_When_the_person_removes_it_Then_it_is_resolved_not_cancelled()
+    {
+        // Given
+        var (rpc, session) = await OpenAsync();
+        session.HandleEvent(Info(LostRow("a1", "deploy it", 3)));
+        rpc.Answers["prompt.resolve_unknown"] = _ => new JsonObject { ["admission_id"] = "a1", ["status"] = "terminal" };
+
+        // When
+        await session.RemoveQueuedAsync(session.Queued[0]);
+
+        // Then
+        Assert.Contains(rpc.Calls, c => c.Method == "prompt.resolve_unknown");
+        Assert.DoesNotContain(rpc.Calls, c => c.Method == "prompt.cancel");
+    }
+
+    [Fact]
+    public async Task Given_an_older_gateway_When_resolving_a_lost_turn_Then_the_row_stays_without_actions_and_no_error_shows()
+    {
+        // Given
+        var (rpc, session) = await OpenAsync();
+        session.HandleEvent(Info(LostRow("a1", "deploy it", 3)));
+        rpc.Failures["prompt.resolve_unknown"] = new GatewayRpcException("prompt.resolve_unknown", -32601, "Method not found", null);
+
+        // When
+        await session.ResolveLostAsync(session.Queued[0]);
+
+        // Then
+        Assert.True(session.LostTurnActionsUnsupported);
+        Assert.Equal("a1", Assert.Single(session.Queued).Id);
+        Assert.Null(session.Error);
+    }
+
+    [Fact]
+    public async Task Given_the_gateway_refuses_a_resolution_When_resolving_Then_the_row_comes_back_with_the_reason()
+    {
+        // Given
+        var (rpc, session) = await OpenAsync();
+        session.HandleEvent(Info(LostRow("a1", "deploy it", 3)));
+        rpc.Failures["prompt.resolve_unknown"] = new GatewayRpcException("prompt.resolve_unknown", 4009, "stale_generation", null);
+
+        // When
+        await session.ResolveLostAsync(session.Queued[0]);
+
+        // Then
+        Assert.Single(session.Queued);
+        Assert.Contains("stale_generation", session.Error);
+        Assert.False(session.LostTurnActionsUnsupported);
+    }
+
+    [Fact]
+    public void Given_a_held_lost_turn_When_read_Then_it_cannot_be_resolved_and_a_check_waits_for_the_gateways_own_checks()
+    {
+        // Given
+        var now = DateTimeOffset.Parse("2027-01-01T12:00:00Z");
+        var entry = LostRow("a1", "long job", 4, holdSeconds: 30);
+
+        // When
+        var row = QueuedPrompt.FromPending(entry, now)!.Value.Prompt;
+
+        // Then
+        Assert.Equal((true, true, false), (row.Lost, row.Held, row.CanResolve));
+        Assert.Equal(now.AddSeconds(30), row.ChecksUntil);
+        Assert.False(row.CanRecheck(now.AddSeconds(29)));
+        Assert.True(row.CanRecheck(now.AddSeconds(30)));
+    }
+
+    [Theory]
+    [InlineData("alive", HoldCheck.Alive)]
+    [InlineData("dead", HoldCheck.Dead)]
+    [InlineData("unverified", HoldCheck.Unverified)]
+    public async Task Given_a_held_turn_past_its_checks_When_checked_again_Then_recheck_names_it_and_reports_what_it_found(string status, HoldCheck expected)
+    {
+        // Given
+        var (rpc, session) = await OpenAsync();
+        session.HandleEvent(Info(LostRow("a1", "long job", 4, holdSeconds: 0)));
+        rpc.Answers["prompt.recheck_detached_hold"] = _ => new JsonObject { ["status"] = status };
+
+        // When
+        var found = await session.RecheckLostAsync(session.Queued[0]);
+
+        // Then
+        Assert.Equal(expected, found);
+        var sent = rpc.Last("prompt.recheck_detached_hold");
+        Assert.Equal(("a1", 4L), (sent["admission_id"]!.GetValue<string>(), sent["execution_generation"]!.GetValue<long>()));
+        Assert.DoesNotContain(rpc.Calls, c => c.Method is "prompt.resolve_unknown" or "prompt.submit");
+    }
+
+    [Fact]
+    public async Task Given_an_older_gateway_When_checking_a_held_turn_again_Then_it_reports_unsupported()
+    {
+        // Given
+        var (rpc, session) = await OpenAsync();
+        session.HandleEvent(Info(LostRow("a1", "long job", 4, holdSeconds: 0)));
+        rpc.Failures["prompt.recheck_detached_hold"] = new GatewayRpcException("prompt.recheck_detached_hold", -32601, "Method not found", null);
+
+        // When
+        var found = await session.RecheckLostAsync(session.Queued[0]);
+
+        // Then
+        Assert.Equal(HoldCheck.Unsupported, found);
+        Assert.True(session.LostTurnActionsUnsupported);
+    }
+
+    [Fact]
+    public async Task Given_a_held_turn_When_the_same_hold_is_reported_again_Then_its_deadline_and_the_queue_stay_unchanged()
+    {
+        // Given
+        var (_, session) = await OpenAsync();
+        session.HandleEvent(Info(LostRow("a1", "long job", 4, holdSeconds: 60)));
+        var first = session.Queued[0];
+
+        // When
+        await Task.Delay(20);
+        session.HandleEvent(Info(LostRow("a1", "long job", 4, holdSeconds: 59.99)));
+
+        // Then
+        Assert.Equal(first, session.Queued[0]);
+    }
+
+    [Fact]
+    public async Task Given_a_held_worker_found_alive_When_its_turn_resumes_as_started_Then_no_second_copy_of_the_prompt_is_added()
+    {
+        // Given
+        var (_, session) = await OpenAsync();
+        session.HandleEvent(Info(LostRow("a1", "long job", 4, holdSeconds: 0)));
+
+        // When
+        session.HandleEvent(Info(Row("a1", "long job", "started")));
+
+        // Then
+        Assert.Empty(session.Queued);
+        Assert.DoesNotContain("long job", Texts(session));
+    }
 }

@@ -1,14 +1,37 @@
-@* Messages waiting behind the running turn, with the verbs the gateway serves for each. Pinned with the composer. *@
+@* Messages waiting behind the running turn, with the verbs the gateway serves for each. Pinned with the composer.
+   A turn lost in a gateway restart heads the queue until it is resolved (or, held, checked again): it is never sent twice. *@
+@implements IDisposable
 <div class="queue-strip" aria-label="Queued messages">
   <div class="queue-head">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/></svg>
     <span>Queued · @Items.Count</span>
-    <span class="muted">runs after the current turn</span>
+    <span class="muted">@(Items.Any(i => i.Lost) ? "waiting on a turn lost in a restart" : "runs after the current turn")</span>
   </div>
   @foreach (var item in Items)
   {
-    <div class="queue-row @(item.Local ? "sending" : "")" data-queued="@item.Id">
-      @if (_editing == item.Id)
+    <div class="queue-row @(item.Local ? "sending" : "") @(item.Lost ? "lost" : "")" data-queued="@item.Id">
+      @if (item.Lost)
+      {
+        <div class="queue-lost">
+          <span class="queue-text" title="@item.Text">@item.Text</span>
+          <span class="queue-lost-note" data-lost-note>@LostNote(item)</span>
+        </div>
+        <div class="queue-actions">
+          @if (!Session.LostTurnActionsUnsupported)
+          {
+            @if (item.CanResolve)
+            {
+              <button class="queue-button" data-action="resolve" title="Mark it lost so the queue moves on. It is not sent again; send it yourself if it still needs doing."
+                      @onclick="() => Session.ResolveLostAsync(item)">Resolve</button>
+            }
+            else if (item.CanRecheck(DateTimeOffset.UtcNow))
+            {
+              <button class="queue-button" data-action="recheck" disabled="@(_checks.GetValueOrDefault(item.Id) == Checking)" @onclick="() => Recheck(item)">Check again</button>
+            }
+          }
+        </div>
+      }
+      else if (_editing == item.Id)
       {
         <textarea class="queue-edit" rows="2" @bind="_draft" @bind:event="oninput" @onkeydown="e => OnEditKey(e, item)"></textarea>
         <div class="queue-actions">
@@ -54,6 +77,48 @@
 
     private string? _editing;
     private string _draft = "";
+
+    // The last manual check of each held turn, by admission id; "checking" while one runs.
+    private const string Checking = "checking";
+    private readonly Dictionary<string, string> _checks = [];
+    private CancellationTokenSource? _deadline;
+
+    protected override void OnParametersSet()
+    {
+        // A held turn's button appears when the gateway's own checks end: repaint then.
+        _deadline?.Cancel();
+        var now = DateTimeOffset.UtcNow;
+        if (Items.Where(i => i.Held && i.ChecksUntil > now).Select(i => i.ChecksUntil!.Value).DefaultIfEmpty().Min() is var next && next > now)
+        {
+            var cts = _deadline = new CancellationTokenSource();
+            _ = Task.Delay(next - now + TimeSpan.FromMilliseconds(250), cts.Token)
+                .ContinueWith(t => { if (!t.IsCanceled) _ = InvokeAsync(StateHasChanged); }, TaskScheduler.Default);
+        }
+    }
+
+    public void Dispose() => _deadline?.Cancel();
+
+    private string LostNote(QueuedPrompt item)
+    {
+        if (!item.Held) return "Lost in a gateway restart. It may have partly run, so it won't be sent again; the queue waits until you resolve it.";
+        if (!item.CanRecheck(DateTimeOffset.UtcNow)) return "The gateway restarted mid-turn and is checking whether the previous run is still working.";
+        return _checks.GetValueOrDefault(item.Id) switch
+        {
+            Checking => "Checking the previous run…",
+            nameof(HoldCheck.Alive) => "The previous run is still working; the queue waits for it.",
+            nameof(HoldCheck.Dead) => "The previous run has stopped; the queue moves on.",
+            nameof(HoldCheck.Unverified) => "Still paused: the previous run may still be working.",
+            nameof(HoldCheck.Failed) => "Couldn't check the previous run. This chat is still paused.",
+            _ => "Chat paused: the previous run may still be working.",
+        };
+    }
+
+    private async Task Recheck(QueuedPrompt item)
+    {
+        _checks[item.Id] = Checking;
+        var result = await Session.RecheckLostAsync(item);
+        _checks[item.Id] = result.ToString();
+    }
 
     private void Edit(QueuedPrompt item)
     {
