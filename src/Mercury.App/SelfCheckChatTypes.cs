@@ -70,8 +70,8 @@ internal static class SelfCheckChatTypes
                 })()
                 """, null, 1).ConfigureAwait(false);
             var a = JsonNode.Parse(at288)!;
-            check(a["letters"]!.GetValue<string>() == "MIWOTKESA" && a["gap"]!.GetValue<double>() < 1.5 && a["still"]!.GetValue<double>() < 0.5 && !a["inList"]!.GetValue<bool>(),
-                $"the chat-type footer has the nine letters M I W O T K E S A and is fixed at the chats pane's bottom, outside the list that scrolls (bottom gap {a["gap"]}, moved {a["still"]} px when the list scrolled, list scrollable: {a["scrollable"]}, button widths {a["w"]!.ToJsonString()}, heights {a["h"]!.ToJsonString()} at 288)");
+            check(a["letters"]!.GetValue<string>() == "MAWOTKESC" && a["gap"]!.GetValue<double>() < 1.5 && a["still"]!.GetValue<double>() < 0.5 && !a["inList"]!.GetValue<bool>(),
+                $"the chat-type footer has the nine letters M A W O T K E S C and is fixed at the chats pane's bottom, outside the list that scrolls (bottom gap {a["gap"]}, moved {a["still"]} px when the list scrolled, list scrollable: {a["scrollable"]}, button widths {a["w"]!.ToJsonString()}, heights {a["h"]!.ToJsonString()} at 288)");
 
             // (b) at the narrowest width every button sits inside the footer on one row.
             layout.Update(l => l.WithChatsWidth(ShellLayout.MinChatsWidth));

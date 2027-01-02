@@ -116,7 +116,7 @@ public class AgentRunSourcesTests
 
         // Then
         Assert.Equal(["matrix", ChatSources.Webhooks, "oneshot", "tool", "kanban", "acp", "subagent", ChatSources.Automations], groups.Select(g => g.Id));
-        Assert.Equal(["Matrix", "Webhooks", "One-shot", "Tool runs", "Kanban", "Editors", "Subagents", "Automations"], groups.Select(g => g.Label));
+        Assert.Equal(["Matrix", "Webhooks", "One-shot", "Tool runs", "Kanban", "Editors", "Subagents", "Cron jobs"], groups.Select(g => g.Label));
     }
 
     [Theory]

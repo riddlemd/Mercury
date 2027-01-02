@@ -1716,7 +1716,7 @@ internal static class SelfCheck
 
     /// <summary>
     /// Agent runs in the chat list: an agent that has one-shot, tool, kanban or editor sessions shows a folded group for each, named in
-    /// plain words and counted, in the order after Webhooks and before Automations. Opening the group lists its rows and clicking a row
+    /// plain words and counted, in the order after Webhooks and before Cron jobs. Opening the group lists its rows and clicking a row
     /// opens that chat in its own tab (nothing is sent); the group row sits where the other source groups' rows do. Runs against the
     /// machine's real runs (no fake gateway exists for the panel), so it skips when no agent has one.
     /// </summary>

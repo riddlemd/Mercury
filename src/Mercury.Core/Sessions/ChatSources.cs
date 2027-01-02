@@ -36,7 +36,7 @@ public sealed record ChatOrigin(string? ChatName, string? ChatType, string? User
         o[key] is JsonValue v && v.GetValueKind() == JsonValueKind.String && v.GetValue<string>().Trim() is { Length: > 0 } s ? s : null;
 }
 
-/// <summary>One collapsible source group under an agent in the chats panel: a messaging platform, Webhooks, a kind of agent run or Automations.</summary>
+/// <summary>One collapsible source group under an agent in the chats panel: a messaging platform, Webhooks, a kind of agent run or Cron jobs.</summary>
 public sealed record SourceGroup(string Id, string Label, ImmutableArray<SessionRow> Rows)
 {
     public DateTimeOffset LastActive => Rows.Length == 0 ? DateTimeOffset.MinValue : Rows.Max(r => r.LastActive);
@@ -48,7 +48,7 @@ public sealed record SourceGroup(string Id, string Label, ImmutableArray<Session
 /// platform, which arrive in their own slices; acp, kanban, oneshot, subagent and tool rows it shows nowhere in the
 /// chat list. Mercury shows all of those sources: the person's own chats first, then one group per messaging platform,
 /// Webhooks (the reference gives webhooks a section of their own), one group per kind of agent run (One-shot, Tool
-/// runs, Kanban, Editors, Subagents) and Automations (cron runs) last.
+/// runs, Kanban, Editors, Subagents) and Cron jobs last (the <c>automations</c> group).
 ///
 /// The run groups are a deliberate difference from Hermes desktop: the person wants insight into everything an agent
 /// does, and Hermes itself counts cron, webhook, push, kanban, tool and oneshot rows as automated work
@@ -139,6 +139,8 @@ public static class ChatSources
 
     private static readonly Dictionary<string, string> Labels = new()
     {
+        // Hermes desktop's own name for the cron section (apps/desktop src/i18n/en.ts cronJobs); the group id stays "automations".
+        [Automations] = "Cron jobs",
         ["acp"] = "ACP", ["api_server"] = "API", ["bluebubbles"] = "iMessage", ["buzz"] = "Buzz", ["cli"] = "CLI", ["codex"] = "Codex",
         ["cron"] = "Cron", ["desktop"] = "Desktop", ["dingtalk"] = "DingTalk", ["discord"] = "Discord", ["email"] = "Email", ["feishu"] = "Feishu",
         ["gateway"] = "Gateway", ["google_chat"] = "Google Chat", ["googlechat"] = "Google Chat", ["homeassistant"] = "Home Assistant",
@@ -159,7 +161,7 @@ public static class ChatSources
     }
 
     // Electron's PLATFORM_ICONS colours (app/messaging/platform-icon.tsx). Matrix's mark is black there (monochrome),
-    // unreadable on the dark panel, so it takes Matrix's own green; cron and the Automations group take the warning amber.
+    // unreadable on the dark panel, so it takes Matrix's own green; cron and the Cron jobs group take the warning amber.
     private static readonly Dictionary<string, string> Colors = new()
     {
         ["matrix"] = "#0DBD8B", ["cron"] = "#D29922", [Automations] = "#D29922",
@@ -177,11 +179,11 @@ public static class ChatSources
     /// <summary>The badge's letter: the label's first (cron and webhook get glyphs of their own in the view).</summary>
     public static string Monogram(string? source) => Label(source) is { Length: > 0 } l ? l[..1].ToUpperInvariant() : "?";
 
-    // Webhooks, then each run group in a fixed order (the same place on every agent), then Automations.
+    // Webhooks, then each run group in a fixed order (the same place on every agent), then Cron jobs.
     private static int Tier(string id) => id == Automations ? 100 : id == Webhooks ? 1 : Array.IndexOf([.. RunIds, Subagents], id) is var i and >= 0 ? 2 + i : 0;
 
     /// <summary>The rows in source groups: one per platform (newest activity first), Webhooks, One-shot, Tool runs, Kanban,
-    /// Editors, Subagents, then Automations; rows inside a group newest first.</summary>
+    /// Editors, Subagents, then Cron jobs; rows inside a group newest first.</summary>
     public static ImmutableArray<SourceGroup> Groups(IEnumerable<SessionRow> rows)
     {
         var groups = rows

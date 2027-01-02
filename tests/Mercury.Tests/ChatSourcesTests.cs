@@ -110,7 +110,7 @@ public class ChatSourcesTests
 
         // Then
         Assert.Equal(["matrix", "telegram", "discord", ChatSources.Webhooks, ChatSources.Automations], groups.Select(g => g.Id));
-        Assert.Equal(["Matrix", "Telegram", "Discord", "Webhooks", "Automations"], groups.Select(g => g.Label));
+        Assert.Equal(["Matrix", "Telegram", "Discord", "Webhooks", "Cron jobs"], groups.Select(g => g.Label));
         Assert.Equal(["mx1", "mx2"], groups[0].Rows.Select(r => r.Id));
         Assert.Equal(["hook1"], groups[3].Rows.Select(r => r.Id));
         Assert.Equal(["cron1"], groups[4].Rows.Select(r => r.Id));
@@ -157,7 +157,7 @@ public class ChatSourcesTests
     [InlineData("api_server", "API")]
     [InlineData("whatsapp_cloud", "WhatsApp")]
     [InlineData("my_custom-chat", "My Custom Chat")]
-    [InlineData("automations", "Automations")]
+    [InlineData("automations", "Cron jobs")]
     [InlineData("", "")]
     public void Given_a_source_id_When_labelled_Then_known_names_are_used_and_others_are_title_cased(string source, string label)
     {

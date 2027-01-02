@@ -60,14 +60,14 @@ public class ChatKindFooterTests
     }
 
     [Fact]
-    public void Given_the_footer_When_its_buttons_are_listed_Then_they_run_M_I_W_O_T_K_E_S_A()
+    public void Given_the_footer_When_its_buttons_are_listed_Then_they_run_M_A_W_O_T_K_E_S_C()
     {
         // Given / When
         var letters = string.Concat(ChatKinds.All.Select(k => k.Letter));
 
         // Then
-        Assert.Equal("MIWOTKESA", letters);
-        Assert.Equal(["Messaging", "API", "Webhooks", "One-shot", "Tool runs", "Kanban", "Editors", "Subagents", "Automations"], ChatKinds.All.Select(k => k.Name));
+        Assert.Equal("MAWOTKESC", letters);
+        Assert.Equal(["Messaging", "API", "Webhooks", "One-shot", "Tool runs", "Kanban", "Editors", "Subagents", "Cron jobs"], ChatKinds.All.Select(k => k.Name));
     }
 
     [Fact]
@@ -296,7 +296,7 @@ public class ChatKindFooterTests
 
         // Then
         Assert.Equal(["matrix"], bar.Messaging.Platforms.Select(p => p.Id));
-        Assert.Equal(1, Button(bar, "I").Count);
+        Assert.Equal(1, Button(bar, "A").Count);
         Assert.Equal(1, Button(bar, "W").Count);
         Assert.Equal(1, Button(bar, "M").Count);
     }

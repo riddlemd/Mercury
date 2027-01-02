@@ -6,9 +6,9 @@ namespace Mercury.Core.Sessions;
 public sealed record ChatKind(string Id, string Letter, string Name);
 
 /// <summary>
-/// The kinds of chat the footer toggles, in button order (M I W O T K E S A). Each kind covers one or more source groups
+/// The kinds of chat the footer toggles, in button order (M A W O T K E S C). Each kind covers one or more source groups
 /// (<see cref="ChatSources.GroupOf"/>) under every agent on every machine; the person's own chats, folders, the Bot Chat
-/// and collab group chats belong to no kind and are never hidden. API takes I because Automations has A.
+/// and collab group chats belong to no kind and are never hidden.
 /// </summary>
 public static class ChatKinds
 {
@@ -24,9 +24,9 @@ public static class ChatKinds
 
     public static readonly ImmutableArray<ChatKind> All =
     [
-        new(Messaging, "M", "Messaging"), new(Api, "I", "API"), new(Webhooks, "W", "Webhooks"), new(OneShot, "O", "One-shot"),
+        new(Messaging, "M", "Messaging"), new(Api, "A", "API"), new(Webhooks, "W", "Webhooks"), new(OneShot, "O", "One-shot"),
         new(Tool, "T", "Tool runs"), new(Kanban, "K", "Kanban"), new(Editors, "E", "Editors"), new(Subagents, "S", "Subagents"),
-        new(Automations, "A", "Automations"),
+        new(Automations, "C", "Cron jobs"),
     ];
 
     /// <summary>The kind a source group (or raw source id) belongs to; null for the person's own chats. API and webhooks are

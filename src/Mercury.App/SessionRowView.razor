@@ -71,7 +71,7 @@
     /// <summary>The chat's live subagents and background processes (<c>subagent.roster</c>); null when none.</summary>
     [Parameter] public LiveWork? Work { get; set; }
 
-    /// <summary>Leads the row with its source's badge (inside Automations).</summary>
+    /// <summary>Leads the row with its source's badge (inside Cron jobs).</summary>
     [Parameter] public bool ShowSource { get; set; }
 
     private string Meta => Status switch

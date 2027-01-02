@@ -1,5 +1,5 @@
 @* A chat source's small square mark (Hermes desktop's SessionSourceBadge): the platform's letter on its colour, a
-   clock for cron runs and Automations, a link for webhooks and Webhooks. The label is the tooltip and the accessible name. *@
+   clock for cron runs and the Cron jobs group, a link for webhooks and Webhooks. The label is the tooltip and the accessible name. *@
 <span class="source-badge @(Color is null ? "plain" : "")" style="@(Color is null ? null : $"--badge: {Color}")" title="@Label" role="img" aria-label="@Label"
       data-source="@Id">
   @switch (Id)
@@ -19,7 +19,7 @@
 </span>
 
 @code {
-    /// <summary>The source id (matrix, telegram, cron, webhook) or the Webhooks / Automations group.</summary>
+    /// <summary>The source id (matrix, telegram, cron, webhook) or the Webhooks / Cron jobs group.</summary>
     [Parameter, EditorRequired] public string Source { get; set; } = "";
 
     private string Id => ChatSources.Normalize(Source) ?? "";

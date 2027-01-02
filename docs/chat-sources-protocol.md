@@ -64,12 +64,12 @@ the conversation; ids (room, user, thread) are never shown.
 
 Under each agent: its own chats as before, then one folded group per messaging platform (label + badge as Electron,
 newest platform first), a "Webhooks" group (webhook-started chats, its own section as in the reference), one group per kind
-of agent run in a fixed order (**One-shot**, **Tool runs**, **Kanban**, **Editors** for ACP, **Subagents**), then "Automations" (cron runs) last. A header shows the count
+of agent run in a fixed order (**One-shot**, **Tool runs**, **Kanban**, **Editors** for ACP, **Subagents**), then "Cron jobs" (cron runs; the group id stays `automations`) last. A header shows the count
 (`100+` when that slice came back full) and the newest activity. Groups start folded; open groups are saved in
 `ShellLayout.OpenSourceGroups` by `profileKey#group` (`gateway/profile` for remotes). Rows keep every row behaviour
 (open as tab, menus); dragging reorders within the group only (`chats:<device>/<profile>#<group>`). A messaging row
 shows a second line `user_name · Platform #room` (concept 7) built from `origin_json` only. A messaging chat's tab shows
-its platform badge. Opening a run row reads its transcript as an Automations row does, and sending is allowed: nothing
+its platform badge. Opening a run row reads its transcript as a Cron jobs row does, and sending is allowed: nothing
 there goes out to a room, so the messaging notice does not apply (`ChatSources.MessagingPlatform` is null for them). The
 command center's content search includes them (it leaves out only `subagent`).
 
@@ -119,16 +119,16 @@ group chats belong to no kind and are never hidden. Logic: `Mercury.Core/Session
 | Button | Kind | Source groups (`ChatSources.GroupOf`) |
 |---|---|---|
 | **M** | Messaging | every messaging platform except `api_server` and `webhook` |
-| **I** | API | `api_server` |
+| **A** | API | `api_server` |
 | **W** | Webhooks | `webhooks` |
 | **O** | One-shot | `oneshot` |
 | **T** | Tool runs | `tool` |
 | **K** | Kanban | `kanban` |
 | **E** | Editors | `acp` |
 | **S** | Subagents | `subagent` |
-| **A** | Automations | `automations` (cron runs) |
+| **C** | Cron jobs | `automations` (cron runs; Hermes desktop names this section "Cron jobs") |
 
-API takes **I** because Automations has **A**. Webhooks and API are messaging sources to Hermes but have buttons of their own, so
+Webhooks and API are messaging sources to Hermes but have buttons of their own, so
 they are not under M.
 
 * **States.** Shown: filled, thin ring. Hidden: outlined and struck (`aria-pressed="false"`). M with some platforms hidden and some
