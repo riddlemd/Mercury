@@ -35,8 +35,8 @@ doesn't know; `window-state.json` keeps unknown fields when it is rewritten.
   changes, and straight away on close or quit, so quitting right after a drag still keeps it.
 - **What it keeps:** the window's normal bounds (where it returns to when un-maximized) and the maximized flag. A window that
   is minimized when you quit saves nothing, so it reopens as it was last seen, never minimized. Unlike Hermes desktop, full screen
-  is restored too (`fullScreen` in the file). On macOS a maximized window's saved normal bounds come back near-maximized
-  until Riftway's normal-bounds fix lands (docs/riftway-gaps.md).
+  is restored too (`fullScreen` in the file). On macOS the normal bounds survive a maximize (Riftway 0.1.0-preview.5 keeps the
+  bounds from before the zoom), so un-maximizing after a relaunch returns to where the window was.
 - **Off-screen safety** (`WindowPlacer`, same rule as Hermes desktop): the saved place is trusted only if at least 48 px of
   the window sits over some display's usable area on both axes (the display with the most overlap wins); it is then pulled
   fully onto that display and shrunk if bigger. Otherwise (a display was unplugged) the window is centred on the main display.
