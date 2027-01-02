@@ -442,6 +442,16 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
             else meta["glyph"] = glyph.Trim();
         }, ct);
 
+    /// <summary>The folders the agent's machine offers for its Project folder (<see cref="FolderChoices"/>). Null when its Hermes has no
+    /// <c>/api/chat/workspaces</c> (404, older than the route): then there is no picker, only the typed path. <paramref name="scan"/>
+    /// (<c>scan=1</c>) has the machine walk its repo-scan folders first, as Hermes Desktop does on a refresh: slow, so only when asked for.</summary>
+    public async Task<FolderOffer?> FolderChoicesAsync(string profile, bool scan = false, CancellationToken ct = default)
+    {
+        var path = $"/api/chat/workspaces?{Q(profile)}" + (scan ? "&scan=1" : "");
+        try { return FolderChoices.Offer((await http.GetAsync(path, Home(profile), ct: ct).ConfigureAwait(false)).Body, profile); }
+        catch (GatewayRpcException e) when (e.Code == 404) { return null; }
+    }
+
     /// <summary>Sets the agent's project folder (the appearance's <c>project</c>, a path on its machine, already resolved by
     /// <see cref="ProjectFolders"/>): the checkout its specs are read from. Blank removes it.</summary>
     public Task SetProjectAsync(string name, string? folder, CancellationToken ct = default) =>

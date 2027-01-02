@@ -302,7 +302,7 @@ public static class AgentSettingsCatalog
         [
             new("project", "Project folder", "folder",
             [
-                new("project-folder", "Project folder", "The repository this agent works on. Its specs are read from here: the checkout on main when the repository has worktrees.", Keywords: "project repo repository git specs openspec worktree"),
+                new("project-folder", "Project folder", "The repository this agent works on: type a folder, or choose one of the projects and repositories Hermes knows on its machine. Its specs are read from here: the checkout on main when the repository has worktrees.", Keywords: "project repo repository git specs openspec worktree workspace choose pick"),
             ]),
             new("specs", "Specs", "doc",
             [

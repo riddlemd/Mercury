@@ -195,6 +195,10 @@
                     _ = Load("toolsets", async c => _toolsets = await c.ToolsetsAsync(Agent.Name));
                     _ = Load("plugins", async c => _plugins = await c.PluginsAsync(Agent.Name));
                     break;
+                case "project":
+                    // A Hermes without /api/chat/workspaces answers null: the folder is then typed only.
+                    _ = Load("project-folders", async c => _folderOffer = await c.FolderChoicesAsync(Agent.Name));
+                    break;
                 case "own":
                     _ = Load("chat-apps", async c => _chatApps = await c.ChatAppsAsync(Agent.Name));
                     _ = Load("routines", async c => _routines = await c.RoutinesAsync(Agent.Name));
@@ -400,9 +404,34 @@
                     <button class="btn" data-action="project-as-workspace" title="Start its commands in the project folder" @onclick='() => SaveConfig("workspace", "terminal.cwd", project, s => s with { Workspace = project })'>Use as working folder</button>
                   }
                 </span>
+                @if (_folderOffer is { } offer && (offer.Choices.Count > 0 || offer.CanScan))
+                {
+                  @* Folders Hermes knows on the agent's machine; picking one is the same as typing it. *@
+                  <select @key='Rev("project-pick")' class="project-pick" data-field="project-pick" aria-label="Choose a project folder" title="Projects and repositories Hermes knows on its machine" disabled="@_folderScanning" @onchange="e => PickProject(Text(e))">
+                    <option value="" selected>@(_folderScanning ? "Looking for repositories…" : "Choose a project or repository…")</option>
+                    @foreach (var (group, items) in new[] { ("Projects", offer.Choices.Where(c => c.IsProject)), ("Repositories", offer.Choices.Where(c => !c.IsProject)) })
+                    {
+                      if (!items.Any()) continue;
+                      <optgroup label="@group">
+                        @foreach (var choice in items)
+                        {
+                          <option value="@choice.Path" title="@choice.Path">@choice.Label — @choice.Path</option>
+                        }
+                      </optgroup>
+                    }
+                    @if (offer.CanScan)
+                    {
+                      <option value="@ScanChoice" data-action="project-scan">Look for repositories on its machine…</option>
+                    }
+                  </select>
+                }
                 @if (_projectNote is { } note)
                 {
                   <span class="setting-hint" data-role="project-note">@note</span>
+                }
+                @if (_folderScanNote is { } scanNote)
+                {
+                  <span class="setting-hint" data-role="project-scan-note">@scanNote</span>
                 }
               </span>,
             "specs" => @<AgentSpecs Host="Host" Agent="Agent" />,
@@ -693,6 +722,43 @@
     }
 
     private string? _projectNote;
+    private FolderOffer? _folderOffer;
+    private bool _folderScanning;
+    private string? _folderScanNote;
+
+    // Not a path: the list's last entry, which asks the machine to look for repositories.
+    private const string ScanChoice = "?scan";
+
+    // A folder picked from the list goes the same way as a typed one; the list goes back to "Choose…" so it can be used again.
+    private void PickProject(string? path)
+    {
+        Bump("project-pick");
+        if (string.IsNullOrWhiteSpace(path)) return;
+        if (path == ScanChoice) { _ = ScanFolders(); return; }
+        Bump("project-folder");
+        SetProject(path);
+    }
+
+    // The machine walks its repo-scan folders (Hermes Desktop's refresh): slow, so only when picked. A failure leaves the list as it was.
+    private async Task ScanFolders()
+    {
+        if (Client is not { } client || _folderScanning) return;
+        (_folderScanning, _folderScanNote) = (true, null);
+        var agent = Agent.Name;
+        try
+        {
+            var found = await client.FolderChoicesAsync(agent, scan: true);
+            if (agent != Agent.Name) return;
+            if (found is not null) _folderOffer = found;
+            if (found is { Choices.Count: 0 }) _folderScanNote = "Hermes found no repositories on its machine. Type the folder instead.";
+        }
+        catch (Exception e) when (SettingsPageState.IsRefusal(e))
+        {
+            _folderScanNote = $"Couldn't look for repositories: {SettingsPageState.Why(e)}";
+        }
+        finally { _folderScanning = false; }
+        await InvokeAsync(StateHasChanged);
+    }
 
     // Whatever folder is typed, the one kept is the checkout specs come from (ProjectFolders), read through the agent's machine.
     private void SetProject(string? typed)
