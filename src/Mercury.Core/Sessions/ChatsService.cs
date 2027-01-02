@@ -90,6 +90,39 @@ public sealed class ChatsService : IAsyncDisposable
         return read.Ok ? Preview.PreviewContent.FromDataUrl(kind, path, read.DataUrl) : Preview.PreviewContent.Failed(Chat.RemoteFile.Problem(read, machine));
     }
 
+    /// <summary>A file's change stamp on this machine (<c>GET /api/fs/stat</c>, resolved like the file read: the chat's folder, its
+    /// profile). A missing file is <see cref="Preview.RemoteStat.Gone"/>; a Hermes without the route (FastAPI's bare "Not Found")
+    /// is <see cref="Preview.RemoteStat.NoRoute"/>, never a deleted file.</summary>
+    public async Task<Preview.RemoteStat> StatAsync(string profile, string path, string? sessionId, CancellationToken ct = default)
+    {
+        if (_http is not { } http) return Preview.RemoteStat.Failed;
+        try
+        {
+            var route = $"/api/fs/stat?path={Uri.EscapeDataString(path)}"
+                + (string.IsNullOrEmpty(sessionId) ? "" : $"&session_id={Uri.EscapeDataString(sessionId)}")
+                + (string.IsNullOrEmpty(profile) || profile == SessionActions.LaunchProfile ? "" : $"&profile={Uri.EscapeDataString(profile)}");
+            var answer = await http.GetAsync(route, Catalog?.Find(profile)?.Profile.Home, ct: ct).ConfigureAwait(false);
+            return answer.Body?["stamp"]?.ToString() is { Length: > 0 } stamp ? new Preview.RemoteStat(stamp) : Preview.RemoteStat.Failed;
+        }
+        catch (GatewayRpcException e) when (e.Code == 404) { return StatMiss(e.Reason); }
+        catch (GatewayRpcException e) when (e.Code is 405 or 501) { return Preview.RemoteStat.NoRoute; }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or GatewayAuthException or HttpRequestException or TaskCanceledException)
+        {
+            return Preview.RemoteStat.Failed;
+        }
+    }
+
+    /// <summary>What a 404 from <c>/api/fs/stat</c> means. A route the backend lacks answers FastAPI's bare "Not Found", or on
+    /// <c>hermes serve</c> "Headless backend (hermes serve): web UI disabled…": no way to ask, never a deleted file. A chat the
+    /// profile doesn't hold says nothing about the file. Anything else ("File not found", "Path not found", a sandbox path) is gone.</summary>
+    internal static Preview.RemoteStat StatMiss(string? reason) => reason switch
+    {
+        null or "Not Found" => Preview.RemoteStat.NoRoute,
+        _ when reason.StartsWith("Headless backend", StringComparison.Ordinal) => Preview.RemoteStat.NoRoute,
+        "Session not found" => Preview.RemoteStat.Failed,
+        _ => Preview.RemoteStat.Gone,
+    };
+
     /// <summary>A file on this machine as a <c>data:</c> URL, through the same route; a refusal keeps its HTTP status so the
     /// caller can say it plainly (gone, too large, not allowed).</summary>
     public async Task<Chat.RemoteRead> ReadDataUrlAsync(string profile, string path, string? sessionId, CancellationToken ct = default)

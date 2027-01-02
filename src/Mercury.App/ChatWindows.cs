@@ -84,7 +84,7 @@ public sealed class ChatWindows(IServiceProvider root, TabStore mainTabs, ChatHu
         tabs.OpenSession(session, title);
         // A window of its own has its own preview pane, folded until something opens in it (its width is not saved).
         var pane = new Mercury.Core.Preview.PreviewPaneState(root.GetRequiredService<ShellLayoutStore>().Layout.PreviewWidth);
-        var previewHost = new PreviewHost(pane, tabs, hub);
+        var previewHost = new PreviewHost(pane, tabs, hub, root.GetRequiredService<GatewayPool>());
         var services = new ServiceCollection();
         services.AddRiftwayBlazor();
         services.AddSingleton(tabs);

@@ -54,7 +54,7 @@ previewPane.Changed += () => layout.Update(l => l with { PreviewWidth = previewP
 services.AddSingleton(previewPane);
 services.AddSingleton(sp => new PreviewLoader(sp.GetRequiredService<GatewayPool>()));
 services.AddSingleton(sp => new RemoteFiles(sp.GetRequiredService<GatewayPool>()));
-services.AddSingleton(sp => new PreviewHost(previewPane, tabs, sp.GetRequiredService<ChatHub>()));
+services.AddSingleton(sp => new PreviewHost(previewPane, tabs, sp.GetRequiredService<ChatHub>(), sp.GetRequiredService<GatewayPool>()));
 services.AddSingleton(new GatewayService(options.Target, new GatewayConnector(new EndpointCache(options.DataDir is not null ? AppPaths.EndpointCachePath(options.DataDir) : EndpointCache.DefaultPath))));
 services.AddSingleton(sp => new ChatsService(sp.GetRequiredService<GatewayService>(), tabs));
 services.AddSingleton(sp => new ChatHub(sp.GetRequiredService<GatewayService>(), tabs, hiddenSessions: options.SelfCheck));

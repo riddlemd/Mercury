@@ -19,6 +19,7 @@ public sealed class PreviewHost : IDisposable, IPreviewSurface
     private readonly ChatHub _hub;
     private readonly HashSet<Guid> _attached = [];
     private readonly PreviewWatcher _watcher;
+    private readonly RemoteWatcher? _remote;
     private readonly PreviewDriver _driver;
     private HashSet<Guid> _known;
 
@@ -26,7 +27,7 @@ public sealed class PreviewHost : IDisposable, IPreviewSurface
     /// JS runtime). The answer is the page bridge's JSON; null means no frame to ask.</summary>
     public Func<Guid, string, CancellationToken, Task<string?>>? FrameRunner { get; set; }
 
-    public PreviewHost(PreviewPaneState pane, TabStore tabs, ChatHub hub)
+    public PreviewHost(PreviewPaneState pane, TabStore tabs, ChatHub hub, GatewayPool? pool = null)
     {
         (_pane, _tabs, _hub) = (pane, tabs, hub);
         _known = [.. tabs.Tabs.Select(t => t.Id)];
@@ -34,6 +35,10 @@ public sealed class PreviewHost : IDisposable, IPreviewSurface
         _driver = new PreviewDriver(pane, this, id => _tabs.ActiveId == id);
         // A page or image from this Mac reloads when the file changes on disk.
         _watcher = new PreviewWatcher(pane);
+        // A page or image from another machine reloads when its stamp there moves (only the one on screen is asked about).
+        if (pool is not null)
+            _remote = new RemoteWatcher(pane, () => _tabs.ActiveId, (origin, path, ct) =>
+                pool.ChatsFor(origin.Gateway) is { } chats ? chats.StatAsync(origin.Profile, path, origin.SessionId, ct) : Task.FromResult(RemoteStat.Failed));
         hub.SessionReady += Attach;
         tabs.Changed += OnTabsChanged;
         foreach (var id in _known) Attach(id);
@@ -99,6 +104,7 @@ public sealed class PreviewHost : IDisposable, IPreviewSurface
         _hub.SessionReady -= Attach;
         _tabs.Changed -= OnTabsChanged;
         _watcher.Dispose();
+        _remote?.Dispose();
     }
 }
 
