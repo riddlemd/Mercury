@@ -7,7 +7,12 @@ namespace Mercury.Core.Skills;
 public sealed record SkillHolder(string HostId, string HostLabel, AgentRow Agent, SkillRow Skill)
 {
     public bool Enabled => Skill.Enabled;
-    public string Key => $"{HostId}/{Agent.Name}";
+
+    /// <summary>The agent, as <c>machine/profile</c>.</summary>
+    public string AgentKey => $"{HostId}/{Agent.Name}";
+
+    /// <summary>This copy: an agent can hold the same name in two skill folders.</summary>
+    public string Key => $"{HostId}/{Agent.Name}/{Skill.Path}";
 }
 
 /// <summary>A skill as the Skills page lists it: one row per name across every agent on every machine, with who has it.</summary>
@@ -15,8 +20,11 @@ public sealed record SkillSummary(string Name, string Description, string Catego
 {
     public int On => Holders.Count(h => h.Enabled);
 
+    /// <summary>Some copy was delisted as malicious (Hermes keeps it off).</summary>
+    public bool AnyRevoked => Holders.Any(h => h.Skill.IsRevoked);
+
     /// <summary>The copy whose details stand for the skill: an enabled one first, then the most used.</summary>
-    public SkillHolder Primary => Holders.OrderByDescending(h => h.Enabled).ThenByDescending(h => h.Skill.Usage).First();
+    public SkillHolder Primary => Holders.OrderBy(h => h.Skill.IsRevoked).ThenByDescending(h => h.Enabled).ThenByDescending(h => h.Skill.Usage).First();
 }
 
 /// <summary>Where a skill came from, as the page names it (Hermes' provenance: hub, bundled, external, agent).</summary>
@@ -36,7 +44,8 @@ public static class SkillsCatalog
             .. holders.GroupBy(h => h.Skill.Name, StringComparer.OrdinalIgnoreCase).Select(g =>
             {
                 var list = g.OrderBy(h => h.HostLabel, StringComparer.OrdinalIgnoreCase).ThenBy(h => h.Agent.Label, StringComparer.OrdinalIgnoreCase).ToList();
-                var primary = list.OrderByDescending(h => h.Enabled).ThenByDescending(h => h.Skill.Usage).First().Skill;
+                // The words come from a copy that isn't revoked (a revoked copy's description is the reason it was delisted).
+                var primary = list.OrderBy(h => h.Skill.IsRevoked).ThenByDescending(h => h.Enabled).ThenByDescending(h => h.Skill.Usage).First().Skill;
                 // A skill some agent learned itself is "learned" even where another copy came from the hub: it is theirs to edit.
                 var provenance = list.Select(h => h.Skill.Provenance).OrderBy(Rank).First();
                 return new SkillSummary(primary.Name, primary.Description, primary.Category, provenance, list);

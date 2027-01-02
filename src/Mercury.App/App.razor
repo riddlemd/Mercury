@@ -165,7 +165,10 @@ else
     // A command the window acts on (a new chat, the model picker) comes back from the session as an outcome.
     private async Task RunAsync(ChatSession session, ChatTab tab, string text)
     {
-        switch (await session.RunCommandAsync(text))
+        var outcome = await session.RunCommandAsync(text);
+        // Once sent, what was typed joins the owner's prompt history, which the CLI and TUI recall from too.
+        _ = session.RememberTypedAsync(text);
+        switch (outcome)
         {
             case CommandOutcome.NewChat:
                 await InvokeAsync(() => Tabs.NewChat(tab.Profile, gateway: tab.Gateway));
@@ -189,6 +192,11 @@ else
     [JSInvokable]
     public IReadOnlyList<string> PromptHistory(string tabId) =>
         Guid.TryParse(tabId, out var id) && Hub.Get(id) is { } session ? session.PromptHistory() : [];
+
+    /// <summary>Up-arrow recall past this chat's own messages: the owner's shared prompt history, oldest first.</summary>
+    [JSInvokable]
+    public async Task<IReadOnlyList<string>> SharedPromptHistory(string tabId) =>
+        Guid.TryParse(tabId, out var id) && Hub.Get(id) is { } session ? await session.SharedPromptHistoryAsync() : [];
 
     [JSInvokable]
     public Task CopyText(string text) => Riftway.Clipboard.WriteTextAsync(text);

@@ -203,7 +203,7 @@
                          AgentMenuOpen="@(_agentMenu?.Key == ExpansionKey(host, state))" OnAgentMenu="p => ShowAgentMenu(host, catalog, state, ExpansionKey(host, state), p.X, p.Y)"
                          OnToggle="() => Toggle(ExpansionKey(host, state), state)" OnOpen="Open" OnNewChat="() => Tabs.NewChat(state.Profile.Name, gateway: host.Id)"
                          OnLoadMore="() => catalog.LoadMoreAsync(state.Profile.Name)"
-                         Order="Layout.Layout.OrderOf(ShellLayout.ChatsList(host.Id, state.Profile.Name))" SortList="@ShellLayout.ChatsList(host.Id, state.Profile.Name)" Colors="Layout.Layout" SubagentBusy="_subagentBusy"
+                         Order="Layout.Layout.OrderOf(ShellLayout.ChatsList(host.Id, state.Profile.Name))" SortList="@ShellLayout.ChatsList(host.Id, state.Profile.Name)" Colors="Layout.Layout" SubagentBusy="_subagentBusy" LiveChats="@(host.Chats?.LiveWork.For(state.Profile.Name))"
                          BotChat="BotChat.RowFor(state, host.Id)" BotChatStatus="BotStatus(state, BotChat.RowFor(state, host.Id))"
                          BotChatUnread="@(BotChat.RowFor(state, host.Id) is { } unreadBot && _botWatch.IsUnread(unreadBot, IsOnBotChat(unreadBot)))"
                          BotChatActive="@(BotChat.RowFor(state, host.Id) is { } activeBot && IsOnBotChat(activeBot))"
@@ -573,7 +573,12 @@
     // Open chats whose own turn is over but whose children still work: their rows read "Working" too.
     private IReadOnlySet<SessionRef> _subagentBusy = new HashSet<SessionRef>();
 
-    private void OnSubagents() => InvokeAsync(() => { _subagentBusy = Hub.WithSubagentsWorking(); StateHasChanged(); });
+    private void OnSubagents()
+    {
+        // The roster follows too: an open chat's children starting or ending moves its badge as well as its status.
+        foreach (var host in Pool.Hosts) host.Chats?.RequestLiveWorkRefresh();
+        InvokeAsync(() => { _subagentBusy = Hub.WithSubagentsWorking(); StateHasChanged(); });
+    }
 
     public void Dispose()
     {

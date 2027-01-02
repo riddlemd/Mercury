@@ -31,9 +31,14 @@ public sealed class ChatsService : IAsyncDisposable
         _tabs = tabs;
         _busyPoll = busyPoll ?? TimeSpan.FromSeconds(3);
         _idlePoll = idlePoll ?? TimeSpan.FromSeconds(20);
+        LiveWork.Changed += () => Changed?.Invoke();
         _gateway.Changed += OnGatewayChanged;
         OnGatewayChanged();
     }
+
+    /// <summary>Which of this machine's chats still have live subagents or background processes, open or not
+    /// (<c>subagent.roster</c>); the chats panel badges their rows.</summary>
+    public SubagentRoster LiveWork { get; } = new();
 
     public SessionCatalog? Catalog { get; private set; }
 
@@ -89,6 +94,62 @@ public sealed class ChatsService : IAsyncDisposable
         var read = await ReadDataUrlAsync(profile, path, sessionId, ct).ConfigureAwait(false);
         return read.Ok ? Preview.PreviewContent.FromDataUrl(kind, path, read.DataUrl) : Preview.PreviewContent.Failed(Chat.RemoteFile.Problem(read, machine));
     }
+
+    /// <summary>A file's change stamp on this machine (<c>GET /api/fs/stat</c>, resolved like the file read: the chat's folder, its
+    /// profile). A missing file is <see cref="Preview.RemoteStat.Gone"/>; a Hermes without the route (FastAPI's bare "Not Found")
+    /// is <see cref="Preview.RemoteStat.NoRoute"/>, never a deleted file.</summary>
+    public async Task<Preview.RemoteStat> StatAsync(string profile, string path, string? sessionId, CancellationToken ct = default)
+    {
+        if (_http is not { } http) return Preview.RemoteStat.Failed;
+        try
+        {
+            var route = $"/api/fs/stat?path={Uri.EscapeDataString(path)}"
+                + (string.IsNullOrEmpty(sessionId) ? "" : $"&session_id={Uri.EscapeDataString(sessionId)}")
+                + (string.IsNullOrEmpty(profile) || profile == SessionActions.LaunchProfile ? "" : $"&profile={Uri.EscapeDataString(profile)}");
+            var answer = await http.GetAsync(route, Catalog?.Find(profile)?.Profile.Home, ct: ct).ConfigureAwait(false);
+            return answer.Body?["stamp"]?.ToString() is { Length: > 0 } stamp ? new Preview.RemoteStat(stamp) : Preview.RemoteStat.Failed;
+        }
+        catch (GatewayRpcException e) when (e.Code == 404) { return StatMiss(e.Reason); }
+        catch (GatewayRpcException e) when (e.Code is 405 or 501) { return Preview.RemoteStat.NoRoute; }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or GatewayAuthException or HttpRequestException or TaskCanceledException)
+        {
+            return Preview.RemoteStat.Failed;
+        }
+    }
+
+    /// <summary>Streams a file on this machine into <paramref name="destination"/> (<c>GET /api/fs/download</c>, resolved like the
+    /// file read), with no size cap. A refusal keeps its status and reason; a connection that can't stream answers
+    /// <c>Status: 501</c> so the caller falls back to <see cref="ReadDataUrlAsync"/>.</summary>
+    public async Task<Chat.RemoteRead> DownloadAsync(string profile, string path, string? sessionId, Stream destination, CancellationToken ct = default)
+    {
+        if (_http is not { } http) return new Chat.RemoteRead(null);
+        try
+        {
+            var route = $"/api/fs/download?path={Uri.EscapeDataString(path)}"
+                + (string.IsNullOrEmpty(sessionId) ? "" : $"&session_id={Uri.EscapeDataString(sessionId)}")
+                + (string.IsNullOrEmpty(profile) || profile == SessionActions.LaunchProfile ? "" : $"&profile={Uri.EscapeDataString(profile)}");
+            await http.DownloadAsync(route, Catalog?.Find(profile)?.Profile.Home, destination, ct).ConfigureAwait(false);
+            return new Chat.RemoteRead("downloaded");
+        }
+        catch (NotSupportedException) { return new Chat.RemoteRead(null, 501, "can't stream"); }
+        catch (GatewayRpcException e) when (e.Code == 404 && StatMiss(e.Reason).Unsupported) { return new Chat.RemoteRead(null, 501, "no download route"); }
+        catch (GatewayRpcException e) { return new Chat.RemoteRead(null, e.Code, e.Reason); }
+        catch (Exception e) when (e is GatewayDisconnectedException or GatewayConnectException or GatewayAuthException or HttpRequestException or TaskCanceledException or IOException)
+        {
+            return new Chat.RemoteRead(null, null, e.Message);
+        }
+    }
+
+    /// <summary>What a 404 from <c>/api/fs/stat</c> means. A route the backend lacks answers FastAPI's bare "Not Found", or on
+    /// <c>hermes serve</c> "Headless backend (hermes serve): web UI disabled…": no way to ask, never a deleted file. A chat the
+    /// profile doesn't hold says nothing about the file. Anything else ("File not found", "Path not found", a sandbox path) is gone.</summary>
+    internal static Preview.RemoteStat StatMiss(string? reason) => reason switch
+    {
+        null or "Not Found" => Preview.RemoteStat.NoRoute,
+        _ when reason.StartsWith("Headless backend", StringComparison.Ordinal) => Preview.RemoteStat.NoRoute,
+        "Session not found" => Preview.RemoteStat.Failed,
+        _ => Preview.RemoteStat.Gone,
+    };
 
     /// <summary>A file on this machine as a <c>data:</c> URL, through the same route; a refusal keeps its HTTP status so the
     /// caller can say it plainly (gone, too large, not allowed).</summary>
@@ -193,6 +254,7 @@ public sealed class ChatsService : IAsyncDisposable
         {
             try { await catalog.LoadAsync(_stop.Token).ConfigureAwait(false); }
             catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or OperationCanceledException or HttpRequestException) { }
+            RequestLiveWorkRefresh();
         });
         _poller ??= Task.Run(PollStatusAsync);
     }
@@ -205,11 +267,43 @@ public sealed class ChatsService : IAsyncDisposable
         public Task<IReadOnlyDictionary<string, SessionStatus>> ActiveAsync(ProfileInfo profile, CancellationToken ct) => Inner.ActiveAsync(profile, ct);
     }
 
+    /// <summary>Raised when the machine's scheduled jobs changed (<c>cron.changed</c>): a job was added, edited, or a run started or ended.</summary>
+    public event Action? CronChanged;
+
+    /// <summary>Raised when the machine says chats changed (<c>sessions.changed</c>), with the profiles it names (none: all).
+    /// A scheduled run filing its result into an Inbox moves that profile's chats, so the results are read again then.</summary>
+    public event Action<IReadOnlyCollection<string>>? SessionsChanged;
+
     private void OnEvent(GatewayEvent e)
     {
-        if (e.Type != "sessions.changed" || Catalog is not { } catalog) return;
-        catalog.OnSessionsChanged(ChangedProfiles(e.Payload));
+        if (e.Type == "cron.changed") { CronChanged?.Invoke(); return; }
+        if (e.Type != "sessions.changed") return;
+        var profiles = ChangedProfiles(e.Payload);
+        SessionsChanged?.Invoke(profiles);
+        if (Catalog is not { } catalog) return;
+        catalog.OnSessionsChanged(profiles);
         RequestRosterRefresh(catalog);
+        RequestLiveWorkRefresh();
+    }
+
+    private int _liveWorkPending;
+
+    /// <summary>Re-reads which chats have live subagents or background work (<see cref="LiveWork"/>), once for a burst of
+    /// asks: the chats list changed, or an open chat's off-turn work started or finished.</summary>
+    public void RequestLiveWorkRefresh()
+    {
+        if (_bound is not { } channel || Interlocked.Exchange(ref _liveWorkPending, 1) == 1) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(RosterDebounce, _stop.Token).ConfigureAwait(false);
+                Interlocked.Exchange(ref _liveWorkPending, 0);
+                if (Catalog is { } catalog && _gateway.State == GatewayState.Connected)
+                    await LiveWork.RefreshAsync(channel, catalog.Profiles.Select(p => p.Profile.Name), _stop.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { Interlocked.Exchange(ref _liveWorkPending, 0); }
+        });
     }
 
     private int _rosterPending;
@@ -261,6 +355,9 @@ public sealed class ChatsService : IAsyncDisposable
                     {
                         await catalog.RefreshStatusAsync(_stop.Token).ConfigureAwait(false);
                         await catalog.RefreshRosterAsync(_stop.Token).ConfigureAwait(false);
+                        // A badge showing is re-read at the idle pace, so a background process that ended (which no
+                        // chats event announces) clears it; with none showing, nothing polls the roster.
+                        if (LiveWork.Any && DateTimeOffset.UtcNow - LiveWork.LastRead >= _idlePoll) RequestLiveWorkRefresh();
                     }
                 }
                 // A drop mid-poll must not end the poller: the next connection resumes it.

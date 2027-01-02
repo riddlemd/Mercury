@@ -461,18 +461,27 @@ public sealed partial class GroupsService : IDisposable
 
     private readonly Dictionary<string, IReadOnlyList<string>> _suggestedTags = [];
 
-    /// <summary>Tags a machine's own report supports: this Mac from the runtime, a remote from <c>GET /api/system/stats</c> (a GET,
-    /// kept once it answered). None for a machine that isn't connected or whose gateway doesn't answer.</summary>
+    /// <summary>Tags a machine's own report supports: this Mac from the runtime, a remote from <c>GET /api/system/stats</c> (a GET),
+    /// both with the GPU, WSL and container facts the machine measured itself (<c>machine.facts</c>, when its Hermes has it). Kept
+    /// once it answered. None for a remote that isn't connected or whose gateway doesn't answer. Only offered, never written.</summary>
     public async Task<IReadOnlyList<string>> SuggestTagsAsync(string? hostId)
     {
         if (hostId is null || _pool.Find(hostId) is not { } host) return [];
-        if (host.IsLocal) return MemberTags.Suggest(HostSystem.Local());
         lock (_lock)
             if (_suggestedTags.TryGetValue(hostId, out var known)) return known;
-        if (host.Service?.State != GatewayState.Connected || host.Chats?.Rest is not { } rest) return [];
+        var connected = host.Service?.State == GatewayState.Connected;
+        var facts = connected && host.Service?.Channel is { } channel ? await MachineFacts.ReadAsync(channel).ConfigureAwait(false) : null;
+        if (host.IsLocal)
+        {
+            var own = MemberTags.Suggest(HostSystem.Local(), facts);
+            // The runtime always answers; the gateway's measurements are kept only once they came, so a later ask can still add them.
+            if (facts is not null) lock (_lock) _suggestedTags[hostId] = own;
+            return own;
+        }
+        if (!connected || host.Chats?.Rest is not { } rest) return [];
         var system = await new HostInfoClient(rest).ReadAsync().ConfigureAwait(false);
-        var tags = MemberTags.Suggest(system);
-        if (system is not null) lock (_lock) _suggestedTags[hostId] = tags;
+        var tags = MemberTags.Suggest(system, facts);
+        if (system is not null || facts is not null) lock (_lock) _suggestedTags[hostId] = tags;
         return tags;
     }
 
@@ -509,6 +518,7 @@ public sealed partial class GroupsService : IDisposable
         foreach (var host in _pool.Hosts)
             if (host.IsLocal && host.Chats is { } chats) chats.Changed -= Rebuild;
         lock (_lock) foreach (var cts in _pending.Values) cts.Cancel();
+        StopWaits();
         DisposeStore();
     }
 }

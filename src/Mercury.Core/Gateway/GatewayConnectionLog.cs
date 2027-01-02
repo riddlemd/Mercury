@@ -16,12 +16,15 @@ public static partial class GatewayConnectionLog
     public static string HostLabel(GatewayTarget target) => target is GatewayTarget.Remote r ? r.BaseUrl.Host : "This device";
 
     /// <summary>One attempt's line: its number since the link was last up, how it ended, how long it took, whether a nudge
-    /// cut the wait before it, how long the link had been down (on success after a drop), the pause before the next try.</summary>
-    public static string Attempt(int attempt, string result, TimeSpan took, string? error, TimeSpan? next, bool afterNudge, TimeSpan? down, GatewayTarget target)
+    /// cut the wait before it, how long the link had been down (on success after a drop), the pause before the next try,
+    /// and <c>hello</c> when the open chats caught up through one <c>client.hello</c>.</summary>
+    public static string Attempt(int attempt, string result, TimeSpan took, string? error, TimeSpan? next, bool afterNudge, TimeSpan? down, GatewayTarget target,
+        bool hello = false)
     {
         var line = $"gateway attempt={attempt} result={result} took={Span(took)}";
         if (afterNudge) line += " nudged";
         if (down is { } d) line += $" down={Span(d)}";
+        if (hello) line += " hello";
         if (next is { } n) line += $" next={Span(n)}";
         return line + ErrorPart(error, target);
     }

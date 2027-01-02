@@ -39,11 +39,18 @@ internal sealed class FakeTransport : IMessageTransport
 
     private Func<JsonObject, JsonNode?>? _autoAnswer;
 
+    /// <summary>Answers a request with a JSON-RPC error instead when <paramref name="error"/> returns one (e.g. -32601 for a method an older gateway lacks).</summary>
+    public void AutoFail(Func<JsonObject, JsonObject?> error) => _autoFail = error;
+
+    private Func<JsonObject, JsonObject?>? _autoFail;
+
     public Task SendAsync(string message, CancellationToken ct)
     {
         var frame = (JsonObject)JsonNode.Parse(message)!;
         AllSent.Enqueue(frame);
-        if (_autoAnswer is { } answer && frame["method"] is not null && frame["id"] is not null)
+        if (_autoFail?.Invoke(frame) is { } error && frame["id"] is not null)
+            Push(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = frame["id"]!.DeepClone(), ["error"] = error });
+        else if (_autoAnswer is { } answer && frame["method"] is not null && frame["id"] is not null)
             Push(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = frame["id"]!.DeepClone(), ["result"] = answer(frame) });
         else _sent.Writer.TryWrite(frame);
         return Task.CompletedTask;

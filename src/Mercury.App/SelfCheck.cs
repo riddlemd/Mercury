@@ -1382,7 +1382,8 @@ internal static class SelfCheck
                 // what is typed (and never submits the form), a chip's x removes. Only the request it WOULD send changes.
                 var wantSuggested = string.Join(',', Mercury.Core.Groups.MemberTags.Suggest(Mercury.Core.Groups.HostSystem.Local()));
                 var suggested = await Js("[...document.querySelectorAll('[data-group-add] [data-member-tag-box] [data-suggested]')].map(c => c.dataset.suggested).join(',')", v => v.Length > 0, 100).ConfigureAwait(false);
-                Check(suggested == wantSuggested && wantSuggested.Length > 0, $"the dialog's tag box (the shared member tag box) suggests this machine's tags as chips ('{suggested}' vs '{wantSuggested}')");
+                // The machine's own measurements (machine.facts) may add hardware or environment tags to the runtime's OS and architecture.
+                Check(wantSuggested.Length > 0 && wantSuggested.Split(',').All(suggested.Split(',').Contains), $"the dialog's tag box (the shared member tag box) suggests this machine's tags as chips ('{suggested}' vs '{wantSuggested}')");
                 const string RequestTags = "(() => { try { return JSON.parse(document.querySelector('[data-group-add]').dataset.request).member.tags.join(','); } catch { return 'none'; } })()";
                 const string Chips = "[...document.querySelectorAll('[data-group-add] .tag-chip')].map(c => c.dataset.tag).join(',')";
                 var firstTag = suggested.Split(',')[0];

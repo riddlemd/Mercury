@@ -195,6 +195,73 @@ class TokenFileTests(unittest.TestCase):
         self.assertEqual(0o400, stat.S_IMODE(os.stat(path).st_mode))
 
 
+def migration_json(**over):
+    """A ``backend_migration.json`` as hermes_cli/gateway_migrate_backends_apply.py ``new_manifest`` writes it (the fields read here)."""
+    doc = {"version": 1, "kind": "apply", "state": "done", "step": "verify", "old_address": "127.0.0.1:9120",
+           "new_address": "127.0.0.1:9120", "dial": {"host": "127.0.0.1", "old_host": "127.0.0.1", "old_port": 9120, "new_port": 9120},
+           "started_at": 900.0, "finished_at": 950.0, "steps": [], "old_backend": {}, "gateway": {}, "backups": {}}
+    doc.update(over)
+    return json.dumps(doc)
+
+
+class BackendMoveTests(unittest.TestCase):
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.root = self._dir.name
+
+    def tearDown(self):
+        self._dir.cleanup()
+
+    def test_given_no_move_record_when_checked_then_nothing_holds_the_port(self):
+        self.assertEqual((None, None), sk.backend_move(self.root, 9120, 1000.0))
+
+    def test_given_a_finished_move_of_the_keepers_port_when_checked_then_it_is_moved(self):
+        write(self.root, "backend_migration.json", migration_json())
+        kind, record = sk.backend_move(self.root, 9120, 1000.0)
+        self.assertEqual((sk.MOVED, "127.0.0.1:9120"), (kind, record["old_address"]))
+
+    def test_given_a_finished_move_of_another_port_when_checked_then_the_keepers_port_is_free(self):
+        write(self.root, "backend_migration.json", migration_json(old_address="127.0.0.1:9119"))
+        self.assertEqual((None, None), sk.backend_move(self.root, 9120, 1000.0))
+
+    def test_given_a_move_on_another_host_with_the_same_port_when_checked_then_it_still_holds_the_port(self):
+        write(self.root, "backend_migration.json", migration_json(old_address="[fd00::5]:9120"))
+        self.assertEqual(sk.MOVED, sk.backend_move(self.root, 9120, 1000.0)[0])
+
+    def test_given_a_named_profiles_move_when_checked_then_it_counts_too(self):
+        write(self.root, "profiles/ops/backend_migration.json", migration_json())
+        self.assertEqual(sk.MOVED, sk.backend_move(self.root, 9120, 1000.0)[0])
+
+    def test_given_a_restored_or_rolled_back_or_failed_move_when_checked_then_nothing_holds_the_port(self):
+        for state in ("restored", "rolled_back", "failed"):
+            with self.subTest(state=state):
+                write(self.root, "backend_migration.json", migration_json(state=state))
+                self.assertEqual((None, None), sk.backend_move(self.root, 9120, 1000.0))
+
+    def test_given_a_move_that_runs_when_checked_then_it_is_moving_until_it_is_an_hour_old(self):
+        write(self.root, "backend_migration.json", migration_json(state="running", started_at=900.0))
+        self.assertEqual(sk.MOVING, sk.backend_move(self.root, 9120, 1000.0)[0])
+        self.assertEqual((None, None), sk.backend_move(self.root, 9120, 900.0 + sk.MIGRATION_RUN_HOLD_S + 1))
+
+    def test_given_a_record_without_an_old_address_when_checked_then_the_dial_port_is_used(self):
+        doc = json.loads(migration_json())
+        del doc["old_address"]
+        write(self.root, "backend_migration.json", json.dumps(doc))
+        self.assertEqual(sk.MOVED, sk.backend_move(self.root, 9120, 1000.0)[0])
+
+    def test_given_a_broken_record_when_checked_then_it_is_ignored(self):
+        for text in ("{", "[]", "null"):
+            with self.subTest(text=text):
+                write(self.root, "backend_migration.json", text)
+                self.assertEqual((None, None), sk.backend_move(self.root, 9120, 1000.0))
+
+    def test_given_a_record_with_a_byte_order_mark_when_checked_then_it_is_read(self):
+        path = os.path.join(self.root, "backend_migration.json")
+        with open(path, "w", encoding="utf-8-sig") as f:
+            f.write(migration_json())
+        self.assertEqual(sk.MOVED, sk.backend_move(self.root, 9120, 1000.0)[0])
+
+
 class ParseBindTests(unittest.TestCase):
     def test_given_serve_command_lines_when_parsed_then_mode_host_and_port_come_out(self):
         self.assertEqual(("serve", "10.0.0.5", 9119), sk.parse_bind("/py /x/hermes serve --host 10.0.0.5 --port 9119 --skip-build"))
@@ -537,6 +604,54 @@ class KeeperTests(unittest.TestCase):
         h.step(advance=5)
         self.assertIsNone(h.status())
 
+
+    def test_given_the_address_was_moved_to_the_webapp_when_stepped_then_no_serve_starts_and_the_status_says_why(self):
+        h = Harness(self, settings_json())
+        write(h.root, "backend_migration.json", migration_json())
+        h.step()
+        h.step(advance=3600)
+        self.assertEqual([], h.spawned)
+        st = h.status()
+        self.assertEqual((sk.MOVED, None), (st["state"], st["last_error"]))
+        self.assertIn("127.0.0.1:9120", st["note"])
+        self.assertEqual(1, h.log().count("Webapp listener serves 127.0.0.1:9120"))
+
+    def test_given_a_move_stops_our_serve_when_stepped_then_the_keeper_does_not_restart_or_give_up(self):
+        h = Harness(self, settings_json())
+        h.step()
+        write(h.root, "backend_migration.json", migration_json(finished_at=h.t + 5))
+        h.spawned[0][3].returncode = -15
+        for _ in range(10):
+            h.step(advance=2)
+        self.assertEqual(1, len(h.spawned))
+        self.assertEqual(sk.MOVED, h.status()["state"])
+        self.assertIn("serve exited with code -15", h.log())
+        self.assertNotIn("restarting in", h.log())
+
+    def test_given_a_keeper_that_gave_up_when_the_address_was_moved_then_it_reports_the_move_instead(self):
+        h = Harness(self, settings_json())
+        h.keeper.gave_up = "serve exited quickly 6 times in a row (last: exit 78)"
+        write(h.root, "backend_migration.json", migration_json())
+        h.step()
+        self.assertEqual(sk.MOVED, h.status()["state"])
+        self.assertEqual([], h.spawned)
+
+    def test_given_a_move_runs_when_stepped_then_the_keeper_waits_and_starts_serve_once_it_is_rolled_back(self):
+        h = Harness(self, settings_json())
+        write(h.root, "backend_migration.json", migration_json(state="running", started_at=h.t))
+        h.step()
+        self.assertEqual(([], sk.MOVING), (h.spawned, h.status()["state"]))
+        write(h.root, "backend_migration.json", migration_json(state="rolled_back", started_at=h.t))
+        h.step(advance=sk.SCAN_POLL_S)
+        self.assertEqual(1, len(h.spawned))
+        self.assertEqual(("managed", None), (h.status()["state"], h.status()["note"]))
+        self.assertIn("keeping serve running again", h.log())
+
+    def test_given_a_move_of_another_port_when_stepped_then_the_keeper_starts_serve_as_usual(self):
+        h = Harness(self, settings_json())
+        write(h.root, "backend_migration.json", migration_json(old_address="127.0.0.1:9119"))
+        h.step()
+        self.assertEqual(1, len(h.spawned))
 
 class RunTests(unittest.TestCase):
     def test_given_a_non_gateway_process_when_start_is_called_then_no_keeper_thread_starts(self):

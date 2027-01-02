@@ -98,4 +98,55 @@ public class RemoteFileTests
         Assert.Equal((404, "Session not found"), (refused.Status, refused.Reason));
         Assert.False(refused.Ok);
     }
+
+    private sealed class Handler(Func<HttpRequestMessage, HttpResponseMessage> answer) : HttpMessageHandler
+    {
+        public List<string> Paths { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Paths.Add(request.RequestUri!.PathAndQuery);
+            return Task.FromResult(answer(request));
+        }
+    }
+
+    private static RemoteHttpClient Client(Handler handler) =>
+        new(new GatewayTarget.Remote(new Uri("http://blinky:9119"), "tok", null), handler);
+
+    [Fact]
+    public async Task Given_a_remote_file_When_downloaded_Then_its_bytes_stream_in_and_a_refusal_keeps_its_reason()
+    {
+        // Given
+        var bytes = Enumerable.Range(0, 3_000_000).Select(i => (byte)i).ToArray();
+        var handler = new Handler(r => r.RequestUri!.Query.Contains("gone")
+            ? new HttpResponseMessage(System.Net.HttpStatusCode.NotFound) { Content = new StringContent("""{"detail":"File not found"}""") }
+            : new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) });
+        using var client = Client(handler);
+        using var sink = new MemoryStream();
+
+        // When
+        await client.DownloadAsync("/api/fs/download?path=big.bin", null, sink);
+        var refused = await Assert.ThrowsAsync<GatewayRpcException>(() => client.DownloadAsync("/api/fs/download?path=gone", null, new MemoryStream()));
+
+        // Then
+        Assert.Equal(bytes, sink.ToArray());
+        Assert.Equal((404, "File not found"), (refused.Code, refused.Reason));
+    }
+
+    [Fact]
+    public async Task Given_a_connection_that_cannot_stream_When_a_file_is_downloaded_Then_it_answers_501_for_the_data_url_fallback()
+    {
+        // Given
+        var gateway = new ScriptedGateway();
+        await using var service = gateway.Service();
+        await service.ConnectAsync();
+        var rest = new RecordingRest("r");
+        await using var chats = new ChatsService(service, new TabStore(), makeRest: _ => rest);
+
+        // When
+        var result = await chats.DownloadAsync("khost", "/x.zip", "s1", new MemoryStream());
+
+        // Then
+        Assert.Equal(501, result.Status);
+    }
 }

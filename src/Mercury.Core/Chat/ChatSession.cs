@@ -33,6 +33,8 @@ public sealed partial class ChatSession
     private readonly List<GatewayEvent> _early = [];
     private string? _olderCursor;
     private long _lastSeq = -1;
+    // The numbering the seqs above belong to (the snapshot's replay_epoch); a reconnect's cursor carries it.
+    private string? _replayEpoch;
     private bool _attached;
     private Task? _opening;
 
@@ -349,9 +351,13 @@ public sealed partial class ChatSession
         foreach (var signal in pending) NeedsUser?.Invoke(signal);
     }
 
-    private static Mercury.Core.Attention.AttentionSignal SignalFor(PendingPrompt prompt) => prompt.Kind == PromptKind.Approval
-        ? new(Mercury.Core.Attention.AttentionKind.Approval, prompt.Details)
-        : new(Mercury.Core.Attention.AttentionKind.Question, prompt.Questions.FirstOrDefault()?.Question ?? "");
+    private static Mercury.Core.Attention.AttentionSignal SignalFor(PendingPrompt prompt) => prompt.Kind switch
+    {
+        PromptKind.Approval => new(Mercury.Core.Attention.AttentionKind.Approval, prompt.Details),
+        // Never the value, only what is asked for.
+        PromptKind.Secret => new(Mercury.Core.Attention.AttentionKind.Question, prompt.SecretTitle),
+        _ => new(Mercury.Core.Attention.AttentionKind.Question, prompt.Questions.FirstOrDefault()?.Question ?? ""),
+    };
 
     private void NoteTurnEndLocked(JsonObject? p)
     {
@@ -407,12 +413,30 @@ public sealed partial class ChatSession
     }
 
     /// <summary>
+    /// What this chat holds for a reconnect's <c>client.hello</c>: its live session id, the last event seq it applied
+    /// and that numbering's epoch. Null unless it is attached and showing its transcript (anything else reopens in full).
+    /// </summary>
+    public ReplayCursor? ReconnectCursor()
+    {
+        lock (_lock)
+            return _attached && RuntimeId is { } id && _lastSeq >= 0 && State == ChatLoadState.Ready
+                ? new ReplayCursor(id, _lastSeq, _replayEpoch, IsDefaultProfile ? null : Profile)
+                : null;
+    }
+
+    // The reconnect's replay window for this chat (from client.hello) and whether that connection pages replays.
+    private JsonObject? _replayWindow;
+    private bool _replayPaging;
+
+    /// <summary>
     /// The machine's connection was replaced (after a drop or a sleep): this chat talks through <paramref name="rpc"/>
-    /// from now on. Its tab, draft, files and send guard stay; the transcript is re-read and the gateway session
-    /// resumed again (a turn still running is picked up from the replay ring, as when opening a running chat).
+    /// from now on. Its tab, draft, files and send guard stay. When the new connection's <c>client.hello</c> carried a
+    /// complete replay window for this chat (<paramref name="hello"/>), the next open applies the missed events on top of
+    /// what is shown and resumes; otherwise the transcript is re-read and the gateway session resumed again (a turn still
+    /// running is picked up from the replay ring, as when opening a running chat).
     /// Returns true when the chat had been opened, so the caller opens it again.
     /// </summary>
-    public bool Rebind(IGatewayRpc rpc)
+    public bool Rebind(IGatewayRpc rpc, GatewayHello? hello = null)
     {
         lock (_lock)
         {
@@ -420,6 +444,9 @@ public sealed partial class ChatSession
             if (RuntimeId is { } runtime && SubscriptionId is { } subscription) _superseded = (_rpc, runtime, subscription);
             _rpc = rpc;
             ConnectionNote = null;
+            // Only a chat still attached on the old link holds the cursor its window was cut from.
+            _replayWindow = _attached && State == ChatLoadState.Ready ? hello?.WindowFor(RuntimeId) : null;
+            _replayPaging = hello?.ReplayPaging == true;
             if (StoredId is null || State == ChatLoadState.NotLoaded && !_attached) return false;
             _attached = false;
             _reattach = true;
@@ -442,14 +469,30 @@ public sealed partial class ChatSession
     private async Task OpenCoreAsync()
     {
         bool reattach;
-        lock (_lock) reattach = _reattach;
+        JsonObject? window;
+        bool paging;
+        lock (_lock) { reattach = _reattach; window = _replayWindow; paging = _replayPaging; _replayWindow = null; }
         // A re-attach keeps the transcript on screen while it is re-read; only a first open shows the skeleton.
         Set(() => { if (!reattach) State = ChatLoadState.Loading; Error = null; });
-        var transcript = ReadPageAsync(null);
-        var resume = _rpc.RequestAsync("session.resume", Scoped(new JsonObject
+        JsonObject? resumed = null;
+        if (reattach && GatewayHello.IsComplete(window))
         {
-            ["session_id"] = StoredId, ["source"] = "desktop", ["omit_messages"] = true, ["defer_history"] = true, ["cols"] = 96,
-        }));
+            try
+            {
+                var (caughtUp, snapshot) = await CatchUpAsync(window!, paging).ConfigureAwait(false);
+                if (caughtUp)
+                {
+                    lock (_lock) { _reattach = false; _opening = null; }
+                    AfterAttach();
+                    return;
+                }
+                resumed = snapshot;
+            }
+            catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException) { }
+        }
+        // The full re-read below is the path every chat took before client.hello, and still the one any doubt falls back to.
+        var transcript = ReadPageAsync(null);
+        var resume = resumed is not null ? Task.FromResult<JsonNode?>(resumed) : _rpc.RequestAsync("session.resume", ResumeParams());
 
         try
         {
@@ -476,12 +519,7 @@ public sealed partial class ChatSession
             var snapshot = await resume.ConfigureAwait(false) as JsonObject;
             await AdoptSnapshotAsync(snapshot).ConfigureAwait(false);
             lock (_lock) _reattach = false;
-            _ = RefreshBusyModeAsync();
-            _ = RefreshContextEstimateAsync();
-            _ = RefreshSubagentsAsync();
-            _ = RefreshProcessesAsync();
-            // A chat whose agent isn't loaded reports no effort until a turn runs: show the agent's default meanwhile.
-            if (Effort is null) _ = LoadDefaultEffortAsync();
+            AfterAttach();
         }
         catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
         {
@@ -492,6 +530,98 @@ public sealed partial class ChatSession
         {
             lock (_lock) _opening = null;
         }
+    }
+
+    private JsonObject ResumeParams() => Scoped(new JsonObject
+    {
+        ["session_id"] = StoredId, ["source"] = "desktop", ["omit_messages"] = true, ["defer_history"] = true, ["cols"] = 96,
+    });
+
+    private void AfterAttach()
+    {
+        _ = RefreshBusyModeAsync();
+        _ = RefreshContextEstimateAsync();
+        _ = RefreshSubagentsAsync();
+        _ = RefreshProcessesAsync();
+        // A chat whose agent isn't loaded reports no effort until a turn runs: show the agent's default meanwhile.
+        if (Effort is null) _ = LoadDefaultEffortAsync();
+    }
+
+    /// <summary>Most <c>session.events.since</c> pages one catch-up reads before it gives up and re-reads the transcript.</summary>
+    internal const int MaxReplayPages = 64;
+
+    /// <summary>
+    /// A reconnect whose <c>client.hello</c> answered this chat's window: the missed events go on top of what is shown
+    /// (seq-fenced, exactly as live frames), the pages the byte budget cut are read with <c>session.events.since</c>,
+    /// then the session is resumed on the new connection and whatever arrived between the hello and the resume is read
+    /// the same way. Returns (true, snapshot) when the chat is caught up and attached; (false, snapshot-or-null) when
+    /// anything is in doubt (a refused or lost page, a runtime or epoch that moved), so the caller re-reads the
+    /// transcript, reusing the snapshot when the resume already happened.
+    /// </summary>
+    private async Task<(bool CaughtUp, JsonObject? Snapshot)> CatchUpAsync(JsonObject window, bool paging)
+    {
+        string? runtime;
+        string? epoch;
+        lock (_lock) { runtime = RuntimeId; epoch = _replayEpoch; }
+        if (runtime is null) return (false, null);
+        // How far this chat has seen: the last applied seq, or the window's latest_seq once a window came uncut.
+        var seen = ApplyReplayPage(window);
+        var page = window;
+        for (var pages = 0; GatewayHello.More(page); pages++)
+        {
+            if (pages >= MaxReplayPages || await ReadReplayPageAsync(runtime, epoch, paging).ConfigureAwait(false) is not { } next) return (false, null);
+            page = next;
+            seen = ApplyReplayPage(page);
+        }
+
+        var snapshot = await _rpc.RequestAsync("session.resume", ResumeParams()).ConfigureAwait(false) as JsonObject;
+        if (snapshot is null) return (false, null);
+        // Another runtime, or a restarted owner's numbering: the cursor means nothing there.
+        if (Str(snapshot, "session_id") != runtime || epoch is not null && Str(snapshot, "replay_epoch") is { } now && now != epoch)
+            return (false, snapshot);
+        var last = Long(snapshot["last_sequence"]) ?? 0;
+        for (var pages = 0; seen < last; pages++)
+        {
+            if (pages >= MaxReplayPages || await ReadReplayPageAsync(runtime, epoch, paging).ConfigureAwait(false) is not { } gap) return (false, snapshot);
+            seen = ApplyReplayPage(gap);
+            // The ring has nothing newer yet the snapshot is ahead: events are missing, so only a re-read is safe.
+            if (seen < last && !GatewayHello.More(gap)) return (false, snapshot);
+        }
+        await AdoptSnapshotAsync(snapshot, caughtUp: true).ConfigureAwait(false);
+        return (true, snapshot);
+    }
+
+    // One replay page through the live path (ApplyLocked fences seqs already applied). Its side effects are the
+    // reference client's for replayed frames: no preview offers. Returns how far the chat has now seen.
+    private long ApplyReplayPage(JsonObject page)
+    {
+        lock (_lock)
+        {
+            var previews = _previewEvents.Count;
+            foreach (var node in page["events"] as JsonArray ?? [])
+                if (node is JsonObject ev && Str(ev, "type") is { } type)
+                    ApplyLocked(new GatewayEvent(type, Str(ev, "session_id") ?? RuntimeId, ev["payload"]?.DeepClone(), (JsonObject)ev.DeepClone()));
+            if (_previewEvents.Count > previews) _previewEvents.RemoveRange(previews, _previewEvents.Count - previews);
+            // An uncut window answers everything up to its latest_seq, whether or not each seq carried a frame.
+            return GatewayHello.More(page) ? _lastSeq : Math.Max(_lastSeq, Long(page["latest_seq"]) ?? _lastSeq);
+        }
+    }
+
+    // The next page after what this chat has applied; null when it is refused, lost or incomplete.
+    private async Task<JsonObject?> ReadReplayPageAsync(string runtime, string? epoch, bool paging)
+    {
+        long from;
+        lock (_lock) from = _lastSeq;
+        var p = new JsonObject { ["session_id"] = runtime, ["last_sequence"] = from };
+        if (epoch is not null) p["replay_epoch"] = epoch;
+        // Only a connection that advertised replay_paging accepts the limit; an older one refuses the key.
+        if (paging) p["max_bytes"] = GatewayHello.ReplayBudgetBytes;
+        try
+        {
+            var page = await _rpc.RequestAsync("session.events.since", Scoped(p), TimeSpan.FromSeconds(10)).ConfigureAwait(false) as JsonObject;
+            return GatewayHello.IsComplete(page) ? page : null;
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException) { return null; }
     }
 
     // The stored transcript replaces what was shown, so the live pieces built on it start over; the resume's snapshot
@@ -508,13 +638,15 @@ public sealed partial class ChatSession
         _seenQueued.Clear();
     }
 
-    private async Task AdoptSnapshotAsync(JsonObject? snapshot)
+    // caughtUp: a reconnect's catch-up already applied every event up to the snapshot on top of what is shown, so the
+    // ring is not read again (it would paint the turn twice) and the seq cursor only moves forward.
+    private async Task AdoptSnapshotAsync(JsonObject? snapshot, bool caughtUp = false)
     {
         if (snapshot is null) return;
         var running = snapshot["running"]?.GetValueKind() == JsonValueKind.True;
         var generation = Long(snapshot["execution_generation"]) ?? 0;
         var lastSeq = Long(snapshot["last_sequence"]) ?? 0;
-        var replay = running ? await ReadInFlightTurnAsync(snapshot, generation, lastSeq).ConfigureAwait(false) : [];
+        var replay = running && !caughtUp ? await ReadInFlightTurnAsync(snapshot, generation, lastSeq).ConfigureAwait(false) : [];
         // The ring holds the turn from its start: it rebuilds the live bubble, replacing the turn's partial stored rows.
         var ringOwnsTurn = replay.Any(e => e.Type == "message.start");
 
@@ -530,8 +662,9 @@ public sealed partial class ChatSession
             stale = _superseded is { } old && old.Subscription != SubscriptionId ? old : null;
             _superseded = null;
             _processesDetached = false;
-            ExecutionGeneration = generation;
-            _lastSeq = lastSeq;
+            ExecutionGeneration = caughtUp ? Math.Max(ExecutionGeneration, generation) : generation;
+            _lastSeq = caughtUp ? Math.Max(_lastSeq, lastSeq) : lastSeq;
+            _replayEpoch = Str(snapshot, "replay_epoch") ?? _replayEpoch;
             _attached = true;
             AdoptRouteLocked(snapshot["info"] as JsonObject);
             Revision = Math.Max(Revision, Long(snapshot["revision"]) ?? 0);
@@ -549,6 +682,10 @@ public sealed partial class ChatSession
             }
             if (snapshot["pending"] is JsonArray queue) ApplyPendingLocked(queue);
             _meter = _meter.Apply("session.info", snapshot["info"] as JsonObject);
+            // The snapshot is the authority on which prompts are still open: a caught-up chat drops a card it no longer
+            // lists (answered elsewhere during the drop). A frame copy stays unless the snapshot lists the open requests
+            // (an owner may leave them out, and a frame redelivered by the hello must not vanish for that).
+            if (caughtUp) RemovePromptLocked(p => !Listed(snapshot, p) && (p.FrameId is null || snapshot["open_requests"] is JsonArray));
             // The snapshot lists every prompt still open, whatever the ring still holds.
             foreach (var entry in (snapshot["prompts"] as JsonArray ?? []).OfType<JsonObject>())
                 if (PendingPrompt.FromEvent(entry) is { } prompt) AddPromptLocked(prompt);
@@ -571,11 +708,16 @@ public sealed partial class ChatSession
             _early.Clear();
         }
         if (stale is { } old2) SubscriptionDrop = DropSubscriptionAsync(old2.Rpc, old2.Runtime, old2.Subscription);
-        Trace("open", RuntimeId);
+        Trace(caughtUp ? "catch-up" : "open", RuntimeId);
         FlushPreviewEvents();
         Changed?.Invoke(true);
         FlushAttention();
     }
+
+    // The snapshot names this prompt among its open prompts or open requests.
+    private static bool Listed(JsonObject snapshot, PendingPrompt prompt) =>
+        (snapshot["prompts"] as JsonArray ?? []).OfType<JsonObject>().Any(e => PendingPrompt.FromEvent(e) is { } listed && (prompt.Answers(listed.Id) || listed.QueueId is { } q && prompt.Answers(q)))
+        || (snapshot["open_requests"] as JsonArray ?? []).OfType<JsonObject>().Any(e => e["id"] is JsonValue id && prompt.Answers(id.ToString()));
 
     private async Task DropSubscriptionAsync(IGatewayRpc rpc, string runtime, string subscription)
     {
@@ -840,6 +982,7 @@ public sealed partial class ChatSession
                     SubscriptionId = Str(snapshot, "subscription_id");
                     ExecutionGeneration = Long(snapshot?["execution_generation"]) ?? 0;
                     _lastSeq = Long(snapshot?["last_sequence"]) ?? 0;
+                    _replayEpoch = Str(snapshot, "replay_epoch");
                     _attached = true;
                     _meter = _meter.Apply("session.info", snapshot?["info"] as JsonObject);
                 }
@@ -979,12 +1122,14 @@ public sealed partial class ChatSession
     /// <summary>Messages waiting behind the running turn, in send order: ours still in flight, then the gateway's queue.</summary>
     public IReadOnlyList<QueuedPrompt> Queued
     {
-        // A send whose row the gateway already lists (its receipt still on the way) shows once.
-        get { lock (_lock) return [.. _localQueued.Where(l => _pending.All(p => p.Text != l.Text)), .. _pending]; }
+        // A send whose row the gateway already lists (its receipt still on the way) shows once. A lost turn with the same
+        // words is another message: the person may be sending it again.
+        get { lock (_lock) return [.. _localQueued.Where(l => _pending.All(p => p.Lost || p.Text != l.Text)), .. _pending]; }
     }
 
-    /// <summary>Withdraws a queued message before its turn starts.</summary>
-    public Task RemoveQueuedAsync(QueuedPrompt queued) => QueuedActionAsync(queued, "prompt.cancel", new JsonObject(), "remove");
+    /// <summary>Withdraws a queued message before its turn starts. A lost turn is acknowledged instead (<see cref="ResolveLostAsync"/>).</summary>
+    public Task RemoveQueuedAsync(QueuedPrompt queued) =>
+        queued.Lost ? ResolveLostAsync(queued) : QueuedActionAsync(queued, "prompt.cancel", new JsonObject(), "remove");
 
     /// <summary>Hands a queued message to the running turn now, instead of waiting for it to end.</summary>
     public Task SteerQueuedAsync(QueuedPrompt queued) => QueuedActionAsync(queued, "prompt.steer_queued", new JsonObject(), "send");
@@ -994,6 +1139,70 @@ public sealed partial class ChatSession
         text.Trim() is { Length: > 0 } t
             ? QueuedActionAsync(queued, "prompt.replace_queued", new JsonObject { ["text"] = t, ["submission_id"] = Guid.NewGuid().ToString() }, "edit")
             : RemoveQueuedAsync(queued);
+
+    /// <summary>The gateway answered that it serves neither <c>prompt.resolve_unknown</c> nor
+    /// <c>prompt.recheck_detached_hold</c>: a lost turn still shows, without actions.</summary>
+    public bool LostTurnActionsUnsupported { get; private set; }
+
+    /// <summary>
+    /// Acknowledges a turn lost across a gateway restart so the queue behind it moves on. The gateway settles it as
+    /// interrupted and never runs it again; nor does Mercury send it again, because the agent may already have acted
+    /// on it. The person can send the words again themselves.
+    /// </summary>
+    public async Task ResolveLostAsync(QueuedPrompt lost)
+    {
+        if (!lost.CanResolve || RuntimeId is null) return;
+        Set(() => _pending.RemoveAll(q => q.Id == lost.Id));
+        try
+        {
+            await _rpc.RequestAsync("prompt.resolve_unknown", Scoped(new JsonObject
+            {
+                ["session_id"] = RuntimeId, ["admission_id"] = lost.Id, ["execution_generation"] = lost.Generation,
+            })).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
+        {
+            Set(() =>
+            {
+                // The next pending list is the truth; until then the row stays where it was.
+                if (_pending.All(q => q.Id != lost.Id)) _pending.Insert(0, lost);
+                if (e is GatewayRpcException { UnknownMethod: true }) LostTurnActionsUnsupported = true;
+                else Error = $"Couldn't resolve the lost turn: {e.Message}";
+            });
+        }
+    }
+
+    /// <summary>
+    /// Asks the gateway to check again whether a held turn's worker is still running, once its own checks are over.
+    /// Nothing is discarded or retried here: a worker found gone lets the queue move on, one found alive finishes its
+    /// turn, and the gateway's next pending list shows either.
+    /// </summary>
+    public async Task<HoldCheck> RecheckLostAsync(QueuedPrompt held)
+    {
+        if (!held.Lost || !held.Held || held.Generation is null || RuntimeId is null) return HoldCheck.Failed;
+        try
+        {
+            var result = await _rpc.RequestAsync("prompt.recheck_detached_hold", Scoped(new JsonObject
+            {
+                ["session_id"] = RuntimeId, ["admission_id"] = held.Id, ["execution_generation"] = held.Generation,
+            })).ConfigureAwait(false) as JsonObject;
+            return Str(result, "status") switch
+            {
+                "alive" => HoldCheck.Alive,
+                "dead" => HoldCheck.Dead,
+                _ => HoldCheck.Unverified,
+            };
+        }
+        catch (GatewayRpcException e) when (e.UnknownMethod)
+        {
+            Set(() => LostTurnActionsUnsupported = true);
+            return HoldCheck.Unsupported;
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException)
+        {
+            return HoldCheck.Failed;
+        }
+    }
 
     // The row goes (or changes) at once; the next pending list from the gateway is the truth either way.
     private async Task QueuedActionAsync(QueuedPrompt queued, string method, JsonObject extra, string verb)
@@ -1026,8 +1235,18 @@ public sealed partial class ChatSession
             if (entry["display_kind"] is JsonValue dk && dk.TryGetValue<string>(out var kind) && (GatewayNotice.IsNotice(kind) || kind == GatewayNotice.Hidden)) continue;
             if (QueuedPrompt.FromPending(entry) is not var (row, status, steering)) continue;
             // An automation's result is no message of the person's either: its turn's message.start paints the notice.
+            // (An automation's lost turn needs nobody: the gateway settles it itself.)
             if (row.Automation) continue;
-            if (status == "queued")
+            if (row.Lost)
+            {
+                // The hold's deadline was read against this fanout's clock; a repeat of the same hold keeps the first
+                // reading, so an unchanged queue stays unchanged.
+                if (row.Held && _pending.Find(p => p.Id == row.Id && p.Held) is { ChecksUntil: { } until }) row = row with { ChecksUntil = until };
+                // Not marked seen: a held worker found alive resumes as started, and its prompt is already in the
+                // transcript from before the restart.
+                queued.Add(row);
+            }
+            else if (status == "queued")
             {
                 queued.Add(row);
                 _seenQueued.Add(row.Id);
@@ -1050,6 +1269,12 @@ public sealed partial class ChatSession
         // Sent from here, the files (and their previews) are known; queued elsewhere, the gateway's entry names them.
         if (!_attachmentsFor.Remove(admission, out var shown)) shown = files;
         _bubbleFor[admission] = _reducer.AddStartedPrompt(text, shown);
+    }
+
+    /// <summary>How one task of a background delegation ended, as <c>subagent.list</c> last said; null while it runs or unknown.</summary>
+    public (SubagentStatus Status, string? Error)? DelegationOutcome(string delegationId, int taskIndex)
+    {
+        lock (_lock) return _subagents.Outcome(delegationId, taskIndex);
     }
 
     /// <summary>The children delegated in this chat, newest last: copies, safe to read while events arrive.</summary>
@@ -1104,6 +1329,10 @@ public sealed partial class ChatSession
         return null;
     }
 
+    // Every delegate_task call in the transcript (a settled background task redraws its card).
+    private IEnumerable<(ChatMessage Owner, ToolPart Tool)> DelegateToolsLocked() =>
+        [.. _messages.SelectMany(m => m.Parts.OfType<ToolPart>().Where(t => t.Name == DelegateCard.ToolName).Select(t => (m, t)))];
+
     // The newest delegate_task call naming this goal: where a child first heard of in subagent.list belongs.
     private string? DelegateForGoalLocked(string goal)
     {
@@ -1129,8 +1358,11 @@ public sealed partial class ChatSession
         var changed = false;
         lock (_lock)
         {
-            if (!_subagents.Reconcile(answer?["subagents"] as JsonArray, DelegateForGoalLocked)) return;
+            var live = _subagents.Reconcile(answer?["subagents"] as JsonArray, DelegateForGoalLocked);
+            var settled = _subagents.Settle(answer?["outcomes"] as JsonArray, answer?["delegations"] as JsonArray);
+            if (!live && !settled) return;
             changed = true;
+            if (settled) foreach (var (owner, tool) in DelegateToolsLocked()) owner.Touch(tool);
             foreach (var toolId in _subagents.All.Select(s => s.ToolId).OfType<string>().Distinct())
                 if (FindToolLocked(toolId) is var (owner, tool)) owner.Touch(tool);
         }
@@ -1659,6 +1891,27 @@ public sealed partial class ChatSession
         }
     }
 
+    /// <summary>The owner's prompt history on this chat's machine, shared with the CLI and TUI; null leaves recall per-chat.</summary>
+    public SharedPromptHistory? SharedHistory { get; init; }
+
+    /// <summary>What Up-arrow recall reaches once this chat's own messages run out: the owner's shared prompt history
+    /// (<c>prompt.history.list</c>), without what <see cref="PromptHistory"/> already holds, oldest first. Empty when the
+    /// gateway predates it or this login isn't the machine's owner.</summary>
+    public async Task<IReadOnlyList<string>> SharedPromptHistoryAsync()
+    {
+        if (SharedHistory is not { } shared) return [];
+        var entries = await shared.EntriesAsync(_rpc, Profile, IsDefaultProfile).ConfigureAwait(false);
+        return SharedPromptHistory.Older(entries, PromptHistory());
+    }
+
+    /// <summary>What was typed into the composer and sent (a message or a command, as the CLI keeps both) joins the owner's
+    /// shared history (<c>prompt.history.add</c>), so the CLI, the TUI and other chats recall it. Nothing is added while the
+    /// machine is reconnecting (the text stays in the box) or from a self-check's hidden chat.</summary>
+    public Task RememberTypedAsync(string typed) =>
+        SharedHistory is { } shared && ConnectionNote is null && !Hidden && typed.Trim().Length > 0
+            ? shared.RememberAsync(_rpc, Profile, IsDefaultProfile, typed)
+            : Task.CompletedTask;
+
     /// <summary>Completions for a partly typed command ("/co" → compress, compact, context …), for the composer's menu.</summary>
     public async Task<IReadOnlyList<SlashCompletion>> CompleteCommandAsync(string text)
     {
@@ -1982,6 +2235,44 @@ public sealed partial class ChatSession
             {
                 ["session_id"] = RuntimeId, ["execution_generation"] = PromptGeneration(prompt), ["prompt_id"] = prompt.Id, ["choice"] = choice,
             })));
+
+    private readonly Dictionary<string, DateTimeOffset> _clarifyActivity = [];
+
+    /// <summary>At most one report per this long: far below any clarify timeout, far above a keystroke (as the reference client).</summary>
+    public static readonly TimeSpan ClarifyActivityEvery = TimeSpan.FromSeconds(5);
+
+    /// <summary>Someone is filling in a question card (a pick, a keystroke): tells the gateway, so its wait starts again and the
+    /// question isn't skipped under their hands (<c>clarify.activity</c>), and moves the card's deadline with it. An older gateway
+    /// refuses the method; that is ignored and the wait stays as it was.</summary>
+    public async Task ClarifyActivityAsync(PendingPrompt prompt)
+    {
+        if (prompt.Kind != PromptKind.Clarify) return;
+        var now = DateTimeOffset.UtcNow;
+        lock (_lock)
+        {
+            if (_clarifyActivity.TryGetValue(prompt.Id, out var last) && now - last < ClarifyActivityEvery) return;
+            _clarifyActivity[prompt.Id] = now;
+        }
+        try
+        {
+            var answer = await _rpc.RequestAsync("clarify.activity", Scoped(new JsonObject { ["session_id"] = RuntimeId, ["request_id"] = prompt.Id })).ConfigureAwait(false);
+            if (answer?["status"]?.ToString() != "ok" || prompt.TimeoutSeconds is not { } wait) return;
+            lock (_lock)
+            {
+                var at = _prompts.FindIndex(p => p.Id == prompt.Id);
+                if (at < 0) return;
+                _prompts[at] = _prompts[at] with { Deadline = DateTimeOffset.Now.AddSeconds(wait) };
+            }
+            Changed?.Invoke(true);
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or OperationCanceledException) { }
+    }
+
+    /// <summary>Answers a one-value prompt (sudo, secret, vault) through its frame; an empty value declines.</summary>
+    public Task AnswerSecretAsync(PendingPrompt prompt, string value) =>
+        prompt.FrameId is { } frame
+            ? SettleAsync(prompt, () => _rpc.AnswerServerRequestAsync(frame, new JsonObject { ["value"] = value }))
+            : Task.CompletedTask;
 
     /// <summary>Answers a clarify prompt: question id → answer (null or empty skips that question).</summary>
     public Task AnswerAsync(PendingPrompt prompt, IReadOnlyDictionary<string, string?> answers) =>

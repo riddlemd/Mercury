@@ -45,7 +45,12 @@ public static class GatewayHealthWording
         GatewayIssueKind.NotRunning => $"{machine}'s gateway isn't running",
         GatewayIssueKind.SchedulerStopped => $"{machine}'s job scheduler stopped",
         GatewayIssueKind.PlatformFailed => $"{machine}: {TitleName(issue.Subject)} {Happened(issue.State)}",
-        GatewayIssueKind.NoService => $"{machine} won't come back by itself after a restart",
+        GatewayIssueKind.NoService => issue.State switch
+        {
+            "container" => $"{machine} runs in a container with no service supervisor",
+            "wsl" => $"{machine} runs under WSL with no service supervisor",
+            _ => $"{machine} won't come back by itself after a restart",
+        },
         GatewayIssueKind.NameMismatch => $"{machine}: its name doesn't match the collab group",
         GatewayIssueKind.ServeKeeperGaveUp => $"{machine}: Mercury stopped restarting its connection",
         _ => $"{machine} needs a gateway restart",
@@ -63,8 +68,16 @@ public static class GatewayHealthWording
             GatewayIssueKind.SchedulerStopped => new("Scheduled jobs have stopped.",
                 $"Its job scheduler hasn't run for {issue.Minutes:0} min, so scheduled jobs, including board checks, aren't running.", [Restart]),
             GatewayIssueKind.PlatformFailed => new($"{PlatformName(issue.Subject ?? "")} {Happened(issue.State)}.", Impact(issue.Subject), [Restart]),
-            GatewayIssueKind.NoService => new("It isn't set up to come back by itself.",
-                "Its gateway isn't installed as a service. It works now, but the next restart or Hermes update would leave it in a limited mode, so Mercury won't restart it for a plugin update. Install it as a service once.", [Install]),
+            GatewayIssueKind.NoService => issue.State switch
+            {
+                // Hermes itself says so in a container: run the gateway as the container's main process, with a restart policy.
+                "container" => new("It runs in a container, so there is no service to install.",
+                    "A container has no service supervisor, so hermes gateway install doesn't work there and Mercury won't restart it for a plugin update. Keep hermes gateway run as the container's main process and give the container a restart policy (docker run --restart unless-stopped) so it comes back by itself.", []),
+                "wsl" => new("It runs under WSL, which starts no services by itself.",
+                    "WSL has no service supervisor unless systemd is turned on (systemd=true under [boot] in /etc/wsl.conf), and even then a service stops when WSL shuts down. Until its gateway is installed as a service, Mercury won't restart it for a plugin update. Turn systemd on, then install it as a service once.", [Install]),
+                _ => new("It isn't set up to come back by itself.",
+                    "Its gateway isn't installed as a service. It works now, but the next restart or Hermes update would leave it in a limited mode, so Mercury won't restart it for a plugin update. Install it as a service once.", [Install]),
+            },
             GatewayIssueKind.NameMismatch => new("Its agents can't tell they are group members.",
                 $"The group calls this machine {issue.Expected}, but it calls itself {issue.Subject}{(issue.State == "setting" ? " (from its setting)" : "")}. Set \"Name in collab groups\" for this machine in Settings › Machines to {issue.Expected}.", []),
             GatewayIssueKind.ServeKeeperGaveUp => new("Mercury stopped restarting its connection.",

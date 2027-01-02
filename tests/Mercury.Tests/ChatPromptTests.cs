@@ -185,6 +185,43 @@ public class ChatPromptTests
     }
 
     [Fact]
+    public async Task Given_someone_filling_in_a_question_When_they_keep_typing_Then_the_gateway_hears_once_per_five_seconds_and_the_deadline_moves()
+    {
+        // Given
+        var (rpc, session) = await OpenAsync();
+        var calls = 0;
+        rpc.Inner.Answers["clarify.activity"] = _ => { calls++; return new JsonObject { ["status"] = "ok" }; };
+        session.HandleEvent(Ev("clarify.request", """{"kind":"clarify","prompt_id":"c1","execution_generation":3,"question":"Which?","timeout_s":90}""", 11));
+        var first = session.Prompts[0];
+        await Task.Delay(30);
+
+        // When
+        await session.ClarifyActivityAsync(first);
+        await session.ClarifyActivityAsync(session.Prompts[0]);
+
+        // Then
+        Assert.Equal(1, calls);
+        var sent = rpc.Inner.Last("clarify.activity");
+        Assert.Equal(("s1", "c1"), (sent["session_id"]!.GetValue<string>(), sent["request_id"]!.GetValue<string>()));
+        Assert.True(session.Prompts[0].Deadline > first.Deadline);
+    }
+
+    [Fact]
+    public async Task Given_an_older_gateway_When_activity_is_reported_Then_its_refusal_is_ignored()
+    {
+        // Given: no answer for clarify.activity, so the fake refuses it as unknown
+        var (_, session) = await OpenAsync();
+        session.HandleEvent(Ev("clarify.request", """{"kind":"clarify","prompt_id":"c1","execution_generation":3,"question":"Which?","timeout_s":90}""", 11));
+        var before = session.Prompts[0].Deadline;
+
+        // When
+        await session.ClarifyActivityAsync(session.Prompts[0]);
+
+        // Then
+        Assert.Equal(before, session.Prompts[0].Deadline);
+    }
+
+    [Fact]
     public async Task Given_a_clarify_from_an_event_When_skipped_Then_the_answer_is_empty_which_is_the_gateways_skip()
     {
         // Given
@@ -212,6 +249,47 @@ public class ChatPromptTests
         var (id, result) = Assert.Single(rpc.FrameAnswers);
         Assert.Equal(("srv-1", "deny"), (id.ToString(), result["choice"]!.GetValue<string>()));
         Assert.DoesNotContain(rpc.Inner.Calls, c => c.Method == "approval.respond");
+    }
+
+    [Theory]
+    [InlineData("sudo", """{"session_id":"s1","command":"sudo apt install x"}""", "Password for sudo", true)]
+    [InlineData("secret", """{"session_id":"s1","env_var":"GITHUB_TOKEN","prompt":"Paste a token"}""", "Value for GITHUB_TOKEN", true)]
+    [InlineData("vault.unlock_prompt", """{"session_id":"s1","backend":"bitwarden","display_name":"Bitwarden"}""", "Unlock Bitwarden", true)]
+    [InlineData("vault.save_login", """{"session_id":"s1","origin":"https://x.com","site":"x.com"}""", "Save a login for x.com", true)]
+    [InlineData("vault.code", """{"session_id":"s1","site":"x.com"}""", "Code for x.com", false)]
+    public async Task Given_a_one_value_request_When_claimed_Then_a_card_asks_for_it_and_needs_the_person(string method, string ps, string title, bool masked)
+    {
+        // Given
+        var (_, session) = await OpenAsync();
+
+        // When
+        var claimed = session.ClaimRequest(Frame(method, ps));
+
+        // Then
+        Assert.True(claimed);
+        var prompt = Assert.Single(session.Prompts);
+        Assert.Equal((PromptKind.Secret, title, masked), (prompt.Kind, prompt.SecretTitle, prompt.SecretMasked));
+        Assert.True(GatewayServerRequest.AsksAPerson(method));
+    }
+
+    [Fact]
+    public async Task Given_a_sudo_card_When_answered_or_a_login_saved_Then_the_frame_gets_the_value_and_a_skip_sends_empty()
+    {
+        // Given
+        var (rpc, session) = await OpenAsync();
+        session.ClaimRequest(Frame("sudo", """{"session_id":"s1","command":"sudo ls"}"""));
+        session.ClaimRequest(new GatewayServerRequest(JsonValue.Create("srv-2"), "vault.save_login", (JsonObject)JsonNode.Parse("""{"session_id":"s1","origin":"o","site":"x.com"}""")!));
+        session.ClaimRequest(new GatewayServerRequest(JsonValue.Create("srv-3"), "vault.code", (JsonObject)JsonNode.Parse("""{"session_id":"s1"}""")!));
+
+        // When
+        await session.AnswerSecretAsync(session.Prompts[0], "hunter2");
+        await session.AnswerSecretAsync(session.Prompts[0], PendingPrompt.SecretAnswer(SecretAsk.SaveLogin, "pw", "me@x.com"));
+        await session.AnswerSecretAsync(session.Prompts[0], "");
+
+        // Then
+        Assert.Empty(session.Prompts);
+        Assert.Equal(["srv-1=hunter2", "srv-2={\"identifier\":\"me@x.com\",\"password\":\"pw\"}", "srv-3="],
+            rpc.FrameAnswers.Select(a => $"{a.Id}={a.Result["value"]!.GetValue<string>()}"));
     }
 
     [Fact]
@@ -266,7 +344,7 @@ public class ChatPromptTests
 
     [Theory]
     [InlineData("preview.open")]
-    [InlineData("sudo")]
+    [InlineData("setup_beat")]
     public async Task Given_a_frame_this_client_does_not_show_When_offered_Then_it_is_not_claimed(string method)
     {
         // Given

@@ -1,6 +1,7 @@
 @implements IDisposable
 @inject ShellLayoutStore Layout
 @inject Mercury.Core.Agents.AgentsPageState Agents
+@inject ScheduleResultsService Results
 
 <nav class="rail" aria-label="Sections">
   <div class="rail-drag"></div>
@@ -10,7 +11,7 @@
   <button id="rail-agents" class="rail-button @(Layout.Layout.Section == ShellSection.Agents ? "active" : "")" title="Agents" @onclick="OpenAgents"><svg viewBox="0 0 24 24"><rect x="5" y="7" width="14" height="11" rx="2"/><path d="M12 3v4M9 12h.01M15 12h.01"/></svg></button>
   <button id="rail-library" class="rail-button @(Layout.Layout.Section == ShellSection.Library ? "active" : "")" title="Library" @onclick="OpenLibrary"><svg viewBox="0 0 24 24"><path d="m16 6 4 14M12 6v14M8 8v12M4 4v16"/></svg></button>
   <button id="rail-skills" class="rail-button @(Layout.Layout.Section == ShellSection.Skills ? "active" : "")" title="Skills" @onclick="OpenSkills"><svg viewBox="0 0 24 24"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9z"/></svg></button>
-  <button id="rail-schedules" class="rail-button @(Layout.Layout.Section == ShellSection.Schedules ? "active" : "")" title="Scheduled jobs" @onclick="OpenSchedules"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></button>
+  <button id="rail-schedules" class="rail-button @(Layout.Layout.Section == ShellSection.Schedules ? "active" : "")" title="@SchedulesTitle" @onclick="OpenSchedules"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>@if (Results.Book.UnreadCount() > 0) { <span class="rail-badge" data-unread-results></span> }</button>
   <div class="rail-spacer"></div>
   <button id="rail-settings" class="rail-button @(Layout.Layout.Section == ShellSection.Settings ? "active" : "")" title="Settings (⌘,)" aria-label="Settings" @onclick="OpenSettings"><svg viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>
 </nav>
@@ -45,9 +46,20 @@
             : l with { Section = ShellSection.Chats, ChatsCollapsed = false });
     }
 
-    protected override void OnInitialized() => Layout.Changed += OnChanged;
+    // An unread scheduled result shows as a dot on the Scheduled jobs button (docs/schedule-results.md).
+    private string SchedulesTitle => Results.Book.UnreadCount() is var n and > 0 ? $"Scheduled jobs ({(n == 1 ? "1 unread result" : $"{n} unread results")})" : "Scheduled jobs";
+
+    protected override void OnInitialized()
+    {
+        Layout.Changed += OnChanged;
+        Results.Book.Changed += OnChanged;
+    }
 
     private void OnChanged() => InvokeAsync(StateHasChanged);
 
-    public void Dispose() => Layout.Changed -= OnChanged;
+    public void Dispose()
+    {
+        Layout.Changed -= OnChanged;
+        Results.Book.Changed -= OnChanged;
+    }
 }

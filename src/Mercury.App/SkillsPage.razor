@@ -58,6 +58,7 @@
                 <span class="skill-item-top">
                   <span class="skill-item-name">@skill.Name</span>
                   <span class="skill-source" data-source="@SkillsCatalog.SourceOf(skill.Provenance)">@SkillsCatalog.Label(SkillsCatalog.SourceOf(skill.Provenance))</span>
+                  @if (skill.AnyRevoked) { <span class="skill-source" data-source="Revoked" title="Delisted as malicious; Hermes keeps it off">Revoked</span> }
                 </span>
                 <span class="skill-item-desc">@skill.Description</span>
                 <span class="skill-item-holders">
@@ -96,8 +97,12 @@
                 <button class="link skill-holder-name" @onclick="() => OpenAgent(h)">@h.Agent.Label</button>
                 <span class="muted">@h.HostLabel</span>
                 <span class="spacer"></span>
+                @if (h.Skill.Path is { Length: > 0 } path && sel.Holders.Count(o => o.AgentKey == h.AgentKey) > 1) { <span class="muted mono skill-path" title="@path">@System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(path))</span> }
+                @if (h.Skill.IsRevoked) { <span class="setting-error" title="@h.Skill.Revoked">Revoked: @h.Skill.Revoked</span> }
                 @if (_rowProblem.GetValueOrDefault(key) is { } why) { <span class="setting-error">@why</span> }
-                <input type="checkbox" class="setting-switch" role="switch" aria-label="@h.Agent.Label: @sel.Name" checked="@h.Enabled" disabled="@(_saving.Contains(key) || Pool.Find(h.HostId)?.Chats?.Agents is null)"
+                <button type="button" class="btn quiet skill-lock @(h.Skill.Locked ? "on" : "")" data-action="lock-skill" title="@(h.Skill.Locked ? "Locked: the agent can't edit it (you still can). Click to unlock." : "Lock it against the agent's own edits")"
+                        aria-pressed="@(h.Skill.Locked ? "true" : "false")" disabled="@(_saving.Contains(key) || Pool.Find(h.HostId)?.Chats?.Agents is null)" @onclick="() => LockAsync(sel, h, !h.Skill.Locked)">@(h.Skill.Locked ? "Locked" : "Lock")</button>
+                <input type="checkbox" class="setting-switch" role="switch" aria-label="@h.Agent.Label: @sel.Name" checked="@h.Enabled" disabled="@(h.Skill.IsRevoked || _saving.Contains(key) || Pool.Find(h.HostId)?.Chats?.Agents is null)"
                        @onchange="e => SetAsync(sel, h, e.Value is true)" />
               </li>
             }
@@ -222,12 +227,29 @@
         _rowProblem.Remove(key);
         try
         {
-            await client.SetSkillAsync(holder.Agent.Name, skill.Name, on);
-            _skills = [.. _skills.Select(s => s.Name != skill.Name ? s : s with { Holders = [.. s.Holders.Select(h => h.Key == holder.Key ? h with { Skill = h.Skill with { Enabled = on } } : h)] })];
+            await client.SetSkillAsync(holder.Agent.Name, skill.Name, on, holder.Skill.Path);
+            Patch(skill, holder, r => r with { Enabled = on });
         }
         catch (Exception e) when (SettingsPageState.IsRefusal(e)) { _rowProblem[key] = SettingsPageState.Reason(e); }
         finally { _saving.Remove(key); }
     }
+
+    private async Task LockAsync(SkillSummary skill, SkillHolder holder, bool locked)
+    {
+        var key = $"{holder.Key}/{skill.Name}";
+        if (Pool.Find(holder.HostId)?.Chats?.Agents is not { } client || !_saving.Add(key)) return;
+        _rowProblem.Remove(key);
+        try
+        {
+            await client.SetSkillLockAsync(holder.Agent.Name, skill.Name, locked, holder.Skill.Path);
+            Patch(skill, holder, r => r with { Locked = locked });
+        }
+        catch (Exception e) when (SettingsPageState.IsRefusal(e)) { _rowProblem[key] = SettingsPageState.Reason(e); }
+        finally { _saving.Remove(key); }
+    }
+
+    private void Patch(SkillSummary skill, SkillHolder holder, Func<SkillRow, SkillRow> change) =>
+        _skills = [.. _skills.Select(s => s.Name != skill.Name ? s : s with { Holders = [.. s.Holders.Select(h => h.Key == holder.Key ? h with { Skill = change(h.Skill) } : h)] })];
 
     private void OpenAgent(SkillHolder h)
     {

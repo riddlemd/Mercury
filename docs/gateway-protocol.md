@@ -135,6 +135,7 @@ What is read, and where Hermes produces it:
 | service supervisor: the default profile's installed service (`services[].kind`: launchd, systemd, windows, s6) | `GET /api/gateway/migrate/plan` | `hermes_cli/gateway_migrate.py` `_installed_services`, `build_migration_plan` |
 | the sessions-only stand-in | `gateway.pid` in the Hermes home, `argv` contains `--sessions-only` (file API) | `gateway/run_sessions_only.py` `running_gateway_is_sessions_only` |
 | job scheduler heartbeat | `GET /api/cron/jobs` (all profiles), each job's `scheduler_heartbeat_age_s` | `hermes_cli/web_server_cron.py` `_annotate_cron_job` |
+| container or WSL machine | `machine.facts` socket method, `machine.container` / `machine.wsl` (asked once per connection; -32601 on an older Hermes, then not asked again) | `tui_gateway/methods_machine.py`, `hermes_platform/host/summary.py` |
 
 No route reports the running gateway's own supervisor or `sessions_only`: `launch_supervisor` and `sessions_only` are answered only by the
 gateway's local control socket (`gateway/control_socket.py` `build_identify_payload`). "A service is installed" stands in for the first
@@ -149,7 +150,9 @@ Rules (`GatewayHealthRules`), worst first:
 3. **Red** the job scheduler stopped: the stalest profile with enabled repeating jobs has a heartbeat older than max(5 min, 3 × its shortest interval).
    A cron-expression job counts as hourly; a one-time job doesn't count.
 4. **Amber** no service supervisor ("won't come back by itself after a restart", `hermes gateway install`). "Remind me later" hides it 24 h
-   (`ShellLayout.SnoozedGatewayWarnings`); Mercury still won't restart that gateway.
+   (`ShellLayout.SnoozedGatewayWarnings`); Mercury still won't restart that gateway. On a container (`machine.facts`) it says the container has
+   no service supervisor and offers no install (Hermes refuses one there): keep `hermes gateway run` as the main process with a restart policy.
+   Under WSL it says WSL starts no services unless systemd is on (`/etc/wsl.conf`), and still offers the install.
 5. **Amber** a Mercury plugin update is installed and its gateway restart is still owed (`docs/mercury-plugin.md`).
 
 A stand-in or stopped gateway explains its own missing platforms and scheduler, so those aren't listed again. The popover's **Restart gateway**

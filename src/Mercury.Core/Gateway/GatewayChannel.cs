@@ -70,8 +70,26 @@ public sealed class GatewayChannel : IGatewayRpc, IAsyncDisposable
 
     public bool IsOpen => !_closed.Task.IsCompleted;
 
-    /// <summary>Starts reading; waits for <c>gateway.ready</c>, announces this client, then starts the heartbeat.</summary>
-    public async Task<JsonNode?> StartAsync(string clientName, string clientVersion, CancellationToken ct = default)
+    /// <summary>How long <c>client.hello</c> may take before the channel gives up on it and announces itself the old way.</summary>
+    public static readonly TimeSpan HelloTimeout = TimeSpan.FromSeconds(10);
+
+    private GatewayHello? _hello;
+
+    /// <summary>This connection opened with <c>client.hello</c> and the gateway answered it (diagnostics and tests).</summary>
+    public bool HelloAnswered { get; private set; }
+
+    /// <summary>The <c>client.hello</c> answer, handed out once: the chats it replays apply their windows and its open
+    /// requests are redelivered exactly once. Null when the connection opened without it (the per-session path).</summary>
+    public GatewayHello? TakeHello() => Interlocked.Exchange(ref _hello, null);
+
+    /// <summary>
+    /// Starts reading; waits for <c>gateway.ready</c>, announces this client, then starts the heartbeat. When the ready
+    /// frame advertises <c>resumed_handshake</c> and <paramref name="cursors"/> names chats to catch up (a reconnect),
+    /// the announcement and every chat's replay go out as one <c>client.hello</c>; any refusal of it (an older gateway's
+    /// -32601, a timeout, a malformed answer) falls back to the separate announcement on this same socket.
+    /// </summary>
+    public async Task<JsonNode?> StartAsync(string clientName, string clientVersion, CancellationToken ct = default,
+        Func<IReadOnlyList<ReplayCursor>>? cursors = null)
     {
         _reader = Task.Run(ReadLoopAsync, CancellationToken.None);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -82,20 +100,44 @@ public sealed class GatewayChannel : IGatewayRpc, IAsyncDisposable
         {
             throw new GatewayConnectException("Gateway sent no gateway.ready within 15 s");
         }
-        // Without this a WebSocket peer counts as predating server requests, and every approval/clarify fails at once.
-        await RequestAsync("client.capabilities", new JsonObject { ["server_requests"] = true }, ct: ct).ConfigureAwait(false);
-        try
+        var client = new JsonObject { ["name"] = clientName, ["version"] = clientVersion, ["kind"] = "desktop" };
+        if (!await TryHelloAsync(ready, client, cursors, ct).ConfigureAwait(false))
         {
-            await RequestAsync("client.capabilities", new JsonObject
+            // Without this a WebSocket peer counts as predating server requests, and every approval/clarify fails at once.
+            await RequestAsync("client.capabilities", new JsonObject { ["server_requests"] = true }, ct: ct).ConfigureAwait(false);
+            try
             {
-                ["client"] = new JsonObject { ["name"] = clientName, ["version"] = clientVersion, ["kind"] = "desktop" },
-            }, ct: ct).ConfigureAwait(false);
+                await RequestAsync("client.capabilities", new JsonObject { ["client"] = client.DeepClone() }, ct: ct).ConfigureAwait(false);
+            }
+            catch (GatewayRpcException) { } // An older gateway refuses the client label; attribution only.
         }
-        catch (GatewayRpcException) { } // An older gateway refuses the client label; attribution only.
         _wakeWatch = Task.Run(WakeWatchAsync, CancellationToken.None);
         if (ready?["heartbeat"]?.GetValueKind() == JsonValueKind.True)
             _heartbeat = Task.Run(HeartbeatLoopAsync, CancellationToken.None);
         return ready;
+    }
+
+    // The hello must be the socket's first frame (the gateway runs it alone, before anything sent after it), so it goes
+    // before the capabilities calls or not at all. Only a reconnect with chats to catch up sends it: a first connect
+    // keeps the announcement every gateway has always seen.
+    private async Task<bool> TryHelloAsync(JsonNode? ready, JsonObject client, Func<IReadOnlyList<ReplayCursor>>? cursors, CancellationToken ct)
+    {
+        if (cursors is null || ready?["resumed_handshake"]?.GetValueKind() != JsonValueKind.True) return false;
+        IReadOnlyList<ReplayCursor> held;
+        try { held = cursors(); }
+        catch (Exception e) when (e is not OperationCanceledException) { return false; }
+        if (held.Count == 0) return false;
+        var paging = ready?["replay_paging"]?.GetValueKind() == JsonValueKind.True;
+        var capabilities = new JsonObject { ["server_requests"] = true, ["client"] = client.DeepClone() };
+        try
+        {
+            var answer = await RequestAsync("client.hello", GatewayHello.Params(held, capabilities, paging), HelloTimeout, ct).ConfigureAwait(false);
+            if (GatewayHello.Parse(answer, paging) is not { } hello) return false;
+            _hello = hello;
+            HelloAnswered = true;
+            return true;
+        }
+        catch (GatewayRpcException) { return false; } // -32601 on an older gateway, a refusal or a timeout: the old path.
     }
 
     /// <summary>Test seam: runs between the open check and the request's registration, where a close can land.</summary>

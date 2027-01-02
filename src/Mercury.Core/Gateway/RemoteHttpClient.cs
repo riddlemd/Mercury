@@ -13,6 +13,11 @@ public interface IRestClient : IDisposable
 
     /// <summary>A write (POST/PUT/PATCH/DELETE) with an optional JSON body; the answer's body, if any.</summary>
     Task<JsonNode?> SendAsync(HttpMethod method, string path, JsonNode? body, string? profileHome, CancellationToken ct = default);
+
+    /// <summary>Copies a file answer (<c>/api/fs/download</c>) into <paramref name="destination"/> as it arrives: no size cap, no
+    /// JSON. A client that can't stream throws <see cref="NotSupportedException"/>; the caller reads the file another way.</summary>
+    Task DownloadAsync(string path, string? profileHome, Stream destination, CancellationToken ct = default) =>
+        throw new NotSupportedException("This connection can't stream a file.");
 }
 
 /// <summary>
@@ -46,6 +51,26 @@ public sealed class RemoteHttpClient : IRestClient
 
     public async Task<JsonNode?> SendAsync(HttpMethod method, string path, JsonNode? body, string? profileHome, CancellationToken ct = default) =>
         (await SendCoreAsync(method, path, body, null, ct).ConfigureAwait(false)).Body;
+
+    public async Task DownloadAsync(string path, string? profileHome, Stream destination, CancellationToken ct = default)
+    {
+        if (!path.StartsWith('/') || path.StartsWith("//", StringComparison.Ordinal))
+            throw new ArgumentException("REST path must start with a single '/'", nameof(path));
+        using var request = new HttpRequestMessage(HttpMethod.Get, path.TrimStart('/'));
+        request.Headers.Add("X-Hermes-Session-Token", _target.SessionToken);
+        foreach (var (name, value) in _target.Headers ?? new Dictionary<string, string>()) request.Headers.TryAddWithoutValidation(name, value);
+        // Headers first, then the body as it arrives: a large file never sits whole in memory.
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode || (int)response.StatusCode is >= 300 and < 400)
+        {
+            var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden && ReasonOf(text) is null)
+                throw new GatewayAuthException($"The gateway refused the session token ({(int)response.StatusCode} {response.ReasonPhrase})");
+            throw new GatewayRpcException($"GET {path.Split('?')[0]}", (int)response.StatusCode, ReasonOf(text) ?? response.ReasonPhrase ?? "http_error");
+        }
+        await using var body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        await body.CopyToAsync(destination, ct).ConfigureAwait(false);
+    }
 
     private async Task<RestResponse> SendCoreAsync(HttpMethod method, string path, JsonNode? body, string? etag, CancellationToken ct)
     {

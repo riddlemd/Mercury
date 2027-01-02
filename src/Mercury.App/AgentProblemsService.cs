@@ -178,6 +178,9 @@ public sealed class AgentProblemsService : IDisposable
     /// Mercury just renamed an agent: looks right away for the memory settings it left under <paramref name="from"/> and offers the fix
     /// (the same notice a scan would raise). Quiet when the machine can't be read.
     /// </summary>
+    /// <remarks>Hermes since e090092285 tells the memory provider about a rename inside the rename itself, and the Honcho plugin
+    /// (1.3.3) re-keys its host block then, which is what <see cref="HonchoSettings.FixAsync"/> does: on such a machine this check
+    /// finds the block already under the new name and reports nothing. It stays for older Hermes and Honcho plugin versions.</remarks>
     public async Task AfterRenameAsync(string hostId, string from, string to, CancellationToken ct = default)
     {
         if (_off || _pool.Find(hostId) is not { Chats: { Rest: { } rest, Catalog: { } catalog } } host) return;

@@ -5,6 +5,9 @@
 @using Mercury.Core.Sessions
 @inject GatewayPool Pool
 @inject ShellLayoutStore Layout
+@inject ScheduleResultsService Results
+@inject TabStore Tabs
+@inject ChatWindows Windows
 
 @* The Scheduled jobs page: every agent's cron jobs on every machine. It covers the chats panel and the chat like the
    Agents page (it wears that page's classes); the chats stay mounted underneath. *@
@@ -13,7 +16,7 @@
   <header class="agents-header">
     <div>
       <h1>Scheduled jobs</h1>
-      <p class="muted">What your agents run on their own, on this device and the machines you connect. Run, pause, edit or remove a job here, or add one.</p>
+      <p class="muted">What your agents run on their own, on this device and the machines you connect. Run, pause, edit or remove a job here, or add one. What the runs came back with is under Results.</p>
     </div>
     <span class="spacer"></span>
     <button class="btn" id="schedules-refresh" @onclick="RefreshAll">Refresh</button>
@@ -26,7 +29,7 @@
     {
       var online = host.Chats?.Agents is not null;
       var machine = Pool.MachineName(host);
-      <section @key="host.Id" class="agents-machine" data-machine="@host.Id">
+      <section @key="host.Id" class="agents-machine" data-machine="@host.Id" data-inbox="@Results.Book.StateOf(host.Id)">
         @{ var machineOpen = !Layout.Layout.CollapsedScheduleSections.Contains("m:" + host.Id); }
         <button type="button" class="agents-machine-head schedule-fold" aria-expanded="@(machineOpen ? "true" : "false")" data-fold="machine"
                 title="@(machineOpen ? "Fold" : "Unfold")" @onclick='() => Layout.Update(l => l.ToggleScheduleSection("m:" + host.Id))'>
@@ -69,9 +72,15 @@
                 <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
                 <AgentOrb Agent="Row(group.Agent)" Size="22" />
                 <strong>@group.Agent.Label</strong>
-                <span class="muted">@(group.Jobs.Count == 1 ? "1 job" : $"{group.Jobs.Count} jobs")</span>
+                <span class="muted">@(group.Jobs.Count switch { 0 => "no jobs", 1 => "1 job", var n => $"{n} jobs" })</span>
+                @if (Results.Book.Page(host.Id, group.Agent.Name) is { UnreadCount: > 0 } unreadPage)
+                {
+                  <span class="schedule-unread-count" data-unread-count="@unreadPage.UnreadCount">@(unreadPage.UnreadCount == 1 ? "1 unread result" : $"{unreadPage.UnreadCount} unread results")</span>
+                }
               </button>
               @if (agentOpen)
+              {
+              @if (group.Jobs.Count > 0)
               {
               <ul class="schedule-list">
                 @foreach (var job in group.Jobs)
@@ -102,7 +111,14 @@
                       }
                       else
                       {
-                        <button class="btn" data-action="run" disabled="@_busy.Contains(key)" @onclick='() => ActAsync(host, group.Agent.Name, job, "trigger")'>Run now</button>
+                        @if (job.Running)
+                        {
+                          <button class="btn" data-action="stop" title="Stop this run; the schedule stays" disabled="@_busy.Contains(key)" @onclick='() => ActAsync(host, group.Agent.Name, job, "cancel")'>Stop</button>
+                        }
+                        else
+                        {
+                          <button class="btn" data-action="run" disabled="@_busy.Contains(key)" @onclick='() => ActAsync(host, group.Agent.Name, job, "trigger")'>Run now</button>
+                        }
                         @if (ScheduleWording.CanToggle(job))
                         {
                           <button class="btn" data-action="toggle" disabled="@_busy.Contains(key)" @onclick='() => ActAsync(host, group.Agent.Name, job, state == JobState.Paused ? "resume" : "pause")'>@(state == JobState.Paused ? "Resume" : "Pause")</button>
@@ -121,6 +137,8 @@
                   </li>
                 }
               </ul>
+              }
+              @ResultsOf(host, group.Agent.Name)
               }
             </div>
           }
@@ -219,12 +237,126 @@
     protected override void OnInitialized()
     {
         Pool.Changed += OnPool;
+        Results.Book.Changed += OnResults;
+        Watch();
         RefreshAll();
     }
 
-    // A machine that connects (or reconnects) after the page opened lists its jobs then; no timer polls.
+    private void OnResults() => _ = InvokeAsync(() => { _now = DateTimeOffset.UtcNow; StateHasChanged(); });
+
+    // ---- Results: what the agent's scheduled runs came back with, from its Hermes Inbox (docs/schedule-results.md) ----
+
+    // The newest few show; the rest unfold on request, so a busy job doesn't push the next agent off the page.
+    private const int ResultsShown = 5;
+    private readonly HashSet<string> _allResults = [];
+
+    private RenderFragment ResultsOf(GatewayHost host, string agent)
+    {
+        if (Results.Book.Page(host.Id, agent) is not { Items.Count: > 0 } page) return _ => { };
+        var slot = Slot(host, agent);
+        var all = _allResults.Contains(slot);
+        var shown = all ? page.Items : page.Items.Take(ResultsShown).ToList();
+        return @<div class="schedule-results" data-results="@agent">
+            <h3 class="schedule-results-head">Results
+              <span class="muted">@(page.UnreadCount > 0 ? $"{page.UnreadCount} unread" : "all read")</span>
+            </h3>
+            <ul class="schedule-list">
+              @foreach (var result in shown)
+              {
+                var key = Key(host, agent, "r:" + result.SessionId);
+                <li @key="key" class="schedule-row schedule-result @(result.Unread ? "unread" : "") @(result.Failed ? "failing" : "")" data-result="@result.SessionId"
+                    data-unread="@(result.Unread ? "true" : "false")" data-failed="@(result.Failed ? "true" : "false")">
+                  <span class="schedule-result-dot" title="@(result.Unread ? "Unread" : "")" aria-hidden="true"></span>
+                  <div class="schedule-main">
+                    <span class="schedule-name">
+                      <strong>@result.DisplayName</strong>
+                      @if (result.Failed) { <span class="schedule-tag failed" title="The run failed and nobody has replied in it yet">Failed</span> }
+                      @if (result.Running) { <span class="schedule-tag">Running</span> }
+                    </span>
+                    <span class="muted schedule-preview" title="@result.Preview">@ScheduleResultWording.Preview(result)</span>
+                  </div>
+                  <span class="schedule-times muted"><span title="@result.DeliveredAt.ToLocalTime().ToString("f")">@ScheduleWording.Relative(result.DeliveredAt, _now)</span></span>
+                  <span class="schedule-actions">
+                    <button class="btn" data-action="open-result" title="Open the run as a chat; you can reply in it" @onclick="() => OpenResult(host, agent, result)">Open</button>
+                    @if (!result.Running)
+                    {
+                      <button class="btn" data-action="@(result.Unread ? "mark-read" : "mark-unread")" disabled="@_busy.Contains(key)"
+                              @onclick="() => MarkAsync(host, agent, result, result.Unread)">@(result.Unread ? "Mark read" : "Mark unread")</button>
+                    }
+                  </span>
+                  @if (_errors.GetValueOrDefault(key) is { } err)
+                  {
+                    <p class="agents-error schedule-error" role="alert">@err <button class="link" data-action="dismiss-error" @onclick="() => _errors.Remove(key)">Dismiss</button></p>
+                  }
+                </li>
+              }
+            </ul>
+            @if (page.Items.Count > ResultsShown)
+            {
+              <button class="link schedule-results-more" data-action="more-results" @onclick="() => { if (!_allResults.Remove(slot)) _allResults.Add(slot); }">
+                @(all ? "Show fewer" : $"Show all {page.Items.Count}")
+              </button>
+            }
+          </div>;
+    }
+
+    // The run opens as the chats panel's row would; reading it there is reading it, so its mark goes on its machine too.
+    private void OpenResult(GatewayHost host, string agent, Mercury.Core.Schedules.ScheduleResult result)
+    {
+        Mercury.Core.CommandCenter.ChatOpening.Open(Tabs, Windows.TryFocus, new SessionRef(agent, result.SessionId, host.Id), result.DisplayName);
+        Layout.Update(l => l with { Section = ShellSection.Chats, ChatsCollapsed = false });
+        if (result.Unread) _ = MarkAsync(host, agent, result, read: true);
+    }
+
+    private async Task MarkAsync(GatewayHost host, string agent, Mercury.Core.Schedules.ScheduleResult result, bool read)
+    {
+        var key = Key(host, agent, "r:" + result.SessionId);
+        _errors.Remove(key);
+        _busy.Add(key);
+        try { await Results.MarkAsync(host.Id, agent, result.SessionId, read); }
+        catch (GatewayRpcException e) when (e.Reason == "not_found")
+        {
+            // Archived or deleted since the list was read: the next read drops it.
+            _errors[key] = "This result is no longer in the agent's Inbox.";
+            Results.RequestAll();
+        }
+        catch (Exception e) when (SettingsPageState.IsRefusal(e)) { _errors[key] = SettingsPageState.Why(e); }
+        finally { _busy.Remove(key); }
+        await InvokeAsync(StateHasChanged);
+    }
+
+    // Each machine says when its jobs changed (cron.changed): that machine's list is read again, a burst coalesced into one read.
+    private readonly Dictionary<string, (Mercury.Core.Sessions.ChatsService Chats, Action Handler)> _watched = [];
+    private readonly HashSet<string> _cronPending = [];
+
+    private void Watch()
+    {
+        foreach (var host in Pool.Hosts)
+        {
+            if (host.Chats is not { } chats || _watched.TryGetValue(host.Id, out var known) && ReferenceEquals(known.Chats, chats)) continue;
+            if (_watched.Remove(host.Id, out var old)) old.Chats.CronChanged -= old.Handler;
+            var id = host.Id;
+            Action handler = () => _ = InvokeAsync(() => CronChangedAsync(id));
+            chats.CronChanged += handler;
+            _watched[host.Id] = (chats, handler);
+        }
+    }
+
+    private async Task CronChangedAsync(string hostId)
+    {
+        if (!_cronPending.Add(hostId)) return;
+        try
+        {
+            await Task.Delay(400);
+            if (Pool.Find(hostId) is { } host) await LoadAsync(host);
+        }
+        finally { _cronPending.Remove(hostId); }
+    }
+
+    // A machine that connects (or reconnects) after the page opened lists its jobs then; no timer polls (cron.changed says when to read again).
     private void OnPool() => InvokeAsync(() =>
     {
+        Watch();
         foreach (var host in Pool.Hosts)
         {
             var up = host.Chats?.Agents is not null;
@@ -236,6 +368,7 @@
 
     private void RefreshAll()
     {
+        Results.RequestAll();
         foreach (var host in Pool.Hosts)
         {
             if (host.Chats?.Agents is not null) _online.Add(host.Id);
@@ -245,7 +378,8 @@
 
     private IReadOnlyList<AgentJobs> Groups(GatewayHost host) =>
         ScheduleGroups.Build(Roster(host), _jobs.Where(j => j.Key.StartsWith(host.Id + "/", StringComparison.Ordinal) && j.Value.Error is null)
-            .ToDictionary(j => j.Key[(host.Id.Length + 1)..], j => j.Value.Jobs));
+            .ToDictionary(j => j.Key[(host.Id.Length + 1)..], j => j.Value.Jobs),
+            Roster(host).Select(a => a.Name).Where(a => Results.Book.Page(host.Id, a) is { Items.Count: > 0 }).ToHashSet());
 
     private IEnumerable<(string Agent, string Error)> Failures(GatewayHost host) =>
         _jobs.Where(j => j.Key.StartsWith(host.Id + "/", StringComparison.Ordinal) && j.Value.Error is not null)
@@ -384,5 +518,10 @@
         finally { form.Saving = false; }
     }
 
-    public void Dispose() => Pool.Changed -= OnPool;
+    public void Dispose()
+    {
+        Pool.Changed -= OnPool;
+        Results.Book.Changed -= OnResults;
+        foreach (var (chats, handler) in _watched.Values) chats.CronChanged -= handler;
+    }
 }

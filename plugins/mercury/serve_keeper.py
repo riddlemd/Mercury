@@ -12,7 +12,9 @@ too) and, while ``serve.json`` says ``enabled``:
   after waiting (bounded) for ``host`` to be on a local interface when ``wait_for_address`` is set;
 * starts it again when it exits, with a growing pause, and gives up after repeated quick failures until the settings change;
 * adopts a serve on its own address that it ran before (``hermes update`` restarts serves by their argv; a gateway restart on macOS
-  leaves the detached child running), instead of starting a second one.
+  leaves the detached child running), instead of starting a second one;
+* starts nothing once ``hermes gateway migrate --backends`` has moved its address to the gateway's Webapp listener (Hermes's record of the
+  move, ``backend_migration.json`` in the home, says ``done``), and waits while such a move runs: serve there would only be refused.
 
 The token: serve reads ``HERMES_DASHBOARD_SESSION_TOKEN=file:<path>`` itself (``hermes_cli/web_server_session_token.py``), so the
 keeper hands serve the token file's PATH and never reads, logs or stores the token. Status for Mercury goes to
@@ -50,6 +52,14 @@ QUICK_EXIT_S = 60
 MAX_QUICK_FAILURES = 6
 # A serve someone else ran may be on its way back (launchd's KeepAlive waits up to 30 s); starting ours first would race it.
 EXTERNAL_GRACE_S = 30
+
+# Hermes's record of a backend move (``hermes gateway migrate --backends``; hermes_cli/gateway_migrate_backends_apply.py
+# MANIFEST_NAME), one per home it moved: the root home for the default profile, ``profiles/<name>`` for a named one.
+MIGRATION_NAME = "backend_migration.json"
+# A move that says ``running`` for longer than this died half-way (Hermes rolls it back on its next run); the keeper stops waiting on it.
+MIGRATION_RUN_HOLD_S = 3600
+MOVED = "moved-to-webapp"
+MOVING = "moving-to-webapp"
 
 MODES = ("serve", "dashboard")
 LOOPBACK_NAMES = ("localhost",)
@@ -231,6 +241,61 @@ def classify(running, settings, adoptable):
     return ("external", external) if external is not None else ("none", None)
 
 
+def _address_port(text):
+    """The port of Hermes's ``host:port`` / ``[v6]:port`` spelling (``format_address``), or None."""
+    host, sep, port = str(text or "").strip().rpartition(":")
+    return int(port) if sep and host and port.isdigit() else None
+
+
+def _migration_homes(root):
+    yield str(root)
+    profiles = os.path.join(str(root), "profiles")
+    try:
+        names = sorted(os.listdir(profiles))
+    except OSError:
+        return
+    for name in names:
+        path = os.path.join(profiles, name)
+        if os.path.isdir(path):
+            yield path
+
+
+def _read_migration(home):
+    try:
+        with open(os.path.join(home, MIGRATION_NAME), encoding="utf-8-sig") as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def backend_move(root, port, now):
+    """Whether a backend move took or is taking ``port`` for the gateway's Webapp listener: ``(MOVED, record)`` when a finished move's
+    old address has that port, ``(MOVING, record)`` while a move of it runs (an apply stops the old serve, a restore starts it again:
+    a serve the keeper started then would race Hermes), ``(None, None)`` otherwise (no record, restored, rolled back, another port).
+
+    Only the port is compared: Hermes runs one backend per machine (``gateway/host_rendezvous.py``), so once the Webapp answers on the
+    port, a serve there on any address would only attach to it or be refused (exit 78)."""
+    moving = None
+    for home in _migration_homes(root):
+        record = _read_migration(home)
+        if record is None:
+            continue
+        old = _address_port(record.get("old_address"))
+        dial = record.get("dial")
+        if old is None and isinstance(dial, dict) and isinstance(dial.get("old_port"), int):
+            old = dial["old_port"]
+        if old != port:
+            continue
+        state = record.get("state")
+        if state == "done":
+            return MOVED, record
+        started = record.get("started_at")
+        if state == "running" and isinstance(started, (int, float)) and now - started < MIGRATION_RUN_HOLD_S:
+            moving = moving or record
+    return (MOVING, moving) if moving is not None else (None, None)
+
+
 def build_command(settings, launcher=None, interpreter=None):
     """The serve command: the root profile's serve (one serve multiplexes every profile), on Mercury's address, with no UI build."""
     args = ["-p", "default", "serve", "--host", settings.host, "--port", str(settings.port), "--skip-build"]
@@ -307,7 +372,8 @@ def hermes_scan():
     try:
         from hermes_cli.dashboard_procs import _scan_dashboard_processes
         from hermes_cli.main_dashboard import _parse_dashboard_runtime
-    except Exception:
+    except Exception as exc:
+        logger.debug("mercury serve keeper: Hermes's process scan unavailable (%s); using the plugin's own", exc)
         rows = []
         for pid, cmd in _ps_rows():
             bind = parse_bind(cmd)
@@ -326,7 +392,8 @@ def _hermes_launcher():
     try:
         from hermes_cli.chat_launch import hermes_command  # public plugin API: the argv that runs this install
         return hermes_command
-    except Exception:
+    except Exception as exc:
+        logger.debug("mercury serve keeper: hermes_cli.chat_launch.hermes_command unavailable (%s)", exc)
         return None
 
 
@@ -374,9 +441,9 @@ class Keeper:
     """One decision per ``step()``; ``run()`` loops it in the keeper thread. Every outside effect is a constructor argument."""
 
     def __init__(self, root, scan=hermes_scan, spawn=spawn_detached, address_ok=address_present, now=time.time, pid=None,
-                 lock=acquire_lock, launcher=None, environ=None):
+                 lock=acquire_lock, launcher=None, environ=None, move=backend_move):
         self.root = str(root)
-        self._scan, self._spawn, self._address_ok, self._now, self._lock = scan, spawn, address_ok, now, lock
+        self._scan, self._spawn, self._address_ok, self._now, self._lock, self._move = scan, spawn, address_ok, now, lock, move
         self._pid = os.getpid() if pid is None else pid
         self._launcher = launcher if launcher is not None else _hermes_launcher()
         self._environ = environ if environ is not None else os.environ
@@ -396,6 +463,7 @@ class Keeper:
         self.gave_up = None
         self.last_exit = None
         self.last_error = None
+        self.note = None
         self.ran_before = self._prior_status_managed_address()
         self._written = None
 
@@ -434,6 +502,7 @@ class Keeper:
             "serve_pid": self.child.pid if self.child is not None else (self.adopted or self.external),
             "host": s.host if s else None, "port": s.port if s else None,
             "last_exit": self.last_exit, "last_error": self.last_error,
+            "note": self.note if self.state in (MOVED, MOVING) else None,
             "next_try_in": max(int(round(self.next_start - self._now())), 0) if self.state == "restarting" else None,
         }
         if doc == self._written:
@@ -537,11 +606,37 @@ class Keeper:
         finally:
             self._write_status()
 
+    def _held_by_move(self, s):
+        """True while a backend move holds the keeper's port (see backend_move); says so once per change and clears the failures and
+        give-up that came before it, so an undone move starts over cleanly."""
+        kind, record = self._move(self.root, s.port, self._now()) if s.port else (None, None)
+        if kind is None:
+            if self.state in (MOVED, MOVING):
+                self._log("the gateway's Webapp no longer holds %s:%s (the move was undone or rolled back): keeping serve running again"
+                          % (s.host, s.port))
+                self.state, self.note = "idle", None
+            return False
+        address = record.get("old_address") or "%s:%s" % (s.host, s.port)
+        if kind == MOVED:
+            note = ("the gateway's Webapp listener serves %s since hermes gateway migrate --backends moved it there, so serve isn't needed"
+                    " and the keeper starts none" % address)
+        else:
+            note = "a move of %s to the gateway's Webapp listener is running; the keeper starts nothing until it ends" % address
+        if self.state != kind:
+            self._log(note)
+        self.state, self.note = kind, note
+        self.gave_up, self.last_error, self.quick_failures, self.next_start, self.wait_started = None, None, 0, 0.0, None
+        self.adopted, self.external, self.external_gone = None, None, None
+        return True
+
     def _decide(self, s):
+        # Our own serve's exit is noticed first (a move stops it); only with none of ours running can a move hold the keeper.
+        exited = self._reap()
+        if self.child is None and self._held_by_move(s):
+            return SCAN_POLL_S
         if self.gave_up:
             self.state = "gave-up"
             return SETTINGS_POLL_S
-        exited = self._reap()
         if exited:
             self._after_exit(*exited)
             return min(max(self.next_start - self._now(), 0), POLL_S) if self.state == "restarting" else SETTINGS_POLL_S

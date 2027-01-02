@@ -50,9 +50,12 @@ public sealed record NeedRow(string PromptId, string Label, string Text);
 public static class OverviewNeeds
 {
     public static IReadOnlyList<NeedRow> Rows(IEnumerable<PendingPrompt> prompts) =>
-        [.. prompts.Select(p => p.Kind == PromptKind.Approval
-            ? new NeedRow(p.Id, "Approval", First(p.Description, p.Command) ?? "Approval needed")
-            : new NeedRow(p.Id, "Question", First(p.Questions.FirstOrDefault()?.Question) ?? "A question needs your answer"))];
+        [.. prompts.Select(p => p.Kind switch
+        {
+            PromptKind.Approval => new NeedRow(p.Id, "Approval", First(p.Description, p.Command) ?? "Approval needed"),
+            PromptKind.Secret => new NeedRow(p.Id, p.Secret == SecretAsk.OneTimeCode ? "Code" : "Password", p.SecretTitle),
+            _ => new NeedRow(p.Id, "Question", First(p.Questions.FirstOrDefault()?.Question) ?? "A question needs your answer"),
+        })];
 
     private static string? First(params string?[] values) => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))?.Trim();
 }

@@ -69,6 +69,34 @@
     }
   </article>
 }
+else if (Prompt.Kind == PromptKind.Secret)
+{
+  @* A password, a secret value or a code: typed here, sent only in the frame's answer, never kept or logged. *@
+  <article class="prompt-card secret" role="alertdialog" aria-label="@Prompt.SecretTitle" data-prompt="@Prompt.Id" data-secret="@Prompt.Secret">
+    <div class="pc-head">
+      <svg class="pc-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+      <span>@Prompt.SecretTitle</span>
+      <span class="pc-meta">@if (Remaining is { } left) { <span title="The agent stops waiting after this">@left</span> }</span>
+    </div>
+    @if (Prompt.Command is { Length: > 0 } command) { <pre class="pc-command">@command</pre> }
+    @if (Prompt.Description is { Length: > 0 } text) { <p class="pc-secret-text">@text</p> }
+    <form class="pc-secret-form" @onsubmit="SendSecret" @onsubmit:preventDefault>
+      @if (Prompt.Secret == SecretAsk.SaveLogin)
+      {
+        <input class="pc-input standalone" data-field="identifier" autocomplete="username" placeholder="Username or email" disabled="@_sent"
+               value="@_identifier" @oninput="e => _identifier = e.Value?.ToString() ?? string.Empty" />
+      }
+      <input class="pc-input standalone" data-field="secret" type="@(Prompt.SecretMasked ? "password" : "text")"
+             autocomplete="@(Prompt.Secret == SecretAsk.OneTimeCode ? "one-time-code" : "off")" inputmode="@(Prompt.Secret == SecretAsk.OneTimeCode ? "numeric" : null)"
+             placeholder="@(Prompt.Secret == SecretAsk.OneTimeCode ? "Code" : "Password")" disabled="@_sent"
+             value="@_secret" @oninput="e => _secret = e.Value?.ToString() ?? string.Empty" />
+      <div class="pc-actions">
+        <button type="button" class="pc-btn text" data-choice="decline" disabled="@_sent" @onclick="DeclineSecret">Skip</button>
+        <button type="submit" class="pc-btn primary" data-choice="send" disabled="@(_sent || _secret.Length == 0)">Send <span class="pc-key" aria-hidden="true">↵</span></button>
+      </div>
+    </form>
+  </article>
+}
 else
 {
   <div class="prompt-clarify" data-prompt="@Prompt.Id">
@@ -100,7 +128,7 @@ else
                 var (text, recommended) = PendingPrompt.SplitRecommended(option);
                 var picked = stage.IsPicked(option);
                 <button class="pc-option @(picked ? "picked" : "")" data-option="@option" aria-pressed="@(picked ? "true" : "false")" disabled="@_sent"
-                        @onclick="() => stage.Pick(question, option)">
+                        @onclick="() => { stage.Pick(question, option); Active(); }">
                   <span class="pc-letter">@PendingPrompt.LetterFor(i)</span>
                   <span class="pc-option-text">@text@if (recommended) { <span class="pc-recommended"> @PendingPrompt.RecommendedTag</span> }</span>
                 </button>
@@ -108,14 +136,14 @@ else
               <label class="pc-option other @(stage.Other && stage.Draft.Trim().Length > 0 || question.MultiSelect && stage.Draft.Trim().Length > 0 ? "picked" : "")">
                 <span class="pc-letter">@PendingPrompt.LetterFor(question.Choices.Count)</span>
                 <textarea class="pc-input" rows="1" placeholder="Other (type your answer)" disabled="@_sent" value="@stage.Draft"
-                          @oninput="e => stage.Type(question, e.Value?.ToString() ?? string.Empty)" @onkeydown="OnKey"></textarea>
+                          @oninput="e => { stage.Type(question, e.Value?.ToString() ?? string.Empty); Active(); }" @onkeydown="OnKey"></textarea>
               </label>
             </div>
           }
           else
           {
             <textarea class="pc-input standalone" rows="1" placeholder="Type your answer…" disabled="@_sent" value="@stage.Draft"
-                      @oninput="e => stage.Type(question, e.Value?.ToString() ?? string.Empty)" @onkeydown="OnKey"></textarea>
+                      @oninput="e => { stage.Type(question, e.Value?.ToString() ?? string.Empty); Active(); }" @onkeydown="OnKey"></textarea>
           }
         </div>
       }
@@ -138,11 +166,36 @@ else
 
     private readonly Dictionary<string, ClarifyStage> _stages = [];
     private bool _sent;
+    private string _secret = "";
+    private string _identifier = "";
+
+    private void SendSecret()
+    {
+        if (_sent || _secret.Length == 0 || Prompt.Secret is not { } ask) return;
+        _sent = true;
+        var value = PendingPrompt.SecretAnswer(ask, _secret, _identifier);
+        (_secret, _identifier) = ("", "");
+        _ = Session.AnswerSecretAsync(Prompt, value);
+    }
+
+    private void DeclineSecret()
+    {
+        if (_sent) return;
+        _sent = true;
+        (_secret, _identifier) = ("", "");
+        _ = Session.AnswerSecretAsync(Prompt, "");
+    }
     private bool _more;
     private bool _confirmAlways;
     private Timer? _clock;
 
     private bool Has(string choice) => Prompt.Choices.Contains(choice);
+
+    // A pick or a keystroke keeps the question's wait going (ChatSession throttles it to one report per 5 s).
+    private void Active()
+    {
+        if (Prompt.Kind == PromptKind.Clarify && !_sent) _ = Session.ClarifyActivityAsync(Prompt);
+    }
 
     private string? Remaining => Prompt.Deadline is { } d
         ? Math.Max(0, (int)(d - DateTimeOffset.Now).TotalSeconds) is var s && s < 60 ? $"{s}s" : $"{s / 60}m {s % 60:00}s"

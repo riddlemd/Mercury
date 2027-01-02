@@ -41,6 +41,10 @@ public sealed class CurrentRestClient(IRestClient first) : IRestClient
     public Task<JsonNode?> SendAsync(HttpMethod method, string path, JsonNode? body, string? profileHome, CancellationToken ct = default) =>
         RunAsync(c => c.SendAsync(method, path, body, profileHome, ct), retry: false);
 
+    /// <summary>Not sent again on its own either: the destination may already hold part of the file.</summary>
+    public Task DownloadAsync(string path, string? profileHome, Stream destination, CancellationToken ct = default) =>
+        RunAsync(async c => { await c.DownloadAsync(path, profileHome, destination, ct).ConfigureAwait(false); return (JsonNode?)null; }, retry: false);
+
     private IRestClient? Current()
     {
         lock (_lock) return _closed ? null : _current;

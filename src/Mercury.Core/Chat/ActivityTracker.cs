@@ -53,7 +53,7 @@ public sealed partial class ActivityTracker
     public void AwaitingUser(PromptKind kind)
     {
         if (Current?.Kind != ActivityKind.NeedsInput) _beforeInput = Current;
-        Set(ActivityKind.NeedsInput, kind == PromptKind.Clarify ? "Waiting for your answer" : "Waiting for your approval");
+        Set(ActivityKind.NeedsInput, kind switch { PromptKind.Clarify => "Waiting for your answer", PromptKind.Secret => "Waiting for a value from you", _ => "Waiting for your approval" });
     }
 
     /// <summary>The last prompt was answered: the work it paused carries on, on a fresh step clock.</summary>

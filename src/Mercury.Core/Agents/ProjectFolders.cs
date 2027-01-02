@@ -69,14 +69,21 @@ public static class ProjectFolders
             if (folder is not null) checkouts.Add((Native(folder, sep), await BranchAsync(files, admin, sep, ct).ConfigureAwait(false)));
         }
 
-        if (checkouts.Count <= 1)
+        // Worktrees Hermes makes for a chat (<main checkout>/.worktrees/<name>, on hermes/<name> branches) are scratch copies, not
+        // the repository's layout: they don't count, and a pick inside one still means the main checkout.
+        var mainFolder = Name(common) == ".git" ? Parent(common, sep) : null;
+        var hermesWorktrees = mainFolder is null ? null : Join(mainFolder, ".worktrees", sep) + sep;
+        var counted = checkouts.Where(c => hermesWorktrees is null || !(c.Folder + sep).StartsWith(hermesWorktrees, StringComparison.OrdinalIgnoreCase)).ToList();
+
+        if (counted.Count <= 1)
         {
-            var branch = checkouts.Count == 1 ? checkouts[0].Branch : await BranchAsync(files, common, sep, ct).ConfigureAwait(false);
+            var folder = counted.Count == 1 ? counted[0].Folder : checkout;
+            var branch = counted.Count == 1 ? counted[0].Branch : await BranchAsync(files, common, sep, ct).ConfigureAwait(false);
             var note = branch is null || s_mainBranches.Contains(branch) ? null : $"It has {branch} checked out, so its specs are {branch}'s until it is back on main.";
-            return new(checkout, branch, Note: note);
+            return new(folder, branch, Note: note);
         }
         foreach (var wanted in s_mainBranches)
-            if (checkouts.FirstOrDefault(c => c.Branch == wanted) is { Folder: not null } hit) return new(hit.Folder, hit.Branch);
+            if (counted.FirstOrDefault(c => c.Branch == wanted) is { Folder: not null } hit) return new(hit.Folder, hit.Branch);
         return new(null, null, "None of this repository's worktrees has main or master checked out, so there is nowhere to read its specs from.");
     }
 

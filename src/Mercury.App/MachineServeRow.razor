@@ -3,24 +3,38 @@
 @inject GatewayHealthService Health
 
 @* One machine's "Keep Mercury's connection running" in Settings > Machines: writes mercury/serve.json on the machine, which the Mercury
-   plugin's serve keeper reads to keep hermes serve running there; the line is what the keeper last reported. Rules: docs/serve-keeper.md. *@
+   plugin's serve keeper reads to keep hermes serve running there; the line is what the keeper last reported. Once the gateway's Webapp
+   listener serves the address itself (hermes gateway migrate --backends), the row says so and offers only Turn off. Rules: docs/serve-keeper.md. *@
 @{
   var offer = Health.ServeOffer(HostId);
   var keeper = Health.ServeKeeperOf(HostId) ?? new ServeKeeperFacts(null, null);
+  // After a move to the gateway's Webapp listener the gateway holds the address itself: nothing to switch on, only an old setting to turn off.
+  var notNeeded = Health.ServeNotNeeded(HostId);
 }
 @if (offer?.Settings is { } settings)
 {
-  <li class="mver mserve" data-machine-serve="@HostId" data-serve-state="@(keeper.On ? keeper.Status?.State ?? "pending" : "off")"
+  <li class="mver mserve" data-machine-serve="@HostId" data-serve-state="@(notNeeded is not null ? "not-needed" : keeper.On ? keeper.Status?.State ?? "pending" : "off")"
       title="@($"Starts hermes serve on {settings.Host}:{settings.Port} whenever {Label}'s gateway starts, and starts it again if it stops.")">
     <div class="mver-main">
       <span class="machine-name">Keep Mercury's connection running</span>
-      <span class="mver-line setting-value" data-serve-line>@keeper.Line</span>
+      <span class="mver-line setting-value" data-serve-line>@(notNeeded is null ? keeper.Line : keeper.On ? "On · not needed" : "Not needed")</span>
       <span class="mver-actions">
-        <input @key="_rev" type="checkbox" class="setting-switch" role="switch" data-field="keep-serve" aria-label="@($"Keep Mercury's connection to {Label} running")"
-               checked="@keeper.On" disabled="@_busy" @onchange="e => _ = SaveAsync(e.Value is true)" />
+        @if (notNeeded is null)
+        {
+          <input @key="_rev" type="checkbox" class="setting-switch" role="switch" data-field="keep-serve" aria-label="@($"Keep Mercury's connection to {Label} running")"
+                 checked="@keeper.On" disabled="@_busy" @onchange="e => _ = SaveAsync(e.Value is true)" />
+        }
+        else if (keeper.On)
+        {
+          <button class="btn" type="button" data-action="serve-turn-off" disabled="@_busy" @onclick="() => SaveAsync(false)">Turn off</button>
+        }
       </span>
     </div>
-    @if (keeper.External)
+    @if (notNeeded is not null)
+    {
+      <p class="mver-note" data-serve-moved>@notNeeded@(keeper.On ? " Turn it off so it stops watching for serve." : "")</p>
+    }
+    else if (keeper.External)
     {
       <p class="mver-note" data-serve-note>Another hermes serve@(keeper.Status?.ServePid is { } pid ? $" (pid {pid})" : "") is running that Mercury didn't start, so Mercury leaves it alone and starts its own only if that one stops.</p>
     }

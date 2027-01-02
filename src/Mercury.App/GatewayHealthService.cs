@@ -83,7 +83,8 @@ public sealed class GatewayHealthService : IDisposable
         var pending = _plugins.Find(hostId) is { RestartNeeded: true };
         var snoozed = _layout.Layout.IsGatewayWarningSnoozed(SnoozeKey(hostId), DateTimeOffset.UtcNow);
         var mismatch = CollabMachineName.Check(MemberMachines(hostId), facts.ConfiguredName, facts.Hostname);
-        return [.. GatewayHealthRules.Evaluate(facts with { PluginRestartPending = pending, NameMismatch = mismatch }).Where(i => !(snoozed && i.Kind == GatewayIssueKind.NoService))];
+        var notNeeded = ServeNotNeeded(hostId) is not null;
+        return [.. GatewayHealthRules.Evaluate(facts with { PluginRestartPending = pending, NameMismatch = mismatch, ServeNotNeeded = notNeeded }).Where(i => !(snoozed && i.Kind == GatewayIssueKind.NoService))];
     }
 
     /// <summary>The warning as the mark and its popover show it; null when there is none.</summary>
@@ -165,6 +166,23 @@ public sealed class GatewayHealthService : IDisposable
         return ServeKeeperOf(hostId)?.Settings is { } kept ? new(kept with { Enabled = true }, null) : null;
     }
 
+    /// <summary>Why Keep Mercury's connection running isn't needed on a machine, or null: the gateway itself now serves the keeper's address
+    /// (a finished <c>hermes gateway migrate --backends</c>, the gateway's listener answering the address Mercury dials, or the keeper saying
+    /// so). The row then offers no switch, only Turn off while the keeper is still on.</summary>
+    public string? ServeNotNeeded(string hostId)
+    {
+        GatewayFacts? facts;
+        lock (_lock) facts = _facts.GetValueOrDefault(hostId);
+        if (facts is null) return null;
+        var host = _pool.Find(hostId);
+        // A remote's offer is the address Mercury dials, so whoever answered Mercury answered on the keeper's address. This device's offer
+        // comes from a file and Mercury reaches it through its local gateway, so only the keeper's own settings speak for it.
+        var offer = host?.Service?.Target is GatewayTarget.Remote ? ServeOffer(hostId)?.Settings : null;
+        var keeper = facts.ServeKeeper;
+        var dialed = offer is not null;
+        return BackendMove.KeeperNotNeeded(facts.BackendMove, keeper, keeper?.Settings ?? offer, dialed, host?.Label ?? hostId);
+    }
+
     private static string LocalLockDir() =>
         HostServeRecord.LockDir(Environment.GetEnvironmentVariable, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
 
@@ -220,6 +238,7 @@ public sealed class GatewayHealthService : IDisposable
         ServeSettings? settings = null;
         if (on)
         {
+            if (ServeNotNeeded(hostId) is { } why) return why;
             if (ServeOffer(hostId) is not { Settings: { } offered }) return "Mercury can't tell which address serve listens on for this machine.";
             settings = offered;
         }
@@ -368,7 +387,7 @@ public sealed class GatewayHealthService : IDisposable
             {
                 // This device's own gateway needs a profile home for its ticket; a remote takes none.
                 Func<string, string?> homeOf = host.IsLocal ? _ => catalog.Profiles.FirstOrDefault(p => p.Profile.IsDefault)?.Profile.Home : _ => null;
-                _readers[host.Id] = kept = (rest, new GatewayFactsReader(rest, () => homeOf(""), new RestMachineFiles(rest)), new DashboardPeerApi(rest, homeOf));
+                _readers[host.Id] = kept = (rest, new GatewayFactsReader(rest, () => homeOf(""), new RestMachineFiles(rest), () => host.Service?.Channel), new DashboardPeerApi(rest, homeOf));
             }
             return kept;
         }

@@ -20,7 +20,9 @@ public sealed class GatewayConnector
         _dialLocal = dialLocal ?? DialLocalAsync;
     }
 
-    public async Task<GatewayChannel> ConnectAsync(GatewayTarget target, CancellationToken ct = default)
+    /// <summary>Opens and starts a channel; <paramref name="cursors"/> (the open chats' replay cursors, read once the
+    /// gateway is ready) lets a reconnect open with <c>client.hello</c>.</summary>
+    public async Task<GatewayChannel> ConnectAsync(GatewayTarget target, CancellationToken ct = default, Func<IReadOnlyList<ReplayCursor>>? cursors = null)
     {
         var (transport, endpoint) = target switch
         {
@@ -32,7 +34,7 @@ public sealed class GatewayConnector
         var channel = new GatewayChannel(transport) { LocalEndpoint = endpoint };
         try
         {
-            await channel.StartAsync(AppInfo.Name.ToLowerInvariant(), AppInfo.Version, ct).ConfigureAwait(false);
+            await channel.StartAsync(AppInfo.Name.ToLowerInvariant(), AppInfo.Version, ct, cursors).ConfigureAwait(false);
             return channel;
         }
         catch

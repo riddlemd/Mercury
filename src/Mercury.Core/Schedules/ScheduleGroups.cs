@@ -8,14 +8,17 @@ public sealed record AgentJobs(ProfileInfo Agent, IReadOnlyList<RoutineRow> Jobs
 
 public static class ScheduleGroups
 {
-    /// <summary>Groups follow the machine's agent roster (agents without jobs are left out); jobs of an agent the roster
-    /// lacks follow under its own name. Within a group live jobs come by next run, then paused and finished ones by name.</summary>
-    public static IReadOnlyList<AgentJobs> Build(IReadOnlyList<ProfileInfo> roster, IReadOnlyDictionary<string, IReadOnlyList<RoutineRow>> jobs)
+    /// <summary>Groups follow the machine's agent roster (agents without jobs are left out, unless <paramref name="withResults"/>
+    /// names them: a one-shot job is gone once it ran, its result is not); jobs of an agent the roster lacks follow under its
+    /// own name. Within a group live jobs come by next run, then paused and finished ones by name.</summary>
+    public static IReadOnlyList<AgentJobs> Build(IReadOnlyList<ProfileInfo> roster, IReadOnlyDictionary<string, IReadOnlyList<RoutineRow>> jobs,
+        IReadOnlySet<string>? withResults = null)
     {
         var known = roster.Select(a => a.Name).ToHashSet();
         var agents = roster.Concat(jobs.Keys.Where(k => !known.Contains(k)).Order(StringComparer.Ordinal)
             .Select(k => new ProfileInfo(k, "", k, "", false, false)));
-        return [.. agents.Where(a => jobs.TryGetValue(a.Name, out var list) && list.Count > 0).Select(a => new AgentJobs(a, Sort(jobs[a.Name])))];
+        return [.. agents.Where(a => jobs.TryGetValue(a.Name, out var list) && list.Count > 0 || withResults?.Contains(a.Name) == true)
+            .Select(a => new AgentJobs(a, Sort(jobs.GetValueOrDefault(a.Name) ?? [])))];
     }
 
     private static IReadOnlyList<RoutineRow> Sort(IReadOnlyList<RoutineRow> jobs)

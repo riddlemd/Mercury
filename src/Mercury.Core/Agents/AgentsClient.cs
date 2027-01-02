@@ -86,6 +86,11 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
         return new AgentConfig(AgentParse.Settings(body), Settings.HermesSettings.Parse(body));
     }
 
+    /// <summary>Hermes' cap on bot-to-bot messages per exchange for this agent (<see cref="Groups.BotLoopLimit.MaxHops"/>); null when
+    /// its Hermes has none or the guard is off. The config record holds secrets: only the one key is kept.</summary>
+    public async Task<int?> GetBotLoopMaxHopsAsync(string profile, CancellationToken ct = default) =>
+        Groups.BotLoopLimit.MaxHops((await http.GetAsync($"/api/config?{Q(profile)}", Home(profile), ct: ct).ConfigureAwait(false)).Body);
+
     /// <summary>Saves config fields. The gateway deep-merges the body over the file, so only the changed keys are sent
     /// (dotted <paramref name="path"/>, e.g. <c>approvals.mode</c>).</summary>
     public Task SetConfigAsync(string profile, string path, JsonNode? value, CancellationToken ct = default) =>
@@ -324,8 +329,22 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
     public async Task<IReadOnlyList<SkillRow>> SkillsAsync(string profile, CancellationToken ct = default) =>
         AgentParse.Skills((await http.GetAsync($"/api/skills?{Q(profile)}", Home(profile), ct: ct).ConfigureAwait(false)).Body);
 
-    public Task SetSkillAsync(string profile, string skill, bool enabled, CancellationToken ct = default) =>
-        http.SendAsync(HttpMethod.Put, $"/api/skills/toggle?{Q(profile)}", new JsonObject { ["name"] = skill, ["enabled"] = enabled, ["profile"] = profile }, Home(profile), ct);
+    /// <summary>Turns a skill on or off. <paramref name="path"/> (its folder, from the list) says which one when the same name is in
+    /// several skill folders; older Hermes ignores it and goes by name.</summary>
+    public Task SetSkillAsync(string profile, string skill, bool enabled, string? path = null, CancellationToken ct = default)
+    {
+        var body = new JsonObject { ["name"] = skill, ["enabled"] = enabled, ["profile"] = profile };
+        if (path is { Length: > 0 }) body["path"] = path;
+        return http.SendAsync(HttpMethod.Put, $"/api/skills/toggle?{Q(profile)}", body, Home(profile), ct);
+    }
+
+    /// <summary>Locks a skill against the agent's own edits (the curator's lock; your edits stay allowed), or unlocks it.</summary>
+    public Task SetSkillLockAsync(string profile, string skill, bool locked, string? path = null, CancellationToken ct = default)
+    {
+        var body = new JsonObject { ["name"] = skill, ["locked"] = locked, ["profile"] = profile };
+        if (path is { Length: > 0 }) body["path"] = path;
+        return http.SendAsync(HttpMethod.Put, $"/api/skills/lock?{Q(profile)}", body, Home(profile), ct);
+    }
 
     /// <summary>A skill's SKILL.md as written (the dashboard editor's read).</summary>
     public async Task<string?> SkillContentAsync(string profile, string skill, string? path = null, CancellationToken ct = default) =>
@@ -361,15 +380,19 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
     public async Task<IReadOnlyList<RoutineRow>> RoutinesAsync(string profile, CancellationToken ct = default) =>
         AgentParse.Routines((await http.GetAsync($"/api/cron/jobs?{Q(profile)}", await HomeAsync(profile, ct).ConfigureAwait(false), ct: ct).ConfigureAwait(false)).Body);
 
-    /// <summary>Pauses, resumes or runs a routine now (<c>pause</c>, <c>resume</c>, <c>trigger</c>).</summary>
+    // A routine read from one agent's list is acted on in that agent's store only: a copied agent keeps its routine ids, and without
+    // exact_profile Hermes falls back to any agent holding the id, so a delete or retry could reach the copy. Older Hermes ignores it.
+    private static string QJob(string profile) => $"{Q(profile)}&exact_profile=true";
+
+    /// <summary>Pauses, resumes, runs a routine now, or stops its run in progress (<c>pause</c>, <c>resume</c>, <c>trigger</c>, <c>cancel</c>).</summary>
     public async Task RoutineActionAsync(string profile, string id, string action, CancellationToken ct = default)
     {
-        if (action is not ("pause" or "resume" or "trigger")) throw new ArgumentOutOfRangeException(nameof(action));
-        await http.SendAsync(HttpMethod.Post, $"/api/cron/jobs/{P(id)}/{action}?{Q(profile)}", new JsonObject(), await HomeAsync(profile, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+        if (action is not ("pause" or "resume" or "trigger" or "cancel")) throw new ArgumentOutOfRangeException(nameof(action));
+        await http.SendAsync(HttpMethod.Post, $"/api/cron/jobs/{P(id)}/{action}?{QJob(profile)}", new JsonObject(), await HomeAsync(profile, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
     }
 
     public async Task DeleteRoutineAsync(string profile, string id, CancellationToken ct = default) =>
-        await http.SendAsync(HttpMethod.Delete, $"/api/cron/jobs/{P(id)}?{Q(profile)}", null, await HomeAsync(profile, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+        await http.SendAsync(HttpMethod.Delete, $"/api/cron/jobs/{P(id)}?{QJob(profile)}", null, await HomeAsync(profile, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
 
     /// <summary>Creates a routine from a <c>CronJobCreate</c> body (see <c>ScheduleDraft.CreateBody</c>).</summary>
     public async Task CreateRoutineAsync(string profile, JsonObject body, CancellationToken ct = default) =>
@@ -377,7 +400,7 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
 
     /// <summary>Changes only the given fields of a routine (<c>PUT</c> with <c>{"updates": …}</c>).</summary>
     public async Task UpdateRoutineAsync(string profile, string id, JsonObject updates, CancellationToken ct = default) =>
-        await http.SendAsync(HttpMethod.Put, $"/api/cron/jobs/{P(id)}?{Q(profile)}", new JsonObject { ["updates"] = updates }, await HomeAsync(profile, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+        await http.SendAsync(HttpMethod.Put, $"/api/cron/jobs/{P(id)}?{QJob(profile)}", new JsonObject { ["updates"] = updates }, await HomeAsync(profile, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
 
     public async Task<IReadOnlyList<DeliveryTarget>> DeliveryTargetsAsync(string profile, CancellationToken ct = default) =>
         AgentParse.DeliveryTargets((await http.GetAsync($"/api/cron/delivery-targets?{Q(profile)}", await HomeAsync(profile, ct).ConfigureAwait(false), ct: ct).ConfigureAwait(false)).Body);
@@ -418,6 +441,16 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
             if (string.IsNullOrWhiteSpace(glyph)) meta.Remove("glyph");
             else meta["glyph"] = glyph.Trim();
         }, ct);
+
+    /// <summary>The folders the agent's machine offers for its Project folder (<see cref="FolderChoices"/>). Null when its Hermes has no
+    /// <c>/api/chat/workspaces</c> (404, older than the route): then there is no picker, only the typed path. <paramref name="scan"/>
+    /// (<c>scan=1</c>) has the machine walk its repo-scan folders first, as Hermes Desktop does on a refresh: slow, so only when asked for.</summary>
+    public async Task<FolderOffer?> FolderChoicesAsync(string profile, bool scan = false, CancellationToken ct = default)
+    {
+        var path = $"/api/chat/workspaces?{Q(profile)}" + (scan ? "&scan=1" : "");
+        try { return FolderChoices.Offer((await http.GetAsync(path, Home(profile), ct: ct).ConfigureAwait(false)).Body, profile); }
+        catch (GatewayRpcException e) when (e.Code == 404) { return null; }
+    }
 
     /// <summary>Sets the agent's project folder (the appearance's <c>project</c>, a path on its machine, already resolved by
     /// <see cref="ProjectFolders"/>): the checkout its specs are read from. Blank removes it.</summary>

@@ -52,6 +52,12 @@ public sealed class ChatWindows(IServiceProvider root, TabStore mainTabs, ChatHu
         return null;
     }
 
+    /// <summary>The tabs of the chat window <paramref name="window"/>; null for any other window.</summary>
+    public TabStore? TabsOf(BaseWindow window)
+    {
+        lock (_lock) return _open.Values.FirstOrDefault(e => ReferenceEquals(e.Window, window)).Tabs;
+    }
+
     /// <summary>⌘W in a chat's own window closes that window; false when the main window is the focused one.</summary>
     public bool CloseFocused()
     {
@@ -84,7 +90,7 @@ public sealed class ChatWindows(IServiceProvider root, TabStore mainTabs, ChatHu
         tabs.OpenSession(session, title);
         // A window of its own has its own preview pane, folded until something opens in it (its width is not saved).
         var pane = new Mercury.Core.Preview.PreviewPaneState(root.GetRequiredService<ShellLayoutStore>().Layout.PreviewWidth);
-        var previewHost = new PreviewHost(pane, tabs, hub);
+        var previewHost = new PreviewHost(pane, tabs, hub, root.GetRequiredService<GatewayPool>());
         var services = new ServiceCollection();
         services.AddRiftwayBlazor();
         services.AddSingleton(tabs);
@@ -104,6 +110,7 @@ public sealed class ChatWindows(IServiceProvider root, TabStore mainTabs, ChatHu
         services.AddSingleton(root.GetRequiredService<AgentFolderService>());
         // App.razor's AttentionReveal injects it; without it the window renders empty.
         services.AddSingleton(root.GetRequiredService<AttentionService>());
+        services.AddSingleton(root.GetRequiredService<ScheduleResultsService>());
         services.AddSingleton(hub);
         services.AddSingleton(pane);
         services.AddSingleton(previewHost);

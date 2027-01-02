@@ -72,16 +72,23 @@ public sealed record ServeSettings(bool Enabled, string Host, int Port, bool Wai
 }
 
 /// <summary><c>mercury/serve-status.json</c> as the plugin's keeper writes it. <see cref="State"/>: managed, restarting, waiting, external,
-/// gave-up or off.</summary>
-public sealed record ServeStatus(string State, int? KeeperPid, int? ServePid, string? LastError, int? LastExit, int? NextTryIn, DateTimeOffset? UpdatedAt)
+/// gave-up, off, and (plugin 0.7.4) moved-to-webapp or moving-to-webapp, which <see cref="Note"/> explains.</summary>
+public sealed record ServeStatus(string State, int? KeeperPid, int? ServePid, string? LastError, int? LastExit, int? NextTryIn, DateTimeOffset? UpdatedAt,
+    string? Note = null)
 {
+    /// <summary>The keeper found Hermes's record of a finished move of its address to the gateway's Webapp listener and starts no serve.</summary>
+    public const string MovedToWebapp = "moved-to-webapp";
+
+    /// <summary>A move of the keeper's address to the Webapp listener is running; the keeper waits for it to end.</summary>
+    public const string MovingToWebapp = "moving-to-webapp";
+
     public static ServeStatus? Parse(string? text)
     {
         if (Json.Object(text) is not { } o || Json.Int(o["version"]) != 1 || Json.Str(o["state"]) is not { Length: > 0 } state) return null;
         var updated = Json.Str(o["updated_at"]) is { } u && DateTimeOffset.TryParse(u, System.Globalization.CultureInfo.InvariantCulture,
             System.Globalization.DateTimeStyles.AssumeUniversal, out var at) ? at : (DateTimeOffset?)null;
         return new ServeStatus(state, Json.Int(o["keeper_pid"]), Json.Int(o["serve_pid"]), Json.Str(o["last_error"]), Json.Int(o["last_exit"]),
-            Json.Int(o["next_try_in"]), updated);
+            Json.Int(o["next_try_in"]), updated, Json.Str(o["note"]));
     }
 }
 
@@ -95,6 +102,9 @@ public sealed record ServeKeeperFacts(ServeSettings? Settings, ServeStatus? Stat
     /// <summary>A serve the keeper didn't start is running; the keeper leaves it alone.</summary>
     public bool External => On && Status?.State == "external";
 
+    /// <summary>The keeper itself found its address moved to the gateway's Webapp listener (plugin 0.7.4).</summary>
+    public bool Moved => On && Status?.State == ServeStatus.MovedToWebapp;
+
     public string Line => !On ? "Off" : Status?.State switch
     {
         null => "On · waiting for the machine to pick it up",
@@ -103,8 +113,60 @@ public sealed record ServeKeeperFacts(ServeSettings? Settings, ServeStatus? Stat
         "waiting" => $"On · waiting for {Settings!.Host} to come up",
         "external" => "On · managed by something else",
         "gave-up" => $"On · gave up: {Status.LastError ?? "no reason given"}",
+        ServeStatus.MovedToWebapp => "On · not needed: the gateway serves this address itself",
+        ServeStatus.MovingToWebapp => "On · waiting for the move to the gateway's Webapp to finish",
         _ => "On",
     };
+}
+
+/// <summary>
+/// The last backend move on a machine (<c>hermes gateway migrate --backends</c>, which hands the old <c>hermes serve</c>/dashboard address to the
+/// gateway's Webapp listener), as <c>GET /api/gateway/migrate/backends/status</c> reports it (<c>hermes_cli/web_routers/backend_migration.py</c>):
+/// <see cref="State"/> none, running, done, failed, rolled_back or restored; the address the move took over (<see cref="OldAddress"/>,
+/// Hermes's <c>host:port</c>); and which server answered the request (<see cref="ServedBy"/>: serve, dashboard, gateway or webapp).
+/// Design: docs/serve-keeper.md § After a move to the gateway's Webapp.
+/// </summary>
+public sealed record BackendMove(string State, string? OldAddress, string? NewAddress, string? ServedBy)
+{
+    /// <summary>The cheap status route: Hermes's move record and its log tail. The plan route is a process-table scan and isn't needed
+    /// to tell a finished move.</summary>
+    public const string StatusRoute = "/api/gateway/migrate/backends/status";
+
+    public bool Done => State == "done";
+
+    public static BackendMove? Parse(JsonNode? status)
+    {
+        if (status is not JsonObject o || Json.Str(o["state"]) is not { Length: > 0 } state) return null;
+        return new BackendMove(state, NonEmpty(Json.Str(o["old_address"])), NonEmpty(Json.Str(o["new_address"])), NonEmpty(Json.Str(o["served_by"])));
+    }
+
+    private static string? NonEmpty(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
+
+    /// <summary>The port of <c>host:port</c> or <c>[v6]:port</c>; null when it isn't one.</summary>
+    public static int? PortOf(string? address)
+    {
+        if (address is null) return null;
+        var colon = address.LastIndexOf(':');
+        return colon > 0 && int.TryParse(address[(colon + 1)..], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var port)
+            && port is > 0 and < 65536 ? port : null;
+    }
+
+    /// <summary>Why the keeper isn't needed on a machine, or null when it may be. The gateway itself holds the keeper's address when a
+    /// finished move took that port (only the port counts: Hermes runs one backend per machine, so serve on the same port anywhere would
+    /// attach to it or be refused), when Mercury dials the keeper's very address and the gateway's own listener answered, or when the keeper
+    /// said so itself. <paramref name="dialsKeeperAddress"/>: Mercury reaches the machine at the address the keeper would bind (a remote whose
+    /// plain http address is the offer), so <see cref="ServedBy"/> speaks for that address.</summary>
+    public static string? KeeperNotNeeded(BackendMove? move, ServeKeeperFacts? keeper, ServeSettings? address, bool dialsKeeperAddress, string label)
+    {
+        var where = move?.OldAddress ?? (address is null ? "this address" : $"{address.Host}:{address.Port}");
+        var moved = $"{label}'s gateway now serves {where} itself (hermes gateway migrate --backends moved it from hermes serve to the gateway's Webapp listener), so Mercury doesn't need to keep serve running there.";
+        if (move is { Done: true } && (address is null || PortOf(move.OldAddress) is not { } port || port == address.Port)) return moved;
+        if (dialsKeeperAddress && move?.ServedBy is "webapp" or "gateway")
+            return $"{label}'s gateway answers Mercury at this address itself, so Mercury doesn't need to keep serve running there.";
+        if (keeper is { Moved: true })
+            return $"{label}'s gateway now serves {(address is null ? "this address" : $"{address.Host}:{address.Port}")} itself, so Mercury doesn't need to keep serve running there.";
+        return null;
+    }
 }
 
 /// <summary>Reads and writes the keeper's files through a machine's file API.</summary>

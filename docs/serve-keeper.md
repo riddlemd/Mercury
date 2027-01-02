@@ -8,7 +8,7 @@ someone starts it by hand.
 
 The Mercury plugin fixes that from inside the gateway, which does come back: when Settings › Machines › **Keep Mercury's connection
 running** is on for a machine, the plugin keeps exactly one `hermes serve` running there with the address Mercury dials. No helper app, no
-extra install: it ships in the plugin (`plugins/mercury/serve_keeper.py`, plugin 0.7.0).
+extra install: it ships in the plugin (`plugins/mercury/serve_keeper.py`, plugin 0.7.0; move detection 0.7.4).
 
 ## How it works
 
@@ -52,6 +52,7 @@ extra install: it ships in the plugin (`plugins/mercury/serve_keeper.py`, plugin
   gateway restart on macOS leaves the detached serve running.
 - **Switching off** sets `enabled` false. The keeper stops restarting serve and leaves the running one up: stopping it would cut the
   connection Mercury uses to switch it back on.
+- **After a move to the gateway's Webapp** (plugin 0.7.4) the keeper starts no serve; see the section below.
 
 ### Each case
 
@@ -67,6 +68,8 @@ extra install: it ships in the plugin (`plugins/mercury/serve_keeper.py`, plugin
 | Gateway restart, Windows | Serve survives when the task's job allowed breakaway; otherwise it stops with the task and the new keeper starts it again. |
 | `hermes update` | Update stops serve and starts it again by argv, detached, with the environment of the process that ran the update (`hermes_cli/dashboard_procs.py:771-829`, `hermes_cli/main_dashboard.py:508-557`); it then restarts the gateway, and the keeper adopts that serve (or starts one if none came back). |
 | Reboot | The gateway's service starts at login/boot, the plugin loads, the keeper starts serve. |
+| `hermes gateway migrate --backends` moved its port to the gateway's Webapp | `moved-to-webapp`: starts nothing, no restart, no give-up (plugin 0.7.4). |
+| Such a move is running (apply or restore) | `moving-to-webapp`: waits, then carries on as usual if the move was rolled back or restored. |
 
 An update started from Mercury runs through serve, and the update action keeps serve's environment (`hermes_cli/web_server_gateway.py:429`),
 so the serve it starts again still carries the token file's path. An update a person runs in a terminal passes that terminal's environment
@@ -102,9 +105,39 @@ opens.
 ```
 
 `state`: `managed` (its serve, or one it adopted, runs), `restarting` (`next_try_in` seconds), `waiting` (for the address), `external`
-(`serve_pid` is a serve it didn't start), `gave-up` (`last_error` says why), `off` (switched off while its serve runs). Every change also
-writes one line to `logs/mercury-serve.log` tagged `[mercury keeper]`: started, exited with code, restarting in, waiting, external, adopted,
-gave up. No token or token contents in either.
+(`serve_pid` is a serve it didn't start), `gave-up` (`last_error` says why), `off` (switched off while its serve runs), and from plugin 0.7.4
+`moved-to-webapp` / `moving-to-webapp` with `note` saying which address the gateway's Webapp holds (`note` is null in every other state).
+Every change also writes one line to `logs/mercury-serve.log` tagged `[mercury keeper]`: started, exited with code, restarting in, waiting,
+external, adopted, gave up, moved. No token or token contents in either.
+
+## After a move to the gateway's Webapp
+
+Hermes deprecated `hermes serve` for hosting chats (Hermes 0bcab1caa6); the supported backend is the gateway's Webapp listener.
+`hermes gateway migrate --backends` (or `POST /api/gateway/migrate/backends/apply`) stops the old serve or dashboard and has the Webapp
+take over its address, so clients keep the same URL (`hermes_cli/web_routers/backend_migration.py`, `hermes_cli/gateway_migrate_backends_apply.py`).
+A keeper left on would then start `hermes serve --port <old port>` on an address the gateway holds: serve attaches to the host owner or is
+refused (exit 78, `hermes_cli/main_dashboard.py` `_attach_to_host_backend`), and the keeper used to count each as a quick failure until it
+gave up. So from this step on:
+
+- **The plugin (0.7.4)** reads Hermes's own record of the move, `backend_migration.json`, in the root home and in each `profiles/<name>`
+  home (a named profile's move writes its own), before it would start serve. A record whose `old_address` (or `dial.old_port`) has the
+  keeper's port and whose `state` is `done` means the Webapp holds the port: state `moved-to-webapp`, nothing started, any earlier give-up and
+  failure count cleared, checked again every 15 s. A record in `running` (an apply stops the old serve, a restore starts it again) makes it
+  wait (`moving-to-webapp`) so it never races Hermes; a `running` record older than an hour is a dead run Hermes rolls back on its next try
+  and is ignored. `restored`, `rolled_back` or `failed` let the keeper carry on as before. Only the port is compared: Hermes runs one backend
+  per machine, so with the Webapp on the port, serve on any address there would only attach or be refused. The keeper's own serve exiting
+  because a move stopped it is logged and not restarted. This is a local signal Hermes writes for every move, so no exit-78 guess is needed.
+- **Mercury** reads `GET /api/gateway/migrate/backends/status` on its two-minute machine check (cheap: the record plus the log tail; a
+  Hermes without the route answers 404 and is not asked again by that reader). It does not call `/plan`: that route is a process-table and
+  service scan (cached 300 s server-side) that tells what *could* be moved, which this step doesn't need. The keeper isn't needed when the
+  status says `done` for the keeper's port (or no keeper address is known), when Mercury dials a remote at the keeper's very address and
+  `served_by` is `webapp` or `gateway` (the gateway's own listener answered there), or when the keeper itself reports `moved-to-webapp`.
+- **Settings › Machines** then shows *Keep Mercury's connection running* as "Not needed" with the reason ("Studio's gateway now serves
+  10.0.0.5:9119 itself …") and no switch. If the keeper is still on, the row reads "On · not needed" and offers a one-click **Turn off**
+  (the usual `enabled: false` write); Mercury never changes the setting by itself. Turning the keeper on there is refused with the reason,
+  and a keeper that gave up on such a machine (an older plugin) raises no warning.
+- Not done in this step: retargeting Mercury at the Webapp listener, and any apply or restore from Mercury. Whether a session-token client
+  keeps working against the Webapp after a move is unverified.
 
 ## In Mercury
 
@@ -144,3 +177,5 @@ gave up. No token or token contents in either.
 - The process scan and argv parser are Hermes-private names (`_scan_dashboard_processes`, `_parse_dashboard_runtime`); if they move, the
   plugin falls back to its own matcher.
 - A machine whose gateway runs an older plugin ignores `serve.json`; the row then reads "On · waiting for the machine to pick it up".
+- The move detection (plugin and Mercury) is unit-tested against Hermes's record and route shapes only; no real `migrate --backends` was run.
+  A plugin older than 0.7.4 on a moved machine still retries until it gives up; Mercury hides that warning and offers Turn off.

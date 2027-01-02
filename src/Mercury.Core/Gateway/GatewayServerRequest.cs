@@ -9,7 +9,8 @@ public sealed record GatewayServerRequest(JsonNode Id, string Method, JsonObject
     public const int NotShownCode = 4404;
 
     /// <summary>The methods a person answers; anything else this client has no handler for.</summary>
-    public static bool AsksAPerson(string method) => method is "approval" or "clarify" or "sudo" or "secret";
+    public static bool AsksAPerson(string method) => method is "approval" or "clarify" or "sudo" or "secret"
+        or "vault.unlock_prompt" or "vault.save_login" or "vault.code";
 
     /// <summary>The window-owned bridges the agent's preview tools use (<c>drive_preview</c>/<c>annotate_preview</c> act, <c>desktop_preview</c> read):
     /// only the window showing the chat answers; any other declines with <see cref="NotShownCode"/> so the gateway can tell

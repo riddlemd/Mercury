@@ -54,7 +54,7 @@ previewPane.Changed += () => layout.Update(l => l with { PreviewWidth = previewP
 services.AddSingleton(previewPane);
 services.AddSingleton(sp => new PreviewLoader(sp.GetRequiredService<GatewayPool>()));
 services.AddSingleton(sp => new RemoteFiles(sp.GetRequiredService<GatewayPool>()));
-services.AddSingleton(sp => new PreviewHost(previewPane, tabs, sp.GetRequiredService<ChatHub>()));
+services.AddSingleton(sp => new PreviewHost(previewPane, tabs, sp.GetRequiredService<ChatHub>(), sp.GetRequiredService<GatewayPool>()));
 services.AddSingleton(new GatewayService(options.Target, new GatewayConnector(new EndpointCache(options.DataDir is not null ? AppPaths.EndpointCachePath(options.DataDir) : EndpointCache.DefaultPath))));
 services.AddSingleton(sp => new ChatsService(sp.GetRequiredService<GatewayService>(), tabs));
 services.AddSingleton(sp => new ChatHub(sp.GetRequiredService<GatewayService>(), tabs, hiddenSessions: options.SelfCheck));
@@ -122,11 +122,15 @@ services.AddSingleton(sp => new AgentProblemsService(sp.GetRequiredService<Gatew
 // GETs only. A self-check reads none.
 if (options.SelfCheck) GatewayHealthService.Off = true;
 services.AddSingleton(sp => new GatewayHealthService(sp.GetRequiredService<GatewayPool>(), layout, sp.GetRequiredService<MercuryPluginService>()));
+// Scheduled-run results the agents' Hermes files into its Inbox (docs/schedule-results.md): listed for the Scheduled jobs page
+// and noticed when a new one arrives. Reads only. A self-check's steps measure the pages as they are, so it reads none.
+if (options.SelfCheck) ScheduleResultsService.Off = true;
+services.AddSingleton(sp => new ScheduleResultsService(sp.GetRequiredService<GatewayPool>()));
 // A chat that needs the person while its window is in the background: an OS notification and a flash (docs/notifications.md).
 // Headless, self-check and capture runs never post a real notification or bounce the Dock.
 var quietAttention = options.Headless || options.SelfCheck || options.Capture is not null;
 services.AddSingleton(sp => new AttentionService(sp.GetRequiredService<ChatHub>(), tabs, sp.GetRequiredService<ChatWindows>(), sp.GetRequiredService<GatewayPool>(), layout,
-    quietAttention ? new SilentNotifier() : new RiftwayNotifier(), quietAttention));
+    quietAttention ? new SilentNotifier() : new RiftwayNotifier(), quietAttention, sp.GetRequiredService<ScheduleResultsService>()));
 var provider = services.BuildServiceProvider();
 var gateway = provider.GetRequiredService<GatewayService>();
 var chats = provider.GetRequiredService<ChatsService>();
@@ -144,6 +148,7 @@ provider.GetRequiredService<CollabRequestService>();
 provider.GetRequiredService<BotChatDefaultsService>();
 provider.GetRequiredService<AgentProblemsService>();
 var attention = provider.GetRequiredService<AttentionService>();
+attention.Leave = provider.GetRequiredService<Mercury.Core.Agents.AgentsPageState>().TryLeave;
 provider.GetRequiredService<GatewayHealthService>().MemberMachines = provider.GetRequiredService<GroupsService>().MemberMachinesOn;
 // A sender's reach names its machine by the peer name its group members use, which may differ from the machine's label.
 pool.MachineAliases = provider.GetRequiredService<GroupsService>().MachineAliases;

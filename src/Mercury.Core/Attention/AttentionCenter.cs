@@ -5,8 +5,9 @@ using Mercury.Core.Tabs;
 namespace Mercury.Core.Attention;
 
 /// <summary>What a chat needs the person for. <see cref="Waiting"/> is a followed chat (no tab) whose machine reports
-/// it waiting, without saying whether on an approval or a question.</summary>
-public enum AttentionKind { Approval, Question, Finished, Failed, Waiting }
+/// it waiting, without saying whether on an approval or a question. <see cref="Result"/> is a scheduled run's result
+/// filed into the agent's Inbox (<c>docs/schedule-results.md</c>).</summary>
+public enum AttentionKind { Approval, Question, Finished, Failed, Waiting, Result }
 
 /// <summary>A chat needs the person: the kind, and the raw text the notice is made from (command, question, reply, error).</summary>
 public sealed record AttentionSignal(AttentionKind Kind, string Text);
@@ -29,6 +30,8 @@ public sealed record AttentionSettings
         AttentionKind.Failed => Failed,
         // The machine can't say which of the two it waits on, so either switch lets it through.
         AttentionKind.Waiting => Approval || Question,
+        // A scheduled run finishing is an agent finishing; it has no switch of its own.
+        AttentionKind.Result => Finished,
         _ => false,
     };
 }
@@ -77,6 +80,7 @@ public static partial class AttentionText
             AttentionKind.Question => $"{name} has a question",
             AttentionKind.Finished => $"{name} finished",
             AttentionKind.Failed => $"{name} hit an error",
+            AttentionKind.Result => $"{name} has a scheduled result",
             _ => $"{name} is waiting for you",
         };
     }
@@ -96,6 +100,7 @@ public static partial class AttentionText
             AttentionKind.Approval => "Waiting for your approval.",
             AttentionKind.Finished => "Message complete.",
             AttentionKind.Failed => "The turn failed.",
+            AttentionKind.Result => "A scheduled run finished.",
             _ => "Waiting for your answer.",
         };
         return Cap(line, MaxBody);
@@ -177,6 +182,15 @@ public sealed class AttentionCenter(IAttentionNotifier notifier, Func<AttentionS
         bool was;
         lock (_lock) was = _flashing.Remove(window);
         if (was) window.Flash(false);
+    }
+
+    /// <summary>The person is looking at <paramref name="chat"/> (its tab in front of a focused window): its notice is closed,
+    /// so the OS list doesn't keep a call for something already seen (as the reference client does).</summary>
+    public void Viewed(string chat)
+    {
+        IShownNotice? shown;
+        lock (_lock) _shown.Remove(chat, out shown);
+        shown?.Close();
     }
 
     /// <summary>The window is gone; nothing of it is kept.</summary>

@@ -30,7 +30,7 @@
   }
   @if (pinned)
   {
-    <BotChatRowView Row="BotChat!" Color="@State.Profile.Color" Initial="@Initial" Status="BotChatStatus" Unread="BotChatUnread" Active="BotChatActive"
+    <BotChatRowView Row="BotChat!" Work="@(BotChat!.Ref is { } botRef ? LiveChats?.GetValueOrDefault(botRef.SessionId) : null)" Color="@State.Profile.Color" Initial="@Initial" Status="BotChatStatus" Unread="BotChatUnread" Active="BotChatActive"
                     Busy="BotChatBusy" MenuOpen="BotChatMenuOpen" TimeLabel="@(BotChat!.LastActive is { } at ? RelativeTime.Format(at, Minute) : "")"
                     OnOpen="OnOpenBotChat" OnActions="OnBotChatActions" />
   }
@@ -58,7 +58,7 @@
                          OnMenu="p => OnFolderMenu.InvokeAsync((folder.Id, folder.Name, p.X, p.Y))" OnName="text => OnFolderName.InvokeAsync((folder.Id, text))">
             @foreach (var row in ManualOrder.Apply(group.Rows, r => r.Id, Colors?.OrderOf(list) ?? []))
             {
-              <SessionRowView @key="row.Id" Row="row" Status="RowStatus(row)" Active="ActiveSession == row.Ref" MoveMachine="@movable"
+              <SessionRowView @key="row.Id" Row="row" Status="RowStatus(row)" Work="LiveChats?.GetValueOrDefault(row.Id)" Active="ActiveSession == row.Ref" MoveMachine="@movable"
                               TimeLabel="@RelativeTime.Format(row.LastActive, Minute)" OnOpen="OnOpen"
                               MenuOpen="MenuFor == row.Ref" OnActions="OnActions" />
             }
@@ -73,7 +73,7 @@
     <div class="session-list @(movable is null ? "" : "with-folders")" data-sort="@SortList" data-sort-body>
       @foreach (var row in loose)
       {
-        <SessionRowView @key="row.Id" Row="row" Status="RowStatus(row)"
+        <SessionRowView @key="row.Id" Row="row" Status="RowStatus(row)" Work="LiveChats?.GetValueOrDefault(row.Id)"
                         Active="ActiveSession == row.Ref" MoveMachine="@movable"
                         TimeLabel="@RelativeTime.Format(row.LastActive, Minute)" OnOpen="OnOpen"
                         MenuOpen="MenuFor == row.Ref" OnActions="OnActions" />
@@ -119,7 +119,7 @@
           <div class="session-list source-rows" data-sort="@list">
             @foreach (var row in ManualOrder.Apply(group.Rows, r => r.Id, Colors?.OrderOf(list) ?? []).OrderByDescending(r => r.Pinned))
             {
-              <SessionRowView @key="row.Id" Row="row" Status="RowStatus(row)"
+              <SessionRowView @key="row.Id" Row="row" Status="RowStatus(row)" Work="LiveChats?.GetValueOrDefault(row.Id)"
                               Active="ActiveSession == row.Ref" ShowSource="@(group.Id == ChatSources.Automations)"
                               TimeLabel="@RelativeTime.Format(row.LastActive, Minute)" OnOpen="OnOpen"
                               MenuOpen="MenuFor == row.Ref" OnActions="OnActions" />
@@ -186,7 +186,7 @@
     /// <summary>A source group's header was clicked: its key, to fold or unfold.</summary>
     [Parameter] public EventCallback<string> OnToggleGroup { get; set; }
 
-    private (ProfileSessions, bool, string, SessionRef?, DateTimeOffset, SessionRef?, IReadOnlyList<string>, object?, object?, object?, bool, (BotChatRow?, SessionStatus, bool, bool, bool, bool, bool), (string, bool, string?, string?, object?)) _rendered;
+    private (ProfileSessions, bool, string, SessionRef?, DateTimeOffset, SessionRef?, IReadOnlyList<string>, object?, object?, object?, object?, bool, (BotChatRow?, SessionStatus, bool, bool, bool, bool, bool), (string, bool, string?, string?, object?)) _rendered;
 
     /// <summary>This agent's chat folders, in order; null when its machine's chat folders file can't be read (nothing is offered).</summary>
     [Parameter] public IReadOnlyList<ChatFolder>? ChatFolders { get; set; }
@@ -212,6 +212,10 @@
     /// <summary>Open chats busy only with their children (the gateway's live list counts turns, not subagents).</summary>
     [Parameter] public IReadOnlySet<SessionRef>? SubagentBusy { get; set; }
 
+    /// <summary>This agent's chats with live subagents or background work (<c>subagent.roster</c>), open or not: their rows
+    /// carry a badge. The same object until it changes.</summary>
+    [Parameter] public IReadOnlyDictionary<string, LiveWork>? LiveChats { get; set; }
+
     private SessionStatus RowStatus(SessionRow row)
     {
         var status = State.StatusOf(row.Id);
@@ -221,7 +225,7 @@
     // A card re-renders only when what it shows moved: a profile whose state is unchanged costs nothing.
     protected override bool ShouldRender()
     {
-        var now = (State, Expanded, Filter, ActiveSession, Minute, MenuFor, Order, (object?)SubagentBusy,
+        var now = (State, Expanded, Filter, ActiveSession, Minute, MenuFor, Order, (object?)SubagentBusy, (object?)LiveChats,
             (object?)Colors?.OpenSourceGroups, (object?)Colors?.Orders, AgentMenuOpen,
             (BotChat, BotChatStatus, BotChatUnread, BotChatActive, BotChatBusy, BotChatMenuOpen, Movable),
             (Signature(ChatFolders), NewFolderPending, RenamingFolder, FolderMenuFor, (object?)Colors?.FolderOpen));
