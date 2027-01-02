@@ -50,6 +50,10 @@ public sealed class GatewayService(GatewayTarget target, GatewayConnector? conne
     /// <summary>Raised with each connection log line (one per connect attempt, one per drop); the same line goes to <c>PeerLog</c>.</summary>
     public event Action<string>? Logged;
 
+    /// <summary>The open chats' replay cursors, read when a new connection is ready (the chat hub sets it): a reconnect
+    /// then catches every chat up with one <c>client.hello</c> where the gateway serves it.</summary>
+    public Func<IReadOnlyList<ReplayCursor>>? ReplayCursors { get; set; }
+
     /// <summary>The machine's name in the log (the pool sets it); unset, this device or a remote's host.</summary>
     public string? LogLabel { get; set; }
 
@@ -64,7 +68,7 @@ public sealed class GatewayService(GatewayTarget target, GatewayConnector? conne
     public Task ConnectAsync(CancellationToken ct = default) => ConnectCoreAsync(ct, supervised: false);
 
     // One attempt's outcome for the log; a supervised failure is written by the retry loop, which knows the pause after it.
-    private sealed record AttemptRecord(int Number, string Result, TimeSpan Took, string? Error, bool AfterNudge, TimeSpan? Down);
+    private sealed record AttemptRecord(int Number, string Result, TimeSpan Took, string? Error, bool AfterNudge, TimeSpan? Down, bool Hello = false);
 
     private int _attempts;
     private bool _afterNudge;
@@ -85,7 +89,7 @@ public sealed class GatewayService(GatewayTarget target, GatewayConnector? conne
             limit.CancelAfter(limitAfter);
             try
             {
-                var channel = await _connector.ConnectAsync(Target, limit.Token).ConfigureAwait(false);
+                var channel = await _connector.ConnectAsync(Target, limit.Token, ReplayCursors).ConfigureAwait(false);
                 var old = _channel;
                 _channel = channel;
                 channel.Closed += reason => OnClosed(channel, reason);
@@ -127,7 +131,7 @@ public sealed class GatewayService(GatewayTarget target, GatewayConnector? conne
 
         var connected = result == "connected";
         var attempt = new AttemptRecord(Interlocked.Increment(ref _attempts), result, clock.Elapsed, connected ? null : Error, _afterNudge,
-            connected && downSince is { } since ? DateTimeOffset.UtcNow - since : null);
+            connected && downSince is { } since ? DateTimeOffset.UtcNow - since : null, connected && _channel?.HelloAnswered == true);
         _afterNudge = false;
         // Attempts count from the link's last up state.
         if (connected) _attempts = 0;
@@ -146,7 +150,7 @@ public sealed class GatewayService(GatewayTarget target, GatewayConnector? conne
     }
 
     private void Log(AttemptRecord a, TimeSpan? next) =>
-        Write(GatewayConnectionLog.Attempt(a.Number, a.Result, a.Took, a.Error, next, a.AfterNudge, a.Down, Target));
+        Write(GatewayConnectionLog.Attempt(a.Number, a.Result, a.Took, a.Error, next, a.AfterNudge, a.Down, Target, a.Hello));
 
     private void Write(string line)
     {

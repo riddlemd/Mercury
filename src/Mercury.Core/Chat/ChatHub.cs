@@ -48,6 +48,7 @@ public sealed class ChatHub : IDisposable
         Action handler = () => OnGatewayChanged(id, gateway);
         _gatewayHandlers[id] = handler;
         gateway.Changed += handler;
+        gateway.ReplayCursors = () => CursorsFor(id);
         handler();
     }
 
@@ -103,11 +104,17 @@ public sealed class ChatHub : IDisposable
         Follow(gateway, channel);
     }
 
-    private void Follow(string id, GatewayChannel channel)
+    private void Follow(string id, GatewayChannel channel, GatewayHello? hello = null)
     {
-        // Open tabs follow the connection: sends go out on it, and each chat resumes its gateway session.
+        // Open tabs follow the connection: sends go out on it, and each chat resumes its gateway session (catching up
+        // from its hello window when the connection opened with one).
         foreach (var (_, entry) in _byTab)
-            if (entry.Gateway == id && entry.Session.Rebind(channel)) _ = entry.Session.OpenAsync();
+            if (entry.Gateway == id && entry.Session.Rebind(channel, hello)) _ = entry.Session.OpenAsync();
+        // The hello's open requests are the frames the gateway still waits on, redelivered once: routed like a live
+        // frame to the tab showing the session (a card already shown is not added twice). One nobody claims is left
+        // alone, not declined: declining would refuse a question another window may still answer.
+        if (hello is not null)
+            foreach (var request in hello.OpenRequests) Claim(id, request);
         foreach (var store in Stores)
         {
             if (store.Active is { } active && active.Gateway == id) EnsureOpen(active.Id);
@@ -207,6 +214,21 @@ public sealed class ChatHub : IDisposable
             if (entry.Gateway == id) entry.Session.SetConnectionNote(note);
     }
 
+    // The open chats' cursors for a reconnect's client.hello, the tab on screen first (the gateway spends the replay
+    // budget in this order). Two tabs on one session send its lower cursor: each fences what it already applied.
+    private IReadOnlyList<ReplayCursor> CursorsFor(string gateway)
+    {
+        if (Blocked?.Invoke(gateway) == true) return [];
+        var shown = Stores.Select(s => s.Active?.Id).OfType<Guid>().ToHashSet();
+        return [.. _byTab
+            .Where(e => e.Value.Gateway == gateway)
+            .OrderByDescending(e => shown.Contains(e.Key))
+            .Select(e => e.Value.Session.ReconnectCursor())
+            .OfType<ReplayCursor>()
+            .GroupBy(c => c.SessionId)
+            .Select(g => g.MinBy(c => c.LastSeq)!)];
+    }
+
     private void OnGatewayChanged(string id, GatewayService gateway)
     {
         if (gateway.State != GatewayState.Connected || gateway.Channel is not { } channel)
@@ -226,9 +248,11 @@ public sealed class ChatHub : IDisposable
         _channelHandlers[channel] = (route, claim);
         channel.EventReceived += route;
         channel.ServerRequestReceived = claim;
+        // Taken once, here: a gated machine's chats reopen in full later (Reopen), never from a stale hello.
+        var hello = channel.TakeHello();
         // A gated machine's chats stay as they are until its gate opens (Reopen).
         if (Blocked?.Invoke(id) == true) return;
-        Follow(id, channel);
+        Follow(id, channel, hello);
     }
 
     private void Route(string gateway, GatewayEvent e)
@@ -265,7 +289,7 @@ public sealed class ChatHub : IDisposable
     {
         foreach (var store in Stores) store.Changed -= OnTabsChanged;
         foreach (var (id, handler) in _gatewayHandlers)
-            if (_gateways.TryGetValue(id, out var gateway)) gateway.Changed -= handler;
+            if (_gateways.TryGetValue(id, out var gateway)) { gateway.Changed -= handler; gateway.ReplayCursors = null; }
         foreach (var (channel, handlers) in _channelHandlers)
         {
             channel.EventReceived -= handlers.Route;
