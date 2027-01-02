@@ -2384,3 +2384,6 @@ button.agent-msg-who:disabled { opacity: .6; cursor: progress; }
 .prompt-card.secret .pc-secret-form { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 0; }
 .prompt-card.secret .pc-secret-form .pc-actions { padding: 2px 0 8px; }
 .prompt-card.secret .pc-input.standalone { box-sizing: border-box; width: 100%; font: inherit; }
+
+/* ---- Group member menu: a member row shows it owns the open agent menu, as an agent header does ---- */
+.group-card.open .group-mem.menu-open, .group-mem.menu-open { background: var(--accent); }

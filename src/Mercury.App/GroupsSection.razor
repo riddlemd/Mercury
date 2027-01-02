@@ -106,8 +106,9 @@
             @foreach (var view in search.Members)
             {
               var row = new GroupMemberRow(view);
-              <div @key="view.Member.Label" class="group-mem @(row.Dimmed ? "off" : "")" role="button" tabindex="0" data-group-member="@view.Member.Profile" data-state="@row.Dot"
-                   title="@row.Tooltip" aria-label="@row.Label" @onclick="() => OpenMember(row)" @onkeydown="e => MemberKey(e, row)">
+              <div @key="view.Member.Label" class="group-mem @(row.Dimmed ? "off" : "") @(MemberMenuKey == MenuKey(group, view) ? "menu-open" : "")" role="button" tabindex="0" data-group-member="@view.Member.Profile" data-state="@row.Dot"
+                   data-context-menu aria-haspopup="menu" title="@row.Tooltip" aria-label="@row.Label" @onclick="() => OpenMember(row)" @onkeydown="e => MemberKey(e, row)"
+                   @oncontextmenu="e => ShowMemberMenu(group, view, e.ClientX, e.ClientY)" @oncontextmenu:preventDefault>
                 <span class="avatar" style="--avatar: @(view.Color is { Length: > 0 } color ? color : ProfileInfo.FallbackColor(view.Member.Profile))" aria-hidden="true">@view.Initial<i class="group-mem-dot @row.Dot"></i></span>
                 <span class="group-mem-text">
                   <span class="group-mem-name">@row.Name</span>
@@ -137,6 +138,9 @@
 }
 
 @code {
+    /// <summary>A right-click on a member row: where, and which row.</summary>
+    public sealed record MemberMenuRequest(string Key, MemberView View, double X, double Y);
+
     private const string CollapseKey = "@groups";
 
     /// <summary>The panel's search text: a group shows when its name or a member's name matches.</summary>
@@ -158,7 +162,38 @@
     // The person's dragged order first; groups not in it follow in the store's order.
     private IReadOnlyList<GroupState> Shown => GroupOrder.Apply([.. Groups.Groups.Where(Matches)], g => g.Key, Layout.Layout.GroupOrder);
 
-    private void ShowMenu(GroupState group, double x, double y) => (_menu, _menuX, _menuY) = (group, x, y);
+    /// <summary>The key the chats panel gave the open member menu, so that row shows it is the one the menu belongs to.</summary>
+    [Parameter] public string? MemberMenuKey { get; set; }
+
+    /// <summary>A member row was right-clicked. The chats panel owns the one agent menu (its folder naming and notices are there, and
+    /// a second copy would leave two menus to keep in step), so it opens it on the member's agent and closes its own other menus.</summary>
+    [Parameter] public EventCallback<MemberMenuRequest> OnMemberMenu { get; set; }
+
+    /// <summary>A group menu is opening: the panel closes its machine, agent and chat menus.</summary>
+    [Parameter] public EventCallback OnMenuOpening { get; set; }
+
+    /// <summary>Both menus are never open together: opening the agent menu from the panel closes this one.</summary>
+    public void CloseMenu()
+    {
+        if (_menu is null) return;
+        _menu = null;
+        StateHasChanged();
+    }
+
+    /// <summary>What the member-row menu key is: the group too, since one agent can be in several groups.</summary>
+    public static string MenuKey(GroupState group, MemberView view) => $"@group:{group.Key}/{view.Member.Label}";
+
+    private async Task ShowMemberMenu(GroupState group, MemberView view, double x, double y)
+    {
+        _menu = null;
+        await OnMemberMenu.InvokeAsync(new MemberMenuRequest(MenuKey(group, view), view, x, y));
+    }
+
+    private void ShowMenu(GroupState group, double x, double y)
+    {
+        (_menu, _menuX, _menuY) = (group, x, y);
+        _ = OnMenuOpening.InvokeAsync();
+    }
 
     private async Task Notice((string Text, bool Failed) notice)
     {
