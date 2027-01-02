@@ -178,6 +178,47 @@ public sealed class RemoteFiles(GatewayPool pool)
     /// <summary>Brings the file over and opens it (or, <paramref name="reveal"/>, shows the copy in its folder). Returns why it couldn't, or null.</summary>
     public async Task<string?> OpenAsync(PreviewOrigin origin, string path, bool reveal, CancellationToken ct = default)
     {
+        var local = RemoteFile.CachePath(RootOverride ?? s_root, origin.Gateway, path);
+        try { Directory.CreateDirectory(Path.GetDirectoryName(local)!); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return $"Couldn't keep a copy here: {e.Message}"; }
+        // Streamed first (/api/fs/download: no size cap), into a temporary file so a cut transfer never replaces a good copy;
+        // a machine or connection that can't stream hands it over as one data: URL (16 MiB at most) instead.
+        var problem = await DownloadAsync(origin, path, local, ct).ConfigureAwait(false) switch
+        {
+            { Ok: true } => null,
+            { Status: 501 } => await CopyDataUrlAsync(origin, path, local, ct).ConfigureAwait(false),
+            var failed => RemoteFile.Problem(failed, Label(origin.Gateway)),
+        };
+        if (problem is not null) return problem;
+        if (reveal) { Riftway.Shell.ShowItemInFolder(local); return null; }
+        var error = await Riftway.Shell.OpenPathAsync(local).ConfigureAwait(false);
+        return string.IsNullOrEmpty(error) ? null : error;
+    }
+
+    private async Task<RemoteRead> DownloadAsync(PreviewOrigin origin, string path, string local, CancellationToken ct)
+    {
+        if (pool.ChatsFor(origin.Gateway) is not { } chats) return new RemoteRead(null);
+        var part = local + ".part";
+        RemoteRead result;
+        try
+        {
+            await using (var file = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+                result = await chats.DownloadAsync(origin.Profile, path, origin.SessionId, file, ct).ConfigureAwait(false);
+            if (result.Ok) File.Move(part, local, overwrite: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            result = new RemoteRead(null, null, $"couldn't keep a copy here: {e.Message}");
+        }
+        finally
+        {
+            try { if (File.Exists(part)) File.Delete(part); } catch (IOException) { }
+        }
+        return result;
+    }
+
+    private async Task<string?> CopyDataUrlAsync(PreviewOrigin origin, string path, string local, CancellationToken ct)
+    {
         var read = await ReadAsync(origin, path, ct).ConfigureAwait(false);
         if (read.DataUrl is not { } url) return RemoteFile.Problem(read, Label(origin.Gateway));
         var comma = url.IndexOf(',');
@@ -185,18 +226,8 @@ public sealed class RemoteFiles(GatewayPool pool)
         byte[] bytes;
         try { bytes = Convert.FromBase64String(url[(comma + 1)..]); }
         catch (FormatException) { return $"{Label(origin.Gateway)}'s answer wasn't readable"; }
-        var local = RemoteFile.CachePath(RootOverride ?? s_root, origin.Gateway, path);
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(local)!);
-            await File.WriteAllBytesAsync(local, bytes, ct).ConfigureAwait(false);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            return $"Couldn't keep a copy here: {e.Message}";
-        }
-        if (reveal) { Riftway.Shell.ShowItemInFolder(local); return null; }
-        var error = await Riftway.Shell.OpenPathAsync(local).ConfigureAwait(false);
-        return string.IsNullOrEmpty(error) ? null : error;
+        try { await File.WriteAllBytesAsync(local, bytes, ct).ConfigureAwait(false); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return $"Couldn't keep a copy here: {e.Message}"; }
+        return null;
     }
 }

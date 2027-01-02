@@ -112,6 +112,29 @@ public sealed class ChatsService : IAsyncDisposable
         }
     }
 
+    /// <summary>Streams a file on this machine into <paramref name="destination"/> (<c>GET /api/fs/download</c>, resolved like the
+    /// file read), with no size cap. A refusal keeps its status and reason; a connection that can't stream answers
+    /// <c>Status: 501</c> so the caller falls back to <see cref="ReadDataUrlAsync"/>.</summary>
+    public async Task<Chat.RemoteRead> DownloadAsync(string profile, string path, string? sessionId, Stream destination, CancellationToken ct = default)
+    {
+        if (_http is not { } http) return new Chat.RemoteRead(null);
+        try
+        {
+            var route = $"/api/fs/download?path={Uri.EscapeDataString(path)}"
+                + (string.IsNullOrEmpty(sessionId) ? "" : $"&session_id={Uri.EscapeDataString(sessionId)}")
+                + (string.IsNullOrEmpty(profile) || profile == SessionActions.LaunchProfile ? "" : $"&profile={Uri.EscapeDataString(profile)}");
+            await http.DownloadAsync(route, Catalog?.Find(profile)?.Profile.Home, destination, ct).ConfigureAwait(false);
+            return new Chat.RemoteRead("downloaded");
+        }
+        catch (NotSupportedException) { return new Chat.RemoteRead(null, 501, "can't stream"); }
+        catch (GatewayRpcException e) when (e.Code == 404 && StatMiss(e.Reason).Unsupported) { return new Chat.RemoteRead(null, 501, "no download route"); }
+        catch (GatewayRpcException e) { return new Chat.RemoteRead(null, e.Code, e.Reason); }
+        catch (Exception e) when (e is GatewayDisconnectedException or GatewayConnectException or GatewayAuthException or HttpRequestException or TaskCanceledException or IOException)
+        {
+            return new Chat.RemoteRead(null, null, e.Message);
+        }
+    }
+
     /// <summary>What a 404 from <c>/api/fs/stat</c> means. A route the backend lacks answers FastAPI's bare "Not Found", or on
     /// <c>hermes serve</c> "Headless backend (hermes serve): web UI disabled…": no way to ask, never a deleted file. A chat the
     /// profile doesn't hold says nothing about the file. Anything else ("File not found", "Path not found", a sandbox path) is gone.</summary>
