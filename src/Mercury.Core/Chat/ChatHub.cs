@@ -26,6 +26,8 @@ public sealed class ChatHub : IDisposable
     private readonly ConcurrentDictionary<string, Action> _gatewayHandlers = new();
     private readonly ConcurrentDictionary<GatewayChannel, (Action<GatewayEvent> Route, Func<GatewayServerRequest, bool> Claim)> _channelHandlers = new();
     private readonly ConcurrentQueue<SessionRef> _hiddenCreated = new();
+    // One owner prompt history per machine, shared by all its chats (it follows the machine's connection itself).
+    private readonly ConcurrentDictionary<string, SharedPromptHistory> _sharedHistory = new();
 
     /// <summary>The hidden chats this hub created (self-check runs only), so the run can delete what it made.</summary>
     public IReadOnlyList<SessionRef> HiddenCreated => [.. _hiddenCreated];
@@ -122,6 +124,7 @@ public sealed class ChatHub : IDisposable
         {
             GatewayReadsLocalFiles = tab.Gateway == GatewayPool.LocalId,
             TraceTag = $"{tabId}@{tab.Gateway}",
+            SharedHistory = _sharedHistory.GetOrAdd(tab.Gateway, _ => new SharedPromptHistory()),
         };
         if (!_byTab.TryAdd(tabId, (session, tab.Gateway))) return _byTab[tabId].Session;
         if (tab.Session is { } listed && Listing?.Invoke(listed) is { } row) session.ApplyListing(row);

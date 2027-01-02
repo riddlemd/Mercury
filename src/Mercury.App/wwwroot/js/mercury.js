@@ -564,6 +564,8 @@ window.mercury = (() => {
   // Up-arrow recall, as in a shell: Up on the first line steps back through this chat's own messages, Down on the
   // last line steps forward, and past the newest (or Escape) the draft that was being typed comes back. Inside a
   // multi-line text the arrows still move between lines; any typing ends the recall and keeps what is there.
+  // Past this chat's oldest message, Up goes on into the owner's shared prompt history (the CLI's and TUI's too,
+  // prompt.history.list), asked once per recall; .NET caches it per machine and leaves out this chat's own entries.
   const recall = new WeakMap();
   async function onRecallKey(e, input) {
     if (e.shiftKey || e.altKey || e.metaKey || e.ctrlKey || e.isComposing) return;
@@ -582,11 +584,22 @@ window.mercury = (() => {
       let run = state;
       if (!run) {
         const items = await app?.invokeMethodAsync('PromptHistory', input.dataset.draftTab) ?? [];
-        if (!items.length || recall.get(input)) return;
+        if (recall.get(input)) return;
         run = { items, index: items.length, draft: input.value };
-        recall.set(input, run);
+      }
+      if (run.index === 0 && !run.shared) {
+        run.shared = true;
+        const before = input.value;
+        const older = await app?.invokeMethodAsync('SharedPromptHistory', input.dataset.draftTab).catch(() => []) ?? [];
+        // The box moved on while the gateway answered (typing, a send, another press): this press is dropped.
+        if (recall.get(input) !== state || input.value !== before) return;
+        if (older.length) {
+          run.items = [...older, ...run.items];
+          run.index += older.length;
+        }
       }
       if (run.index === 0) return;
+      recall.set(input, run);
       run.index--;
       show(input, run.items[run.index], run);
       return;

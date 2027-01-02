@@ -56,3 +56,21 @@ and what Mercury sends. Read from `apps/desktop/src/app/chat/composer/` (`trigge
   Nothing is uploaded; the gateway fetches the page. A stored turn's leading `@url:` line reads back as a link chip.
 - Mercury's menu has Files… and URL… plus the tip "Tip: type @ to reference files inline."; the reference client's
   Folder…, Images…, Paste image and Prompt snippets entries are not built yet.
+
+## 5. Up-arrow recall and the shared prompt history
+
+- Up on the composer's first line steps back through this chat's own messages (loaded rows and this session's sends,
+  commands included; `ChatSession.PromptHistory`), Down steps forward, Escape or Down past the newest brings the draft back.
+- Past the chat's oldest message, Up goes on into the owner's shared prompt history: `prompt.history.list {profile?}` →
+  `{entries: string[]}` (newest first, unique, at most 1000, each at most 2000 chars; `<profile home>/.hermes_history`,
+  the file the classic CLI and the TUI complete from; `tui_gateway/contracts/canonical.py`,
+  `gateway/session_prompt_history.py`). It is asked once per recall (the first Up past the chat's own history), cached per
+  machine and profile for the connection (`SharedPromptHistory`), re-read at most once a minute as the reference
+  client's `prompt-history.ts` does, and the chat's own entries are left out.
+- After each send from the composer, what was typed goes to `prompt.history.add {text, profile?}` → `{ok, remembered}`,
+  so the CLI, the TUI and Mercury's other chats recall it. `remembered: false` (a credential shape; the owner keeps it out
+  of the file) keeps it out of the cache too. Nothing is added while the machine is reconnecting or from a hidden
+  (self-check) chat.
+- Owner only: a peer or bot login is refused (`permission_denied`), and an older gateway answers -32601. Either way
+  recall stays per-chat for that connection, silently; a new connection asks again.
+

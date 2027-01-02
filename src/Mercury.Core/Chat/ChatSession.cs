@@ -1676,6 +1676,27 @@ public sealed partial class ChatSession
         }
     }
 
+    /// <summary>The owner's prompt history on this chat's machine, shared with the CLI and TUI; null leaves recall per-chat.</summary>
+    public SharedPromptHistory? SharedHistory { get; init; }
+
+    /// <summary>What Up-arrow recall reaches once this chat's own messages run out: the owner's shared prompt history
+    /// (<c>prompt.history.list</c>), without what <see cref="PromptHistory"/> already holds, oldest first. Empty when the
+    /// gateway predates it or this login isn't the machine's owner.</summary>
+    public async Task<IReadOnlyList<string>> SharedPromptHistoryAsync()
+    {
+        if (SharedHistory is not { } shared) return [];
+        var entries = await shared.EntriesAsync(_rpc, Profile, IsDefaultProfile).ConfigureAwait(false);
+        return SharedPromptHistory.Older(entries, PromptHistory());
+    }
+
+    /// <summary>What was typed into the composer and sent (a message or a command, as the CLI keeps both) joins the owner's
+    /// shared history (<c>prompt.history.add</c>), so the CLI, the TUI and other chats recall it. Nothing is added while the
+    /// machine is reconnecting (the text stays in the box) or from a self-check's hidden chat.</summary>
+    public Task RememberTypedAsync(string typed) =>
+        SharedHistory is { } shared && ConnectionNote is null && !Hidden && typed.Trim().Length > 0
+            ? shared.RememberAsync(_rpc, Profile, IsDefaultProfile, typed)
+            : Task.CompletedTask;
+
     /// <summary>Completions for a partly typed command ("/co" → compress, compact, context …), for the composer's menu.</summary>
     public async Task<IReadOnlyList<SlashCompletion>> CompleteCommandAsync(string text)
     {
