@@ -11,12 +11,15 @@ race its writes. The plugin writes ``<id>.json`` once; Mercury, which polls ever
 """
 
 import json
+import logging
 import os
 import re
 import secrets
 import time
 
 from . import agent_message, identity, rules
+
+logger = logging.getLogger(__name__)
 
 TOOL = "collab_groups"
 TOOLSET = "mercury"
@@ -278,7 +281,8 @@ def start_watcher(request_id, path, task_id):
         answer = json.loads(terminal_tool(shlex.join([sys.executable, script, "--result", path, "--id", request_id]),
                                           background=True, notify_on_complete=True, task_id=task_id, _host_local=True))
         return bool(isinstance(answer, dict) and answer.get("session_id"))
-    except Exception:
+    except Exception as exc:
+        logger.debug("mercury collab: no request watcher (%s: %s); the agent polls status instead", type(exc).__name__, exc)
         return False
 
 
@@ -501,6 +505,7 @@ def peers_from_hermes(root_fn):
             from pathlib import Path
             from bots.roster_probe import _peers
             return list(_peers(Path(str(root_fn()))))
-        except Exception:
+        except Exception as exc:
+            logger.debug("mercury collab: Hermes's peer roster unavailable (%s: %s)", type(exc).__name__, exc)
             return None
     return read

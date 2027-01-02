@@ -15,6 +15,7 @@ import secrets
 import shlex
 import sys
 import time
+import logging
 import types
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from . import identity, rules
 TOOL = "agent_message"
 TOOLSET = "mercury"
 UNSUPPORTED = "agent_message isn't supported by this Hermes version. Do not retry; tell your user."
+logger = logging.getLogger(__name__)
 KEEPER_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "reply_keeper.py")
 LEDGER_DAYS = 3
 LEDGER_MAX = 200
@@ -254,6 +256,8 @@ class ReplyTo:
 class Hermes:
     """The Hermes pieces the delivery needs, gathered once per call; ``load()`` is None when any is missing."""
 
+    _warned = False
+
     @staticmethod
     def load():
         try:
@@ -262,7 +266,11 @@ class Hermes:
             from bots.roster_probe import NO_REPLY_MARKER, _display_name, _handle, _peers, _roster
             from tools.message_agent_tool import _envelope
             from tools.terminal_tool import terminal_tool
-        except Exception:
+        except Exception as exc:
+            # These are private Hermes modules and they move: name the one that did, once, so the refusal has a cause.
+            if not Hermes._warned:
+                Hermes._warned = True
+                logger.warning("mercury agent_message disabled: a Hermes module it needs is missing (%s: %s)", type(exc).__name__, exc)
             return None
         h = Hermes()
         h.send_gated, h.Sender, h.max_chars, h.no_reply_marker = send_gated, Sender, MESSAGE_MAX_CHARS, NO_REPLY_MARKER

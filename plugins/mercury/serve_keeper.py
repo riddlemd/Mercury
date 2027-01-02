@@ -307,7 +307,8 @@ def hermes_scan():
     try:
         from hermes_cli.dashboard_procs import _scan_dashboard_processes
         from hermes_cli.main_dashboard import _parse_dashboard_runtime
-    except Exception:
+    except Exception as exc:
+        logger.debug("mercury serve keeper: Hermes's process scan unavailable (%s); using the plugin's own", exc)
         rows = []
         for pid, cmd in _ps_rows():
             bind = parse_bind(cmd)
@@ -326,7 +327,8 @@ def _hermes_launcher():
     try:
         from hermes_cli.chat_launch import hermes_command  # public plugin API: the argv that runs this install
         return hermes_command
-    except Exception:
+    except Exception as exc:
+        logger.debug("mercury serve keeper: hermes_cli.chat_launch.hermes_command unavailable (%s)", exc)
         return None
 
 

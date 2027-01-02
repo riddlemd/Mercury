@@ -36,6 +36,21 @@ LOG_MAX_BYTES = 256 * 1024
 logger = logging.getLogger(__name__)
 
 
+def _hermes_dir():
+    """Hermes's own folder. ``project_root_str`` has lived in ``hermes_constants`` and now ``hermes_cli._startup_fast``;
+    the folder above the ``hermes_cli`` package is the same answer on any version."""
+    try:
+        from hermes_cli._startup_fast import project_root_str
+        return project_root_str()
+    except Exception as exc:
+        logger.debug("mercury serve refresh: hermes_cli._startup_fast.project_root_str unavailable (%s)", exc)
+    try:
+        import hermes_cli
+        return os.path.dirname(os.path.dirname(os.path.abspath(hermes_cli.__file__)))
+    except Exception:
+        return None
+
+
 class HermesProcesses:
     """What this needs from Hermes, in one place (tests replace it). Every call reads Hermes's own records: the
     reminders its update filed, its (pid, create_time) identity check, its spawn ledger, its stop and detach helpers."""
@@ -72,11 +87,7 @@ class HermesProcesses:
             import psutil
             return psutil.Process(pid).cwd()
         except Exception:
-            try:
-                from hermes_constants import project_root_str
-                return project_root_str()
-            except Exception:
-                return None
+            return _hermes_dir()
 
     def stop(self, pid):
         from hermes_cli import dashboard_procs
@@ -217,6 +228,9 @@ class Refresher:
         while True:
             try:
                 self.once()
+            except ImportError as exc:
+                # A Hermes helper this relies on moved (they are private): say which, instead of failing silently.
+                logger.warning("mercury serve refresh skipped: a Hermes module it needs is missing (%s)", exc)
             except Exception as exc:  # never let a check take the gateway down
                 logger.debug("mercury serve refresh failed: %s", exc, exc_info=True)
             self._sleep(CHECK_EVERY)
