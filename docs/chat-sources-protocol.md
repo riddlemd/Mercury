@@ -132,8 +132,8 @@ Webhooks and API are messaging sources to Hermes but have buttons of their own, 
 they are not under M.
 
 * **States.** Shown: filled, thin ring. Hidden: outlined and struck (`aria-pressed="false"`). M with some platforms hidden and some
-  shown: half filled (a diagonal split), so dots keep one meaning, activity. The letters sit 4 px apart at least and keep all nine on
-  one row down to the pane's minimum width (26 × 26 px at the default 288 px, about 19 × 22 px at 220 px).
+  shown: half filled (a diagonal split), so dots keep one meaning, activity. The letters are one size at every pane width (19 × 22 px,
+  4 px apart), centred in the footer; all nine fit the pane's minimum width. A wider pane only adds space either side.
 * **Tooltip** (the button's `title`): `One-shot · 5 chats · click to hide`, or `… · click to show`. The count is every listed chat of
   that kind across all agents and machines. M's partial state adds `some hidden`.
 * **Insight rule.** Hiding never hides that work exists. When a kind is hidden and one of its chats is working or unread, its

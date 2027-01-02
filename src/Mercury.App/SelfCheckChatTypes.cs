@@ -91,6 +91,29 @@ internal static class SelfCheckChatTypes
             var b = JsonNode.Parse(at220)!;
             check(b["n"]!.GetValue<int>() == 9 && b["inside"]!.GetValue<bool>() && b["oneRow"]!.GetValue<bool>() && !b["overflow"]!.GetValue<bool>(),
                 $"at the narrowest pane width all nine letters fit inside the footer on one row (footer {b["footer"]} px, widths {b["w"]!.ToJsonString()}, heights {b["h"]!.ToJsonString()})");
+
+            // (b2) widening the pane changes nothing about the letters: same size, same gaps, same footer height, the row centred.
+            var geometry = new List<string>();
+            foreach (var width in new[] { ShellLayout.MinChatsWidth, ShellLayout.DefaultChatsWidth, ShellLayout.MaxChatsWidth })
+            {
+                layout.Update(l => l.WithChatsWidth(width));
+                geometry.Add(await js($$"""
+                    (async () => {
+                      {{Wait}}
+                      await wait(() => Math.round(document.querySelector('.chats-panel').getBoundingClientRect().width) === {{width}}, 5000);
+                      await new Promise(r => setTimeout(r, 150));
+                      const f = document.querySelector('.chat-type-footer'), fr = f.getBoundingClientRect();
+                      const bs = [...f.querySelectorAll('.chat-type')].map(b => b.getBoundingClientRect());
+                      const r1 = v => Math.round(v * 10) / 10;
+                      const gaps = bs.slice(1).map((r, i) => r1(r.left - bs[i].right));
+                      const sizes = [...new Set(bs.map(r => r1(r.width) + 'x' + r1(r.height)))];
+                      const off = r1((bs[0].left - fr.left) - (fr.right - bs[bs.length - 1].right));
+                      return sizes.join(',') + '|' + [...new Set(gaps)].join(',') + '|' + r1(fr.height) + '|' + (Math.abs(off) <= 1 ? 'centred' : 'off ' + off);
+                    })()
+                    """, null, 1).ConfigureAwait(false));
+            }
+            check(geometry.Distinct().Count() == 1 && geometry[0] == "19x22|4|37|centred",
+                $"the letters keep one size, one gap and one footer height at 220, 288 and 560 px, centred ('{string.Join(" / ", geometry)}')");
             layout.Update(l => l.WithChatsWidth(ShellLayout.DefaultChatsWidth));
 
             // (c) O hides every One-shot group, reads hidden (aria-pressed=false), and a second click restores them.
