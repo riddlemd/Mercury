@@ -100,7 +100,7 @@ else
                 var (text, recommended) = PendingPrompt.SplitRecommended(option);
                 var picked = stage.IsPicked(option);
                 <button class="pc-option @(picked ? "picked" : "")" data-option="@option" aria-pressed="@(picked ? "true" : "false")" disabled="@_sent"
-                        @onclick="() => stage.Pick(question, option)">
+                        @onclick="() => { stage.Pick(question, option); Active(); }">
                   <span class="pc-letter">@PendingPrompt.LetterFor(i)</span>
                   <span class="pc-option-text">@text@if (recommended) { <span class="pc-recommended"> @PendingPrompt.RecommendedTag</span> }</span>
                 </button>
@@ -108,14 +108,14 @@ else
               <label class="pc-option other @(stage.Other && stage.Draft.Trim().Length > 0 || question.MultiSelect && stage.Draft.Trim().Length > 0 ? "picked" : "")">
                 <span class="pc-letter">@PendingPrompt.LetterFor(question.Choices.Count)</span>
                 <textarea class="pc-input" rows="1" placeholder="Other (type your answer)" disabled="@_sent" value="@stage.Draft"
-                          @oninput="e => stage.Type(question, e.Value?.ToString() ?? string.Empty)" @onkeydown="OnKey"></textarea>
+                          @oninput="e => { stage.Type(question, e.Value?.ToString() ?? string.Empty); Active(); }" @onkeydown="OnKey"></textarea>
               </label>
             </div>
           }
           else
           {
             <textarea class="pc-input standalone" rows="1" placeholder="Type your answer…" disabled="@_sent" value="@stage.Draft"
-                      @oninput="e => stage.Type(question, e.Value?.ToString() ?? string.Empty)" @onkeydown="OnKey"></textarea>
+                      @oninput="e => { stage.Type(question, e.Value?.ToString() ?? string.Empty); Active(); }" @onkeydown="OnKey"></textarea>
           }
         </div>
       }
@@ -143,6 +143,12 @@ else
     private Timer? _clock;
 
     private bool Has(string choice) => Prompt.Choices.Contains(choice);
+
+    // A pick or a keystroke keeps the question's wait going (ChatSession throttles it to one report per 5 s).
+    private void Active()
+    {
+        if (Prompt.Kind == PromptKind.Clarify && !_sent) _ = Session.ClarifyActivityAsync(Prompt);
+    }
 
     private string? Remaining => Prompt.Deadline is { } d
         ? Math.Max(0, (int)(d - DateTimeOffset.Now).TotalSeconds) is var s && s < 60 ? $"{s}s" : $"{s / 60}m {s % 60:00}s"

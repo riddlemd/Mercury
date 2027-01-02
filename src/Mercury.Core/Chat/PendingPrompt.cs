@@ -34,6 +34,9 @@ public sealed record PendingPrompt
     public IReadOnlyList<PromptQuestion> Questions { get; init; } = [];
     public DateTimeOffset? Deadline { get; init; }
 
+    /// <summary>The wait the gateway gave it (<c>timeout_s</c>): it starts again while someone is filling in the card.</summary>
+    public double? TimeoutSeconds { get; init; }
+
     /// <summary>True when an id the gateway uses for this prompt (event id, frame id or queue id) is <paramref name="id"/>.</summary>
     public bool Answers(string? id) =>
         id is not null && (id == Id || id == QueueId || FrameId is JsonValue f && f.ToString() == id);
@@ -89,6 +92,7 @@ public sealed record PendingPrompt
                 ? [new PromptQuestion(id, Str(p, "question") ?? "", Strings(p["choices"]), p["multi_select"] is JsonValue m && m.TryGetValue<bool>(out var multi) && multi)]
                 : [],
             Deadline = deadline,
+            TimeoutSeconds = JsonNumber.Read(p["timeout_s"]) is { } ts && ts > 0 ? ts : null,
         };
     }
 

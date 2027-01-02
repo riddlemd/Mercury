@@ -185,6 +185,43 @@ public class ChatPromptTests
     }
 
     [Fact]
+    public async Task Given_someone_filling_in_a_question_When_they_keep_typing_Then_the_gateway_hears_once_per_five_seconds_and_the_deadline_moves()
+    {
+        // Given
+        var (rpc, session) = await OpenAsync();
+        var calls = 0;
+        rpc.Inner.Answers["clarify.activity"] = _ => { calls++; return new JsonObject { ["status"] = "ok" }; };
+        session.HandleEvent(Ev("clarify.request", """{"kind":"clarify","prompt_id":"c1","execution_generation":3,"question":"Which?","timeout_s":90}""", 11));
+        var first = session.Prompts[0];
+        await Task.Delay(30);
+
+        // When
+        await session.ClarifyActivityAsync(first);
+        await session.ClarifyActivityAsync(session.Prompts[0]);
+
+        // Then
+        Assert.Equal(1, calls);
+        var sent = rpc.Inner.Last("clarify.activity");
+        Assert.Equal(("s1", "c1"), (sent["session_id"]!.GetValue<string>(), sent["request_id"]!.GetValue<string>()));
+        Assert.True(session.Prompts[0].Deadline > first.Deadline);
+    }
+
+    [Fact]
+    public async Task Given_an_older_gateway_When_activity_is_reported_Then_its_refusal_is_ignored()
+    {
+        // Given: no answer for clarify.activity, so the fake refuses it as unknown
+        var (_, session) = await OpenAsync();
+        session.HandleEvent(Ev("clarify.request", """{"kind":"clarify","prompt_id":"c1","execution_generation":3,"question":"Which?","timeout_s":90}""", 11));
+        var before = session.Prompts[0].Deadline;
+
+        // When
+        await session.ClarifyActivityAsync(session.Prompts[0]);
+
+        // Then
+        Assert.Equal(before, session.Prompts[0].Deadline);
+    }
+
+    [Fact]
     public async Task Given_a_clarify_from_an_event_When_skipped_Then_the_answer_is_empty_which_is_the_gateways_skip()
     {
         // Given

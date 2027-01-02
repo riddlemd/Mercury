@@ -1983,6 +1983,38 @@ public sealed partial class ChatSession
                 ["session_id"] = RuntimeId, ["execution_generation"] = PromptGeneration(prompt), ["prompt_id"] = prompt.Id, ["choice"] = choice,
             })));
 
+    private readonly Dictionary<string, DateTimeOffset> _clarifyActivity = [];
+
+    /// <summary>At most one report per this long: far below any clarify timeout, far above a keystroke (as the reference client).</summary>
+    public static readonly TimeSpan ClarifyActivityEvery = TimeSpan.FromSeconds(5);
+
+    /// <summary>Someone is filling in a question card (a pick, a keystroke): tells the gateway, so its wait starts again and the
+    /// question isn't skipped under their hands (<c>clarify.activity</c>), and moves the card's deadline with it. An older gateway
+    /// refuses the method; that is ignored and the wait stays as it was.</summary>
+    public async Task ClarifyActivityAsync(PendingPrompt prompt)
+    {
+        if (prompt.Kind != PromptKind.Clarify) return;
+        var now = DateTimeOffset.UtcNow;
+        lock (_lock)
+        {
+            if (_clarifyActivity.TryGetValue(prompt.Id, out var last) && now - last < ClarifyActivityEvery) return;
+            _clarifyActivity[prompt.Id] = now;
+        }
+        try
+        {
+            var answer = await _rpc.RequestAsync("clarify.activity", Scoped(new JsonObject { ["session_id"] = RuntimeId, ["request_id"] = prompt.Id })).ConfigureAwait(false);
+            if (answer?["status"]?.ToString() != "ok" || prompt.TimeoutSeconds is not { } wait) return;
+            lock (_lock)
+            {
+                var at = _prompts.FindIndex(p => p.Id == prompt.Id);
+                if (at < 0) return;
+                _prompts[at] = _prompts[at] with { Deadline = DateTimeOffset.Now.AddSeconds(wait) };
+            }
+            Changed?.Invoke(true);
+        }
+        catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or OperationCanceledException) { }
+    }
+
     /// <summary>Answers a clarify prompt: question id → answer (null or empty skips that question).</summary>
     public Task AnswerAsync(PendingPrompt prompt, IReadOnlyDictionary<string, string?> answers) =>
         SettleAsync(prompt, prompt.FrameId is { } frame
