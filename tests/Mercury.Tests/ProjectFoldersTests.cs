@@ -94,6 +94,26 @@ public class ProjectFoldersTests
     }
 
     [Fact]
+    public async Task Given_only_worktrees_hermes_made_When_the_main_checkout_is_on_a_feature_branch_Then_it_is_still_the_project()
+    {
+        // Given: Hermes made <repo>/.worktrees/fix-login for a chat; the main checkout itself is on a feature branch
+        var files = new MemoryMachineFiles("/h");
+        files.Put("/r/game/.git/HEAD", "ref: refs/heads/combat\n");
+        files.Put("/r/game/.git/worktrees/fix-login/HEAD", "ref: refs/heads/hermes/fix-login\n");
+        files.Put("/r/game/.git/worktrees/fix-login/gitdir", "/r/game/.worktrees/fix-login/.git\n");
+        files.Put("/r/game/.worktrees/fix-login/.git", "gitdir: /r/game/.git/worktrees/fix-login\n");
+
+        // When
+        var fromMain = await ProjectFolders.ResolveAsync(files, "/r/game");
+        var fromScratch = await ProjectFolders.ResolveAsync(files, "/r/game/.worktrees/fix-login");
+
+        // Then
+        Assert.Equal(("/r/game", "combat"), (fromMain.Folder, fromMain.Branch));
+        Assert.Contains("combat", fromMain.Note);
+        Assert.Equal("/r/game", fromScratch.Folder);
+    }
+
+    [Fact]
     public async Task Given_worktrees_none_on_main_When_picked_Then_there_is_nowhere_to_read_specs_from()
     {
         // Given
