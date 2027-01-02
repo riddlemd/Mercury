@@ -2389,7 +2389,7 @@ button.agent-msg-who:disabled { opacity: .6; cursor: progress; }
 .group-card.open .group-mem.menu-open, .group-mem.menu-open { background: var(--accent); }
 
 /* ---- Chat type footer: nine letter buttons fixed at the bottom of the chats pane (show or hide kinds of chat group) ---- */
-.chat-type-footer { position: relative; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 7px 8px; border-top: 1px solid var(--sidebar-border); background: var(--sidebar-background); container-type: inline-size; }
+.chat-type-footer { position: relative; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 7px 8px; border-top: 1px solid var(--sidebar-border); background: var(--sidebar-background); container-type: inline-size; }
 .chat-type { position: relative; flex: 0 1 26px; min-width: 18px; height: 26px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 6px; background: transparent; color: var(--muted-foreground); font: inherit; font-size: 12px; font-weight: 700; line-height: 1; cursor: pointer; user-select: none; }
 .chat-type:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .chat-type.on { background: var(--accent); color: color-mix(in srgb, var(--primary) 55%, var(--foreground)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 45%, transparent); }
