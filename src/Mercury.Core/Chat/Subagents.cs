@@ -72,6 +72,44 @@ public sealed partial class SubagentTracker(Func<DateTimeOffset>? clock = null)
 
     public IReadOnlyList<SubagentState> All => _rows;
 
+    // Finished tasks of background delegations, from subagent.list (outcomes, and the failed delegations with their errors):
+    // a card settles from these after a process reload emptied the live list.
+    private readonly Dictionary<(string Delegation, int Task), (SubagentStatus Status, string? Error)> _outcomes = [];
+
+    /// <summary>How one task of a background delegation ended, when the gateway said; null while it runs or nobody knows.</summary>
+    public (SubagentStatus Status, string? Error)? Outcome(string delegationId, int taskIndex) =>
+        _outcomes.TryGetValue((delegationId, taskIndex), out var o) ? o : null;
+
+    /// <summary>Records <c>subagent.list</c>'s <c>outcomes</c> and <c>delegations</c> (failed tasks, with why); true when any is new.
+    /// Older gateways send neither.</summary>
+    public bool Settle(JsonArray? outcomes, JsonArray? failed)
+    {
+        var changed = false;
+        foreach (var node in outcomes ?? [])
+            if (node is JsonObject o && Str(o, "delegation_id") is { } d && Int(o, "task_index") is { } i)
+                changed |= Record(d, i, Terminal(Str(o, "status")), null);
+        foreach (var node in failed ?? [])
+            if (node is JsonObject f && Str(f, "delegation_id") is { } d)
+                changed |= Record(d, Int(f, "task_index") ?? 0, Terminal(Str(f, "status") ?? "failed"), Str(f, "error"));
+        // A child this window watched, gone from the live list after a reload, ends as the gateway says instead of "ran in the background".
+        foreach (var row in _rows.Where(r => r.Status == SubagentStatus.Dispatched && r.DelegationId is not null))
+            if (Outcome(row.DelegationId!, row.TaskIndex) is { } ended)
+            {
+                row.Status = ended.Status;
+                if (ended.Error is { } why && row.Summary is null) row.Summary = Compact(why, 220);
+                row.Retired.Add(row.DelegationId!);
+                changed = true;
+            }
+        return changed;
+    }
+
+    private bool Record(string delegation, int task, SubagentStatus status, string? error)
+    {
+        if (_outcomes.TryGetValue((delegation, task), out var known) && known.Status == status && (error is null || known.Error == error)) return false;
+        _outcomes[(delegation, task)] = (status, error ?? (_outcomes.TryGetValue((delegation, task), out var k) ? k.Error : null));
+        return true;
+    }
+
     public SubagentState? Find(string id) => _rows.Find(r => r.Id == id);
 
     /// <summary>Applies one event; the row it touched, or null for an event that changed nothing.</summary>
@@ -293,7 +331,8 @@ public static class DelegateCard
     public const string ToolName = "delegate_task";
 
     /// <summary>The rows, or null when the call names no task (a list/steer/stop action), which shows as a plain step.</summary>
-    public static IReadOnlyList<DelegateRow>? Rows(ToolPart tool, IEnumerable<SubagentState> subagents)
+    public static IReadOnlyList<DelegateRow>? Rows(ToolPart tool, IEnumerable<SubagentState> subagents,
+        Func<string, int, (SubagentStatus Status, string? Error)?>? outcome = null)
     {
         if (tool.Name != ToolName) return null;
         var args = Parse(tool.Args);
@@ -321,10 +360,26 @@ public static class DelegateCard
                     JsonNumber.Read(done["duration_seconds"]), Str(done, "summary") is { } s ? SubagentTracker.Compact(s, 220) : null, null, null));
                 continue;
             }
+            // A background delegation's task the gateway says has finished (subagent.list outcomes): settled, not "ran in the background".
+            if (tool.Status != ToolStatus.Running && outcome is not null && UnitOf(result, i) is { } unit && outcome(unit, i) is { } ended)
+            {
+                rows.Add(new DelegateRow(goal, ended.Status, null, null, ended.Error is { } why ? SubagentTracker.Compact(why, 220) : null, null, null));
+                continue;
+            }
             // No child heard from: still starting while the call runs; afterwards it ran where nothing watched.
             rows.Add(new DelegateRow(goal, tool.Status == ToolStatus.Running ? SubagentStatus.Running : SubagentStatus.Dispatched, null, null, null, null, null));
         }
         return rows;
+    }
+
+    // The delegation a task was dispatched under: its unit's id when the call was split (units[].task_indexes), else the call's.
+    private static string? UnitOf(JsonNode? result, int task)
+    {
+        if (result is not JsonObject r || Str(r, "status") != "dispatched") return null;
+        foreach (var unit in r["units"] as JsonArray ?? [])
+            if (unit is JsonObject u && (u["task_indexes"] as JsonArray ?? []).Any(t => t is JsonValue v && v.TryGetValue<int>(out var n) && n == task))
+                return Str(u, "delegation_id");
+        return Str(r, "delegation_id");
     }
 
     /// <summary>The goals a call names, in task order (empty for a list/steer/stop action).</summary>

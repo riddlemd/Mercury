@@ -195,6 +195,27 @@ public class DelegateCardTests
     }
 
     [Fact]
+    public void Given_a_background_call_whose_tasks_finished_after_a_reload_When_outcomes_arrive_Then_its_card_settles()
+    {
+        // Given: a split background call (units), its children gone from the live list after a process reload
+        var call = Call("""{"tasks":[{"goal":"one"},{"goal":"two"},{"goal":"three"}]}""",
+            result: """{"status":"dispatched","delegation_id":"d1","units":[{"delegation_id":"d1","task_indexes":[0,1]},{"delegation_id":"d2","task_indexes":[2]}]}""");
+        var tracker = new SubagentTracker();
+
+        // When
+        var changed = tracker.Settle(
+            System.Text.Json.Nodes.JsonNode.Parse("""[{"delegation_id":"d1","task_index":0,"status":"completed"},{"delegation_id":"d2","task_index":2,"status":"interrupted"}]""") as System.Text.Json.Nodes.JsonArray,
+            System.Text.Json.Nodes.JsonNode.Parse("""[{"delegation_id":"d1","task_index":1,"status":"failed","error":"model refused"}]""") as System.Text.Json.Nodes.JsonArray);
+        var rows = DelegateCard.Rows(call, [], tracker.Outcome)!;
+
+        // Then
+        Assert.True(changed);
+        Assert.Equal("one:Completed | two:Failed | three:Interrupted", Shape(rows));
+        Assert.Equal("model refused", rows[1].LastLine);
+        Assert.False(tracker.Settle(null, null));
+    }
+
+    [Fact]
     public void Given_a_call_still_running_When_carded_Then_its_tasks_show_running_before_any_child_reports()
     {
         // Given / When / Then

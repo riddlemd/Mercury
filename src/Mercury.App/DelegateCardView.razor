@@ -68,7 +68,7 @@ else
     /// <summary>The chat the call ran in: where its children's live state is.</summary>
     [CascadingParameter] public ChatSession? Session { get; set; }
 
-    private IReadOnlyList<DelegateRow>? Rows => DelegateCard.Rows(Tool, Session?.Subagents ?? []);
+    private IReadOnlyList<DelegateRow>? Rows => DelegateCard.Rows(Tool, Session?.Subagents ?? [], Session is { } s ? s.DelegationOutcome : null);
 
     // The row whose inline view is open.
     private string? _open;

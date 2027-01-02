@@ -1052,6 +1052,12 @@ public sealed partial class ChatSession
         _bubbleFor[admission] = _reducer.AddStartedPrompt(text, shown);
     }
 
+    /// <summary>How one task of a background delegation ended, as <c>subagent.list</c> last said; null while it runs or unknown.</summary>
+    public (SubagentStatus Status, string? Error)? DelegationOutcome(string delegationId, int taskIndex)
+    {
+        lock (_lock) return _subagents.Outcome(delegationId, taskIndex);
+    }
+
     /// <summary>The children delegated in this chat, newest last: copies, safe to read while events arrive.</summary>
     public IReadOnlyList<SubagentState> Subagents
     {
@@ -1104,6 +1110,10 @@ public sealed partial class ChatSession
         return null;
     }
 
+    // Every delegate_task call in the transcript (a settled background task redraws its card).
+    private IEnumerable<(ChatMessage Owner, ToolPart Tool)> DelegateToolsLocked() =>
+        [.. _messages.SelectMany(m => m.Parts.OfType<ToolPart>().Where(t => t.Name == DelegateCard.ToolName).Select(t => (m, t)))];
+
     // The newest delegate_task call naming this goal: where a child first heard of in subagent.list belongs.
     private string? DelegateForGoalLocked(string goal)
     {
@@ -1129,8 +1139,11 @@ public sealed partial class ChatSession
         var changed = false;
         lock (_lock)
         {
-            if (!_subagents.Reconcile(answer?["subagents"] as JsonArray, DelegateForGoalLocked)) return;
+            var live = _subagents.Reconcile(answer?["subagents"] as JsonArray, DelegateForGoalLocked);
+            var settled = _subagents.Settle(answer?["outcomes"] as JsonArray, answer?["delegations"] as JsonArray);
+            if (!live && !settled) return;
             changed = true;
+            if (settled) foreach (var (owner, tool) in DelegateToolsLocked()) owner.Touch(tool);
             foreach (var toolId in _subagents.All.Select(s => s.ToolId).OfType<string>().Distinct())
                 if (FindToolLocked(toolId) is var (owner, tool)) owner.Touch(tool);
         }
