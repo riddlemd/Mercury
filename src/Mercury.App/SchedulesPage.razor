@@ -102,7 +102,14 @@
                       }
                       else
                       {
-                        <button class="btn" data-action="run" disabled="@_busy.Contains(key)" @onclick='() => ActAsync(host, group.Agent.Name, job, "trigger")'>Run now</button>
+                        @if (job.Running)
+                        {
+                          <button class="btn" data-action="stop" title="Stop this run; the schedule stays" disabled="@_busy.Contains(key)" @onclick='() => ActAsync(host, group.Agent.Name, job, "cancel")'>Stop</button>
+                        }
+                        else
+                        {
+                          <button class="btn" data-action="run" disabled="@_busy.Contains(key)" @onclick='() => ActAsync(host, group.Agent.Name, job, "trigger")'>Run now</button>
+                        }
                         @if (ScheduleWording.CanToggle(job))
                         {
                           <button class="btn" data-action="toggle" disabled="@_busy.Contains(key)" @onclick='() => ActAsync(host, group.Agent.Name, job, state == JobState.Paused ? "resume" : "pause")'>@(state == JobState.Paused ? "Resume" : "Pause")</button>
@@ -219,12 +226,42 @@
     protected override void OnInitialized()
     {
         Pool.Changed += OnPool;
+        Watch();
         RefreshAll();
     }
 
-    // A machine that connects (or reconnects) after the page opened lists its jobs then; no timer polls.
+    // Each machine says when its jobs changed (cron.changed): that machine's list is read again, a burst coalesced into one read.
+    private readonly Dictionary<string, (Mercury.Core.Sessions.ChatsService Chats, Action Handler)> _watched = [];
+    private readonly HashSet<string> _cronPending = [];
+
+    private void Watch()
+    {
+        foreach (var host in Pool.Hosts)
+        {
+            if (host.Chats is not { } chats || _watched.TryGetValue(host.Id, out var known) && ReferenceEquals(known.Chats, chats)) continue;
+            if (_watched.Remove(host.Id, out var old)) old.Chats.CronChanged -= old.Handler;
+            var id = host.Id;
+            Action handler = () => _ = InvokeAsync(() => CronChangedAsync(id));
+            chats.CronChanged += handler;
+            _watched[host.Id] = (chats, handler);
+        }
+    }
+
+    private async Task CronChangedAsync(string hostId)
+    {
+        if (!_cronPending.Add(hostId)) return;
+        try
+        {
+            await Task.Delay(400);
+            if (Pool.Find(hostId) is { } host) await LoadAsync(host);
+        }
+        finally { _cronPending.Remove(hostId); }
+    }
+
+    // A machine that connects (or reconnects) after the page opened lists its jobs then; no timer polls (cron.changed says when to read again).
     private void OnPool() => InvokeAsync(() =>
     {
+        Watch();
         foreach (var host in Pool.Hosts)
         {
             var up = host.Chats?.Agents is not null;
@@ -384,5 +421,9 @@
         finally { form.Saving = false; }
     }
 
-    public void Dispose() => Pool.Changed -= OnPool;
+    public void Dispose()
+    {
+        Pool.Changed -= OnPool;
+        foreach (var (chats, handler) in _watched.Values) chats.CronChanged -= handler;
+    }
 }

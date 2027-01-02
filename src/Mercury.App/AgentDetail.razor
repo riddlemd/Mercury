@@ -636,7 +636,14 @@
                   </span>
                   <ItemStatus Page="_rows" Key="@key" />
                   <button class="btn" @onclick='() => RoutineAction(routine, routine.Paused ? "resume" : "pause")'>@(routine.Paused ? "Resume" : "Pause")</button>
-                  <button class="btn" @onclick='() => RoutineAction(routine, "trigger")'>Run now</button>
+                  @if (routine.Running)
+                  {
+                    <button class="btn" title="Stop this run; the schedule stays" @onclick='() => RoutineAction(routine, "cancel")'>Stop</button>
+                  }
+                  else
+                  {
+                    <button class="btn" @onclick='() => RoutineAction(routine, "trigger")'>Run now</button>
+                  }
                 </div>
               </li>
             }

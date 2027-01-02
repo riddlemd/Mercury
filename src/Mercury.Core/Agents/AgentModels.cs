@@ -30,7 +30,7 @@ public sealed record ToolsetRow(string Name, string Label, string Description, b
 /// <summary>A routine (cron job) the agent runs on its own.</summary>
 public sealed record RoutineRow(string Id, string Name, string Schedule, bool Enabled, string State, string? LastStatus, string? LastError,
     DateTimeOffset? NextRunAt, DateTimeOffset? LastRunAt, string Prompt,
-    bool NoAgent = false, string? Script = null, string Deliver = "local", string? ScheduleText = null)
+    bool NoAgent = false, string? Script = null, string Deliver = "local", string? ScheduleText = null, bool Running = false)
 {
     public bool Paused => State == "paused" || !Enabled;
     public bool Failing => LastStatus == "error" || State == "error";
@@ -168,8 +168,13 @@ public static class AgentParse
                 IntervalText(j) ?? Str(j, "schedule_display") ?? Str(j, "schedule") ?? j["schedule"]?["display"]?.ToString() ?? "",
                 j["enabled"] is null || Bool(j, "enabled"), Str(j, "state") ?? "scheduled", Str(j, "last_status"), Str(j, "last_error"),
                 Time(j["next_run_at"]), Time(j["last_run_at"]), Str(j, "prompt") ?? "",
-                Bool(j, "no_agent"), Str(j, "script"), Str(j, "deliver") is { Length: > 0 } d ? d : "local", ScheduleText(j)))];
+                Bool(j, "no_agent"), Str(j, "script"), Str(j, "deliver") is { Length: > 0 } d ? d : "local", ScheduleText(j), RunInFlight(j)))];
     }
+
+    // A run is in flight while its latest execution is claimed or running, or the list names a live one (a scheduler-fired run a
+    // refused Run-now row hides from latest_execution). Hermes before the executions ledger sends neither: never running.
+    private static bool RunInFlight(JsonObject j) =>
+        Str(j["latest_execution"] as JsonObject, "status") is "claimed" or "running" || j["live_execution"] is JsonObject;
 
     // What the schedule box shows when editing: the string Hermes's own parser takes back (a cron expression, "every Nm",
     // a timestamp), not the display wording ("once at …") it can't parse.

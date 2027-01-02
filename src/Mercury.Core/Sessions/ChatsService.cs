@@ -205,8 +205,12 @@ public sealed class ChatsService : IAsyncDisposable
         public Task<IReadOnlyDictionary<string, SessionStatus>> ActiveAsync(ProfileInfo profile, CancellationToken ct) => Inner.ActiveAsync(profile, ct);
     }
 
+    /// <summary>Raised when the machine's scheduled jobs changed (<c>cron.changed</c>): a job was added, edited, or a run started or ended.</summary>
+    public event Action? CronChanged;
+
     private void OnEvent(GatewayEvent e)
     {
+        if (e.Type == "cron.changed") { CronChanged?.Invoke(); return; }
         if (e.Type != "sessions.changed" || Catalog is not { } catalog) return;
         catalog.OnSessionsChanged(ChangedProfiles(e.Payload));
         RequestRosterRefresh(catalog);

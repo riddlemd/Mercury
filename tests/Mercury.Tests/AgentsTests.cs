@@ -157,6 +157,25 @@ public class AgentParseTests
             routines.Select(r => $"{r.Id}:{r.Name}:{r.Schedule}:{r.Paused}:{r.Failing}"));
         Assert.Equal(new DateTimeOffset(2026, 12, 17, 15, 0, 0, TimeSpan.Zero), routines[0].NextRunAt);
     }
+
+    [Fact]
+    public void Given_routines_with_executions_When_parsed_Then_a_claimed_running_or_live_run_is_in_flight()
+    {
+        // Given
+        var body = JsonNode.Parse("""
+            [{"id":"a","latest_execution":{"status":"running"}},
+             {"id":"b","latest_execution":{"status":"claimed"}},
+             {"id":"c","latest_execution":{"status":"refused"},"live_execution":{"id":"x","status":"running"}},
+             {"id":"d","latest_execution":{"status":"succeeded"}},
+             {"id":"e"}]
+            """);
+
+        // When
+        var running = AgentParse.Routines(body).Select(r => r.Running).ToList();
+
+        // Then
+        Assert.Equal([true, true, true, false, false], running);
+    }
 }
 
 public class AgentNamesTests
