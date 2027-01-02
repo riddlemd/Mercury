@@ -177,6 +177,27 @@ public class AttentionCenterTests
     }
 
     [Fact]
+    public void Given_notices_for_two_chats_When_one_is_viewed_Then_only_its_notice_closes_and_a_later_one_still_shows()
+    {
+        // Given
+        var window = new FakeAttentionWindow();
+        var center = Center();
+        center.Raise(Request(window, chat: "c1"));
+        center.Raise(Request(window, chat: "c2"));
+
+        // When
+        center.Viewed("c1");
+        center.Viewed("c1");
+        _now += AttentionCenter.DedupeWindow;
+        var again = center.Raise(Request(window, chat: "c1", text: "later"));
+
+        // Then
+        Assert.True(_notifier.Shown[0].Closed);
+        Assert.False(_notifier.Shown[1].Closed);
+        Assert.Equal(AttentionOutcome.Shown, again);
+    }
+
+    [Fact]
     public void Given_an_approval_notice_When_the_same_chat_finishes_Then_the_newer_notice_replaces_the_older()
     {
         // Given

@@ -179,6 +179,15 @@ public sealed class AttentionCenter(IAttentionNotifier notifier, Func<AttentionS
         if (was) window.Flash(false);
     }
 
+    /// <summary>The person is looking at <paramref name="chat"/> (its tab in front of a focused window): its notice is closed,
+    /// so the OS list doesn't keep a call for something already seen (as the reference client does).</summary>
+    public void Viewed(string chat)
+    {
+        IShownNotice? shown;
+        lock (_lock) _shown.Remove(chat, out shown);
+        shown?.Close();
+    }
+
     /// <summary>The window is gone; nothing of it is kept.</summary>
     public void WindowClosed(IAttentionWindow window)
     {

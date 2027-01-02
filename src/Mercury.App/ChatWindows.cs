@@ -52,6 +52,12 @@ public sealed class ChatWindows(IServiceProvider root, TabStore mainTabs, ChatHu
         return null;
     }
 
+    /// <summary>The tabs of the chat window <paramref name="window"/>; null for any other window.</summary>
+    public TabStore? TabsOf(BaseWindow window)
+    {
+        lock (_lock) return _open.Values.FirstOrDefault(e => ReferenceEquals(e.Window, window)).Tabs;
+    }
+
     /// <summary>⌘W in a chat's own window closes that window; false when the main window is the focused one.</summary>
     public bool CloseFocused()
     {

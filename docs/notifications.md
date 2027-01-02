@@ -51,7 +51,9 @@ these: busy bots would otherwise notify on every scheduled run, as Hermes deskto
 
 The same chat and kind within 2 s is one event (Hermes desktop uses 1 s; a request frame can trail its event a
 little). A newer notice for a chat closes the older one (`Notification.Close`), so a chat never has more than one
-notice on screen.
+notice on screen. A chat's notice also closes once the person is looking at the chat: its tab in front of a window
+that has focus, when the window gains focus or the tab comes forward in the focused main window
+(`AttentionCenter.Viewed`; Hermes desktop does the same, db79080fe0). A chat in a background tab keeps its notice.
 
 ## Clicking a notice
 

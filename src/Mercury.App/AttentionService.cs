@@ -37,6 +37,7 @@ public sealed class AttentionService : IDisposable
         (_hub, _mainTabs, _windows, _pool, _layout, _notifier, _quiet) = (hub, mainTabs, windows, pool, layout, notifier, quiet);
         Center = NewCenter();
         _hub.NeedsUser += OnNeedsUser;
+        _mainTabs.Changed += OnMainTabs;
         _pool.Changed += WatchMachines;
         WatchMachines();
     }
@@ -71,7 +72,7 @@ public sealed class AttentionService : IDisposable
         {
             if (Locate(tabId) is not var (window, store, tab)) return;
             var agent = tab.Session is { } chat ? _pool.DistinctAgentLabel(chat) : tab.Profile;
-            var key = tab.Session is { } s ? $"{s.Gateway}/{s.Profile}/{s.SessionId}" : tabId.ToString();
+            var key = KeyOf(tab);
             Center.Raise(new AttentionRequest(key, agent, signal, Adapter(window), () => OpenTab(window, store, tabId)));
         }
         catch (Exception e)
@@ -89,10 +90,28 @@ public sealed class AttentionService : IDisposable
     private IAttentionWindow Adapter(BaseWindow window) => _adapters.GetOrAdd(window, w =>
     {
         var adapter = _windowFor?.Invoke(w) ?? new RiftwayAttentionWindow(w, _quiet);
-        w.Focused += (_, _) => Center.WindowFocused(adapter);
+        w.Focused += (_, _) =>
+        {
+            Center.WindowFocused(adapter);
+            SeenIn(w);
+        };
         w.Closed += (_, _) => { Center.WindowClosed(adapter); _adapters.TryRemove(w, out _); };
         return adapter;
     });
+
+    private static string KeyOf(ChatTab tab) => tab.Session is { } s ? $"{s.Gateway}/{s.Profile}/{s.SessionId}" : tab.Id.ToString();
+
+    // The chat in front of a window the person is in has been seen: its notice goes from the OS list.
+    private void SeenIn(BaseWindow window)
+    {
+        var store = ReferenceEquals(window, _main) ? _mainTabs : _windows.TabsOf(window);
+        if (store?.Active is { } tab) Center.Viewed(KeyOf(tab));
+    }
+
+    private void OnMainTabs()
+    {
+        if (_main is { IsDestroyed: false } main && _adapters.TryGetValue(main, out var adapter) && adapter.IsFocused) SeenIn(main);
+    }
 
     /// <summary>Self-check only: the stand-in for this window, as a focus would reach it.</summary>
     internal IAttentionWindow? AdapterOf(BaseWindow window) => _adapters.GetValueOrDefault(window);
@@ -150,6 +169,7 @@ public sealed class AttentionService : IDisposable
     public void Dispose()
     {
         _hub.NeedsUser -= OnNeedsUser;
+        _mainTabs.Changed -= OnMainTabs;
         _pool.Changed -= WatchMachines;
     }
 
