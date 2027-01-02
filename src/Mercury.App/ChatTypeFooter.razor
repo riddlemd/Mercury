@@ -1,0 +1,138 @@
+@using Mercury.Core.Sessions
+@implements IDisposable
+
+@* The chats pane's footer: nine letters, each showing or hiding one kind of non-standard chat group under every agent (Core
+   ChatKinds). Filled = shown, outlined and struck = hidden. Hover M (or press ArrowUp on it, or the context-menu key / Shift+F10 /
+   a right-click) for a popover with one switch per messaging platform. A hidden kind with working or unread chats keeps a dot on its
+   letter, so hiding never hides that work exists. All the rules are in Core (ChatKindBar, ChatTypeFilter, HoverPopover). *@
+<footer class="chat-type-footer" data-chat-types role="toolbar" aria-label="Show or hide kinds of chat">
+  @for (var n = 0; n < Bar.Buttons.Length; n++)
+  {
+    var b = Bar.Buttons[n];
+    var at = n;
+    var isM = b.Kind.Id == ChatKinds.Messaging;
+    <button type="button" class="chat-type @(b.Shown ? "on" : "off") @(b.Partial ? "partial" : "") @(isM && _hover.IsOpen ? "popover-open" : "")"
+            data-chat-type="@b.Kind.Id" data-letter="@b.Kind.Letter" data-dot="@b.Dot.ToString().ToLowerInvariant()" data-partial="@(b.Partial ? "true" : null)"
+            aria-pressed="@(b.Shown ? "true" : "false")" aria-label="@b.Tooltip" title="@(isM && _hover.IsOpen ? null : b.Tooltip)"
+            data-context-menu="@(isM ? "" : null)" data-popup-anchor="@(isM ? "" : null)" aria-haspopup="@(isM ? "menu" : null)" aria-expanded="@(isM ? (_hover.IsOpen ? "true" : "false") : null)"
+            @ref="_buttons[at]" @onclick="() => OnKind.InvokeAsync(b.Kind.Id)"
+            @onmouseenter="() => { if (isM) _hover.Enter(); }" @onmouseleave="() => { if (isM) _hover.Leave(); }"
+            @onkeydown="e => ButtonKey(e, isM)" @oncontextmenu="() => OpenFromKeyboard(isM)" @oncontextmenu:preventDefault>
+      @b.Kind.Letter
+      @if (b.Partial)
+      {
+        <span class="chat-type-partial" aria-hidden="true"></span>
+      }
+      @if (b.Dot != ChatKindDot.None)
+      {
+        <span class="chat-type-dot @b.Dot.ToString().ToLowerInvariant()" aria-hidden="true"></span>
+      }
+    </button>
+  }
+  @if (_hover.IsOpen)
+  {
+    var all = Bar.Messaging;
+    <div class="chat-type-pop" data-popup-open data-chat-type-popover role="menu" aria-label="Messaging platforms"
+         @onmouseenter="_hover.Enter" @onmouseleave="_hover.Leave">
+      <button class="popup-close" data-popup-close hidden @onclick="ClosePopover"></button>
+      <h4>Messaging</h4>
+      <button type="button" class="chat-type-row" role="menuitemcheckbox" data-messaging-all aria-checked="@(all.State == MessagingState.All ? "true" : all.State == MessagingState.Partial ? "mixed" : "false")"
+              @ref="_rows[0]" @onclick="() => OnKind.InvokeAsync(ChatKinds.Messaging)" @onkeydown="e => RowKey(e, 0)">
+        <span class="ck @(all.State == MessagingState.All ? "y" : all.State == MessagingState.Partial ? "p" : "")" aria-hidden="true"></span>
+        <span class="chat-type-row-name">All platforms</span>
+        <span class="count">@all.Count</span>
+      </button>
+      <hr />
+      @if (all.Platforms.Length == 0)
+      {
+        <p class="muted chat-type-empty">No messaging chats yet.</p>
+      }
+      @for (var i = 0; i < all.Platforms.Length; i++)
+      {
+        var p = all.Platforms[i];
+        var at = i + 1;
+        <button type="button" class="chat-type-row" role="menuitemcheckbox" data-platform="@p.Id" aria-checked="@(p.Shown ? "true" : "false")"
+                @ref="_rows[at]" @onclick="() => OnPlatform.InvokeAsync(p.Id)" @onkeydown="e => RowKey(e, at)">
+          <span class="ck @(p.Shown ? "y" : "")" aria-hidden="true"></span>
+          <SourceBadge Source="@p.Id" />
+          <span class="chat-type-row-name">@p.Label</span>
+          <span class="count">@p.Count</span>
+        </button>
+      }
+    </div>
+  }
+</footer>
+
+@code {
+    [Parameter, EditorRequired] public ChatKindBar Bar { get; set; } = null!;
+
+    /// <summary>A letter was clicked: its kind id (M's click is the panel's "hide or show all messaging").</summary>
+    [Parameter] public EventCallback<string> OnKind { get; set; }
+
+    /// <summary>A platform's row in M's popover was clicked.</summary>
+    [Parameter] public EventCallback<string> OnPlatform { get; set; }
+
+    /// <summary>The popover is about to open: the panel closes its other menus (as its own menus close each other).</summary>
+    [Parameter] public EventCallback OnMenuOpening { get; set; }
+
+    private readonly HoverPopover _hover = new(TimeSpan.FromMilliseconds(250));
+    private readonly ElementReference[] _buttons = new ElementReference[ChatKinds.All.Length];
+    private readonly ElementReference[] _rows = new ElementReference[64];
+    private bool _focusFirst;
+
+    protected override void OnInitialized()
+    {
+        _hover.Changed += OnHoverChanged;
+        _hover.Opening += OnHoverOpening;
+    }
+
+    // ArrowUp on M opens the popover with its first row focused; so does the context-menu key / Shift+F10 / a right-click
+    // (mercury.js turns the keys into a contextmenu event on a [data-context-menu] element). Enter and Space click M itself.
+    private void ButtonKey(KeyboardEventArgs e, bool isM)
+    {
+        if (isM && e.Key == "ArrowUp") OpenFromKeyboard(true);
+    }
+
+    private void OpenFromKeyboard(bool isM)
+    {
+        if (!isM) return;
+        _focusFirst = true;
+        _hover.Open();
+        StateHasChanged();
+    }
+
+    private void OnHoverOpening() => _ = OnMenuOpening.InvokeAsync();
+
+    private void OnHoverChanged() => _ = InvokeAsync(StateHasChanged);
+
+    /// <summary>Another menu opened (or the panel needs the popover gone).</summary>
+    public void ClosePopover() => _hover.Close();
+
+    public void Dispose()
+    {
+        _hover.Changed -= OnHoverChanged;
+        _hover.Opening -= OnHoverOpening;
+        _hover.Dispose();
+    }
+
+    private async Task RowKey(KeyboardEventArgs e, int at)
+    {
+        if (e.Key == "Escape")
+        {
+            // From inside the popover Esc returns focus to M (mercury.js's Escape closes the popup itself).
+            _hover.Close();
+            await _buttons[0].FocusAsync();
+            return;
+        }
+        var count = Bar.Messaging.Platforms.Length + 1;
+        var next = e.Key switch { "ArrowDown" => (at + 1) % count, "ArrowUp" => (at + count - 1) % count, "Home" => 0, "End" => count - 1, _ => -1 };
+        if (next >= 0) await _rows[next].FocusAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_focusFirst || !_hover.IsOpen) return;
+        _focusFirst = false;
+        await _rows[0].FocusAsync();
+    }
+}

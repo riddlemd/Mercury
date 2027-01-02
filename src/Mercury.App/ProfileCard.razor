@@ -173,7 +173,8 @@
     private List<SessionRow> Visible() => [.. ManualOrder.Apply(State.Rows, r => r.Id, Order).Where(Matches).OrderByDescending(r => r.Pinned)];
 
     // The source groups holding a match (all of them with no filter); a search also matches the sender and room.
-    private List<SourceGroup> Groups() => [.. ChatSources.Groups(State.Sourced.Where(Matches))];
+    // The footer's hidden kinds stay out of the list, a search included; their working and unread rollups feed the footer's letters.
+    private List<SourceGroup> Groups() => [.. ChatSources.Groups(State.Sourced.Where(r => Matches(r) && Colors?.ChatTypes().HidesSource(r.Source) != true))];
 
     private bool Matches(SessionRow r) => ChatSearch.RowMatches(r, Query);
 
@@ -186,7 +187,7 @@
     /// <summary>A source group's header was clicked: its key, to fold or unfold.</summary>
     [Parameter] public EventCallback<string> OnToggleGroup { get; set; }
 
-    private (ProfileSessions, bool, string, SessionRef?, DateTimeOffset, SessionRef?, IReadOnlyList<string>, object?, object?, object?, object?, bool, (BotChatRow?, SessionStatus, bool, bool, bool, bool, bool), (string, bool, string?, string?, object?)) _rendered;
+    private (ProfileSessions, bool, string, SessionRef?, DateTimeOffset, SessionRef?, IReadOnlyList<string>, object?, object?, object?, object?, object?, object?, bool, (BotChatRow?, SessionStatus, bool, bool, bool, bool, bool), (string, bool, string?, string?, object?)) _rendered;
 
     /// <summary>This agent's chat folders, in order; null when its machine's chat folders file can't be read (nothing is offered).</summary>
     [Parameter] public IReadOnlyList<ChatFolder>? ChatFolders { get; set; }
@@ -226,7 +227,7 @@
     protected override bool ShouldRender()
     {
         var now = (State, Expanded, Filter, ActiveSession, Minute, MenuFor, Order, (object?)SubagentBusy, (object?)LiveChats,
-            (object?)Colors?.OpenSourceGroups, (object?)Colors?.Orders, AgentMenuOpen,
+            (object?)Colors?.OpenSourceGroups, (object?)Colors?.HiddenChatKinds, (object?)Colors?.HiddenMessagingPlatforms, (object?)Colors?.Orders, AgentMenuOpen,
             (BotChat, BotChatStatus, BotChatUnread, BotChatActive, BotChatBusy, BotChatMenuOpen, Movable),
             (Signature(ChatFolders), NewFolderPending, RenamingFolder, FolderMenuFor, (object?)Colors?.FolderOpen));
         if (now.Equals(_rendered)) return false;

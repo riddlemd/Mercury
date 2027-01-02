@@ -49,7 +49,7 @@
     {
       var catalog = host.Chats?.Catalog;
       // A search shows only what matches: a machine with no matching agent (and no matching name) is left out.
-      var agentsShown = catalog is null ? [] : ChatSearch.AgentsShown(host.Label, catalog.Profiles, p => BotChat.RowFor(p, host.Id), _filter);
+      var agentsShown = catalog is null ? [] : ChatSearch.AgentsShown(host.Label, catalog.Profiles, p => BotChat.RowFor(p, host.Id), _filter, Layout.Layout.ChatTypes());
       if (_filter.Length > 0 && agentsShown.Count == 0 && !ChatSearch.Contains(host.Label, _filter)) { continue; }
       var open = _filter.Length > 0 || !Layout.Layout.IsDeviceCollapsed(host.Id);
       var (status, statusText) = Status(host);
@@ -176,6 +176,8 @@
       <p class="muted panel-empty search-empty" data-search-empty>No agents, chats or groups match “@_filter”.</p>
     }
   </div>
+  @* Nine letters that show or hide kinds of chat group under every agent; fixed below the list (Core ChatKinds). *@
+  <ChatTypeFooter @ref="_typeFooter" Bar="TypeBar()" OnKind="ToggleKind" OnPlatform="TogglePlatform" OnMenuOpening="FooterMenuOpening" />
   <MachineActionsMenu Target="_machineMenu" X="_menuX" Y="_menuY" OnClose="CloseMachineMenu" OnNotice="Notice" OnNewFolder="NewFolder" />
   <FolderActionsMenu Target="_folderMenu" X="_menuX" Y="_menuY" OnClose="CloseFolderMenu"
                      OnNew="NewInFolder" OnRename="RenameFromMenu" OnDelete="DeleteFolder" />
@@ -225,7 +227,7 @@
 
     private void ShowFolderMenu(GatewayHost host, AgentFolder folder, double x, double y)
     {
-        _groupsSection?.CloseMenu();
+        CloseSideMenus();
         (_menuRow, _agentMenu, _machineMenu) = (null, null, null);
         (_folderMenu, _menuX, _menuY) = (new FolderTarget(host.Id, host.Label, folder.Id, folder.Name), x, y);
     }
@@ -276,7 +278,7 @@
 
     private void ShowChatFolderMenu(GatewayHost host, string profile, string id, string name, double x, double y)
     {
-        _groupsSection?.CloseMenu();
+        CloseSideMenus();
         (_menuRow, _agentMenu, _machineMenu) = (null, null, null);
         (_folderMenu, _menuX, _menuY) = (new FolderTarget(host.Id, host.Label, id, name, profile), x, y);
     }
@@ -360,7 +362,7 @@
     private bool NothingMatches() =>
         !Groups.Groups.Any(g => ChatSearch.Contains(g.Entry.Name, _filter) || g.Members.Any(m => ChatSearch.Contains(m.Member.Label, _filter)))
         && !Pool.Hosts.Any(h => ChatSearch.Contains(h.Label, _filter)
-            || (h.Chats?.Catalog is { } c && ChatSearch.AgentsShown(h.Label, c.Profiles, p => BotChat.RowFor(p, h.Id), _filter).Count > 0));
+            || (h.Chats?.Catalog is { } c && ChatSearch.AgentsShown(h.Label, c.Profiles, p => BotChat.RowFor(p, h.Id), _filter, Layout.Layout.ChatTypes()).Count > 0));
     private SessionRef? _activeSession;
     private DateTimeOffset _minute = Minute(DateTimeOffset.Now);
     private Timer? _clock;
@@ -526,7 +528,7 @@
     {
         // A second click on the open row's ⋯ closes its menu, as a toggle.
         if (_menuRow?.Ref == at.Row.Ref) { _menuRow = null; return; }
-        _groupsSection?.CloseMenu();
+        CloseSideMenus();
         (_menuRow, _menuX, _menuY, _agentMenu, _machineMenu, _folderMenu) = (at.Row, at.X, at.Y, null, null, null);
     }
 
@@ -541,7 +543,7 @@
         var others = catalog.Profiles.Where(p => p.Profile.Name != state.Profile.Name)
             .Select(p => (Key: ExpansionKey(host, p), Open: IsExpanded(ExpansionKey(host, p), p)))
             .Where(p => p.Open).Select(p => p.Key).ToList();
-        _groupsSection?.CloseMenu();
+        CloseSideMenus();
         (_menuRow, _machineMenu, _folderMenu) = (null, null, null);
         (_agentMenu, _menuX, _menuY) = (new AgentMenuTarget(host, state, key, IsExpanded(key, state), others, _filter.Length > 0, Folders.Chats.CanEdit(host.Id)), x, y);
     }
@@ -553,6 +555,40 @@
     // A group menu opened: nothing of the panel's own stays open beside it.
     private void CloseOwnMenus() => (_menuRow, _agentMenu, _machineMenu, _folderMenu) = (null, null, null, null);
 
+    // ----- The footer of chat-kind letters (Core ChatKinds / ChatKindBar); hiding only changes what the panel lists -----
+    private ChatTypeFooter? _typeFooter;
+
+    private void FooterMenuOpening()
+    {
+        CloseOwnMenus();
+        _groupsSection?.CloseMenu();
+    }
+
+    private void CloseSideMenus()
+    {
+        _groupsSection?.CloseMenu();
+        _typeFooter?.ClosePopover();
+    }
+
+    // Every listed agent chat of a source on every machine, with whether it is working: the footer counts them and dots a hidden kind's letter.
+    private IEnumerable<ChatKindRow> TypeRows() =>
+        Pool.Hosts.SelectMany(h => h.Chats?.Catalog?.Profiles ?? []).SelectMany(p =>
+            p.Sourced.Select(r => new ChatKindRow(r.Source, p.StatusOf(r.Id) != SessionStatus.Idle || _subagentBusy.Contains(r.Ref), r.Unread)));
+
+    private ChatKindBar TypeBar() => ChatKindBar.Build(Layout.Layout.ChatTypes(), TypeRows());
+
+    private void ToggleKind(string kind)
+    {
+        var present = TypeBar().Messaging.Platforms.Select(p => p.Id).ToList();
+        Layout.Update(l => l.WithChatTypes(kind == ChatKinds.Messaging ? l.ChatTypes().ClickMessaging(present) : l.ChatTypes().ToggleKind(kind)));
+    }
+
+    private void TogglePlatform(string platform)
+    {
+        var present = TypeBar().Messaging.Platforms.Select(p => p.Id).ToList();
+        Layout.Update(l => l.WithChatTypes(l.ChatTypes().TogglePlatform(platform, present)));
+    }
+
     // A right-click on a collab group's member row opens the same agent menu as the machine list's, on the member's machine. The agent
     // comes from that machine's list; when it (or the machine) isn't there the menu still opens, built from the row, with its rows greyed.
     private void ShowMemberMenu(GroupsSection.MemberMenuRequest request)
@@ -561,8 +597,8 @@
         var host = view.HostId is { } id ? Pool.Find(id) : null;
         var found = view.ProfileName is { } name ? host?.Chats?.Catalog?.Profiles.FirstOrDefault(p => p.Profile.Name == name) : null;
         var state = GroupMemberMenu.StateFor(view, found);
-        _groupsSection?.CloseMenu();
-        _groupsSection?.CloseMenu();
+        CloseSideMenus();
+        CloseSideMenus();
         (_menuRow, _machineMenu, _folderMenu) = (null, null, null);
         (_agentMenu, _menuX, _menuY) = (new AgentMenuTarget(host, state, request.Key, false, [], false,
             found is not null && host is not null && Folders.Chats.CanEdit(host.Id), view, found is not null), request.X, request.Y);
@@ -574,7 +610,7 @@
     private void ShowMachineMenu(GatewayHost host, double x, double y)
     {
         if (_machineMenu?.Id == host.Id) { _machineMenu = null; return; }
-        _groupsSection?.CloseMenu();
+        CloseSideMenus();
         (_menuRow, _agentMenu, _folderMenu) = (null, null, null);
         (_machineMenu, _menuX, _menuY) = (host, x, y);
     }

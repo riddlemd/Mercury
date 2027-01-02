@@ -108,3 +108,51 @@ only `desktop_protocol` (`gateway/session_controls.py` `_resume_local_info`), so
 * Cache: Electron hides the item while `cache_warm_until` is unknown (`app/shell/prompt-cache-statusbar.tsx`). Mercury
   shows Electron's "Cache cold" (and its cold tooltip) when nothing is reported and the chat has been idle longer than
   the longest cache tier Hermes knows (12 h, `agent/prompt_caching.py` `TTL_SECONDS`), when cold is certain.
+
+## 5. The chat-type footer: showing and hiding kinds of chat
+
+A footer fixed to the bottom of the chats pane (the list scrolls above it) holds nine single-letter buttons. Each shows or hides one
+kind of non-standard chat group under **every agent on every machine**. The person's own chats, chat folders, the Bot Chat and collab
+group chats belong to no kind and are never hidden. Logic: `Mercury.Core/Sessions/ChatKinds.cs` (`ChatKinds`, `ChatTypeFilter`,
+`ChatKindBar`, `HoverPopover`); `ChatTypeFooter.razor` only renders it.
+
+| Button | Kind | Source groups (`ChatSources.GroupOf`) |
+|---|---|---|
+| **M** | Messaging | every messaging platform except `api_server` and `webhook` |
+| **I** | API | `api_server` |
+| **W** | Webhooks | `webhooks` |
+| **O** | One-shot | `oneshot` |
+| **T** | Tool runs | `tool` |
+| **K** | Kanban | `kanban` |
+| **E** | Editors | `acp` |
+| **S** | Subagents | `subagent` |
+| **A** | Automations | `automations` (cron runs) |
+
+API takes **I** because Automations has **A**. Webhooks and API are messaging sources to Hermes but have buttons of their own, so
+they are not under M.
+
+* **States.** Shown: filled, thin ring. Hidden: outlined and struck (`aria-pressed="false"`). M with some platforms hidden and some
+  shown: filled plus a small amber dot top-right. The pane keeps all nine on one row down to its minimum width (26 × 26 px at the
+  default 288 px, about 22 × 22 px at 220 px).
+* **Tooltip** (the button's `title`): `One-shot · 5 chats · click to hide`, or `… · click to show`. The count is every listed chat of
+  that kind across all agents and machines. M's partial state adds `some hidden`.
+* **Insight rule.** Hiding never hides that work exists. When a kind is hidden and one of its chats is working or unread, its
+  letter carries a dot at the bottom-right (amber and pulsing while something runs, the unread blue otherwise) and the tooltip says
+  so: `One-shot · 5 chats · 1 working · click to show`. For M only the hidden platforms' chats count. A shown kind has no dot: its
+  rows already show the state. The agent card's own working badge and count are unchanged.
+* **M's popover.** Hover M (it stays open while the pointer crosses into it, 250 ms grace, and closes on leaving, Esc or a press
+  outside) for a list titled *Messaging*: an **All platforms** row (checked, partial or unchecked), a divider, then one row per
+  platform (brand badge, label, chat count, checkbox). A click on a row toggles that platform only. The platforms listed are those
+  with chats on any connected machine plus any platform currently hidden, so it can always be switched back on. From the keyboard:
+  **ArrowUp** on a focused M opens it with the first row focused (the context-menu key, Shift+F10 and a right-click do the same);
+  Up/Down/Home/End move between rows and Esc closes it and returns focus to M. Enter or Space on M clicks M. Opening it closes the
+  panel's other menus, and opening one of them closes it.
+* **Clicking M.** With any platform shown, hide all of messaging (platforms that turn up later stay hidden too); with all hidden,
+  show all. Unticking the last shown platform reads the same as hiding all. Ticking one platform while all of messaging is hidden
+  shows only that one.
+* **Search.** The chats pane's search respects the toggles: a hidden kind stays hidden, and an agent whose only match is hidden is
+  left out. The command center (⌘K) search ignores them and lists every chat.
+* **Persistence.** `ShellLayout.HiddenChatKinds` (kind ids `messaging`, `api`, `webhooks`, `oneshot`, `tool`, `kanban`, `editors`,
+  `subagents`, `automations`) and `ShellLayout.HiddenMessagingPlatforms` (source ids such as `matrix`) in `layout.json`. Both are
+  empty by default, which shows everything. Ids this build does not know are kept in the file and ignored. A file from before the
+  footer loads with everything shown.

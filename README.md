@@ -51,7 +51,7 @@ transcripts open.
 - Every chat in its own tab, all kept mounted: switching is instant and keeps scroll position and drafts. Tabs,
   drafts and closed-tab history survive a restart, and the window reopens where and how it was left, full screen
   included.
-- A chats panel grouped by machine and agent, with drag-to-reorder, search, and folders: agent folders on a machine
+- A chats panel grouped by machine and agent, with drag-to-reorder, search, a footer of letters that show or hide kinds of chat (messaging by platform, API, webhooks, one-shot, tool, kanban, editor, subagent and automation runs), and folders: agent folders on a machine
   and chat folders inside an agent, kept on the machine so every computer sees the same ones. Messaging chats
   (Matrix, Telegram, webhooks, automations) are folded into their own groups under each agent.
 - Command center (<kbd>⌘K</kbd>): jump to any chat, agent or action, and search the contents of every chat on every

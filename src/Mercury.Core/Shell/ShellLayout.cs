@@ -55,6 +55,24 @@ public sealed record ShellLayout
         OpenSourceGroups = OpenSourceGroups.Contains(key) ? OpenSourceGroups.Remove(key) : OpenSourceGroups.Add(key),
     };
 
+    /// <summary>Kinds of chat the footer in the chats pane hides (<see cref="Sessions.ChatKinds"/> ids). Empty shows everything. Ids this
+    /// build does not know are kept and ignored.</summary>
+    public System.Collections.Immutable.ImmutableHashSet<string> HiddenChatKinds { get; init; } =
+        System.Collections.Immutable.ImmutableHashSet<string>.Empty;
+
+    /// <summary>Messaging platforms (source ids) the footer's M popover hides one by one.</summary>
+    public System.Collections.Immutable.ImmutableHashSet<string> HiddenMessagingPlatforms { get; init; } =
+        System.Collections.Immutable.ImmutableHashSet<string>.Empty;
+
+    /// <summary>What the footer hides, as the one object the panel filters and the footer's transitions work on.</summary>
+    public Sessions.ChatTypeFilter ChatTypes() => new(HiddenChatKinds, HiddenMessagingPlatforms);
+
+    public ShellLayout WithChatTypes(Sessions.ChatTypeFilter filter) => this with
+    {
+        HiddenChatKinds = filter.HiddenKinds,
+        HiddenMessagingPlatforms = filter.HiddenPlatforms,
+    };
+
     /// <summary>The key of this device's group in the chats panel; each remote gateway gets a key of its own.</summary>
     public const string LocalDevice = "local";
 

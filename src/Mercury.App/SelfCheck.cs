@@ -942,6 +942,7 @@ internal static class SelfCheck
             }
 
             await SourceGroupsAsync(page, tabs, layout, hub, pool, Check).ConfigureAwait(false);
+            await SelfCheckChatTypes.RunAsync(layout, pool, (e, d, t) => Js(e, d, t), Check).ConfigureAwait(false);
             await RunGroupsAsync(page, tabs, layout, pool, Check).ConfigureAwait(false);
 
             // MERCURY_LIVE_CONTINUE=<script file>: a real delegate_task spawn then action='continue' in a hidden chat, the page
