@@ -6,16 +6,21 @@ namespace Mercury.Core.Plugin;
 /// <summary>A profile on the machine and its home (where its <c>plugins/</c> folder is).</summary>
 public sealed record PluginProfile(string Name, string Home);
 
-/// <summary>One profile's copy of the plugin: the version its <c>plugin.yaml</c> names (null when it has none) and whether Hermes
-/// has it turned on for that profile.</summary>
-public sealed record PluginCopy(string Profile, string Home, string? Version, bool On = true)
+/// <summary>One profile's copy of the plugin: the version its <c>plugin.yaml</c> names (null when it has none), whether Hermes
+/// has it turned on for that profile, and whether its files are the bundled ones (<paramref name="Intact"/>; only checked when
+/// the version is the bundled one).</summary>
+public sealed record PluginCopy(string Profile, string Home, string? Version, bool On = true, bool Intact = true)
 {
-    /// <summary>What this profile lacks against <paramref name="bundled"/>: the plugin, a current copy, or the switch.</summary>
+    /// <summary>What this profile lacks against <paramref name="bundled"/>: the plugin, a current copy, or the switch. A copy that
+    /// names the bundled version but whose files differ (an install cut off part way, a hand edit) is outdated: it gets rewritten.</summary>
     public PluginGap GapFor(string bundled) =>
         Version is null ? PluginGap.NotInstalled
-        : PluginManifest.Compare(Version, bundled) < 0 ? PluginGap.Outdated
+        : PluginManifest.Compare(Version, bundled) is var order && (order < 0 || order == 0 && !Intact) ? PluginGap.Outdated
         : !On ? PluginGap.TurnedOff
         : PluginGap.None;
+
+    /// <summary>Its version as shown: "0.7.4", or "0.7.4, incomplete" when its files aren't that version's.</summary>
+    public string? Shown => Version is null || Intact ? Version : $"{Version}, incomplete";
 }
 
 public enum PluginGap { None, NotInstalled, Outdated, TurnedOff }
@@ -162,6 +167,12 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
 
     private const int ParallelFileReads = 3;
 
+    /// <summary>How many times one file is written before the install gives up on that agent.</summary>
+    public int WriteTries { get; set; } = 3;
+
+    /// <summary>The pause after a failed write, doubled each time (tests set it to zero).</summary>
+    public TimeSpan WriteRetryDelay { get; set; } = TimeSpan.FromMilliseconds(500);
+
     /// <summary>A line for the peer log about how a check try went (which try, how many agents it read, how long it took).</summary>
     public event Action<string>? Note;
 
@@ -204,7 +215,8 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
     public IReadOnlyList<PluginCopy> Copies { get { lock (_lock) return _copies; } }
 
     /// <summary>The lowest version installed on any profile, or null when none has it.</summary>
-    public string? Installed => Copies.Select(c => c.Version).OfType<string>().OrderBy(v => v, Comparer<string>.Create(PluginManifest.Compare)).FirstOrDefault();
+    public string? Installed => Copies.Where(c => c.Version is not null)
+        .OrderBy(c => c.Version!, Comparer<string>.Create(PluginManifest.Compare)).ThenBy(c => c.Intact).FirstOrDefault()?.Shown;
 
     /// <summary>The profiles an install would change: no copy, an older one, or one turned off.</summary>
     public IReadOnlyList<PluginCopy> Pending => [.. Copies.Where(c => c.GapFor(_bundled) != PluginGap.None)];
@@ -276,7 +288,7 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
             deadline.CancelAfter(CheckTimeout);
             try
             {
-                var copies = await ReadCopiesAsync(m, known, deadline.Token).ConfigureAwait(false);
+                var copies = await ReadCopiesAsync(m, known, _bundled, _files, line => Note?.Invoke(line), deadline.Token).ConfigureAwait(false);
                 if (Stale()) return;
                 Note?.Invoke($"check try {attempt} done: {copies.Count} agents in {(DateTimeOffset.UtcNow - started).TotalSeconds:0.0} s");
                 lock (_lock) _copies = copies;
@@ -346,18 +358,33 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
         e is OperationCanceledException or TimeoutException || deadline.IsCancellationRequested
         || e is Gateway.GatewayRpcException { Reason: "request_timeout" };
 
-    // Versions are cheap file reads, read a few side by side. Whether the plugin is on comes from Hermes's plugin list, which scans
-    // the whole plugin catalogue per call: asked one agent at a time, since parallel scans slow a slow machine past every deadline.
-    private static async Task<List<PluginCopy>> ReadCopiesAsync(IPluginMachine m, Dictionary<string, PluginCopy> known, CancellationToken ct)
+    // Versions are cheap file reads, read a few side by side. A copy naming the bundled version has the rest of its files read too
+    // and compared with the bundled ones by hash, since plugin.yaml alone can't tell a whole install from one cut off part way (an
+    // older Mercury wrote plugin.yaml first) or edited by hand; an older copy is outdated anyway, so only its plugin.yaml is read.
+    // Whether the plugin is on comes from Hermes's plugin list, which scans the whole plugin catalogue per call: asked one agent at
+    // a time, since parallel scans slow a slow machine past every deadline.
+    private static async Task<List<PluginCopy>> ReadCopiesAsync(IPluginMachine m, Dictionary<string, PluginCopy> known, string bundled,
+        IReadOnlyList<PluginFile> files, Action<string> note, CancellationToken ct)
     {
         var profiles = await m.ProfilesAsync(ct).ConfigureAwait(false);
         using var gate = new SemaphoreSlim(ParallelFileReads);
-        var versions = await Task.WhenAll(profiles.Select(async p =>
+        async Task<string?> Read(PluginProfile p, string name)
         {
-            if (known.TryGetValue(KnownKey(p), out var done)) return done.Version;
             await gate.WaitAsync(ct).ConfigureAwait(false);
-            try { return PluginManifest.Version(await m.Files.ReadTextAsync(PluginPaths.File(p.Home, "plugin.yaml"), ct).ConfigureAwait(false)); }
+            try { return await m.Files.ReadTextAsync(PluginPaths.File(p.Home, name), ct).ConfigureAwait(false); }
             finally { gate.Release(); }
+        }
+        var read = await Task.WhenAll(profiles.Select(async p =>
+        {
+            if (known.TryGetValue(KnownKey(p), out var done)) return (done.Version, done.Intact);
+            var manifest = await Read(p, "plugin.yaml").ConfigureAwait(false);
+            var version = PluginManifest.Version(manifest);
+            if (version is null || PluginManifest.Compare(version, bundled) != 0) return (version, true);
+            var installed = new Dictionary<string, string?>(StringComparer.Ordinal) { ["plugin.yaml"] = manifest };
+            foreach (var file in files.Where(f => f.Name != "plugin.yaml")) installed[file.Name] = await Read(p, file.Name).ConfigureAwait(false);
+            var differs = PluginFiles.Differing(files, installed);
+            if (differs.Count > 0) note($"{p.Name}: v{version} on the machine, but {string.Join(", ", differs)} isn't the bundled copy: outdated");
+            return (version, differs.Count == 0);
         })).ConfigureAwait(false);
         var copies = new List<PluginCopy>(profiles.Count);
         for (var i = 0; i < profiles.Count; i++)
@@ -365,12 +392,40 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
             var p = profiles[i];
             if (!known.TryGetValue(KnownKey(p), out var copy))
             {
-                copy = new PluginCopy(p.Name, p.Home, versions[i], versions[i] is not null && await m.IsOnAsync(p.Name, ct).ConfigureAwait(false));
+                var (version, intact) = read[i];
+                copy = new PluginCopy(p.Name, p.Home, version, version is not null && await m.IsOnAsync(p.Name, ct).ConfigureAwait(false), intact);
                 known[KnownKey(p)] = copy;
             }
             copies.Add(copy);
         }
         return copies;
+    }
+
+    // Writes one file and reads it back until the machine holds the bundled text: a dropped request or a short write is tried
+    // again after a pause, up to WriteTries times. What failed (agent, file, the underlying error) goes to the peer log.
+    private async Task WriteVerifiedAsync(IPluginMachine m, PluginCopy copy, PluginFile file, CancellationToken ct)
+    {
+        var path = PluginPaths.File(copy.Home, file.Name);
+        var tries = Math.Max(1, WriteTries);
+        for (var attempt = 1; ; attempt++)
+        {
+            string why;
+            try
+            {
+                await m.Files.WriteTextAsync(path, file.Text, ct).ConfigureAwait(false);
+                var back = await m.Files.ReadTextAsync(path, ct).ConfigureAwait(false);
+                if (PluginFiles.Same(file.Text, back)) return;
+                why = back is null ? "the file wasn't there when read back" : "the file read back differs from the bundled copy";
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested && PluginFiles.Transient(e))
+            {
+                why = PluginFiles.Describe(e);
+            }
+            Note?.Invoke($"install {copy.Profile}: writing {file.Name} failed (try {attempt} of {tries}): {why}");
+            if (attempt >= tries) throw new PluginWriteException(file.Name, why);
+            var pause = WriteRetryDelay * Math.Pow(2, attempt - 1);
+            if (pause > TimeSpan.Zero) await Task.Delay(pause, ct).ConfigureAwait(false);
+        }
     }
 
     private static string KnownKey(PluginProfile p) => p.Name + "\n" + p.Home;
@@ -421,14 +476,17 @@ public sealed class MachinePlugin(string id, string label, Func<IPluginMachine?>
                 {
                     Set(() => Progress = $"Writing the plugin for {copy.Profile}…");
                     await m.Files.MkdirAsync(PluginPaths.Dir(copy.Home), ct).ConfigureAwait(false);
-                    foreach (var file in _files) await m.Files.WriteTextAsync(PluginPaths.File(copy.Home, file.Name), file.Text, ct).ConfigureAwait(false);
+                    // plugin.yaml last: until every other file is in place the copy still names its old version, so an install cut
+                    // off part way reads as outdated, to this Mercury (which also compares the files) and to older ones (which don't).
+                    foreach (var file in PluginFiles.InWriteOrder(_files)) await WriteVerifiedAsync(m, copy, file, ct).ConfigureAwait(false);
                 }
                 Set(() => Progress = $"Turning it on for {copy.Profile}…");
                 if (await m.EnableAsync(copy.Profile, ct).ConfigureAwait(false)) restart = true;
                 written.Add(copy.Profile);
             }
-            catch (Exception e) when (e is not OperationCanceledException)
+            catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
             {
+                Note?.Invoke($"install {copy.Profile} failed: {PluginFiles.Describe(e)}");
                 failures.Add($"{copy.Profile}: {e.Message}");
             }
         }
@@ -625,7 +683,7 @@ public static class PluginWording
     public static string GapText(PluginCopy copy, string bundled) => copy.GapFor(bundled) switch
     {
         PluginGap.NotInstalled => "not installed",
-        PluginGap.Outdated => $"v{copy.Version} → v{bundled}",
+        PluginGap.Outdated => $"v{copy.Shown} → v{bundled}",
         PluginGap.TurnedOff => "turned off",
         _ => "ready",
     };
@@ -652,7 +710,7 @@ public static class PluginWording
     [
         .. plugin.Pending.Select(c => c.GapFor(plugin.Bundled) switch
         {
-            PluginGap.Outdated => $"{c.Profile}: update v{c.Version} → v{plugin.Bundled}",
+            PluginGap.Outdated => $"{c.Profile}: update v{c.Shown} → v{plugin.Bundled}",
             PluginGap.TurnedOff => $"{c.Profile}: turn on",
             _ => $"{c.Profile}: install v{plugin.Bundled}",
         }),

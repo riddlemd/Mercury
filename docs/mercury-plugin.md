@@ -44,13 +44,25 @@ Nothing is written before **Install** / **Update** / **Turn on**.
 Then, per agent that needs it:
 
 1. Unless it only needs turning on: `POST /api/files/mkdir` `<agent home>/plugins/mercury`, then `POST /api/fs/write-text` for
-   `plugin.yaml`, `__init__.py`, `rules.py`, `board.py` (embedded in Mercury.Core at build time; the plugin's tests are not shipped).
+   each bundled file (`MercuryPluginPackage.Names`, embedded in Mercury.Core at build time; the plugin's tests are not shipped),
+   **`plugin.yaml` last**: until every other file is in place the copy still names its old version, so an install cut off part
+   way reads as outdated, to this Mercury and to older ones. Each file is read back (`/api/fs/read-text`) and compared with the
+   bundled copy by SHA-256, line endings aside (Hermes on Windows saves CRLF). A dropped request, a timeout, a server error or a
+   copy that reads back different is written again, 3 tries in all with a doubling pause (0.5 s, 1 s); a refusal with a reason
+   (a path Hermes won't write) is not. Every failed try goes to the peer log with the agent, the file and the error chain
+   (`mercury-plugin install <agent>: writing <file> failed (try n of 3): MachineFilesException: … <- HttpRequestException: …`).
+   An agent whose files still fail is reported as not installed, and the rest go on.
 2. Socket `plugins.manage {action:"toggle", key:"mercury", enable:true, profile}`: Hermes's own enable
    (`hermes_cli/plugins_cmd.py` `dashboard_set_agent_plugin_enabled`): admission, `plugins.enabled` in that agent's `config.yaml`,
    loading it into the running gateway (`activate_plugin_now`), and adding its toolset to any saved `platform_toolsets` list.
 
 Whether an agent has it on is read with `plugins.manage {action:"list", profile}` (the row for `mercury`, status `enabled`); the
-version from that agent's installed `plugin.yaml`.
+version from that agent's installed `plugin.yaml`. A copy naming the bundled version also has its other files read and hashed
+against the bundled ones (`PluginFiles.Differing`): one that differs (a file missing or old after a cut-off install, a hand edit)
+is **outdated**, shown as "v0.7.4, incomplete → v0.7.4", and the next update rewrites it. An older copy is outdated anyway, so
+only its `plugin.yaml` is read; a newer one (from a newer Mercury) is left alone. Staging the files in another folder and swapping
+it in was left out: the dashboard file API has no folder rename on older Hermes, and the read-back plus the file comparison
+already catch a partial copy.
 
 **Restart:** a fresh install or turn-on needs none (tools and prompt sections apply to sessions started afterwards;
 `hermes_cli/plugins_activation.py`). A gateway restart is needed when Hermes answers `restart_required`, and after every

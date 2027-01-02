@@ -64,8 +64,12 @@ public class MachinePluginTests
             return Task.CompletedTask;
         }
 
-        public void Install(string profileHome, string version) =>
-            Memory.Put(PluginPaths.File(profileHome, "plugin.yaml"), $"name: mercury\nversion: \"{version}\"\n");
+        // A copy of the bundled version is the whole package (an install also compares the other files); an older one is its manifest.
+        public void Install(string profileHome, string version)
+        {
+            if (version == "0.2.0") foreach (var file in Package) Memory.Put(PluginPaths.File(profileHome, file.Name), file.Text);
+            else Memory.Put(PluginPaths.File(profileHome, "plugin.yaml"), $"name: mercury\nversion: \"{version}\"\n");
+        }
     }
 
     private static readonly IReadOnlyList<PluginFile> Package =

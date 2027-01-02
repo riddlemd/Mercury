@@ -85,7 +85,14 @@ public class PluginUpdateFlowTests
 
         public void Install(string version)
         {
-            foreach (var p in Profiles) Memory.Put(PluginPaths.File(p.Home, "plugin.yaml"), $"name: mercury\nversion: \"{version}\"\n");
+            foreach (var p in Profiles) InstallOn(p, version);
+        }
+
+        // A copy of the bundled version (0.2.0) is the whole test package, since the check also compares its other files.
+        public void InstallOn(PluginProfile p, string version)
+        {
+            Memory.Put(PluginPaths.File(p.Home, "plugin.yaml"), $"name: mercury\nversion: \"{version}\"\n");
+            if (version == "0.2.0") Memory.Put(PluginPaths.File(p.Home, "__init__.py"), "VERSION = \"0.2.0\"\n");
         }
     }
 

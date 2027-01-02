@@ -237,7 +237,7 @@ public class UpdateAllRobustTests
         machine.Install(outdated ? "0.1.0" : "0.2.0");
         if (currentProfiles is not null)
             foreach (var p in machine.Profiles.Where(p => currentProfiles.Contains(p.Name)))
-                machine.Memory.Put(PluginPaths.File(p.Home, "plugin.yaml"), "name: mercury\nversion: \"0.2.0\"\n");
+                machine.InstallOn(p, "0.2.0");
         machine.OnRestart = () => machine.Gateway = Gw(8);
         var plugin = new MachinePlugin(id, label, () => machine, "0.2.0", Package, connected ?? (() => true))
         {
