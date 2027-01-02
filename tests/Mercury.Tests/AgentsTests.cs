@@ -213,7 +213,7 @@ public class AgentsClientTests
     [InlineData("DELETE", "/api/profiles/coder/soul", "native-http")]
     [InlineData("GET", "/api/profiles", "native-http")]
     [InlineData("POST", "/api/profiles/import", "native-http")]
-    [InlineData("DELETE", "/api/cron/jobs/1?profile=coder", "native-http")]
+    [InlineData("DELETE", "/api/cron/jobs/1?profile=coder&exact_profile=true", "native-http")]
     [InlineData("PATCH", "/api/profiles/", "native-http")]
     public void Given_a_local_request_When_its_ticket_is_chosen_Then_registry_operations_get_their_own_grant(string method, string path, string purpose)
     {
@@ -286,7 +286,7 @@ public class AgentsClientTests
         // Then
         Assert.Equal([
             "POST /api/cron/jobs?profile=coder {\"prompt\":\"p\",\"schedule\":\"30m\"}",
-            "PUT /api/cron/jobs/j%201?profile=coder {\"updates\":{\"name\":\"n\"}}",
+            "PUT /api/cron/jobs/j%201?profile=coder&exact_profile=true {\"updates\":{\"name\":\"n\"}}",
             "GET /api/cron/delivery-targets?profile=coder ",
         ], rest.Calls.Skip(1).Select(c => $"{c.Method} {c.Path} {c.Body}"));
         Assert.Equal("local", Assert.Single(targets).Id);
@@ -463,8 +463,8 @@ public class AgentsClientTests
             "PUT /api/profiles/coder/soul {\"content\":\"Hi\"}",
             "PUT /api/skills/toggle?profile=coder {\"name\":\"git\",\"enabled\":false,\"profile\":\"coder\"}",
             "PUT /api/tools/toolsets/web%20search?profile=coder {\"enabled\":true,\"profile\":\"coder\"}",
-            "POST /api/cron/jobs/j1/pause?profile=coder {}",
-            "DELETE /api/cron/jobs/j1?profile=coder ",
+            "POST /api/cron/jobs/j1/pause?profile=coder&exact_profile=true {}",
+            "DELETE /api/cron/jobs/j1?profile=coder&exact_profile=true ",
         ], rest.Calls.Skip(1).Select(c => $"{c.Method} {c.Path} {c.Body}"));
     }
 
