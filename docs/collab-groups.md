@@ -138,7 +138,10 @@ this Mac from the runtime (`RuntimeInformation`), a remote from its gateway's `G
 (`hermes_cli/web_routers/status.py`: `os` = `platform.system()`, `arch` = `platform.machine()`, `platform` = `platform.platform()`;
 read-only, kept once it answers; a gateway without the route, or unreachable, gives none). Suggested: the OS and architecture
 tags, `wsl` when a Linux platform string names Microsoft's kernel, and `gpu` + `metal` for macOS (Metal ships with it).
-**Hermes reports no GPU, container or VM**, so `cuda`, `rocm`, `npu`, `docker` and `vm` are never suggested: add them by hand.
+When the machine's Hermes has the `machine.facts` socket method (`tui_gateway/methods_machine.py`; an older one answers -32601 and
+adds nothing), its measurements add to that: its native architecture replaces the reported one, `gpu` for an NVIDIA, AMD or Apple GPU
+(`gpu_class`), `cuda` with NVIDIA, `metal` with Apple, `wsl` and `docker` for `machine.wsl` / `machine.container`. An Intel GPU is
+usually built in, so it adds nothing. `rocm`, `npu` and `vm` are never suggested: add them by hand.
 Nothing is prefilled: the person picks.
 
 **The tag box** (`TagEditor.razor`, rules in Core `TagEditorState`): chips with an ×, a text box where Enter or a comma adds
@@ -672,7 +675,7 @@ New: `GroupOptions.cs` (options, rules block), `GroupTemplates.cs`, `CollabDefau
 `NewGroupDialog.razor`, `ApprovalPicker.razor`, `SelfCheckCollab.cs`.
 
 `MemberTags.cs` (vocabulary, normalizer, completions, suggestions, `HostSystem`, `TagEditorState`), `HostInfoClient.cs` (the
-`GET /api/system/stats` read); App: `TagEditor.razor`, `TagPills.razor`.
+`GET /api/system/stats` read), Gateway `MachineFacts.cs` (the `machine.facts` read); App: `TagEditor.razor`, `TagPills.razor`.
 
 `Mercury.Core/Groups/`: `GroupFile.cs` (parser), `GroupEntry.cs` (a group as the app reads it), `GroupFileImport.cs` (reads the picked files),
 `GroupResolver.cs` (member ↔ machine/agent, composer rule, unread watch), `GroupTimeline.cs` (merge + transcript read), `GroupThreads.cs` (threads: roots, children, status, defaults), `MessageKinds.cs` (kind chips) / `ChatterWatch.cs` (runs, loops, meter, `LoopAlerts`, `LoopStop`), `BroadcastCards.cs` / `GroupBroadcast.cs` (your sends: markers, per-member rows, rebuild from the chats),

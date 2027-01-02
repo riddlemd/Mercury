@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Mercury.Core.Gateway;
 
 namespace Mercury.Core.Groups;
 
@@ -181,6 +182,34 @@ public static partial class MemberTags
             && (platform.Contains("microsoft", StringComparison.OrdinalIgnoreCase) || platform.Contains("wsl", StringComparison.OrdinalIgnoreCase)))
             tags.Add("wsl");
         if (tags.Contains("macos")) tags.AddRange(["gpu", "metal"]);
+        return Order(tags);
+    }
+
+    /// <summary><see cref="Suggest(HostSystem?)"/> with what the machine measured itself (<c>machine.facts</c>), when its Hermes has it:
+    /// its native architecture wins over the reported one (an x64 Python on an ARM machine reports x64); <c>gpu</c> for an NVIDIA, AMD or
+    /// Apple GPU, with <c>cuda</c> for NVIDIA and <c>metal</c> for Apple (an Intel GPU is usually built in, so it isn't offered);
+    /// <c>wsl</c> and <c>docker</c> for a WSL or container machine. Only offered: nothing is written without the person picking it.</summary>
+    public static IReadOnlyList<string> Suggest(HostSystem? host, MachineFacts? facts)
+    {
+        if (facts is null) return Suggest(host);
+        var measured = new List<string>();
+        foreach (var field in new[] { facts.OsFamily, facts.NativeArch })
+            measured.AddRange(Normalize(field).Where(t => CategoryOf(t) != TagCategory.Custom));
+        var tags = Suggest(host).ToList();
+        // One machine has one OS and one architecture: the measured one replaces what the stats route guessed.
+        foreach (var category in new[] { TagCategory.Os, TagCategory.Architecture })
+            if (measured.Any(t => CategoryOf(t) == category)) tags.RemoveAll(t => CategoryOf(t) == category);
+        tags.AddRange(measured);
+        switch (facts.GpuClass)
+        {
+            case "nvidia": tags.AddRange(["gpu", "cuda"]); break;
+            case "amd": tags.Add("gpu"); break;
+            case "apple_silicon": tags.AddRange(["gpu", "metal"]); break;
+        }
+        if (facts.HasNvidiaGpu) tags.AddRange(["gpu", "cuda"]);
+        if (tags.Contains("macos")) tags.AddRange(["gpu", "metal"]);
+        if (facts.Wsl) tags.Add("wsl");
+        if (facts.Container) tags.Add("docker");
         return Order(tags);
     }
 

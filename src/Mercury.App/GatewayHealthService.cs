@@ -344,7 +344,7 @@ public sealed class GatewayHealthService : IDisposable
             {
                 // This device's own gateway needs a profile home for its ticket; a remote takes none.
                 Func<string, string?> homeOf = host.IsLocal ? _ => catalog.Profiles.FirstOrDefault(p => p.Profile.IsDefault)?.Profile.Home : _ => null;
-                _readers[host.Id] = kept = (rest, new GatewayFactsReader(rest, () => homeOf(""), new RestMachineFiles(rest)), new DashboardPeerApi(rest, homeOf));
+                _readers[host.Id] = kept = (rest, new GatewayFactsReader(rest, () => homeOf(""), new RestMachineFiles(rest), () => host.Service?.Channel), new DashboardPeerApi(rest, homeOf));
             }
             return kept;
         }

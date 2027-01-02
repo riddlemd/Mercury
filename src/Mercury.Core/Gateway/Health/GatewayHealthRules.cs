@@ -40,7 +40,10 @@ public static class GatewayHealthRules
             if (facts.Scheduler is { EnabledJobs: > 0 } s && s.HeartbeatAgeSeconds > StallSeconds(s.ShortestIntervalMinutes))
                 issues.Add(new(GatewayIssueKind.SchedulerStopped, IssueSeverity.Red, Raw: $"Job scheduler heartbeat is {s.HeartbeatAgeSeconds:0} s old", Minutes: Math.Floor(s.HeartbeatAgeSeconds / 60)));
         }
-        if ((facts.Running || down) && facts.Supervision == GatewaySupervision.None) issues.Add(new(GatewayIssueKind.NoService, IssueSeverity.Amber));
+        // A container or WSL machine has no service manager Hermes can install into (hermes gateway install refuses in a container, and
+        // WSL has none unless systemd is turned on): the warning stays, but says why, with State naming the environment.
+        if ((facts.Running || down) && facts.Supervision == GatewaySupervision.None)
+            issues.Add(new(GatewayIssueKind.NoService, IssueSeverity.Amber, State: facts.Machine switch { { Container: true } => "container", { Wsl: true } => "wsl", _ => null }));
         if (facts.PluginRestartPending) issues.Add(new(GatewayIssueKind.PluginRestartPending, IssueSeverity.Amber));
         if (facts.NameMismatch is { } mismatch)
             issues.Add(new(GatewayIssueKind.NameMismatch, IssueSeverity.Amber, mismatch.Name, State: mismatch.Source, Expected: string.Join(", ", mismatch.Members)));

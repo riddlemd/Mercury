@@ -60,4 +60,8 @@ public sealed record GatewayFacts
 
     /// <summary>The Mercury plugin's serve keeper on this machine (<c>mercury/serve.json</c> and <c>serve-status.json</c>); null when unread.</summary>
     public ServeKeeperFacts? ServeKeeper { get; init; }
+
+    /// <summary>What the machine measured about itself (<c>machine.facts</c>): a container or WSL machine has no service supervisor to
+    /// install, which the no-service warning says. Null when its Hermes has no such method or it didn't answer.</summary>
+    public MachineFacts? Machine { get; init; }
 }

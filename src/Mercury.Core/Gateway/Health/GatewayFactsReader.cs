@@ -17,11 +17,16 @@ namespace Mercury.Core.Gateway.Health;
 /// the dashboard's session relay starts (<c>gateway/run_sessions_only.py</c> <c>running_gateway_is_sessions_only</c>); no route reports it.</item>
 /// <item><c>/api/cron/jobs</c> (all profiles): each job's <c>scheduler_heartbeat_age_s</c> (<c>hermes_cli/web_server_cron.py</c>).</item>
 /// <item><c>mercury/serve.json</c> and <c>mercury/serve-status.json</c>: the Mercury plugin's serve keeper (docs/serve-keeper.md).</item>
+/// <item>The <c>machine.facts</c> socket method, when a connection is given: whether the machine is a container or WSL. Hardware doesn't
+/// change under a connection, so it is asked once per reader; a Hermes without the method (-32601) isn't asked again.</item>
 /// </list>
 /// Each part beyond the status fails on its own: the facts it feeds are then unknown, never invented.
 /// </summary>
-public sealed class GatewayFactsReader(IRestClient rest, Func<string?> homeOf, IMachineFiles? files = null)
+public sealed class GatewayFactsReader(IRestClient rest, Func<string?> homeOf, IMachineFiles? files = null, Func<IGatewayRpc?>? rpc = null)
 {
+    private MachineFacts? _machine;
+    private bool _noMachineFacts;
+
     public async Task<GatewayFacts> ReadAsync(CancellationToken ct = default)
     {
         var status = (await rest.GetAsync("/api/status", homeOf(), ct: ct).ConfigureAwait(false)).Body;
@@ -32,7 +37,15 @@ public sealed class GatewayFactsReader(IRestClient rest, Func<string?> homeOf, I
         var stats = await QuietAsync(async () => (await rest.GetAsync("/api/system/stats", homeOf(), ct: ct).ConfigureAwait(false)).Body, ct).ConfigureAwait(false);
         var config = await QuietAsync(async () => (await rest.GetAsync("/api/config?profile=default", homeOf(), ct: ct).ConfigureAwait(false)).Body, ct).ConfigureAwait(false);
         var keeper = files is null ? null : await QuietAsync<ServeKeeperFacts>(async () => await ServeKeeperFiles.ReadAsync(files, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
-        return Parse(status, plan, jobs, pid, stats, config) with { ServeKeeper = keeper };
+        return Parse(status, plan, jobs, pid, stats, config) with { ServeKeeper = keeper, Machine = await MachineAsync(ct).ConfigureAwait(false) };
+    }
+
+    private async Task<MachineFacts?> MachineAsync(CancellationToken ct)
+    {
+        if (_machine is not null || _noMachineFacts || rpc?.Invoke() is not { } channel) return _machine;
+        var (facts, unsupported) = await MachineFacts.AskAsync(channel, ct).ConfigureAwait(false);
+        (_machine, _noMachineFacts) = (facts, unsupported);
+        return facts;
     }
 
     // An older Hermes has no such route, or a file is missing: that fact stays unknown (a restart then asks instead of going ahead).
