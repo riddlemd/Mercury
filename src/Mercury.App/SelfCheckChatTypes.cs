@@ -8,7 +8,7 @@ namespace Mercury.App;
 /// <summary>
 /// The self-check's chat-type footer steps (docs/chat-sources-protocol.md § The chat-type footer), on this machine's real agents: the
 /// nine letters sit fixed at the pane's bottom and fit at the narrowest width, O hides every One-shot group and restores it, hovering M
-/// lists the platforms and unticking one hides its groups and puts the amber dot on M, Esc closes the popover. Only the layout's view
+/// lists the platforms and unticking one hides its groups and half-fills M, Esc closes the popover. Only the layout's view
 /// choices change (width, open agents, hidden kinds) and the step puts them back; nothing is written to a machine.
 /// </summary>
 internal static class SelfCheckChatTypes
@@ -105,7 +105,7 @@ internal static class SelfCheckChatTypes
                     $"O hides every One-shot group under every agent (aria-pressed false) and clicking it again restores them ({oneshot} agents: shown {groups}, hidden {hiddenState.Count}, restored {restored.Count})");
             }
 
-            // (d) hovering M lists the platforms; unticking one hides its groups and dots M amber; ticking it restores.
+            // (d) hovering M lists the platforms; unticking one hides its groups and half-fills M; ticking it restores.
             var platforms = agents.SelectMany(x => x.State.Sourced).Select(r => ChatKinds.PlatformOf(ChatSources.GroupOf(r.Source))).Where(p => p is not null).GroupBy(p => p!).OrderByDescending(g => g.Count()).Select(g => g.Key).ToList();
             if (platforms.Count == 0) Console.WriteLine("SKIP chat-type M: no agent lists a messaging chat");
             else
@@ -132,16 +132,16 @@ internal static class SelfCheckChatTypes
                       {{Wait}}
                       document.querySelector('[data-chat-type-popover] [data-platform="{{platform}}"]').click();
                       await wait(() => document.querySelectorAll('{{sel}}').length === 0, 3000);
-                      const m = document.querySelector('[data-chat-type=messaging]'), dot = m.querySelector('.chat-type-partial');
-                      const amber = dot ? getComputedStyle(dot).backgroundColor : '';
+                      const m = document.querySelector('[data-chat-type=messaging]');
+                      const fill = getComputedStyle(m).backgroundImage, dot = m.querySelector('.chat-type-dot');
                       const row = document.querySelector('[data-chat-type-popover] [data-platform="{{platform}}"]');
-                      return JSON.stringify({ groups: document.querySelectorAll('{{sel}}').length, partial: m.dataset.partial === 'true' && !!dot, amber, open: !!document.querySelector('[data-chat-type-popover]'), ticked: row?.getAttribute('aria-checked') });
+                      return JSON.stringify({ groups: document.querySelectorAll('{{sel}}').length, partial: m.dataset.partial === 'true' && fill.includes('gradient') && !dot, open: !!document.querySelector('[data-chat-type-popover]'), ticked: row?.getAttribute('aria-checked') });
                     })()
                     """, null, 1).ConfigureAwait(false);
                 var u = JsonNode.Parse(unticked)!;
                 var others = platforms.Count > 1;
                 check(u["groups"]!.GetValue<int>() == 0 && u["partial"]!.GetValue<bool>() == others && u["ticked"]?.GetValue<string>() == "false" && before == agentsWith,
-                    $"unticking {platform} in M's popover hides its groups ({before} → {u["groups"]}) and {(others ? "puts the amber dot on M" : "leaves M hidden, the only platform")} ('{unticked}')");
+                    $"unticking {platform} in M's popover hides its groups ({before} → {u["groups"]}) and {(others ? "half-fills M, with no dot" : "leaves M hidden, the only platform")} ('{unticked}')");
 
                 var ticked = await js($$"""
                     (async () => {
@@ -149,11 +149,11 @@ internal static class SelfCheckChatTypes
                       document.querySelector('[data-chat-type-popover] [data-platform="{{platform}}"]').click();
                       await wait(() => document.querySelectorAll('{{sel}}').length === {{agentsWith}}, 3000);
                       const m = document.querySelector('[data-chat-type=messaging]');
-                      return JSON.stringify({ groups: document.querySelectorAll('{{sel}}').length, partial: !!m.querySelector('.chat-type-partial'), pressed: m.getAttribute('aria-pressed') });
+                      return JSON.stringify({ groups: document.querySelectorAll('{{sel}}').length, partial: m.dataset.partial === 'true' || getComputedStyle(m).backgroundImage.includes('gradient'), pressed: m.getAttribute('aria-pressed') });
                     })()
                     """, null, 1).ConfigureAwait(false);
                 var t = JsonNode.Parse(ticked)!;
-                check(t["groups"]!.GetValue<int>() == agentsWith && !t["partial"]!.GetValue<bool>() && t["pressed"]!.GetValue<string>() == "true", $"ticking {platform} again restores its groups and clears M's dot ('{ticked}')");
+                check(t["groups"]!.GetValue<int>() == agentsWith && !t["partial"]!.GetValue<bool>() && t["pressed"]!.GetValue<string>() == "true", $"ticking {platform} again restores its groups and clears M's half fill ('{ticked}')");
 
                 // (e) the popover closes on Escape, and (leaving it alone) on the pointer leaving after the grace.
                 var esc = await js($$"""

@@ -19,10 +19,6 @@
             @onmouseenter="() => { if (isM) _hover.Enter(); }" @onmouseleave="() => { if (isM) _hover.Leave(); }"
             @onkeydown="e => ButtonKey(e, isM)" @oncontextmenu="() => OpenFromKeyboard(isM)" @oncontextmenu:preventDefault>
       @b.Kind.Letter
-      @if (b.Partial)
-      {
-        <span class="chat-type-partial" aria-hidden="true"></span>
-      }
       @if (b.Dot != ChatKindDot.None)
       {
         <span class="chat-type-dot @b.Dot.ToString().ToLowerInvariant()" aria-hidden="true"></span>

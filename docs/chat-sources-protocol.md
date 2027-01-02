@@ -132,8 +132,8 @@ API takes **I** because Automations has **A**. Webhooks and API are messaging so
 they are not under M.
 
 * **States.** Shown: filled, thin ring. Hidden: outlined and struck (`aria-pressed="false"`). M with some platforms hidden and some
-  shown: filled plus a small amber dot top-right. The pane keeps all nine on one row down to its minimum width (26 × 26 px at the
-  default 288 px, about 22 × 22 px at 220 px).
+  shown: half filled (a diagonal split), so dots keep one meaning, activity. The letters sit 4 px apart at least and keep all nine on
+  one row down to the pane's minimum width (26 × 26 px at the default 288 px, about 19 × 22 px at 220 px).
 * **Tooltip** (the button's `title`): `One-shot · 5 chats · click to hide`, or `… · click to show`. The count is every listed chat of
   that kind across all agents and machines. M's partial state adds `some hidden`.
 * **Insight rule.** Hiding never hides that work exists. When a kind is hidden and one of its chats is working or unread, its
