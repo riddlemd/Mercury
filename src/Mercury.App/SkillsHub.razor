@@ -96,7 +96,7 @@
 
     private SkillSummary? Have(HubSkill item) => Installed.FirstOrDefault(s => s.Name.Equals(item.Name, StringComparison.OrdinalIgnoreCase));
 
-    private bool TargetHas(HubSkill item) => Have(item)?.Holders.Any(h => h.Key == _target) == true;
+    private bool TargetHas(HubSkill item) => Have(item)?.Holders.Any(h => h.AgentKey == _target) == true;
 
     private readonly List<(string Key, string Label)> _agents = [];
     private List<HubSkill> _items = [];

@@ -592,7 +592,8 @@
                 <li class="setting-list-group">@group.Key</li>
                 @foreach (var skill in group)
                 {
-                  @Item($"skill:{skill.Name}", skill.Name, skill.Description, skill.Enabled, on => SetSkill(skill, on), skill.Locked)
+                  @Item($"skill:{skill.Name}:{skill.Path}", skill.Name, skill.IsRevoked ? "" : skill.Description, skill.Enabled, on => SetSkill(skill, on), skill.IsRevoked,
+                        skill.IsRevoked ? $"Revoked, so it can't be turned on: {skill.Revoked}" : skill.Locked ? "locked against the agent's own edits" : null)
                 }
               }
             </ul>
@@ -653,8 +654,10 @@
     private void SetSkill(SkillRow skill, bool on)
     {
         var before = _skills;
-        _skills = [.. _skills!.Select(s => s.Name == skill.Name ? s with { Enabled = on } : s)];
-        _ = Save($"skill:{skill.Name}", c => c.SetSkillAsync(Agent.Name, skill.Name, on), () => _skills = OptimisticRevert.Item(_skills, before, s => s.Name == skill.Name));
+        // A name can be in several skill folders: the folder says which copy (older Hermes ignores it and goes by name).
+        bool Same(SkillRow s) => s.Name == skill.Name && s.Path == skill.Path;
+        _skills = [.. _skills!.Select(s => Same(s) ? s with { Enabled = on } : s)];
+        _ = Save($"skill:{skill.Name}:{skill.Path}", c => c.SetSkillAsync(Agent.Name, skill.Name, on, skill.Path), () => _skills = OptimisticRevert.Item(_skills, before, Same));
     }
 
     private void SetToolset(ToolsetRow toolset, bool on)

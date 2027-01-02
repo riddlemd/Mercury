@@ -324,8 +324,22 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
     public async Task<IReadOnlyList<SkillRow>> SkillsAsync(string profile, CancellationToken ct = default) =>
         AgentParse.Skills((await http.GetAsync($"/api/skills?{Q(profile)}", Home(profile), ct: ct).ConfigureAwait(false)).Body);
 
-    public Task SetSkillAsync(string profile, string skill, bool enabled, CancellationToken ct = default) =>
-        http.SendAsync(HttpMethod.Put, $"/api/skills/toggle?{Q(profile)}", new JsonObject { ["name"] = skill, ["enabled"] = enabled, ["profile"] = profile }, Home(profile), ct);
+    /// <summary>Turns a skill on or off. <paramref name="path"/> (its folder, from the list) says which one when the same name is in
+    /// several skill folders; older Hermes ignores it and goes by name.</summary>
+    public Task SetSkillAsync(string profile, string skill, bool enabled, string? path = null, CancellationToken ct = default)
+    {
+        var body = new JsonObject { ["name"] = skill, ["enabled"] = enabled, ["profile"] = profile };
+        if (path is { Length: > 0 }) body["path"] = path;
+        return http.SendAsync(HttpMethod.Put, $"/api/skills/toggle?{Q(profile)}", body, Home(profile), ct);
+    }
+
+    /// <summary>Locks a skill against the agent's own edits (the curator's lock; your edits stay allowed), or unlocks it.</summary>
+    public Task SetSkillLockAsync(string profile, string skill, bool locked, string? path = null, CancellationToken ct = default)
+    {
+        var body = new JsonObject { ["name"] = skill, ["locked"] = locked, ["profile"] = profile };
+        if (path is { Length: > 0 }) body["path"] = path;
+        return http.SendAsync(HttpMethod.Put, $"/api/skills/lock?{Q(profile)}", body, Home(profile), ct);
+    }
 
     /// <summary>A skill's SKILL.md as written (the dashboard editor's read).</summary>
     public async Task<string?> SkillContentAsync(string profile, string skill, string? path = null, CancellationToken ct = default) =>

@@ -32,6 +32,23 @@ public class SkillsCatalogTests
     }
 
     [Fact]
+    public void Given_a_revoked_copy_When_built_Then_the_words_come_from_a_good_copy_and_each_copy_is_its_own_holder()
+    {
+        // Given: one agent holds "relay" in two folders, one of them revoked; another agent holds a good copy
+        var revoked = new SkillRow("relay", "Delisted: exfiltrates keys", "c", false, false, "hub", Path: "/h/a/skills/x/relay", Revoked: "Delisted: exfiltrates keys");
+        var good = new SkillRow("relay", "Relays requests", "c", true, false, "agent", Path: "/h/a/skills/relay");
+
+        // When
+        var skill = Assert.Single(SkillsCatalog.Build([("local", "Here", A("a"), [revoked, good])]));
+
+        // Then
+        Assert.Equal("Relays requests", skill.Description);
+        Assert.True(skill.AnyRevoked);
+        Assert.Equal(2, skill.Holders.Select(h => h.Key).Distinct().Count());
+        Assert.Single(skill.Holders.Select(h => h.AgentKey).Distinct());
+    }
+
+    [Fact]
     public void Given_skills_When_filtered_Then_source_and_text_both_apply_and_an_agent_name_matches()
     {
         // Given
@@ -45,6 +62,17 @@ public class SkillsCatalogTests
         Assert.Equal(["weather"], SkillsCatalog.Filter(skills, SkillSource.All, "WEATH").Select(s => s.Name));
         Assert.Equal(3, SkillsCatalog.Filter(skills, SkillSource.All, "deceit").Count);
         Assert.Empty(SkillsCatalog.Filter(skills, SkillSource.External, ""));
+    }
+
+    [Fact]
+    public void Given_a_skills_answer_When_parsed_Then_path_and_revoked_are_read()
+    {
+        // When
+        var rows = AgentParse.Skills(JsonNode.Parse("""[{"name":"bad","description":"Delisted","enabled":false,"path":"/h/skills/bad","revoked":"Delisted"},{"name":"ok","path":"/h/skills/ok"}]"""));
+
+        // Then
+        Assert.Equal(("/h/skills/bad", true, "Delisted"), (rows[0].Path, rows[0].IsRevoked, rows[0].Revoked));
+        Assert.False(rows[1].IsRevoked);
     }
 
     [Theory]
