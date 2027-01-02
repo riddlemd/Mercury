@@ -17,7 +17,7 @@ public class GroupMemberMenuTests
     private static AgentMenuItem Item(AgentMenuContext c, AgentMenuAction a) => AgentMenu.Items(c).Single(i => i.Action == a);
 
     [Fact]
-    public void Given_a_group_member_When_building_the_menu_Then_the_pane_only_rows_are_left_out()
+    public void Given_a_group_member_When_building_the_menu_Then_the_pane_only_rows_and_new_folder_are_left_out()
     {
         // Given
         var context = Ctx(View(), Found()) with { Expanded = true, OtherExpanded = 2 };
@@ -28,9 +28,10 @@ public class GroupMemberMenuTests
         // Then
         Assert.DoesNotContain(AgentMenuAction.ToggleChats, actions);
         Assert.DoesNotContain(AgentMenuAction.CollapseOthers, actions);
+        Assert.DoesNotContain(AgentMenuAction.NewFolder, actions);
         Assert.Contains(AgentMenuAction.NewChat, actions);
         Assert.Contains(AgentMenuAction.Delete, actions);
-        Assert.Equal(10, actions.Count);
+        Assert.Equal(9, actions.Count);
     }
 
     [Fact]
@@ -141,7 +142,7 @@ public class GroupMemberMenuTests
     }
 
     [Fact]
-    public void Given_a_connected_member_with_its_agent_and_a_writable_folders_file_When_building_the_menu_Then_everything_can_run_and_new_folder_shows()
+    public void Given_a_connected_member_with_its_agent_and_a_writable_folders_file_When_building_the_menu_Then_everything_can_run_but_new_folder_is_left_out()
     {
         // Given
         var context = Ctx(View(), Found());
@@ -151,7 +152,7 @@ public class GroupMemberMenuTests
 
         // Then
         Assert.All(items.Where(i => i.Action != AgentMenuAction.CopyPath), i => Assert.True(i.Enabled, i.Label));
-        Assert.Contains(items, i => i.Action == AgentMenuAction.NewFolder);
+        Assert.DoesNotContain(items, i => i.Action == AgentMenuAction.NewFolder);
         Assert.False(Item(context, AgentMenuAction.CopyPath).Enabled);
     }
 
@@ -181,5 +182,18 @@ public class GroupMemberMenuTests
         // Then
         Assert.False(context.ChatFolders);
         Assert.False(context.Found);
+    }
+
+    [Fact]
+    public void Given_the_machine_list_with_a_found_agent_and_writable_folders_When_building_the_menu_Then_new_folder_shows()
+    {
+        // Given
+        var context = new AgentMenuContext("Coder", "Studio", false, false, true, null, false, 0, false, ChatFolders: true);
+
+        // When
+        var actions = AgentMenu.Items(context).Select(i => i.Action);
+
+        // Then
+        Assert.Contains(AgentMenuAction.NewFolder, actions);
     }
 }

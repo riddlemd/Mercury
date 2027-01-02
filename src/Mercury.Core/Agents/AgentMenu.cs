@@ -26,7 +26,8 @@ public enum AgentMenuSource { MachineList, GroupMember }
 /// <param name="Searching">The panel's search is on, which opens every card.</param>
 /// <param name="ChatFolders">Its machine's chat folders file can be read and written, so the menu offers New folder.</param>
 /// <param name="Source">Where it opened. Expand/Collapse chats and Collapse other agents fold cards in the machine list, which a
-/// group row isn't part of: folding a card the person isn't looking at reads as "nothing happened", so those rows are left out there.</param>
+/// group row isn't part of: folding a card the person isn't looking at reads as "nothing happened", so those rows are left out there.
+/// New folder too: its name box opens in the agent's card in the machine list, which may be scrolled away or folded.</param>
 /// <param name="Found">The agent is in its machine's list. False for a group member whose agent Mercury can't find.</param>
 public sealed record AgentMenuContext(string Label, string Machine, bool IsDefault, bool IsLocal, bool Online, string? Path,
     bool Expanded, int OtherExpanded, bool Searching, bool ChatFolders = false,
@@ -45,7 +46,7 @@ public static class AgentMenu
         return
         [
             new(AgentMenuAction.NewChat, "New chat", 0, runs, offline),
-            .. (IEnumerable<AgentMenuItem>)(c.ChatFolders && runs ? [new(AgentMenuAction.NewFolder, "New folder", 0, true)] : []),
+            .. (IEnumerable<AgentMenuItem>)(c.ChatFolders && runs && pane ? [new(AgentMenuAction.NewFolder, "New folder", 0, true)] : []),
             new(AgentMenuAction.OpenSettings, "Agent settings", 1, runs, offline),
             new(AgentMenuAction.EditInstructions, "Edit instructions…", 1, runs, offline),
             new(AgentMenuAction.ModelAndReasoning, "Model & reasoning…", 1, runs, offline),
