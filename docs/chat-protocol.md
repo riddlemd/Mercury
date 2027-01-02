@@ -236,7 +236,7 @@ Electron does not use the stored scope for its sidebar (it uses REST B.1), so it
 ### B.4 Live state
 
 * `session.list {scope:"live"}` [contract] returns running sessions with `running: bool`.
-* `session.active_list` is **not** in the 62 canonical methods but is served on the authority (`gateway/session_active_list.py`). Params `{profile?, current_session_id?}`.
+* `session.active_list` is **not** in the canonical method list (70 at Hermes 2973acab88, plus the group controls in `gateway/session_group_controls.py`) but is served on the authority (`gateway/session_active_list.py`). Params `{profile?, current_session_id?}`.
   Result: `{sessions:[{current: bool, id, session_key, last_active, started_at, message_count, model, preview:"", title, source, status:"idle"|"starting"|"waiting"|"working"}]}`.
   `starting` = admitted but the agent has not started; `waiting` = blocked on an approval or clarify; `working` = turn running. A session absent from a well-formed list has ended its turn.
   Electron's busy dots use this: `apps/desktop/src/app/contrib/hooks/use-background-sync.ts:1470-1525`, `apps/desktop/src/store/session-states.ts:362-380`.
@@ -607,7 +607,7 @@ result  CanonicalSessionHandle:   {ref:{profile_id, session_id}, instance_id, au
 
 ## Quick reference: method/event inventory for this feature
 
-WS methods [contract]: `profiles.list`, `profiles.get_asset` (not in the 62 canonical list; served by the host handler, `tui_gateway/methods_profiles.py:453`), `session.list`, `session.create`, `session.resume`, `session.transcript`, `session.events.since`, `client.hello`, `session.detach`, `session.info`, `session.stats`, `session.interrupt`, `session.steer`, `session.redirect`, `session.mutate`, `prompt.submit`, `prompt.receipt`, `prompt.cancel`, `approval.respond`, `clarify.respond`.
+WS methods [contract]: `profiles.list`, `profiles.get_asset` (not in the canonical method list; served by the host handler, `tui_gateway/methods_profiles.py:453`), `session.list`, `session.create`, `session.resume`, `session.transcript`, `session.events.since`, `client.hello`, `session.detach`, `session.info`, `session.stats`, `session.interrupt`, `session.steer`, `session.redirect`, `session.mutate`, `prompt.submit`, `prompt.receipt`, `prompt.cancel`, `approval.respond`, `clarify.respond`.
 REST (native-http ticket): `GET /api/profiles`, `GET /api/profiles/sessions/sidebar`, `GET /api/profiles/sessions`, `GET /api/sessions/{id}?profile=`, `GET /api/sessions/{id}/messages`, `GET /api/sessions/{id}/messages/{row_id}`.
 Events consumed: `gateway.ready`, `message.start|delta|interim|complete`, `reasoning.delta|available`, `tool.generating|start|progress|complete`, `todo.updated`, `subagent.*`, `status.update`, `error`, `session.info|usage|title|reclaimed`, `approval.request|cancelled`, `clarify.request`, `sessions.changed`, `projects.changed`.
 

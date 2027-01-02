@@ -13,7 +13,7 @@ the gateway host itself (a profile whose terminal backend is an SSH workspace wo
 |---|---|---|---|
 | Root home | `GET /api/profiles` | | `{profiles:[{name, path, …}]}`: the shortest `path` is the root home (`/api/status` doesn't report it to a remote) |
 | Stat | `GET /api/fs/stat?path=` | | `{mtimeMs, path, size, stamp}`; `404 File not found` when missing. `stamp` = sha256 of path, device, inode, size, mtime_ns and change time (`_fs_stat_stamp`), so every rewrite moves it: the compare-and-swap token |
-| Read | `GET /api/fs/read-text?path=` | | `{text, byteSize, truncated, …}`; reads at most 512 KiB (`_FS_TEXT_PREVIEW_MAX_BYTES`): a `truncated` answer is refused, never written back; 404 when missing |
+| Read | `GET /api/fs/read-text?path=` | | `{text, byteSize, truncated, …}`; reads at most 8 MiB (`_FS_TEXT_PREVIEW_MAX_BYTES`; 512 KiB before Hermes 947f18b315): a `truncated` answer is refused, never written back; 404 when missing |
 | Write | `POST /api/fs/write-text` | `{path, content}` | `{ok, path, byteSize}`. Temp file + `os.replace` (`atomic_write_text`); the parent folder must exist (`400 Parent directory does not exist`); max 8 MiB (`413`) |
 | Make folder | `POST /api/files/mkdir` | `{path}` | `mkdir(parents=True, exist_ok=True)`: not atomic, not a lock |
 | Delete | `DELETE /api/files` | `{path, recursive}` | non-recursive; used by the member-rules clean-up (`MemberRulesSync`), which removes the rules and details files of members no longer in the group. The store never deletes a group's own files |
