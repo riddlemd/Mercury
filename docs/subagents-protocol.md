@@ -244,3 +244,11 @@ Voice progress phrase: `working on several parts at once` (`D/lib/voice-progress
 5. Controls: `subagent.steer {session_id, subagent_id, text}` and `subagent.interrupt {session_id, subagent_id}` with the **parent** session id; `subagent.tail` for the transcript tail.
 6. Open child: `session.resume {session_id: child_session_id, lazy:true}` (live mirror) or `GET /api/sessions/{child_session_id}/messages` (history).
 7. Keep the existing `async_delegation_complete` one-line notice; text is `display_metadata.display_text`.
+8. Chats that aren't open: `subagent.roster {profile?}` (launch profile when omitted) →
+   `{sessions:[{session_id, subagents, background, tasks:[{subagent_id, goal, status, started_at|null}]}]}`
+   (`tui_gateway/methods_subagents.py:161-210`). Mercury (`SubagentRoster`, owned by each machine's `ChatsService`) asks it
+   once per agent when the chats list is read (connecting, `sessions.changed`, an open chat's off-turn work starting or
+   ending), plus at the idle poll pace only while some badge shows, so an ended background process (which no chats event
+   announces) clears. A row with live work gets a small amber badge (fork glyph and count) whose tooltip counts subagents and
+   background processes and lists each task's goal. An older gateway (-32601) is not asked again on that connection. The
+   per-chat `SubagentTracker` stays the source for open chats' rows, bar and status.

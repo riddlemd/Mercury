@@ -7,6 +7,14 @@
   <span class="bot-chat-text">
     <span class="bot-chat-top">
       <span class="bot-chat-title">@Row.Label</span>
+      @if (Work is { Count: > 0 } work)
+      {
+        @* The bot's subagents or background processes still at work (subagent.roster), as on any chat row. *@
+        <span class="row-subagents" title="@work.Tooltip" aria-label="@work.Tooltip" data-live-work="@work.Count">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="12" r="2"/><path d="M6 7v10M6 12h4a4 4 0 0 0 4-4V8M14 12h2"/></svg>
+          @work.Count
+        </span>
+      }
       <svg class="row-pin bot-chat-pin" viewBox="0 0 24 24" aria-label="Pinned"><path d="M9 4h6l-1 6 4 4H6l4-4zM12 14v6"/></svg>
       <span class="row-meta @StatusClass">@(Status is SessionStatus.Working or SessionStatus.Starting ? "Working" : Status == SessionStatus.Waiting ? "Needs you" : TimeLabel)</span>
     </span>
@@ -43,6 +51,8 @@
     [Parameter] public bool Busy { get; set; }
     [Parameter] public bool MenuOpen { get; set; }
     [Parameter] public string TimeLabel { get; set; } = "";
+    /// <summary>The chat's live subagents and background processes (<c>subagent.roster</c>); null when none.</summary>
+    [Parameter] public LiveWork? Work { get; set; }
     [Parameter] public EventCallback OnOpen { get; set; }
     [Parameter] public EventCallback<(double X, double Y)> OnActions { get; set; }
 

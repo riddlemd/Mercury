@@ -31,9 +31,14 @@ public sealed class ChatsService : IAsyncDisposable
         _tabs = tabs;
         _busyPoll = busyPoll ?? TimeSpan.FromSeconds(3);
         _idlePoll = idlePoll ?? TimeSpan.FromSeconds(20);
+        LiveWork.Changed += () => Changed?.Invoke();
         _gateway.Changed += OnGatewayChanged;
         OnGatewayChanged();
     }
+
+    /// <summary>Which of this machine's chats still have live subagents or background processes, open or not
+    /// (<c>subagent.roster</c>); the chats panel badges their rows.</summary>
+    public SubagentRoster LiveWork { get; } = new();
 
     public SessionCatalog? Catalog { get; private set; }
 
@@ -249,6 +254,7 @@ public sealed class ChatsService : IAsyncDisposable
         {
             try { await catalog.LoadAsync(_stop.Token).ConfigureAwait(false); }
             catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or OperationCanceledException or HttpRequestException) { }
+            RequestLiveWorkRefresh();
         });
         _poller ??= Task.Run(PollStatusAsync);
     }
@@ -270,6 +276,27 @@ public sealed class ChatsService : IAsyncDisposable
         if (e.Type != "sessions.changed" || Catalog is not { } catalog) return;
         catalog.OnSessionsChanged(ChangedProfiles(e.Payload));
         RequestRosterRefresh(catalog);
+        RequestLiveWorkRefresh();
+    }
+
+    private int _liveWorkPending;
+
+    /// <summary>Re-reads which chats have live subagents or background work (<see cref="LiveWork"/>), once for a burst of
+    /// asks: the chats list changed, or an open chat's off-turn work started or finished.</summary>
+    public void RequestLiveWorkRefresh()
+    {
+        if (_bound is not { } channel || Interlocked.Exchange(ref _liveWorkPending, 1) == 1) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(RosterDebounce, _stop.Token).ConfigureAwait(false);
+                Interlocked.Exchange(ref _liveWorkPending, 0);
+                if (Catalog is { } catalog && _gateway.State == GatewayState.Connected)
+                    await LiveWork.RefreshAsync(channel, catalog.Profiles.Select(p => p.Profile.Name), _stop.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { Interlocked.Exchange(ref _liveWorkPending, 0); }
+        });
     }
 
     private int _rosterPending;
@@ -321,6 +348,9 @@ public sealed class ChatsService : IAsyncDisposable
                     {
                         await catalog.RefreshStatusAsync(_stop.Token).ConfigureAwait(false);
                         await catalog.RefreshRosterAsync(_stop.Token).ConfigureAwait(false);
+                        // A badge showing is re-read at the idle pace, so a background process that ended (which no
+                        // chats event announces) clears it; with none showing, nothing polls the roster.
+                        if (LiveWork.Any && DateTimeOffset.UtcNow - LiveWork.LastRead >= _idlePoll) RequestLiveWorkRefresh();
                     }
                 }
                 // A drop mid-poll must not end the poller: the next connection resumes it.

@@ -27,6 +27,14 @@
   {
     <span class="row-title">@Row.DisplayTitle</span>
   }
+  @if (Work is { Count: > 0 } work)
+  {
+    @* Subagents or background processes still at work for this chat, open or not (subagent.roster); the tooltip lists their goals. *@
+    <span class="row-subagents" title="@work.Tooltip" aria-label="@work.Tooltip" data-live-work="@work.Count">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="12" r="2"/><path d="M6 7v10M6 12h4a4 4 0 0 0 4-4V8M14 12h2"/></svg>
+      @work.Count
+    </span>
+  }
   @if (Row.Compacted)
   {
     @* Came out of a compaction: the footer meter's layers glyph (the listing's continuation_kind "compression"). *@
@@ -60,6 +68,9 @@
     /// <summary>The agent has chat folders: the row can be dragged onto one or out of one (mercury.js reads data-chat-move, the machine).</summary>
     [Parameter] public string? MoveMachine { get; set; }
 
+    /// <summary>The chat's live subagents and background processes (<c>subagent.roster</c>); null when none.</summary>
+    [Parameter] public LiveWork? Work { get; set; }
+
     /// <summary>Leads the row with its source's badge (inside Automations).</summary>
     [Parameter] public bool ShowSource { get; set; }
 
@@ -77,11 +88,11 @@
         _ => "",
     };
 
-    private (SessionRow, SessionStatus, bool, string, bool, bool, string?) _rendered;
+    private (SessionRow, SessionStatus, bool, string, bool, bool, string?, LiveWork?) _rendered;
 
     protected override bool ShouldRender()
     {
-        var now = (Row, Status, Active, TimeLabel, MenuOpen, ShowSource, MoveMachine);
+        var now = (Row, Status, Active, TimeLabel, MenuOpen, ShowSource, MoveMachine, Work);
         if (now.Equals(_rendered)) return false;
         _rendered = now;
         return true;

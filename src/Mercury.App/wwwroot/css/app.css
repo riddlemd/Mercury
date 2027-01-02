@@ -108,6 +108,9 @@ body.sorting .panel-body { pointer-events: none; }
 .row-pin { width: 12px; height: 12px; flex: none; color: var(--muted-foreground); }
 .row-compacted { display: inline-flex; flex: none; color: var(--muted-foreground); }
 .row-compacted svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+/* Live subagents or background processes for a chat that may not be open (subagent.roster): a fork glyph and the count. */
+.row-subagents { display: inline-flex; align-items: center; gap: 2px; flex: none; padding: 0 4px; border-radius: 6px; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--warning); background: color-mix(in srgb, var(--warning) 14%, transparent); }
+.row-subagents svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .row-meta { flex: none; font-size: 12px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .row-meta.working, .row-meta.waiting { color: var(--warning); }
 .session-placeholder { height: 32px; margin: 1px 0; border-radius: 7px; background: linear-gradient(90deg, var(--muted), transparent); opacity: .6; }
