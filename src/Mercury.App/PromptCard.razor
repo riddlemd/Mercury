@@ -69,6 +69,34 @@
     }
   </article>
 }
+else if (Prompt.Kind == PromptKind.Secret)
+{
+  @* A password, a secret value or a code: typed here, sent only in the frame's answer, never kept or logged. *@
+  <article class="prompt-card secret" role="alertdialog" aria-label="@Prompt.SecretTitle" data-prompt="@Prompt.Id" data-secret="@Prompt.Secret">
+    <div class="pc-head">
+      <svg class="pc-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+      <span>@Prompt.SecretTitle</span>
+      <span class="pc-meta">@if (Remaining is { } left) { <span title="The agent stops waiting after this">@left</span> }</span>
+    </div>
+    @if (Prompt.Command is { Length: > 0 } command) { <pre class="pc-command">@command</pre> }
+    @if (Prompt.Description is { Length: > 0 } text) { <p class="pc-secret-text">@text</p> }
+    <form class="pc-secret-form" @onsubmit="SendSecret" @onsubmit:preventDefault>
+      @if (Prompt.Secret == SecretAsk.SaveLogin)
+      {
+        <input class="pc-input standalone" data-field="identifier" autocomplete="username" placeholder="Username or email" disabled="@_sent"
+               value="@_identifier" @oninput="e => _identifier = e.Value?.ToString() ?? string.Empty" />
+      }
+      <input class="pc-input standalone" data-field="secret" type="@(Prompt.SecretMasked ? "password" : "text")"
+             autocomplete="@(Prompt.Secret == SecretAsk.OneTimeCode ? "one-time-code" : "off")" inputmode="@(Prompt.Secret == SecretAsk.OneTimeCode ? "numeric" : null)"
+             placeholder="@(Prompt.Secret == SecretAsk.OneTimeCode ? "Code" : "Password")" disabled="@_sent"
+             value="@_secret" @oninput="e => _secret = e.Value?.ToString() ?? string.Empty" />
+      <div class="pc-actions">
+        <button type="button" class="pc-btn text" data-choice="decline" disabled="@_sent" @onclick="DeclineSecret">Skip</button>
+        <button type="submit" class="pc-btn primary" data-choice="send" disabled="@(_sent || _secret.Length == 0)">Send <span class="pc-key" aria-hidden="true">↵</span></button>
+      </div>
+    </form>
+  </article>
+}
 else
 {
   <div class="prompt-clarify" data-prompt="@Prompt.Id">
@@ -138,6 +166,25 @@ else
 
     private readonly Dictionary<string, ClarifyStage> _stages = [];
     private bool _sent;
+    private string _secret = "";
+    private string _identifier = "";
+
+    private void SendSecret()
+    {
+        if (_sent || _secret.Length == 0 || Prompt.Secret is not { } ask) return;
+        _sent = true;
+        var value = PendingPrompt.SecretAnswer(ask, _secret, _identifier);
+        (_secret, _identifier) = ("", "");
+        _ = Session.AnswerSecretAsync(Prompt, value);
+    }
+
+    private void DeclineSecret()
+    {
+        if (_sent) return;
+        _sent = true;
+        (_secret, _identifier) = ("", "");
+        _ = Session.AnswerSecretAsync(Prompt, "");
+    }
     private bool _more;
     private bool _confirmAlways;
     private Timer? _clock;

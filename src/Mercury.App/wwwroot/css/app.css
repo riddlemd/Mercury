@@ -2343,3 +2343,7 @@ button.agent-msg-who:disabled { opacity: .6; cursor: progress; }
 .skill-lock { padding: 2px 8px; font-size: 12px; }
 .skill-lock.on { color: var(--warning); }
 .skill-path { font-size: 11px; }
+.prompt-card.secret .pc-secret-text { margin: 0; padding: 6px 10px 0; color: var(--muted-foreground); font-size: 12px; overflow-wrap: anywhere; }
+.prompt-card.secret .pc-secret-form { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 0; }
+.prompt-card.secret .pc-secret-form .pc-actions { padding: 2px 0 8px; }
+.prompt-card.secret .pc-input.standalone { box-sizing: border-box; width: 100%; font: inherit; }

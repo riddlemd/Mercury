@@ -3,7 +3,10 @@ using Mercury.Core.Gateway;
 
 namespace Mercury.Core.Chat;
 
-public enum PromptKind { Approval, Clarify }
+public enum PromptKind { Approval, Clarify, Secret }
+
+/// <summary>What a one-value prompt asks for (the gateway's <c>sudo</c>, <c>secret</c> and <c>vault.*</c> requests).</summary>
+public enum SecretAsk { SudoPassword, EnvValue, VaultUnlock, SaveLogin, OneTimeCode }
 
 /// <summary>One question of a clarify prompt; <see cref="Choices"/> empty means free text only.</summary>
 public sealed record PromptQuestion(string Id, string Question, IReadOnlyList<string> Choices, bool MultiSelect);
@@ -32,6 +35,26 @@ public sealed record PendingPrompt
     public IReadOnlyList<string> Choices { get; init; } = [];
 
     public IReadOnlyList<PromptQuestion> Questions { get; init; } = [];
+
+    /// <summary>A <see cref="PromptKind.Secret"/> prompt: what it asks for. The value typed goes only into the frame's answer.</summary>
+    public SecretAsk? Secret { get; init; }
+
+    /// <summary>The name it is for: the env var, the password manager, the site.</summary>
+    public string? SecretFor { get; init; }
+
+    /// <summary>The card's heading for a one-value prompt.</summary>
+    public string SecretTitle => Secret switch
+    {
+        SecretAsk.SudoPassword => "Password for sudo",
+        SecretAsk.EnvValue => SecretFor is { } name ? $"Value for {name}" : "A value is needed",
+        SecretAsk.VaultUnlock => SecretFor is { } manager ? $"Unlock {manager}" : "Unlock your password manager",
+        SecretAsk.SaveLogin => SecretFor is { } site ? $"Save a login for {site}" : "Save a login",
+        SecretAsk.OneTimeCode => SecretFor is { } site ? $"Code for {site}" : "One-time code",
+        _ => "A value is needed",
+    };
+
+    /// <summary>True when what is typed is hidden (every kind except a one-time code).</summary>
+    public bool SecretMasked => Secret != SecretAsk.OneTimeCode;
     public DateTimeOffset? Deadline { get; init; }
 
     /// <summary>The wait the gateway gave it (<c>timeout_s</c>): it starts again while someone is filling in the card.</summary>
@@ -125,10 +148,32 @@ public sealed record PendingPrompt
                         q["multi_select"] is JsonValue m && m.TryGetValue<bool>(out var multi) && multi))
                     .ToList();
                 return questions.Count == 0 ? null : new PendingPrompt { Id = frameId, Kind = PromptKind.Clarify, FrameId = request.Id, Questions = questions };
+            // One-value prompts; a person answers each with {value}, and "" declines.
+            case "sudo":
+                return OneValue(request, SecretAsk.SudoPassword, null, command: Str(p, "command"), text: "The agent's command needs your sudo password. It goes to this run only.");
+            case "secret":
+                return OneValue(request, SecretAsk.EnvValue, Str(p, "env_var"), text: Str(p, "prompt"));
+            case "vault.unlock_prompt":
+                return OneValue(request, SecretAsk.VaultUnlock, Str(p, "display_name") ?? Str(p, "backend"), text: "Its master password unlocks it for this chat.");
+            case "vault.save_login":
+                return OneValue(request, SecretAsk.SaveLogin, Str(p, "site") ?? Str(p, "origin"), text: Str(p, "origin"));
+            case "vault.code":
+                return OneValue(request, SecretAsk.OneTimeCode, Str(p, "site"), text: Str(p, "hint") ?? "The code from your authenticator or messages.");
             default:
                 return null;
         }
     }
+
+    private static PendingPrompt OneValue(GatewayServerRequest request, SecretAsk ask, string? name, string? command = null, string? text = null) => new()
+    {
+        Id = request.Id.ToString(), Kind = PromptKind.Secret, FrameId = request.Id, Secret = ask, SecretFor = name,
+        Command = command, Description = text,
+    };
+
+    /// <summary>The frame's answer for a one-value prompt: the value, or for a login to save, its identifier and password as JSON.</summary>
+    public static string SecretAnswer(SecretAsk ask, string value, string? identifier = null) => ask == SecretAsk.SaveLogin
+        ? new JsonObject { ["identifier"] = identifier ?? "", ["password"] = value }.ToJsonString()
+        : value;
 
     private static bool Flag(JsonObject p, string key, bool fallback) =>
         p[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;

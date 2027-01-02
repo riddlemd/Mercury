@@ -349,9 +349,13 @@ public sealed partial class ChatSession
         foreach (var signal in pending) NeedsUser?.Invoke(signal);
     }
 
-    private static Mercury.Core.Attention.AttentionSignal SignalFor(PendingPrompt prompt) => prompt.Kind == PromptKind.Approval
-        ? new(Mercury.Core.Attention.AttentionKind.Approval, prompt.Details)
-        : new(Mercury.Core.Attention.AttentionKind.Question, prompt.Questions.FirstOrDefault()?.Question ?? "");
+    private static Mercury.Core.Attention.AttentionSignal SignalFor(PendingPrompt prompt) => prompt.Kind switch
+    {
+        PromptKind.Approval => new(Mercury.Core.Attention.AttentionKind.Approval, prompt.Details),
+        // Never the value, only what is asked for.
+        PromptKind.Secret => new(Mercury.Core.Attention.AttentionKind.Question, prompt.SecretTitle),
+        _ => new(Mercury.Core.Attention.AttentionKind.Question, prompt.Questions.FirstOrDefault()?.Question ?? ""),
+    };
 
     private void NoteTurnEndLocked(JsonObject? p)
     {
@@ -2027,6 +2031,12 @@ public sealed partial class ChatSession
         }
         catch (Exception e) when (e is GatewayRpcException or GatewayDisconnectedException or GatewayConnectException or OperationCanceledException) { }
     }
+
+    /// <summary>Answers a one-value prompt (sudo, secret, vault) through its frame; an empty value declines.</summary>
+    public Task AnswerSecretAsync(PendingPrompt prompt, string value) =>
+        prompt.FrameId is { } frame
+            ? SettleAsync(prompt, () => _rpc.AnswerServerRequestAsync(frame, new JsonObject { ["value"] = value }))
+            : Task.CompletedTask;
 
     /// <summary>Answers a clarify prompt: question id → answer (null or empty skips that question).</summary>
     public Task AnswerAsync(PendingPrompt prompt, IReadOnlyDictionary<string, string?> answers) =>
