@@ -69,6 +69,11 @@ profile.
   (`docs/chat-protocol.md` § C.2a). A bare stamp is what Hermes's `message_agent` and plugins older than 0.6.0 send, so it is
   read as a current form, not a migration.
 
+## Same-machine status (bot_delivery.list)
+For deliveries between members of a collab group on the same machine, the group tab also shows where each unsettled delivery
+stands (queued, picked up, working, waiting on you, failed; `unknown_outcome` is never resent) from Hermes' `bot_delivery.list`,
+polled only while the group tab is shown: `docs/collab-groups.md` § Waiting on teammates. The letter cards themselves are unchanged.
+
 ## The ack (tool result)
 JSON, one of:
 - `{"status":"queued","delivery_id","to","process_id","reply_delivery","target_state","detail"}` for one target.

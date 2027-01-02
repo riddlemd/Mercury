@@ -296,6 +296,33 @@ two or more members' chats within 2 minutes** (marker messages: 15 minutes, sinc
 Chat stay out. With the marker off, a send is only known while Mercury runs. Like the rest of the conversation, only the newest
 ~480 rows of each Bot Chat are read.
 
+### Waiting on teammates (same machine)
+
+Hermes keeps a receipt for every `message_agent` delivery to a profile on the same machine, and its gateway answers
+`bot_delivery.list {profile}` (`tui_gateway/contracts/groups_bot_relay.py` `BotDeliveryListParams`, served by
+`gateway/session_teammate_waits.py`, read by `bots/delivery_status.py`): the SENDER's unsettled deliveries, newest first, each
+`{delivery_id, target, target_handle, state, since, preview, waiting_on?, reason?, error?}`. States: `queued`, `claimed`
+(*Picked up*), `working` (*Working on it*), `waiting_on_you` (`waiting_on` `clarify` / `approval`: the teammate's turn is parked on a
+question or an approval only you can answer) and `failed` (with a typed `reason`, kept 24 h). `reason: unknown_outcome` means the
+teammate may already have acted: Mercury says *Outcome unknown* with the rule that nothing is ever resent, and offers the teammate's
+Bot Chat instead. Nothing in Mercury resends, cancels or settles a delivery. The `profile` parameter is left out for the launch
+profile (`default`), as for `session.transcript`.
+
+While a group's tab is in front on its Conversation or Members page (not Group settings, not the Board tab), Mercury asks every
+online member that has another member **on its own machine** for its deliveries, every 12 seconds, and keeps only rows whose
+`target` is a member of this group on the sender's machine (profile name, case ignored). Deliveries to agents outside the group and
+every cross-machine delivery stay out: those still come from the Bot Chats (threads, the agent delivery cards). The rows show:
+
+* on the Conversation page, a **Waiting on teammates** strip above the Conversation (`sender → target`, the state, how long ago the
+  receipt last changed, the message's first words; *Open <target>'s Bot Chat* for a question, an approval or an unknown outcome);
+* on the Members page, under each member, the deliveries it is waiting on (`→ target`, the same pill).
+
+A gateway that answers `-32601` (older Hermes) is not asked again for the session and shows nothing. A poll that fails otherwise
+keeps the last rows and marks them *couldn't refresh: last known state* (Hermes' own strip does the same: a shorter list would drop
+a delivery still pending). A machine that is not connected is not asked; its last rows stay. Core: `TeammateWaits.cs`
+(`TeammateWaits` parse, labels, group mapping; `TeammateWaitBook` last answers, stale and unsupported machines); App:
+`GroupsService.Waits.cs` (the poll while shown), `GroupView.razor`.
+
 ## Adding and removing members
 
 **Add member** is the dashed chip at the end of the member strip. The dialog is the Agents page's create dialog in the same
@@ -396,6 +423,16 @@ laid out like Mercury's Settings: sections on the left, grouped rows on the righ
 | `handoff` | `on`/`true`/`yes`/`1`, else off | work that needs another member's tags (another OS, architecture or hardware) goes to that member |
 | `max_exchanges` | positive whole number, blank = none | messages traded before checking with the user |
 | `needs_approval` | `[merge, push]`, a dash list or `merge, push` | waits for the user's say-so (merge, push, release, issue, delete, free text) |
+
+**Hermes' own limit.** Hermes ends bot-to-bot exchanges itself: past `gateway.bot_loop_guard.max_hops` bot messages since the last
+human message (default 4; `gateway/bot_loop_guard.py`, `agent/bot_chain.py`) a further `message_agent` call is refused and nothing is
+sent. It is read from the sending agent's own config (not per group), so when Group options is open Mercury reads each connected
+member's config (`GET /api/config?profile=<member>`, which merges Hermes' defaults; only that key is kept) and, under *Messages before
+checking with you*, warns once per machine and cap when the cap is below the value in the box (before Save too): *Hermes on Tower ends
+an exchange after 4 agent-to-agent messages (gateway.bot_loop_guard.max_hops), fewer than this group's 6: tower/a is cut off first,
+and a thread may wait on a reply Hermes already refused.* No warning when the key is absent (a Hermes that predates the cap), when the
+guard is off (`enabled: false`), when the machine can't be read, or when the group has no limit. A value Hermes can't use counts as
+its default 4, as Hermes reads it. The caps are re-read after 2 minutes. Core: `BotLoopLimit.cs`; `AgentsClient.GetBotLoopMaxHopsAsync`.
 
 The options are added to each member's rules file as a short `## Group options` paragraph (after the rules, before the
 board lines; nothing when no option is set); `group.md` keeps only the front-matter keys.

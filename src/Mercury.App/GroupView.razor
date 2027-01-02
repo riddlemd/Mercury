@@ -49,7 +49,7 @@ else
       @if (_chatProblem is { } chatProblem) { <p class="group-problem" role="alert">@chatProblem</p> }
 
       <section class="group-members" aria-label="Members">
-        @foreach (var view in state.Members)
+        @foreach (var (view, index) in state.Members.Select((v, i) => (v, i)))
         {
           <div class="group-member member-row" data-member="@view.Member.Profile" data-state="@view.Dot" data-plugin-missing="@(view.State == MemberState.PluginMissing ? "" : null)">
             <i class="member-dot @view.Dot" aria-hidden="true"></i>
@@ -66,6 +66,10 @@ else
               <div class="member-row-extra member-row-tags" data-member-tags="@view.Member.Profile">
                 <MemberTagBox Name="@view.Member.Profile" HostId="@view.HostId" Tags="view.Member.Tags" Save="t => Groups.SetMemberTagsAsync(state.Key, view, t)" Saved="() => _tagsFor = null" />
               </div>
+            }
+            @if (Groups.Waits(state).Where(w => w.Sender == index).ToList() is { Count: > 0 } sent)
+            {
+              <div class="member-row-extra" data-member-waits="@view.Member.Profile">@WaitRows(state, sent, senders: false)</div>
             }
             @if (view.State == MemberState.AgentMissing && view.HostId is not null) { <div class="member-row-extra"><MemberRelink State="state" View="view" /></div> }
             @if (view.HostId is not null && !Connections.MemberLinked(state.Key, view))
@@ -106,6 +110,16 @@ else
       @Header(state, group)
       @Additions(state)
       @if (_chatProblem is { } chatProblem) { <p class="group-problem" role="alert">@chatProblem</p> }
+      @if (Groups.Waits(state) is { Count: > 0 } waits)
+      {
+        <section class="teammate-wait-strip" aria-label="Waiting on teammates" data-teammate-wait-strip>
+          <div class="group-section-head">
+            <h3>Waiting on teammates</h3>
+            <span class="muted">same machine</span>
+          </div>
+          @WaitRows(state, waits, senders: true)
+        </section>
+      }
 
       <section class="group-conversation" aria-label="Conversation">
         <div class="group-section-head">
@@ -191,8 +205,12 @@ else
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (State is not { } state) return;
+        if (State is not { } state) { StopWatchingWaits(); return; }
         if (state.Entry.Group is not null) Connections.Observe(state);
+        // Waiting on teammates is asked for only while the rows are on screen: this tab in front, on its Conversation or Members page.
+        var onScreen = Tabs.ActiveId == TabId && !_settings && state.Entry.Group is { } g && !ShowBoard(g);
+        if (onScreen && _watching != state.Key) { StopWatchingWaits(); _watching = state.Key; }
+        if (onScreen) Groups.WatchWaits(state.Key, true); else StopWatchingWaits();
         // A tab on screen has its news read, whether or not the panel is.
         if (Tabs.ActiveId == TabId) Groups.Watch.IsUnread(state.Key, state.Newest, viewing: true, state.Read);
         // New conversation: the pane follows to the newest end when the person was at the end (or the tab just opened).
@@ -322,8 +340,51 @@ else
         }
     }
 
+    // The group whose waits this tab polls; kept because the tab's group is gone from the store by the time a closed tab disposes.
+    private string? _watching;
+
+    private void StopWatchingWaits()
+    {
+        if (_watching is { } key) Groups.WatchWaits(key, false);
+        _watching = null;
+    }
+
+    // One row per unsettled delivery between members on one machine (bot_delivery.list). Nothing here resends: an unknown outcome
+    // says so and offers the teammate's chat instead.
+    private RenderFragment WaitRows(GroupState state, IReadOnlyList<MemberWait> waits, bool senders) => @<text>
+      <ul class="teammate-waits">
+        @foreach (var w in waits)
+        {
+          var target = state.Members[w.Target];
+          <li @key="w.Wait.DeliveryId" class="teammate-wait" data-wait="@w.Wait.DeliveryId" data-wait-state="@w.Wait.Css" title="@(w.Wait.Error ?? w.Wait.Preview)">
+            <span class="tw-who">@(senders ? $"{state.Members[w.Sender].Member.Label} → " : "→ ")@target.Member.Label</span>
+            <span class="tw-pill @w.Wait.Css">@w.Wait.Label</span>
+            @if (w.Wait.Since > DateTimeOffset.UnixEpoch) { <span class="tw-since muted"><Elapsed Since="w.Wait.Since" /></span> }
+            @if (Groups.WaitStale(state.Members[w.Sender])) { <span class="tw-stale muted" data-wait-stale>couldn't refresh: last known state</span> }
+            @if (w.Wait.State == TeammateWaitState.WaitingOnYou || w.Wait.UnknownOutcome)
+            {
+              <button class="link tw-open" type="button" data-action="open-wait-chat" @onclick="() => OpenMember(target)">Open @target.Member.Profile's Bot Chat</button>
+            }
+            @if (w.Wait.Preview.Length > 0) { <span class="tw-preview muted">@w.Wait.Preview</span> }
+            @if (w.Wait.UnknownOutcome) { <span class="tw-note" data-wait-never-resend>@TeammateWaits.NeverResend</span> }
+          </li>
+        }
+      </ul>
+    </text>;
+
+    private async Task OpenMember(MemberView view)
+    {
+        _chatProblem = null;
+        try { await Groups.OpenBotChatAsync(view); }
+        catch (Exception e) when (e is Mercury.Core.Sessions.BotChatException or Mercury.Core.Gateway.GatewayRpcException or Mercury.Core.Gateway.GatewayDisconnectedException)
+        {
+            _chatProblem = e.Message;
+        }
+    }
+
     public void Dispose()
     {
+        StopWatchingWaits();
         Groups.Changed -= OnChanged;
         Tabs.Changed -= OnTabs;
         Groups.Requested -= OnRequested;

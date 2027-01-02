@@ -86,6 +86,11 @@ public sealed class AgentsClient(IRestClient http, IGatewayRpc rpc, bool local)
         return new AgentConfig(AgentParse.Settings(body), Settings.HermesSettings.Parse(body));
     }
 
+    /// <summary>Hermes' cap on bot-to-bot messages per exchange for this agent (<see cref="Groups.BotLoopLimit.MaxHops"/>); null when
+    /// its Hermes has none or the guard is off. The config record holds secrets: only the one key is kept.</summary>
+    public async Task<int?> GetBotLoopMaxHopsAsync(string profile, CancellationToken ct = default) =>
+        Groups.BotLoopLimit.MaxHops((await http.GetAsync($"/api/config?{Q(profile)}", Home(profile), ct: ct).ConfigureAwait(false)).Body);
+
     /// <summary>Saves config fields. The gateway deep-merges the body over the file, so only the changed keys are sent
     /// (dotted <paramref name="path"/>, e.g. <c>approvals.mode</c>).</summary>
     public Task SetConfigAsync(string profile, string path, JsonNode? value, CancellationToken ct = default) =>

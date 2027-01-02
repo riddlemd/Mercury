@@ -1991,6 +1991,18 @@ span.group-repo { color: var(--muted-foreground); }
 .member-row .group-member-state { margin-left: auto; flex: none; white-space: nowrap; }
 .member-row-extra { flex-basis: 100%; padding-left: 18px; }
 .member-row-extra .member-relink { margin-top: 0; }
+/* Waiting on teammates (bot_delivery.list): a member's unsettled deliveries to teammates on its machine. */
+.teammate-wait-strip { margin: 8px 0 12px; }
+.teammate-waits { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.teammate-wait { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; min-width: 0; }
+.tw-who { font-weight: 500; }
+.tw-pill { border-radius: 999px; padding: 0 7px; background: var(--muted); color: var(--muted-foreground); white-space: nowrap; }
+.tw-pill.working { color: var(--warning); }
+.tw-pill.waiting { color: var(--primary); font-weight: 500; }
+.tw-pill.failed { color: var(--destructive); }
+.tw-preview { flex-basis: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tw-note { flex-basis: 100%; color: var(--warning); }
+
 .group-members:has(.member-row) .group-add-chip { flex: none; align-self: stretch; justify-content: flex-start; min-height: 0; margin: 0 -12px; padding: 8px 12px; border: 0; border-top: 1px solid var(--border); border-radius: 0 0 9px 9px; font-size: 12.5px; }
 
 /* ── Members tab: inline tag editing ────────────────────────────────────── */

@@ -509,6 +509,7 @@ public sealed partial class GroupsService : IDisposable
         foreach (var host in _pool.Hosts)
             if (host.IsLocal && host.Chats is { } chats) chats.Changed -= Rebuild;
         lock (_lock) foreach (var cts in _pending.Values) cts.Cancel();
+        StopWaits();
         DisposeStore();
     }
 }

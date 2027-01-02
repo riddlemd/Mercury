@@ -146,7 +146,12 @@
               <div class="setting-text"><span class="setting-label">Messages before checking with you</span><span class="setting-note">How many messages members may trade before they check with you. Empty means no limit.</span></div>
               <div class="setting-control"><input class="setting-text-input" data-field="max-exchanges" inputmode="numeric" aria-label="Messages before checking with you" value="@(_opts.MaxExchanges?.ToString() ?? "")"
                      @onchange="e => SetOpts(_opts with { MaxExchanges = GroupOptions.ParseCount(e.Value?.ToString()) })" /></div>
-            </div></div>
+            </div>
+              @foreach (var warning in BotLoopLimit.Warnings(_opts.MaxExchanges, _hops))
+              {
+                <p class="conn-warn gs-hops-warn" data-bot-loop-warning="@warning.Machine">@warning.Text</p>
+              }
+            </div>
             <div class="setting-row below"><div class="setting-main">
               <div class="setting-text"><span class="setting-label">Needs your approval</span><span class="setting-note">What members wait for your say-so on, whoever asks.</span></div>
             </div>
@@ -237,6 +242,20 @@
     }
 
     private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    // Each member agent's Hermes cap on bot-to-bot messages per exchange, read when Group options opens (the warning compares it with
+    // the limit being edited, so it follows the box before Save).
+    private IReadOnlyList<(string Member, string Machine, int? MaxHops)> _hops = [];
+    private string? _hopsReadFor;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Section != "options") { _hopsReadFor = null; return; }
+        var members = string.Join('|', State.Members.Select(v => $"{v.HostId}/{v.ProfileName}/{v.State}"));
+        if (_hopsReadFor == members) return;
+        _hopsReadFor = members;
+        _hops = await Groups.BotLoopLimitsAsync(State);
+    }
 
     protected override void OnParametersSet()
     {
