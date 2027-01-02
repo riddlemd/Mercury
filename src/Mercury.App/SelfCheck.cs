@@ -942,6 +942,7 @@ internal static class SelfCheck
             }
 
             await SourceGroupsAsync(page, tabs, layout, hub, pool, Check).ConfigureAwait(false);
+            await RunGroupsAsync(page, tabs, layout, pool, Check).ConfigureAwait(false);
 
             // MERCURY_LIVE_CONTINUE=<script file>: a real delegate_task spawn then action='continue' in a hidden chat, the page
             // script polling the subagent rows (it prints its snapshots, and the tracker's rows are printed beside them).
@@ -1709,6 +1710,98 @@ internal static class SelfCheck
         await page.ExecuteJavaScriptAsync($"{head}.click()").ConfigureAwait(false);
         var folded = await Js($"String({head}?.parentElement.querySelectorAll('.session-row').length)", v => v == "0").ConfigureAwait(false);
         check(folded == "0" && !layout.Layout.IsSourceGroupOpen(key), $"clicking the header again folds the group and saves it closed ({folded} rows)");
+        layout.Update(l => l with { ProfileExpansion = l.ProfileExpansion.Remove(expansion) });
+    }
+
+    /// <summary>
+    /// Agent runs in the chat list: an agent that has one-shot, tool, kanban or editor sessions shows a folded group for each, named in
+    /// plain words and counted, in the order after Webhooks and before Automations. Opening the group lists its rows and clicking a row
+    /// opens that chat in its own tab (nothing is sent); the group row sits where the other source groups' rows do. Runs against the
+    /// machine's real runs (no fake gateway exists for the panel), so it skips when no agent has one.
+    /// </summary>
+    private static async Task RunGroupsAsync(WebContents page, TabStore tabs, ShellLayoutStore layout, GatewayPool? pool, Action<bool, string> check)
+    {
+        Task<string> Js(string expression, Func<string, bool>? done = null, int tries = 100) => Poll(page, expression, done ?? (_ => true), tries);
+        bool IsRun(string id) => Mercury.Core.Sessions.ChatSources.RunIds.Contains(id);
+        (GatewayHost Host, Mercury.Core.Sessions.ProfileSessions State)? Find() => pool?.Hosts
+            .SelectMany(h => (h.Chats?.Catalog?.Profiles ?? []).Where(p => Mercury.Core.Sessions.ChatSources.Groups(p.Sourced).Any(g => IsRun(g.Id))).Select(p => (h, p)))
+            .Select(x => ((GatewayHost, Mercury.Core.Sessions.ProfileSessions)?)x).FirstOrDefault();
+        if (Find() is not var (host, state))
+        {
+            Console.WriteLine("SKIP agent run groups: no agent on a connected machine has a one-shot, tool, kanban or editor session");
+            return;
+        }
+        var name = state.Profile.Name;
+        var expansion = host.IsLocal ? name : $"{host.Id}/{name}";
+        var card = $"document.querySelector('.device-group:has(> .device-header[data-device={System.Text.Json.JsonSerializer.Serialize(host.Id)}]) .profile-card[data-profile={System.Text.Json.JsonSerializer.Serialize(name)}]')";
+        layout.Update(l => l with { ProfileExpansion = l.ProfileExpansion.SetItem(expansion, true) });
+        var groups = Mercury.Core.Sessions.ChatSources.Groups(state.Sourced);
+        var expected = string.Join(",", groups.Select(g => $"{g.Id}:{g.Label}:{state.GroupCount(g)}")) + "|0";
+        var heads = await Js($$"""
+            (() => {
+              const c = {{card}};
+              if (!c) return '';
+              const gs = [...c.querySelectorAll('.source-group')];
+              return gs.map(g => g.dataset.sourceGroup + ':' + g.querySelector('.source-label').textContent.trim() + ':' + g.querySelector('[data-source-meta]').textContent.split(' · ')[0]).join(',') + '|' + c.querySelectorAll('.source-rows').length;
+            })()
+            """, v => v == expected).ConfigureAwait(false);
+        check(heads == expected, $"the agent's run groups sit folded in the source order with plain names and counts ('{heads}', expected '{expected}')");
+
+        // Where the group row's parts sit from its agent card's left edge, against another source group's row: on this card, else on any
+        // other agent's card (its card is opened for the measure, then closed).
+        var run = groups.First(g => IsRun(g.Id));
+        var otherSame = groups.FirstOrDefault(g => !IsRun(g.Id));
+        (GatewayHost Host, Mercury.Core.Sessions.ProfileSessions State, Mercury.Core.Sessions.SourceGroup Group)? other = otherSame is not null ? (host, state, otherSame)
+            : pool?.Hosts.SelectMany(h => (h.Chats?.Catalog?.Profiles ?? []).SelectMany(p => Mercury.Core.Sessions.ChatSources.Groups(p.Sourced).Where(g => !IsRun(g.Id)).Select(g => (h, p, g))))
+                .Select(x => ((GatewayHost, Mercury.Core.Sessions.ProfileSessions, Mercury.Core.Sessions.SourceGroup)?)x).FirstOrDefault();
+        if (other is var (oHost, oState, oGroup))
+        {
+            var oExpansion = oHost.IsLocal ? oState.Profile.Name : $"{oHost.Id}/{oState.Profile.Name}";
+            var oCard = $"document.querySelector('.device-group:has(> .device-header[data-device={System.Text.Json.JsonSerializer.Serialize(oHost.Id)}]) .profile-card[data-profile={System.Text.Json.JsonSerializer.Serialize(oState.Profile.Name)}]')";
+            layout.Update(l => l with { ProfileExpansion = l.ProfileExpansion.SetItem(oExpansion, true) });
+            string Rects(string cardJs, string id) => $$"""
+                (() => { const c = {{cardJs}}; const h = c?.querySelector('.source-group[data-source-group="{{id}}"] .source-head'); if (!h) return null;
+                  const x0 = c.getBoundingClientRect().left;
+                  const r = e => { const b = e.getBoundingClientRect(); return [Math.round((b.left - x0) * 10) / 10, Math.round((b.right - x0) * 10) / 10, Math.round(b.height * 10) / 10]; };
+                  return [r(h), r(h.querySelector('.chevron')), r(h.querySelector('.source-badge')), r(h.querySelector('.source-label')), r(h.querySelector('[data-source-meta]'))]; })()
+                """;
+            var a = await Js($"JSON.stringify({Rects(card, run.Id)})", v => v != "null").ConfigureAwait(false);
+            var b = await Js($"JSON.stringify({Rects(oCard, oGroup.Id)})", v => v != "null").ConfigureAwait(false);
+            // Offsets from the card's left edge: head width and height, chevron, badge and label left, and the end slot's right edge. The label's and meta's own widths vary with their text.
+            string Fixed(string j) { if (j == "null") return "missing"; var r = System.Text.Json.JsonSerializer.Deserialize<double[][]>(j)!; return $"head {r[0][0]}..{r[0][1]} h{r[0][2]}, chevron {r[1][0]}, badge {r[2][0]}, label {r[3][0]}, end-slot right {r[4][1]}"; }
+            check(a != "null" && Fixed(a) == Fixed(b), $"the {run.Label} group row lines up with the {oGroup.Label} row ({Fixed(a)} | {Fixed(b)})");
+            if (oExpansion != expansion) layout.Update(l => l with { ProfileExpansion = l.ProfileExpansion.Remove(oExpansion) });
+        }
+        else Console.WriteLine("SKIP run group alignment: no other source group exists on any connected machine to measure against");
+
+        var key = ShellLayout.SourceGroupKey(expansion, run.Id);
+        var head = $"{card}?.querySelector('.source-group[data-source-group=\"{run.Id}\"] .source-head')";
+        await page.ExecuteJavaScriptAsync($"{head}.click()").ConfigureAwait(false);
+        var opened = await Js($"(() => {{ const g = {head}?.parentElement; return g ? String(g.querySelectorAll('.session-row').length) : ''; }})()", v => v == run.Rows.Length.ToString()).ConfigureAwait(false);
+        check(opened == run.Rows.Length.ToString() && layout.Layout.IsSourceGroupOpen(key), $"opening the {run.Label} group lists its {run.Rows.Length} chats ('{opened}')");
+
+        if (other is null)
+        {
+            // No other source group to compare with: print where the run group's row sits against the agent's own header and its chat rows.
+            var numbers = await Js($$"""
+                (() => { const c = {{card}}; const g = {{head}}?.parentElement; if (!c || !g) return ''; const x0 = c.getBoundingClientRect().left;
+                  const r = e => { if (!e) return 'none'; const b = e.getBoundingClientRect(); return `${Math.round((b.left - x0) * 10) / 10}..${Math.round((b.right - x0) * 10) / 10} h${Math.round(b.height * 10) / 10}`; };
+                  return `card 0..${Math.round(c.getBoundingClientRect().width * 10) / 10}; agent header ${r(c.querySelector('.profile-head'))}, end ${r(c.querySelector('.profile-end'))}; group head ${r(g.querySelector('.source-head'))}; chevron ${r(g.querySelector('.chevron'))}; badge ${r(g.querySelector('.source-badge'))}; label ${r(g.querySelector('.source-label'))}; end ${r(g.querySelector('[data-source-meta]'))}; chat row ${r(g.querySelector('.session-row'))}; row title ${r(g.querySelector('.session-row .row-title'))}`; })()
+                """).ConfigureAwait(false);
+            Console.WriteLine($"INFO run group row geometry (offsets from the agent card's left edge): {numbers}");
+        }
+
+        var row = run.Rows[0];
+        var before = tabs.Tabs.Count;
+        await page.ExecuteJavaScriptAsync($"{head}.parentElement.querySelector('.session-row[data-session=\"{row.Id}\"]').click()").ConfigureAwait(false);
+        var bound = await PollStore(() => tabs.Active?.Session?.SessionId == row.Id).ConfigureAwait(false);
+        var guard = await Js("String(!!document.querySelector('.tabpane.active [data-messaging-guard]'))", v => v == "false").ConfigureAwait(false);
+        check(bound && guard == "false", $"clicking a {run.Label} row opens that chat in a tab, with no platform notice over its composer (tab={bound}, notice={guard == "true"})");
+        if (tabs.Active is { } opened2 && tabs.Tabs.Count > before) tabs.Close(opened2.Id);
+
+        await page.ExecuteJavaScriptAsync($"{head}.click()").ConfigureAwait(false);
+        var folded = await Js($"String({head}?.parentElement.querySelectorAll('.session-row').length)", v => v == "0").ConfigureAwait(false);
+        check(folded == "0" && !layout.Layout.IsSourceGroupOpen(key), "the run group folds again and saves it closed");
         layout.Update(l => l with { ProfileExpansion = l.ProfileExpansion.Remove(expansion) });
     }
 

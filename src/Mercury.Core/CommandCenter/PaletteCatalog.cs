@@ -132,7 +132,7 @@ public static class PaletteCatalog
     /// <summary>With nothing typed: the newest chats of every machine (a person's own and messaging ones, not automation runs), then the actions worth offering now.</summary>
     public static IReadOnlyList<PaletteSection> Recents(IReadOnlyList<PaletteItem> items)
     {
-        var chats = items.Where(i => i.Kind == PaletteKind.Chat && !ChatSources.IsAutomation(i.Source) && i.Source != "cron")
+        var chats = items.Where(i => i.Kind == PaletteKind.Chat && !ChatSources.IsAutomated(i.Source))
             .OrderByDescending(i => i.LastActive).Take(RecentChats).ToList();
         var actions = items.Where(i => i.Kind == PaletteKind.Action && i.ShowWhenEmpty).ToList();
         var sections = new List<PaletteSection>();

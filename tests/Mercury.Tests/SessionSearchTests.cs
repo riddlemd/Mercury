@@ -40,7 +40,7 @@ public class SessionSearchTests
 
         // Then
         var call = Assert.Single(rest.Calls);
-        Assert.Equal("/api/sessions/search?q=flight%20%26%20rome&limit=10&profile=work&exclude_sources=acp,kanban,oneshot,subagent,tool", call.Path);
+        Assert.Equal("/api/sessions/search?q=flight%20%26%20rome&limit=10&profile=work&exclude_sources=subagent", call.Path);
         Assert.Equal("/h/work", call.Home);
     }
 

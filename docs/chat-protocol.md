@@ -198,7 +198,7 @@ Notes for the panel:
   row component draws no glyph for it in the checkout read.
 * **Subagent count**: no field on the row. Subagent run rows are listed only when the profile sets `sessions.show_subagents` (`profiles.py:701-702,740`); the live count is `Usage.active_subagents` on `session.usage` / `session.stats` and in `subagent.*` events.
 * **Archived/hidden**: archived and hidden are excluded by this route. Archived are fetched separately (`archived=only|include` on `/api/profiles/sessions`, `apps/desktop/src/store/sidebar-archive.ts`).
-* Title for display: `title || preview || "New chat"`. Rows with `source` in `{acp, kanban, oneshot, subagent, tool}` are not sidebar chats (`apps/desktop/src/store/session-delta-patch.ts:49-52`).
+* Title for display: `title || preview || "New chat"`. Rows with `source` in `{acp, kanban, oneshot, subagent, tool}` are not sidebar chats in Electron (`apps/desktop/src/store/session-delta-patch.ts:49-52`); Mercury lists all but `subagent` in source groups (`docs/chat-sources-protocol.md` §1).
 
 ### B.3 WS alternative: `session.list {scope:"stored"}` [contract]
 

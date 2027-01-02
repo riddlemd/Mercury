@@ -12,11 +12,13 @@ namespace Mercury.Core.Sessions;
 public sealed class GatewaySessionSource(IGatewayRpc channel, IRestClient http, string gateway = GatewayPool.LocalId) : ISessionSource
 {
     /// <summary>The batched sidebar read the reference client makes: recents without cron and messaging (they arrive in
-    /// their own slices), the cron slice and the messaging slice. acp, kanban, oneshot, subagent and tool rows are in none.</summary>
+    /// their own slices), the cron slice and the messaging slice. The reference leaves acp, kanban, oneshot and tool rows in none;
+    /// Mercury asks the messaging slice for them too (<c>messaging_sources</c>), one read and one ETag per profile, so the
+    /// person sees every run an agent started. Subagent rows stay out (they show in their parent chat).</summary>
     internal static string SidebarQuery(string profile, int limit) =>
         $"/api/profiles/sessions/sidebar?recents_profile={Uri.EscapeDataString(profile)}&recents_limit={limit}"
         + $"&recents_exclude={ChatSources.RecentsExclude}&cron_limit={ChatSources.CronLimit}"
-        + $"&messaging_limit={ChatSources.MessagingLimit}&messaging_exclude={ChatSources.MessagingExclude}";
+        + $"&messaging_limit={ChatSources.MessagingLimit}&messaging_exclude={ChatSources.MessagingExclude}&messaging_sources={ChatSources.MessagingSources}";
 
     public async Task<IReadOnlyList<ProfileInfo>> ListProfilesAsync(CancellationToken ct)
     {
@@ -68,9 +70,10 @@ public sealed class GatewaySessionSource(IGatewayRpc channel, IRestClient http, 
         var rows = new List<SessionRow>();
         var sourced = new List<SessionRow>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        // The person's own chats; a messaging row the broad exclude missed goes to its group instead (as the reference).
+        // The person's own chats; a row the broad exclude missed goes to its group instead (as the reference does for messaging):
+        // a subagent run arrives here when the agent's config lists subagents in recents.
         foreach (var row in ParseRows(recents?["sessions"], profile, gateway))
-            if (seen.Add(row.Id)) (ChatSources.IsMessaging(row.Source) ? sourced : rows).Add(row);
+            if (seen.Add(row.Id)) (ChatSources.IsMessaging(row.Source) || ChatSources.IsAutomated(row.Source) ? sourced : rows).Add(row);
         foreach (var row in ParseRows(body?["cron"]?["sessions"], profile, gateway).Concat(ParseRows(body?["messaging"]?["sessions"], profile, gateway)))
             if (ChatSources.GroupOf(row.Source) is not null && seen.Add(row.Id)) sourced.Add(row);
         var truncated = recents?["profiles_truncated"]?[profile]?.GetValueKind() == JsonValueKind.True;

@@ -14,7 +14,7 @@ closed tab, Stop response, Archived chats (an agent's page, area `archive`, pane
 (`GatewayService.Nudge`). Mercury follows macOS for light/dark, so there is no theme action.
 
 ## Content search
-`GET /api/sessions/search?q=<text>&limit=<n>&profile=<agent>&exclude_sources=acp,kanban,oneshot,subagent,tool`
+`GET /api/sessions/search?q=<text>&limit=<n>&profile=<agent>&exclude_sources=subagent`
 
 - Hermes: `hermes_cli/web_routers/sessions.py` `search_sessions`; the reference client's `searchSessions` in
   `apps/desktop/src/api/sessions.ts` (debounce 200 ms, `app/chat/sidebar/use-server-session-search.ts`).
@@ -25,7 +25,7 @@ closed tab, Stop response, Archived chats (an agent's page, area `archive`, pane
   matches first, then message text (FTS5, prefix wildcards), then titles. `snippet` wraps matched words in `>>>`/`<<<`.
 - No message id comes back, so the transcript cannot be scrolled to the match; a hit opens its chat (the palette's
   footer says so).
-- `exclude_sources` keeps child sessions and tool runs out (Mercury lists them in no chat list); cron and messaging
-  chats stay and carry their badge.
+- `exclude_sources` keeps only child sessions out (they show in their parent chat's subagent cards); every source Mercury
+  lists in a group (cron, messaging, one-shot, tool, kanban and editor runs) stays searchable and carries its badge.
 - Per machine: offline ones are skipped (and named), a slow one times out after 8 s without holding the others, a newer
   query cancels the older and discards its late answer (`ContentSearch`).

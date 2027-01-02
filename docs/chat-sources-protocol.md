@@ -15,8 +15,40 @@ One batched `GET /api/profiles/sessions/sidebar` per profile returns three slice
 | cron | `cron_limit=50` (`CRON_SECTION_LIMIT`); the server's implicit `source=cron` | cron runs |
 | messaging | `messaging_limit=100` (`MESSAGING_SECTION_LIMIT`), `messaging_exclude = cron` + `LOCAL_SESSION_SOURCE_IDS` | messaging platforms; Electron keeps only `isMessagingSource` rows |
 
-`acp`, `kanban`, `oneshot`, `subagent` and `tool` rows appear in no slice, so no chat list in Electron shows them
-(kanban workers live on the board, subagents in their parent). Mercury excludes exactly those.
+In Electron `acp`, `kanban`, `oneshot`, `subagent` and `tool` rows appear in no slice, so no chat list there shows them
+(kanban workers live on the board, subagents in their parent).
+
+**Deliberate difference from Hermes desktop: agent runs are listed.** The person wants insight into everything an agent
+does, and Hermes itself treats cron, webhook, push, kanban, tool and oneshot as automated work
+(`hermes_cli/sessions_cmd.py` `_AUTOMATED_SOURCES`). Mercury's recents read is unchanged (same `recents_exclude`), but
+the messaging slice is asked for the run sources too, in the same single read per profile, so the ETag / 304 handling
+of the sidebar route is kept:
+
+* `messaging_exclude = cron` + `LOCAL_SESSION_SOURCE_IDS` minus `acp, kanban, oneshot` (they are no longer thrown away)
+* `messaging_sources = <every messaging id>,oneshot,tool,kanban,acp`. `_sidebar_sessions_payload(… messaging_sources …)`
+  (`hermes_cli/web_routers/profiles.py:861-864`, slice scope at `:886-887`, route at `:1029-1050`) takes an allow-list, so
+  no unknown source (`--source my-script`) takes places in the 100-row slice. An older Hermes ignores the parameter and
+  the exclusion still lets the run rows through; one that has no sidebar route at all has no groups, with no error.
+* The read's fingerprint (`_sidebar_sessions_fingerprint`, `:379-384`) is the profile stores' file stamps plus the query,
+  so a new query changes nothing about conditional reads: unchanged stores still answer 304.
+* The four sources share the messaging slice's 100-row window with the platforms; a full slice reads `100+` on the
+  groups, as it does for platforms. Every slice uses `min_message_count=1`, so an empty run shows nowhere.
+
+`push` rows already reach the recents list (it is not in `recents_exclude`), so they were never hidden and stay there.
+
+### Sessions no list route returns
+
+* **`hidden`** (`session.create hidden=true`, `session.set_hidden`, `tui_gateway/methods_session.py`): set on a chat the
+  person never browses to as a chat: Mercury's own Bot Chat, its live-test and draft probes, and room plumbing
+  (`tui_gateway/agent_factory.py` `room_plumbing`, `hosted_room_server_rpc.py`). Every listing route pins
+  `include_hidden=False` (`hermes_cli/web_server_sessions.py:505` `_listing_filters`), so no sidebar or list call can
+  return them. Mercury leaves them out: the Bot Chat has its own row at the top of its agent, and the rest is plumbing the
+  person did not ask for and cannot act on. (A hidden row that is a real person's chat is reachable by id, not by list.)
+* **Subagent runs** (`source=subagent`, `parent_session_id` set) are filtered by `exclude_children` in every listing
+  (`persistence/sqlite/conversation/_store/sessions.py:157-160`); they appear in a list only when the agent's config has
+  `sessions.show_subagents` on (`hermes_cli/session_listing.py:33-49`), and then in the recents slice. Mercury shows such rows
+  in a "Subagents" group instead of among the person's own chats. A subagent whose parent is archived or hidden therefore has
+  no route that lists it when that setting is off; Mercury cannot show it without patching Hermes.
 
 `MESSAGING_SESSION_SOURCE_IDS` and the labels/colours are in `lib/session-source.ts` and
 `app/messaging/platform-icon.tsx`; Mercury's copy is `Mercury.Core.Sessions.ChatSources`. `profiles_usage[p].sessions`
@@ -31,12 +63,15 @@ the conversation; ids (room, user, thread) are never shown.
 ## 2. How the panel shows them (the user's pick: concept 2)
 
 Under each agent: its own chats as before, then one folded group per messaging platform (label + badge as Electron,
-newest platform first) and a "Webhooks" group (webhook-started chats, its own section as in the reference), then "Automations" (cron runs) last. A header shows the count
+newest platform first), a "Webhooks" group (webhook-started chats, its own section as in the reference), one group per kind
+of agent run in a fixed order (**One-shot**, **Tool runs**, **Kanban**, **Editors** for ACP, **Subagents**), then "Automations" (cron runs) last. A header shows the count
 (`100+` when that slice came back full) and the newest activity. Groups start folded; open groups are saved in
 `ShellLayout.OpenSourceGroups` by `profileKey#group` (`gateway/profile` for remotes). Rows keep every row behaviour
 (open as tab, menus); dragging reorders within the group only (`chats:<device>/<profile>#<group>`). A messaging row
 shows a second line `user_name · Platform #room` (concept 7) built from `origin_json` only. A messaging chat's tab shows
-its platform badge.
+its platform badge. Opening a run row reads its transcript as an Automations row does, and sending is allowed: nothing
+there goes out to a room, so the messaging notice does not apply (`ChatSources.MessagingPlatform` is null for them). The
+command center's content search includes them (it leaves out only `subagent`).
 
 ## 3. Inside a messaging-origin chat
 

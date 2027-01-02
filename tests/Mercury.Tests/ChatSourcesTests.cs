@@ -44,7 +44,7 @@ public class ChatSourcesTests
         Assert.Contains("webhook", recentsExclude);
         Assert.Equal("50", args["cron_limit"]);
         Assert.Equal("100", args["messaging_limit"]);
-        Assert.Equal(["cron", "acp", "cli", "codex", "desktop", "gateway", "kanban", "local", "oneshot", "tui"], args["messaging_exclude"].Split(','));
+        Assert.Equal(["cron", "cli", "codex", "desktop", "gateway", "local", "tui"], args["messaging_exclude"].Split(','));
     }
 
     [Fact]
