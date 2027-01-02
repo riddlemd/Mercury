@@ -1,4 +1,5 @@
 @using Mercury.Core.Agents
+@using Mercury.Core.Groups
 @using Mercury.Core.Settings
 @inject TabStore Tabs
 @inject ShellLayoutStore Layout
@@ -138,8 +139,9 @@
     private static AgentMenuContext Context(AgentMenuTarget t)
     {
         var host = t.Host;
-        var online = host.Service?.State == GatewayState.Connected && host.Chats?.Agents is not null;
-        return new AgentMenuContext(t.State.Profile.Label, host.Label, t.State.Profile.IsDefault, host.IsLocal, online, t.State.Profile.Home,
+        var online = host?.Service?.State == GatewayState.Connected && host.Chats?.Agents is not null;
+        if (t.Member is { } member) return GroupMemberMenu.Context(member, t.Found ? t.State : null, host?.IsLocal == true, online, t.ChatFolders);
+        return new AgentMenuContext(t.State.Profile.Label, host!.Label, t.State.Profile.IsDefault, host.IsLocal, online, t.State.Profile.Home,
             t.Expanded, t.OtherOpenKeys.Count, t.Searching, t.ChatFolders);
     }
 
@@ -194,8 +196,9 @@
 
     private Task ActivateAsync(AgentMenuItem item, AgentMenuTarget t)
     {
-        if (!item.Enabled) return Task.CompletedTask;
-        var (host, agent) = (t.Host, t.State.Profile);
+        // A row only runs with a connected machine and a found agent, so a missing host never gets past this.
+        if (!item.Enabled || t.Host is not { } host) return Task.CompletedTask;
+        var agent = t.State.Profile;
         switch (item.Action)
         {
             case AgentMenuAction.NewChat:
@@ -245,7 +248,7 @@
     // The agent's page, optionally at an area's panel; the chats stay mounted underneath for the way back.
     private Task OpenPage(AgentMenuTarget t, string? area = null, string? panel = null)
     {
-        if (Page.OpenAgent(t.Host.Id, t.State.Profile.Name, area, panel))
+        if (t.Host is { } host && Page.OpenAgent(host.Id, t.State.Profile.Name, area, panel))
             Layout.Update(l => l with { Section = ShellSection.Agents });
         return Task.CompletedTask;
     }
@@ -261,8 +264,8 @@
 
     private async Task RenameAsync()
     {
-        if (Target is not { } t || _busy) return;
-        var (host, agent) = (t.Host, t.State.Profile);
+        if (Target is not { Host: { } host } t || _busy) return;
+        var agent = t.State.Profile;
         var next = _name.Trim();
         if (next == (agent.IsDefault ? agent.Label : agent.Name)) { await Cancel(); return; }
         var existing = host.Chats?.Catalog?.Profiles.Select(p => p.Profile.Name) ?? [];
@@ -288,7 +291,8 @@
 
     private async Task SetColorAsync(AgentMenuTarget t, string color)
     {
-        var (host, agent) = (t.Host, t.State.Profile);
+        if (t.Host is not { } host) return;
+        var agent = t.State.Profile;
         if (host.Chats?.Agents is not { } client) return;
         var before = _picked;
         if (AgentAppearance.CheckColor(color) is not { Problem: null, Color: { } normal })

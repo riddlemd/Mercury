@@ -15,6 +15,9 @@ public sealed record AgentMenuItem(AgentMenuAction Action, string Label, int Gro
     public bool Danger => Action == AgentMenuAction.Delete;
 }
 
+/// <summary>Where the menu was opened from. The chats panel's machine list owns the agent's card; a collab group's member row does not.</summary>
+public enum AgentMenuSource { MachineList, GroupMember }
+
 /// <summary>What the menu needs to know about the agent it opened on.</summary>
 /// <param name="Online">Its machine is connected and can take agent calls.</param>
 /// <param name="Path">The agent's folder on its machine.</param>
@@ -22,32 +25,42 @@ public sealed record AgentMenuItem(AgentMenuAction Action, string Label, int Gro
 /// <param name="OtherExpanded">Other agents of the same machine whose cards show chats.</param>
 /// <param name="Searching">The panel's search is on, which opens every card.</param>
 /// <param name="ChatFolders">Its machine's chat folders file can be read and written, so the menu offers New folder.</param>
+/// <param name="Source">Where it opened. Expand/Collapse chats and Collapse other agents fold cards in the machine list, which a
+/// group row isn't part of: folding a card the person isn't looking at reads as "nothing happened", so those rows are left out there.</param>
+/// <param name="Found">The agent is in its machine's list. False for a group member whose agent Mercury can't find.</param>
 public sealed record AgentMenuContext(string Label, string Machine, bool IsDefault, bool IsLocal, bool Online, string? Path,
-    bool Expanded, int OtherExpanded, bool Searching, bool ChatFolders = false);
+    bool Expanded, int OtherExpanded, bool Searching, bool ChatFolders = false,
+    AgentMenuSource Source = AgentMenuSource.MachineList, bool Found = true);
 
 /// <summary>The agent right-click menu's rows and the rules for which can run (reference client: the agent row's menu).</summary>
 public static class AgentMenu
 {
     public static IReadOnlyList<AgentMenuItem> Items(AgentMenuContext c)
     {
-        var offline = c.Online ? null : $"{c.Machine} is offline. This works again once it reconnects.";
+        var offline = !c.Online ? $"{c.Machine} is offline. This works again once it reconnects."
+            : !c.Found ? $"{c.Label} isn't on {c.Machine} (agent not found)." : null;
+        var runs = c.Online && c.Found;
         var searching = c.Searching ? "A search is open and shows every agent's chats. Clear it to fold them." : null;
+        var pane = c.Source == AgentMenuSource.MachineList;
         return
         [
-            new(AgentMenuAction.NewChat, "New chat", 0, c.Online, offline),
-            .. (IEnumerable<AgentMenuItem>)(c.ChatFolders && c.Online ? [new(AgentMenuAction.NewFolder, "New folder", 0, true)] : []),
-            new(AgentMenuAction.OpenSettings, "Agent settings", 1, c.Online, offline),
-            new(AgentMenuAction.EditInstructions, "Edit instructions…", 1, c.Online, offline),
-            new(AgentMenuAction.ModelAndReasoning, "Model & reasoning…", 1, c.Online, offline),
-            new(AgentMenuAction.Rename, "Rename…", 2, c.Online, offline),
-            new(AgentMenuAction.Color, "Color", 2, c.Online, offline),
-            new(AgentMenuAction.Duplicate, "Duplicate…", 2, c.Online, offline),
-            new(AgentMenuAction.ToggleChats, c.Expanded ? "Collapse chats" : "Expand chats", 3, searching is null, searching),
-            new(AgentMenuAction.CollapseOthers, "Collapse other agents", 3, searching is null && c.OtherExpanded > 0,
-                searching ?? (c.OtherExpanded > 0 ? null : "The other agents are already collapsed.")),
+            new(AgentMenuAction.NewChat, "New chat", 0, runs, offline),
+            .. (IEnumerable<AgentMenuItem>)(c.ChatFolders && runs ? [new(AgentMenuAction.NewFolder, "New folder", 0, true)] : []),
+            new(AgentMenuAction.OpenSettings, "Agent settings", 1, runs, offline),
+            new(AgentMenuAction.EditInstructions, "Edit instructions…", 1, runs, offline),
+            new(AgentMenuAction.ModelAndReasoning, "Model & reasoning…", 1, runs, offline),
+            new(AgentMenuAction.Rename, "Rename…", 2, runs, offline),
+            new(AgentMenuAction.Color, "Color", 2, runs, offline),
+            new(AgentMenuAction.Duplicate, "Duplicate…", 2, runs, offline),
+            .. (IEnumerable<AgentMenuItem>)(pane ?
+            [
+                new(AgentMenuAction.ToggleChats, c.Expanded ? "Collapse chats" : "Expand chats", 3, searching is null, searching),
+                new(AgentMenuAction.CollapseOthers, "Collapse other agents", 3, searching is null && c.OtherExpanded > 0,
+                    searching ?? (c.OtherExpanded > 0 ? null : "The other agents are already collapsed.")),
+            ] : []),
             new(AgentMenuAction.CopyPath, "Copy agent folder path", 4, c.IsLocal && !string.IsNullOrEmpty(c.Path),
                 !c.IsLocal ? $"The folder is on {c.Machine}, not on this device." : string.IsNullOrEmpty(c.Path) ? "The folder isn't known yet." : null),
-            new(AgentMenuAction.Delete, "Delete agent…", 5, c.Online && !c.IsDefault,
+            new(AgentMenuAction.Delete, "Delete agent…", 5, runs && !c.IsDefault,
                 c.IsDefault ? "The default agent can't be deleted." : offline),
         ];
     }

@@ -1255,6 +1255,48 @@ internal static class SelfCheck
                     $"clicking the group opens a soft block with a Group chat row and one two-line row per member, the connected one with its machine and a live dot ('{groupBlock}')");
                 Check(blockParts.Length == 12 && blockParts[8] == "2:Nowhere" && blockParts[9] == "Offline" && double.Parse(blockParts[10], System.Globalization.CultureInfo.InvariantCulture) == 1 && blockParts[11].Contains("Nowhere", StringComparison.Ordinal),
                     $"the member on an unknown machine keeps its face unfaded (so its grey dot stays grey), says Offline and names its machine for screen readers ('{groupBlock}')");
+                // A member row has the agent menu a machine's agent has: right-click opens it for that member, the pane-only rows are left out,
+                // New chat opens a tab for that agent on its machine, Escape closes it; an unknown machine's member opens a greyed menu.
+                // Only New chat, the row list and Escape are used: nothing renames, recolours, duplicates or deletes a real agent.
+                const string memberMenuJs = """
+                    (async (which) => {
+                      const wait = async (f, ms) => { const t = performance.now(); while (performance.now() - t < ms) { const v = f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } return null; };
+                      const rows = [...document.querySelectorAll('[data-group-card=studio] .group-mem')];
+                      const row = rows.find(m => m.classList.contains('off') === (which === 'off'));
+                      if (!row) return 'no row';
+                      const attrs = row.hasAttribute('data-context-menu') + '/' + row.getAttribute('aria-haspopup');
+                      row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 80, clientY: 120 }));
+                      const menu = await wait(() => document.querySelector('.agent-actions-menu'), 3000);
+                      if (!menu) return 'no menu';
+                      await new Promise(r => setTimeout(r, 100));
+                      const items = [...menu.querySelectorAll('[role=menuitem]')];
+                      const grey = items.filter(i => i.getAttribute('aria-disabled') === 'true' && i.title).length;
+                      return [attrs, menu.getAttribute('aria-label'), row.classList.contains('menu-open'), items.map(i => i.dataset.action).join(','), grey, items.length].join('|');
+                    })
+                    """;
+                var onMenu = await Js($"({memberMenuJs})('on')", v => v.Length > 0, 100).ConfigureAwait(false);
+                var onParts = onMenu.Split('|');
+                Check(onParts.Length == 6 && onParts[0] == "true/menu" && onParts[1].EndsWith(" actions", StringComparison.Ordinal) && onParts[2] == "true"
+                    && onParts[3].StartsWith("new-chat,", StringComparison.Ordinal) && onParts[3].Contains("settings", StringComparison.Ordinal) && onParts[3].Contains("delete", StringComparison.Ordinal)
+                    && !onParts[3].Contains("toggle-chats", StringComparison.Ordinal) && !onParts[3].Contains("collapse-others", StringComparison.Ordinal),
+                    $"right-clicking a connected member opens the agent menu named for it, with no Expand/Collapse rows, and the row shows it is open ('{onMenu}')");
+                var tabsBefore = tabs.Tabs.Count;
+                await page.ExecuteJavaScriptAsync("document.querySelector('.agent-actions-menu [data-action=new-chat]').click()").ConfigureAwait(false);
+                await Task.Delay(300).ConfigureAwait(false);
+                var chatTab = tabs.Active;
+                Check(tabs.Tabs.Count == tabsBefore + 1 && chatTab is { Group: null, Session: null } && chatTab.Profile == localAgent && chatTab.Gateway == GatewayPool.LocalId,
+                    $"New chat from a member row opens a chat tab for that agent on its machine ('{chatTab?.Profile}' on '{chatTab?.Gateway}')");
+                if (chatTab is not null) tabs.Close(chatTab.Id);
+                await Js($"({memberMenuJs})('on')", v => v.Length > 0, 100).ConfigureAwait(false);
+                await page.ExecuteJavaScriptAsync("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))").ConfigureAwait(false);
+                var escGone = await Js("document.querySelector('.agent-actions-menu') ? '' : 'closed|' + !document.querySelector('.group-mem.menu-open')", v => v.Length > 0, 40).ConfigureAwait(false);
+                Check(escGone == "closed|true", $"Escape closes a member's agent menu and clears the row's open mark ('{escGone}')");
+                var offMenu = await Js($"({memberMenuJs})('off')", v => v.Length > 0, 100).ConfigureAwait(false);
+                var offParts = offMenu.Split('|');
+                Check(offParts.Length == 6 && offParts[1].EndsWith(" actions", StringComparison.Ordinal) && offParts[5].Length > 0 && offParts[4] == "9" && offParts[5] == "9",
+                    $"a member on an unknown machine still opens the menu, with every acting row greyed and explained ('{offMenu}')");
+                await page.ExecuteJavaScriptAsync("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))").ConfigureAwait(false);
+                await Task.Delay(150).ConfigureAwait(false);
                 await page.ExecuteJavaScriptAsync(SelfCheckConnections.OpenGroup("studio")).ConfigureAwait(false);
                 var chatActive = await Js("document.querySelector('[data-group-card=studio] .group-chat-row')?.classList.contains('active') ? 'active' : 'idle'", v => v == "active", 100).ConfigureAwait(false);
                 Check(chatActive == "active" && tabs.Active?.Group == "studio", $"clicking Group chat opens the group tab and marks the row active ({chatActive})");

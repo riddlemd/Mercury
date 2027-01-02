@@ -2339,3 +2339,6 @@ button.agent-msg-who:disabled { opacity: .6; cursor: progress; }
 .skill-install { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
 .skill-log pre { max-height: 240px; overflow: auto; font-size: 11.5px; white-space: pre-wrap; }
 .skills-pager { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 10px 0; }
+
+/* ---- Group member menu: a member row shows it owns the open agent menu, as an agent header does ---- */
+.group-card.open .group-mem.menu-open, .group-mem.menu-open { background: var(--accent); }
